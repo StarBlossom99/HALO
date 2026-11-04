@@ -7,6 +7,9 @@ Thumbs.db
 .vscode/
 *.swp
 
+# 생체 데이터 (민감정보, 저장소에 올리지 않음)
+bio_data/
+
 # 환경 변수·비밀 값
 .env
 .env.*
