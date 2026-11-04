@@ -7,6 +7,10 @@ Thumbs.db
 .vscode/
 *.swp
 
+# Claude Code 개인 설정
+CLAUDE.local.md
+.claude/settings.local.json
+
 # 생체 데이터 (민감정보, 저장소에 올리지 않음)
 bio_data/
 

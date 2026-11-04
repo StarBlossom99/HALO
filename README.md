@@ -28,7 +28,7 @@
 | E. 기능 완성 | 12 작업 전 설문 · 13 개인 기준선 분석기 · 14 운영 안정성 |
 | F. 검증 | 15 통합 테스트와 평가 지표 측정 |
 
-각 단계의 상세 내용과 완료 기준은 [docs/step-plan.md](docs/step-plan.md), 설계 배경·위험 요소·DB 설계는 [docs/guide.md](docs/guide.md)에 있다. Claude Code로 작업할 때의 규칙은 [CLAUDE.md](CLAUDE.md)에 있다.
+각 단계의 상세 내용과 완료 기준은 [docs/step-plan.md](docs/step-plan.md), 설계 배경·위험 요소·DB 설계는 [docs/guide.md](docs/guide.md)에 있다. 팀 개발 규칙은 [CONTRIBUTING.md](CONTRIBUTING.md), Claude와 함께 한 단계를 개발하는 순서는 [docs/dev-flow.md](docs/dev-flow.md), Claude Code로 작업할 때의 규칙은 [CLAUDE.md](CLAUDE.md)에 있다.
 
 ## 처음 설정할 때 주의할 점
 
