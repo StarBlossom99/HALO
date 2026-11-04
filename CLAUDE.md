@@ -50,7 +50,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 기존 앱(참고용, 저장소 밖)
 
-새 앱은 기존 P-Safety 앱에서 필요한 파일만 단계마다 복사해 온다. 기존 앱은 이 저장소 밖 `../app/`에 있다. 없으면 팀에 압축 파일을 요청한다. 기존 앱에는 서명 키와 API 키가 코드에 들어 있으므로 통째로 이 저장소에 올리지 않는다.
+새 앱은 기존 P-Safety 앱에서 필요한 파일만 단계마다 복사해 온다. 기존 앱, 화면 시안, Samsung SDK는 팀원이 각자 사본을 가지고 있고 저장소에는 없다. 아래 경로는 저장소와 같은 상위 폴더에 두는 권장 배치(`Project_3/app`, `Project_3/1.4.1`, `Project_3/docs`, `Project_3/safe_shift`) 기준이다. 위치가 다르면 Claude에게 실제 경로를 알려 준다. 기존 앱에는 서명 키와 API 키가 코드에 들어 있으므로 통째로 이 저장소에 올리지 않는다.
 
 - 폰 앱: `../app/P-Safety-Solution-App/` (Flutter 0.1.71)
     - 워치 수신(네이티브): `android/app/src/main/java/com/lifecare/p_safety_solution/samsung/` — `SamsungManager.kt`, `SamsungConnectionService.kt`, `SamsungFullNativeWriter.kt`, `SamsungPpgHrEstimator.kt`, `SamsungHrvEstimator.kt`
