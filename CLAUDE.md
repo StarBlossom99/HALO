@@ -48,6 +48,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 현재 단계: **0단계(개발 환경과 저장소) 진행 전.** 저장소와 폴더 구조, 문서만 있다.
 - 단계마다 `step/NN-이름` 브랜치(예: `step/03-vitals`)에서 작업하고, 완료 기준을 통과하면 `main`에 합친 뒤 `step-NN` 태그를 단다.
 
+### 확인이 필요한 점
+
+2026-11-04에 `bio_data/`의 Watch6·Watch7 CSV를 보고 남긴 항목이다. 확인되면 체크하고 결과를 아래 "Sensor SDK 참고 사항"에 반영한다.
+
+- [ ] **Watch8에서도 `green_status` -1 문제가 사라졌는지:** -1 문제는 Watch8(SM-L325N)에서 났는데, 이번 CSV에는 Watch8 기록이 없다. Watch8로 수집해 `ppg_green_status` 분포를 확인한다.
+- [ ] **EDA가 수집되지 않는 이유:** Watch6·Watch7 CSV 세 개 모두 `eda[uS]` 값이 한 건도 없다. 기종이 EDA를 지원하지 않는지, 워치 앱 설정이나 스케줄 문제인지 확인한다. EDA는 앱에 보여 줄 신호 4종 중 하나이자 분석기 입력이라 결과에 따라 요구사항을 조정해야 할 수 있다.
+- [ ] **폰 계산 HR1(`hr_raw`)이 드물게 나오는 이유:** 전송 주기 8초마다 나와야 하는데 간격 중앙값이 8~40초였고, 11-03 Watch6 파일은 PPG 약 7만 행에 HR1이 59건뿐이다. 13단계에서 HR1을 쓸지 정하기 전에 원인(추정기 조건, 전송 묶음 등)을 확인한다.
+
 ## 기존 앱(참고용, 저장소 밖)
 
 새 앱은 기존 P-Safety 앱에서 필요한 파일만 단계마다 복사해 온다. 기존 앱, 화면 시안, Samsung SDK는 팀원이 각자 사본을 가지고 있고 저장소에는 없다. 아래 경로는 저장소와 같은 상위 폴더에 두는 권장 배치(`Project_3/app`, `Project_3/1.4.1`, `Project_3/docs`, `Project_3/safe_shift`) 기준이다. 위치가 다르면 Claude에게 실제 경로를 알려 준다. 기존 앱에는 서명 키와 API 키가 코드에 들어 있으므로 통째로 이 저장소에 올리지 않는다.
