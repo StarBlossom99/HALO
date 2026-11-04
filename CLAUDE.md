@@ -71,7 +71,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Sensor SDK 참고 사항
 
 - Sensor SDK는 에뮬레이터에서 동작하지 않는다. 실제 Galaxy Watch4 이상이 필요하고, 워치의 Health Platform에서 개발자 모드를 켜야 한다(Health Platform 버전 정보를 여러 번 탭).
-- **미해결 문제(2026-10-22, Galaxy Watch8 SM-L325N, Health Platform 1.7.00.05):** `PPG_CONTINUOUS`의 `green_status`가 착용 여부나 함께 켠 트래커와 상관없이 항상 -1("상위 우선순위 센서 동작 중")이다. Green 값도 0 근처의 잡음뿐이고, 삼성 HR도 대부분 -10이다. IR/Red를 함께 요청해도, Green만 요청해도 결과가 같았다.
+- **`green_status` -1 문제는 이후 수집에서 나타나지 않았다.** 2026-10-22 Galaxy Watch8(SM-L325N, Health Platform 1.7.00.05)에서는 `PPG_CONTINUOUS`의 `green_status`가 항상 -1("상위 우선순위 센서 동작 중")이고 Green 값이 0 근처 잡음, 삼성 HR도 대부분 -10이었다. 2026-10-30·11-03에 Galaxy Watch6 2대와 Watch7로 수집한 CSV에서는 PPG 행 전부(약 10만 행)가 status 0이고 측정 중 25Hz로 들어왔다. Watch8을 다시 쓸 때는 첫 수집에서 `ppg_green_status` 분포를 확인한다.
+- **2026-10-30·11-03 수집(Watch6·Watch7)에서 확인한 사항:** EDA 값이 한 건도 없었다(기종 지원 여부 확인 필요). SpO2는 Watch7에서 11건 들어왔지만 값이 모두 0이고 status는 -4 또는 0이었다. 폰 계산 HR1(`hr_raw`)은 전송 주기 8초보다 드물게(간격 중앙값 8~40초) 나왔다. 삼성 HR은 약 1Hz이고, Watch6(11-03)는 74%가 status 1이었다.
 - SDK 데이터 특이사항: 화면이 꺼져 있으면 데이터가 배치로 한꺼번에 들어온다. HR 배치에서는 IBI 전체가 첫 데이터 포인트에만 담긴다. `hr_status`가 1이면 성공, -2는 움직임, -3은 미착용, -8/-10은 신호 약함이다.
 - SpO2는 다른 광학 센서와 동시에 켜면 서로 간섭한다. 현재 워치 스케줄에는 SpO2가 없어 측정되지 않는다(워치 0.1.5 이하만 측정).
 
@@ -85,9 +86,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | 3축 가속도 | `acc_x[raw]`, `acc_y[raw]`, `acc_z[raw]` | `ACCELEROMETER_CONTINUOUS` | 25Hz | 상태 코드 없음 |
 | 심박(삼성 HR, HR2) | `hr_device[bpm]`, `hr_device_status[code]` | `HEART_RATE_CONTINUOUS` | 약 1Hz | status 1 |
 | 박동 간격(IBI) | `ibi_list[ms]`, `ibi_status_list[code]` | `HEART_RATE_CONTINUOUS` | HR과 함께 | `;`로 구분된 목록, status 의미는 SDK 문서 확인 필요 |
-| 피부·주변 온도 | `temp_object[degC]`, `temp_ambient[degC]`, `temp_status[code]` | `SKIN_TEMPERATURE_CONTINUOUS`(기본), `SKIN_TEMPERATURE_ON_DEMAND` | 미확인 | status 0 |
-| 피부 전도도(EDA) | `eda[uS]`, `eda_status[code]` | `EDA_CONTINUOUS` | 미확인, 기본 60초 중 30초만 켬 | status 의미 미문서화 |
-| 혈중 산소(SpO2) | `spo2[%]`, `spo2_hr[bpm]`, `spo2_status[code]` | `SPO2_ON_DEMAND` | 현재 미측정 | 스케줄에 없어 빈칸 |
+| 피부·주변 온도 | `temp_object[degC]`, `temp_ambient[degC]`, `temp_status[code]` | `SKIN_TEMPERATURE_CONTINUOUS`(기본), `SKIN_TEMPERATURE_ON_DEMAND` | 약 120초(측정 주기당 1회, Watch6 실측) | status 0 |
+| 피부 전도도(EDA) | `eda[uS]`, `eda_status[code]` | `EDA_CONTINUOUS` | 기본 60초 중 30초만 켬. Watch6·Watch7 수집에서는 값 없음 | status 의미 미문서화 |
+| 혈중 산소(SpO2) | `spo2[%]`, `spo2_hr[bpm]`, `spo2_status[code]` | `SPO2_ON_DEMAND` | 현재 미측정 | 스케줄에 없어 대부분 빈칸. 들어와도 값 0·status -4인 경우가 있었음 |
 | 폰 계산 심박(HR1) | `hr_raw[bpm]` | 폰이 PPG Green으로 계산 | 2초 또는 전송 주기(기본 8초) | 0.5~4Hz 필터, 최근 8초 구간 |
 | 폰 계산 HRV | `hrv_rmssd[ms]` | 폰이 HR1의 RR 간격으로 계산 | HR1과 함께 | 최근 RR 60개의 RMSSD, 삼성 IBI는 쓰지 않음 |
 | 워치 배터리 | `battery[%]` | `BatteryManager` | 값이 바뀔 때 | |
@@ -101,8 +102,9 @@ CSV를 읽을 때 주의할 점:
 - `ppg_red`, `ppg_ir` 열은 있지만 Green만 수집하므로 비어 있다. SpO2의 `accuracyFlag`는 DB에만 있고 CSV에는 없다.
 - 측정 주기 변경 시점은 `ppg_send_interval`, `set_temp`, `set_rest`, `set_ppg` 열에 남는다. `set_ppg`는 측정 시간을 뜻하고, 앱 0.1.67부터 `set_temp`는 항상 0이다.
 - 수집 화면의 라벨은 `label_block`, `label_posture`, `memo`, `wrist` 열에 들어간다. `label_*`는 블록 안의 모든 행에 들어가고, `memo`와 `wrist`는 기록 시각 이후 첫 행에만 들어간다.
-- `green_status` -1 문제가 나타나면 `hr_raw`와 `hrv_rmssd`가 나오지 않을 수 있으므로 수집 파일마다 `ppg_green_status` 분포부터 확인한다.
-- 온도와 EDA의 실제 샘플 주기는 코드에 없으므로 첫 CSV(3단계)에서 측정해 표를 갱신한다.
+- 수집 파일마다 `ppg_green_status` 분포를 먼저 확인한다. -1이 섞이면 `hr_raw`와 `hrv_rmssd`가 나오지 않을 수 있다.
+- 피부 온도 주기는 Watch6 실측(약 120초)이다. EDA는 지원 기종에서 첫 수집 때 주기를 재서 표를 갱신한다.
+- 실측 CSV는 저장소의 `bio_data/`에 두며, 생체 데이터라 `.gitignore`로 제외되어 있다.
 
 ## 신호 처리 기준(원 기획서)
 
