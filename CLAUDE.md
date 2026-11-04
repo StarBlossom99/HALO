@@ -1,0 +1,118 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## 팀 공통 규칙
+
+- 답변과 문서는 한국어로 쓴다. 코드 식별자와 커밋 메시지 형식은 이 저장소의 기존 관례를 따른다.
+- 작업을 시작하기 전에 [docs/step-plan.md](docs/step-plan.md)에서 지금 진행 중인 단계를 읽고, 그 단계의 "만들 것"과 "완료 기준" 범위 안에서 작업한다. 다음 단계의 기능을 미리 만들지 않는다.
+- 완료 기준을 실기기로 확인했으면 `docs/step-plan.md`의 해당 체크박스를 `[x]`로 바꾸고, 아래 "진행 상황"을 갱신한다.
+- 새로 확인한 사실(센서 실제 주기, 푸시 지연, 실패 원인 등)은 이 파일이나 `docs/`에 기록한다.
+
+## 프로젝트
+
+**SAFE SHIFT** — 갤럭시 워치로 산업 현장 작업자의 생체 신호를 모니터링하고, 이상이 생기면 관리자에게 알리는 서비스다. 팀 "세세한 영재"의 프로젝트이며 원 기획서 이름은 "갤럭시 워치 PPG 신호품질평가(SQI) 기반 산업근로자 오알람 최소화 안전 모니터링 서비스"다.
+
+설계 근거·위험 요소·DB 설계는 [docs/guide.md](docs/guide.md), 16단계 개발 계획은 [docs/step-plan.md](docs/step-plan.md)에 있다.
+
+### 확정된 설계 결정
+
+아래 결정은 원 기획서와 다른 부분이 있으며, 다를 때는 이 목록을 따른다.
+
+- **생체 신호는 서버에 저장하지 않는다.** 수집·저장·분석은 작업자 폰 내부 DB에서 끝난다. 서버에는 작업자 상태(정상/주의/위험)와 관리자 알림 기록만 올린다. 서버 스키마와 API에 측정값·요약값·기준선 컬럼을 넣지 않는다.
+- **작업자 상태는 폰이 정한다.** 폰이 열린 사유 목록(SOS, 생체 이상, 배터리, 미착용, 연결 끊김) 중 가장 높은 단계를 상태로 삼고, 바뀔 때만 서버에 보낸다. 서버는 오래된 보고를 버리기만 한다. 예외로 폰 하트비트가 끊기면(`PHONE_OFFLINE`) 서버가 직접 주의로 표시한다.
+- **작업자와 관리자는 같은 폰 앱을 쓴다.** 로그인한 계정의 `role`(WORKER/MANAGER)로 화면과 켜지는 서비스가 갈린다. 관리자 웹 대시보드는 만들지 않는다. 회원가입은 없고 계정은 미리 만들어 나눠 준다.
+- **알림:** SOS는 위험으로 즉시, 배터리 10% 이하·미착용·연결 60초 끊김은 주의로 즉시 관리자에게 간다. 생체 이상(주의)만 작업자 워치에서 10초 안에 취소할 수 있고, 취소하지 않으면 관리자에게 간다. 10초 타이머는 작업자 폰에서만 잰다. 관리자에게는 FCM으로 폰을 진동시키고, 관리자 폰이 관리자 워치로 전달한다.
+- **고정 임계치를 쓰지 않는다.** 생체 이상은 개인 기준선과의 편차로 판정하고, 기준선은 가속도로 구한 활동 강도별로 나눈다. 무거운 짐을 드는 등 정상 고강도 작업을 이상으로 보지 않는 것이 핵심이다. 기준선 학습 전에만 보수적인 고정 하한을 쓴다.
+- 기본 측정 주기는 측정 105초 + 휴식 15초이며, 나중에 서버 설정으로 바꿀 수 있어야 한다.
+
+## 저장소 구조
+
+| 폴더 | 내용 | 기술 |
+| --- | --- | --- |
+| `phone/` | 작업자·관리자 공용 폰 앱 | Flutter(Dart `^3.9.0`) + Android 네이티브(Kotlin) |
+| `watch/` | 갤럭시 워치 앱(센서 수집, 알림 진동·취소) | Wear OS, Samsung Health Sensor SDK 1.4.1 |
+| `server/` | 로그인·역할 권한, 작업자 상태, 관리자 알림(FCM) | Spring Boot 3, Java 17+, MySQL 8 |
+| `docs/` | 개발 가이드라인, 단계별 계획 | |
+
+빌드 명령과 실행 방법은 각 프로젝트를 만드는 0단계에서 이 섹션에 추가한다.
+
+### 코드 배치 원칙
+
+- 워치 수신, 폰 내부 DB 쓰기, 상태 엔진, 10초 타이머, 분석기 같은 백그라운드 로직은 Android 네이티브(Kotlin) 포그라운드 서비스 안에 둔다. Flutter 화면이 죽어도 동작해야 하기 때문이다. Flutter는 화면과 일부 서버 호출만 맡는다.
+- Flutter 코드는 `lib/worker/`, `lib/manager/`, `lib/common/`으로 나눈다. 작업자 전용 서비스(워치 수신·분석기)는 관리자로 로그인하면 켜지 않는다. 상태 관리는 `ChangeNotifier` 싱글톤을 쓴다.
+- 서버 API 응답은 `{success, message, data}` 형식으로 통일한다. `/api/worker/**`는 WORKER, `/api/manager/**`는 MANAGER만 호출할 수 있다.
+
+## 진행 상황
+
+- 현재 단계: **0단계(개발 환경과 저장소) 진행 전.** 저장소와 폴더 구조, 문서만 있다.
+- 단계마다 `step/NN-이름` 브랜치(예: `step/03-vitals`)에서 작업하고, 완료 기준을 통과하면 `main`에 합친 뒤 `step-NN` 태그를 단다.
+
+## 기존 앱(참고용, 저장소 밖)
+
+새 앱은 기존 P-Safety 앱에서 필요한 파일만 단계마다 복사해 온다. 기존 앱은 이 저장소 밖 `../app/`에 있다. 없으면 팀에 압축 파일을 요청한다. 기존 앱에는 서명 키와 API 키가 코드에 들어 있으므로 통째로 이 저장소에 올리지 않는다.
+
+- 폰 앱: `../app/P-Safety-Solution-App/` (Flutter 0.1.71)
+    - 워치 수신(네이티브): `android/app/src/main/java/com/lifecare/p_safety_solution/samsung/` — `SamsungManager.kt`, `SamsungConnectionService.kt`, `SamsungFullNativeWriter.kt`, `SamsungPpgHrEstimator.kt`, `SamsungHrvEstimator.kt`
+    - 채널 등록: `android/app/src/main/java/com/lifecare/p_safety_solution/MainActivity.java`의 SAMSUNG 블록
+    - Dart: `lib/services/` — `auth_service.dart`, `api_client.dart`, `samsung_watch_service.dart`, `measurement_db.dart`, `survey_service.dart` / `lib/screens/` — `login_screen.dart`, `splash_screen.dart`, `sos_screen.dart`, `pvt_screen.dart`
+- 워치 앱: `../app/P-Safety-Solution-Watch-App/` (0.1.12)
+    - `SamsungTrackingService.kt`(측정 포그라운드 서비스, 폰 메시지 리스너), `SamsungHealthSensorManager.kt`(SDK 트래커), `WatchDataRelay.kt`(메시지 경로 `/psafety/samsung/...`), `OffBodyMonitor.kt`(착용 판정), `TrackingPrefs.kt`
+- 화면 시안: `../docs/safe-shift.html`(작업자·관리자 화면)
+- Samsung Sensor SDK 원본: `../1.4.1/`. 재배포 조건을 확인하기 전에는 SDK 파일을 이 저장소에 올리지 않는다.
+
+## 워치·폰 통신 규칙
+
+- 폰 앱과 워치 앱은 `applicationId`가 같고 같은 키로 서명해야 Wear OS Data Layer 메시지가 전달된다. 기존 팀이 Galaxy 워치 실기기에서 패키지명이 다르면 메시지가 전달되지 않는 것을 확인했다(폰 logcat에 "Failed to deliver message to AppKey").
+- 서명 키(`*.jks`, `*.keystore`, `key.properties`)는 저장소에 올리지 않고 팀 내부 채널로 공유한다.
+- 기존 폰 앱은 매니페스트에 등록한 `WearableListenerService`가 동작하지 않아 런타임 `MessageClient` 리스너를 쓴다. 워치 앱의 리스너는 측정 서비스가 돌 때만 등록된다.
+- 기존 연결 판정은 10초마다 점검하고 20초 동안 데이터가 없으면 끊김이다. 측정 휴식 15초와 겹치므로 알림용 판정은 60초 유예를 둔다.
+
+## Sensor SDK 참고 사항
+
+- Sensor SDK는 에뮬레이터에서 동작하지 않는다. 실제 Galaxy Watch4 이상이 필요하고, 워치의 Health Platform에서 개발자 모드를 켜야 한다(Health Platform 버전 정보를 여러 번 탭).
+- **미해결 문제(2026-10-22, Galaxy Watch8 SM-L325N, Health Platform 1.7.00.05):** `PPG_CONTINUOUS`의 `green_status`가 착용 여부나 함께 켠 트래커와 상관없이 항상 -1("상위 우선순위 센서 동작 중")이다. Green 값도 0 근처의 잡음뿐이고, 삼성 HR도 대부분 -10이다. IR/Red를 함께 요청해도, Green만 요청해도 결과가 같았다.
+- SDK 데이터 특이사항: 화면이 꺼져 있으면 데이터가 배치로 한꺼번에 들어온다. HR 배치에서는 IBI 전체가 첫 데이터 포인트에만 담긴다. `hr_status`가 1이면 성공, -2는 움직임, -3은 미착용, -8/-10은 신호 약함이다.
+- SpO2는 다른 광학 센서와 동시에 켜면 서로 간섭한다. 현재 워치 스케줄에는 SpO2가 없어 측정되지 않는다(워치 0.1.5 이하만 측정).
+
+## 수집 생체 신호와 CSV 형식
+
+기존 워치 앱이 수집하고 기존 폰 앱이 CSV로 내보내는 데이터 기준이다. 4단계에서 같은 형식의 디버그용 CSV 내보내기를 유지하고, 13단계 분석기 설계(Python)의 입력으로 쓴다. 파일 이름은 `galaxy_watch_full_yyyy-MM-dd_<워치>_<HHmm>-<HHmm>.csv`이다. 코드에서 정리한 내용이며, 실제 CSV 샘플은 아직 없다.
+
+| 신호 | CSV 열 | 출처 | 주기 | 유효 조건 |
+|---|---|---|---|---|
+| PPG Green | `ppg_green[raw]`, `ppg_green_status[code]` | `PPG_CONTINUOUS` | 25Hz | status 0 |
+| 3축 가속도 | `acc_x[raw]`, `acc_y[raw]`, `acc_z[raw]` | `ACCELEROMETER_CONTINUOUS` | 25Hz | 상태 코드 없음 |
+| 심박(삼성 HR, HR2) | `hr_device[bpm]`, `hr_device_status[code]` | `HEART_RATE_CONTINUOUS` | 약 1Hz | status 1 |
+| 박동 간격(IBI) | `ibi_list[ms]`, `ibi_status_list[code]` | `HEART_RATE_CONTINUOUS` | HR과 함께 | `;`로 구분된 목록, status 의미는 SDK 문서 확인 필요 |
+| 피부·주변 온도 | `temp_object[degC]`, `temp_ambient[degC]`, `temp_status[code]` | `SKIN_TEMPERATURE_CONTINUOUS`(기본), `SKIN_TEMPERATURE_ON_DEMAND` | 미확인 | status 0 |
+| 피부 전도도(EDA) | `eda[uS]`, `eda_status[code]` | `EDA_CONTINUOUS` | 미확인, 기본 60초 중 30초만 켬 | status 의미 미문서화 |
+| 혈중 산소(SpO2) | `spo2[%]`, `spo2_hr[bpm]`, `spo2_status[code]` | `SPO2_ON_DEMAND` | 현재 미측정 | 스케줄에 없어 빈칸 |
+| 폰 계산 심박(HR1) | `hr_raw[bpm]` | 폰이 PPG Green으로 계산 | 2초 또는 전송 주기(기본 8초) | 0.5~4Hz 필터, 최근 8초 구간 |
+| 폰 계산 HRV | `hrv_rmssd[ms]` | 폰이 HR1의 RR 간격으로 계산 | HR1과 함께 | 최근 RR 60개의 RMSSD, 삼성 IBI는 쓰지 않음 |
+| 워치 배터리 | `battery[%]` | `BatteryManager` | 값이 바뀔 때 | |
+
+CSV를 읽을 때 주의할 점:
+
+- 1행은 `#`으로 시작하는 메타 정보(`participant_id`, `device_id`, `app_version`, `session_start`, `session_end`, `timezone`, `ppg_send_interval_at_start`, `measure_times`, `wrist`)이고 2행이 헤더다. 파일은 BOM이 있는 UTF-8이다. pandas는 `comment='#'`을 쓰면 메모의 `#` 뒤까지 잘리므로 `skiprows=1, encoding='utf-8-sig'`로 읽는다.
+- 열 이름에 단위가 붙어 있고 시간 열은 `time[KST]`처럼 시간대가 붙는다. `time`은 워치 측정 시각(`yyyy-MM-ddTHH:mm:ss.SSS`, 기기 현지 시각)이고 `phone_received_time`은 폰 수신 시각이다.
+- 시각별로 한 행이고 앞 값을 채우지 않아 빈칸은 그 시각에 측정이 없다는 뜻이다. 신호마다 타임스탬프가 달라 대부분의 행이 듬성듬성하므로 신호별로 열을 나눠 처리한다.
+- 잘못된 측정값도 지우지 않고 `_status`와 함께 남긴다. 분석에서 status로 걸러야 한다.
+- `ppg_red`, `ppg_ir` 열은 있지만 Green만 수집하므로 비어 있다. SpO2의 `accuracyFlag`는 DB에만 있고 CSV에는 없다.
+- 측정 주기 변경 시점은 `ppg_send_interval`, `set_temp`, `set_rest`, `set_ppg` 열에 남는다. `set_ppg`는 측정 시간을 뜻하고, 앱 0.1.67부터 `set_temp`는 항상 0이다.
+- 수집 화면의 라벨은 `label_block`, `label_posture`, `memo`, `wrist` 열에 들어간다. `label_*`는 블록 안의 모든 행에 들어가고, `memo`와 `wrist`는 기록 시각 이후 첫 행에만 들어간다.
+- `green_status` -1 문제가 나타나면 `hr_raw`와 `hrv_rmssd`가 나오지 않을 수 있으므로 수집 파일마다 `ppg_green_status` 분포부터 확인한다.
+- 온도와 EDA의 실제 샘플 주기는 코드에 없으므로 첫 CSV(3단계)에서 측정해 표를 갱신한다.
+
+## 신호 처리 기준(원 기획서)
+
+- 대역통과 필터 0.5–5Hz, SQI 0.6 이상 구간만 사용, 움직임·들뜸 노이즈 구간은 버린다.
+- 피크 검출로 PPI(맥파 박동간격)를 구하고 HRV 등 생체지표를 계산한다. 작업 강도는 3축 가속도로 수치화한다.
+- 분석기는 Python(NumPy·SciPy·NeuroKit2)으로 먼저 설계·검증하고, 폰에서는 같은 로직을 Kotlin으로 옮겨 네이티브 서비스 안에서 돌린다.
+
+## 평가 지표(목표치)
+
+- 정상 고강도 작업 중 오알람률(False Alarm Rate)
+- 위험 상황 감지 재현율(Recall)
+- 알림 전송 지연 **3초 이내**
+- 이벤트 기반 전송 시 워치 배터리 지속 **8시간 이상**

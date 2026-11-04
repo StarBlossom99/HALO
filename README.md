@@ -13,6 +13,7 @@
 | `phone/` | 작업자·관리자 공용 폰 앱 | Flutter + Android 네이티브(Kotlin) |
 | `watch/` | 갤럭시 워치 앱(센서 수집, 알림 진동·취소) | Wear OS, Samsung Health Sensor SDK |
 | `server/` | 로그인·역할 권한, 작업자 상태, 관리자 알림(FCM) | Spring Boot 3, MySQL 8 |
+| `docs/` | 개발 가이드라인, 단계별 계획 | |
 
 ## 개발 순서
 
@@ -27,7 +28,7 @@
 | E. 기능 완성 | 12 작업 전 설문 · 13 개인 기준선 분석기 · 14 운영 안정성 |
 | F. 검증 | 15 통합 테스트와 평가 지표 측정 |
 
-각 단계의 상세 내용과 완료 기준은 팀 공유 문서 "SAFE SHIFT 폰 앱·서비스 개발 가이드라인"의 "단계별 개발 계획" 탭에 있다.
+각 단계의 상세 내용과 완료 기준은 [docs/step-plan.md](docs/step-plan.md), 설계 배경·위험 요소·DB 설계는 [docs/guide.md](docs/guide.md)에 있다. Claude Code로 작업할 때의 규칙은 [CLAUDE.md](CLAUDE.md)에 있다.
 
 ## 처음 설정할 때 주의할 점
 
