@@ -32,7 +32,9 @@
 
 ## 처음 설정할 때 주의할 점
 
-- **패키지명과 서명 키:** 폰 앱과 워치 앱은 `applicationId`가 같고 같은 키로 서명해야 워치와 폰이 통신한다(Wear OS Data Layer). 그래서 서명 키는 팀 전체가 하나를 함께 쓴다.
-- **서명 키는 저장소에 올리지 않는다:** `*.jks`, `*.keystore`, `key.properties`는 `.gitignore`에 들어 있다. 키 파일은 팀 내부 채널로 따로 주고받는다.
+처음 참여하면 [docs/setup.md](docs/setup.md)대로 개발 환경(JDK 21, 저장소 clone, 서명 키, 기기)을 준비한다.
+
+- **패키지명과 서명 키:** 폰 앱과 워치 앱은 `applicationId`(`com.safeshift.app`)가 같고 같은 키로 서명해야 워치와 폰이 통신한다(Wear OS Data Layer). 그래서 서명 키는 팀 전체가 하나(`safeshift.jks`)를 함께 쓴다.
+- **서명 키는 저장소에 올리지 않는다:** 키 파일과 `key.properties`는 저장소 옆 `signing/` 폴더에 두고 팀 내부 채널로 주고받는다. `*.jks`, `*.keystore`, `key.properties`는 `.gitignore`에도 들어 있다.
 - **실기기가 필요하다:** Samsung Health Sensor SDK는 에뮬레이터에서 동작하지 않는다. Galaxy Watch4 이상이 필요하고, 워치의 Health Platform에서 개발자 모드를 켜야 한다(Health Platform 버전 정보를 여러 번 탭).
-- **기존 앱 코드:** 기존 P-Safety 폰·워치 앱, 화면 시안(`safe-shift.html`), Samsung Sensor SDK는 팀원이 각자 가진 사본을 쓴다. 저장소와 같은 상위 폴더에 `app/`, `1.4.1/`, `docs/`로 두는 것을 권장한다. 기존 앱은 참고용이며, 필요한 파일만 단계마다 이 저장소로 복사해 온다.
+- **기존 앱 코드:** 기존 P-Safety 폰·워치 앱, 화면 시안(`safe-shift.html`), Samsung Sensor SDK는 팀원이 각자 가진 사본을 쓴다. 저장소와 같은 상위 폴더에 `app/`, `1.4.1/`, `signing/`, `docs/`로 둔다. `1.4.1/`과 `signing/`은 빌드가 직접 참조하므로 위치를 지켜야 한다. 기존 앱은 참고용이며, 필요한 파일만 단계마다 이 저장소로 복사해 온다.

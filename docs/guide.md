@@ -42,7 +42,7 @@
 
 - 기존 워치·폰 앱 모두 `com.lifecare.p_safety_solution`을 쓰고 같은 키로 서명한다. 패키지명이 다르면 Galaxy 워치에서 Data Layer 메시지가 전달되지 않는 것을 기존 팀이 실기기로 확인했다(`build.gradle.kts` 주석).
 - 새 폰 앱도 같은 패키지명·서명 키를 쓰거나, 워치 앱 패키지명을 함께 바꿔 다시 빌드해야 한다. 같은 패키지명을 쓰면 기존 앱과 한 폰에 함께 설치할 수 없다.
-- **권장:** 새 패키지명(예: `com.safeshift.app`)을 정하고 워치 앱도 같은 이름으로 바꾼다. 키스토어는 팀 공용 하나를 쓴다. 네이티브 채널명(`com.lifecare.p_safety_solution/samsung/...`)과 메시지 경로(`/psafety/samsung/...`)는 문자열일 뿐이라 바꾸지 않아도 된다.
+- **결정:** 새 패키지명 `com.safeshift.app`을 쓰고 워치 앱도 같은 이름으로 바꾼다. 키스토어는 팀 공용 하나(`safeshift.jks`, 저장소 밖 `signing/`)를 쓴다. 네이티브 채널명(`com.lifecare.p_safety_solution/samsung/...`)과 메시지 경로(`/psafety/samsung/...`)는 문자열일 뿐이라 바꾸지 않아도 된다.
 
 ### 2. 관리자에게 알림이 제때 도착하지 않을 수 있다
 
@@ -201,9 +201,9 @@ flowchart TD
 
 아래 항목은 요구사항만으로는 정해지지 않는다. 앞의 세 개는 0단계 전에 정해야 한다.
 
-- [ ] 새 폰 앱 패키지명: 새 이름으로 워치 앱까지 바꿀지, 기존 `com.lifecare.p_safety_solution`을 이어받을지
-- [ ] 백엔드: 자체 Spring Boot 서버를 만들지, 기존 `api.psafety-besu.com`을 확장할 수 있는지(소유자 확인)
-- [ ] 관리자 폰 기종: Galaxy 워치와 Data Layer로 통신하려면 Android여야 한다. 관리자가 iPhone을 쓰면 워치 진동은 불가능하다
+- [x] 새 폰 앱 패키지명: **`com.safeshift.app`**(2026-11-04 결정). 폰·워치 모두 새 이름으로 빌드하고, 팀 공용 새 서명 키(`safeshift.jks`)를 쓴다
+- [x] 백엔드: **자체 Spring Boot 서버**를 만든다(2026-11-04 확인)
+- [x] 관리자 폰 기종: **Android**(2026-11-04 확인). Galaxy 워치와 Data Layer로 통신하려면 Android여야 한다
 - [ ] 알림 수신 범위: 구역 담당 관리자만인지 현장 전체인지, 몇 분 동안 아무도 확인하지 않으면 다시 알릴지
 - [ ] 정상 복귀 조건: 생체 이상이 풀렸다고 볼 기준(기준선 범위로 몇 분 유지), SOS를 관리자 대응 완료로만 닫을지
 - [ ] 작업 전 설문: 문항(기존 75문항에서 고를지, safe-shift의 3문항으로 할지), 제출 전에 작업 시작을 막을지, safe-shift에 있는 PVT 반응 검사를 넣을지

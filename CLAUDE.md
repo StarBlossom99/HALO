@@ -27,6 +27,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **알림:** SOS는 위험으로 즉시, 배터리 10% 이하·미착용·연결 60초 끊김은 주의로 즉시 관리자에게 간다. 생체 이상(주의)만 작업자 워치에서 10초 안에 취소할 수 있고, 취소하지 않으면 관리자에게 간다. 10초 타이머는 작업자 폰에서만 잰다. 관리자에게는 FCM으로 폰을 진동시키고, 관리자 폰이 관리자 워치로 전달한다.
 - **고정 임계치를 쓰지 않는다.** 생체 이상은 개인 기준선과의 편차로 판정하고, 기준선은 가속도로 구한 활동 강도별로 나눈다. 무거운 짐을 드는 등 정상 고강도 작업을 이상으로 보지 않는 것이 핵심이다. 기준선 학습 전에만 보수적인 고정 하한을 쓴다.
 - 기본 측정 주기는 측정 105초 + 휴식 15초이며, 나중에 서버 설정으로 바꿀 수 있어야 한다.
+- **패키지명은 `com.safeshift.app`이다**(폰·워치 공통, 2026-11-04). 네이티브 채널명과 메시지 경로(`/psafety/...`)는 문자열이라 기존 것을 그대로 써도 된다.
 - **1인 1워치다**(2026-11-04). Galaxy 워치는 폰 한 대와만 페어링되고 다른 폰에 붙이려면 초기화해야 하므로 공용 워치는 쓰지 않는다. 워치는 Data Layer node id와 모델명으로 식별한다(시리얼은 일반 앱이 읽을 수 없다).
 - **통보 지연 3초 목표는 관리자 폰 진동까지다.** 관리자 워치까지의 지연은 따로 재서 보고한다. 지연은 기기마다 서버 시각과의 차이를 보정해 잰다.
 - **SpO2는 실시간 신호가 아니다.** 휴식 중 온디맨드로 재서 성공한 마지막 값만 보여 주고, 분석기 입력에는 쓰지 않는다.
@@ -50,7 +51,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 진행 상황
 
-- 현재 단계: **0단계(개발 환경과 저장소) 진행 전.** 저장소와 폴더 구조, 문서만 있다.
+- 현재 단계: **0단계(개발 환경과 저장소) 진행 전, 시작 준비 완료(2026-11-04).** 패키지명·백엔드·관리자 폰 결정, 팀 공용 서명 키 배포와 지문 확인, 팀원 개발 환경(JDK 21)과 실기기 준비가 끝났다. 저장소에는 아직 문서만 있다.
 - 단계마다 `step/NN-이름` 브랜치(예: `step/03-vitals`)에서 작업하고, 완료 기준을 통과하면 `main`에 합친 뒤 `step-NN` 태그를 단다.
 
 ### 확인이 필요한 점
@@ -65,7 +66,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 기존 앱(참고용, 저장소 밖)
 
-새 앱은 기존 P-Safety 앱에서 필요한 파일만 단계마다 복사해 온다. 기존 앱, 화면 시안, Samsung SDK는 팀원이 각자 사본을 가지고 있고 저장소에는 없다. 아래 경로는 저장소와 같은 상위 폴더에 두는 권장 배치(`Project_3/app`, `Project_3/1.4.1`, `Project_3/docs`, `Project_3/safe_shift`) 기준이다. 위치가 다르면 Claude에게 실제 경로를 알려 준다. 기존 앱에는 서명 키와 API 키가 코드에 들어 있으므로 통째로 이 저장소에 올리지 않는다.
+새 앱은 기존 P-Safety 앱에서 필요한 파일만 단계마다 복사해 온다. 기존 앱, 화면 시안, Samsung SDK는 팀원이 각자 사본을 가지고 있고 저장소에는 없다. 아래 경로는 저장소와 같은 상위 폴더에 두는 배치(`Project_3/app`, `Project_3/1.4.1`, `Project_3/signing`, `Project_3/docs`, `Project_3/safe_shift`) 기준이다. `1.4.1/`과 `signing/`은 빌드가 직접 참조하므로 모든 팀원이 이 배치를 지킨다. 팀원 중 Windows 사용자가 있으므로 명령을 안내할 때는 macOS와 Windows(PowerShell)용을 함께 적는다. 위치가 다르면 Claude에게 실제 경로를 알려 준다. 기존 앱에는 서명 키와 API 키가 코드에 들어 있으므로 통째로 이 저장소에 올리지 않는다.
 
 - 폰 앱: `../app/P-Safety-Solution-App/` (Flutter 0.1.71)
     - 워치 수신(네이티브): `android/app/src/main/java/com/lifecare/p_safety_solution/samsung/` — `SamsungManager.kt`, `SamsungConnectionService.kt`, `SamsungFullNativeWriter.kt`, `SamsungPpgHrEstimator.kt`, `SamsungHrvEstimator.kt`
@@ -74,12 +75,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 워치 앱: `../app/P-Safety-Solution-Watch-App/` (0.1.12)
     - `SamsungTrackingService.kt`(측정 포그라운드 서비스, 폰 메시지 리스너), `SamsungHealthSensorManager.kt`(SDK 트래커), `WatchDataRelay.kt`(메시지 경로 `/psafety/samsung/...`), `OffBodyMonitor.kt`(착용 판정), `TrackingPrefs.kt`
 - 화면 시안: `../docs/safe-shift.html`(작업자·관리자 화면)
-- Samsung Sensor SDK 원본: `../1.4.1/`. 재배포 조건을 확인하기 전에는 SDK 파일을 이 저장소에 올리지 않는다.
+- Samsung Sensor SDK 원본: `../1.4.1/`. 재배포 조건을 확인하기 전에는 SDK 파일을 이 저장소에 올리지 않는다. 워치 빌드는 `../1.4.1/libs/samsung-health-sensor-api-1.4.1.aar`를 직접 참조한다.
 
 ## 워치·폰 통신 규칙
 
 - 폰 앱과 워치 앱은 `applicationId`가 같고 같은 키로 서명해야 Wear OS Data Layer 메시지가 전달된다. 기존 팀이 Galaxy 워치 실기기에서 패키지명이 다르면 메시지가 전달되지 않는 것을 확인했다(폰 logcat에 "Failed to deliver message to AppKey").
-- 서명 키(`*.jks`, `*.keystore`, `key.properties`)는 저장소에 올리지 않고 팀 내부 채널로 공유한다.
+- 서명 키는 팀 공용 `safeshift.jks`(alias `safeshift`) 하나다. 저장소 옆 `signing/` 폴더에 `key.properties`와 함께 두고, 저장소에 올리지 않고 팀 내부 채널로 공유한다. 설정 방법과 지문 확인은 [docs/setup.md](docs/setup.md)에 있다.
 - 기존 폰 앱은 매니페스트에 등록한 `WearableListenerService`가 동작하지 않아 런타임 `MessageClient` 리스너를 쓴다. 워치 앱의 리스너는 측정 서비스가 돌 때만 등록된다.
 - 기존 연결 판정은 10초마다 점검하고 20초 동안 데이터가 없으면 끊김이다. 측정 휴식 15초와 겹치므로 알림용 판정은 60초 유예를 둔다.
 

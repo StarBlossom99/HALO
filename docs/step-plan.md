@@ -39,10 +39,19 @@
 
 **만들 것**
 
+**시작 전 준비(2026-11-04 완료):** 아래는 팀원이 직접 끝냈다. 방법은 [setup.md](setup.md)에 있다.
+
+- [x] 패키지명 `com.safeshift.app`, 백엔드 자체 Spring Boot, 관리자 폰 Android로 결정
+- [x] 팀 공용 서명 키 `safeshift.jks`(alias `safeshift`)를 만들어 팀원에게 나눠 주고 SHA256 지문이 같은지 확인
+- [x] 팀원 개발 환경: JDK 21, Flutter, Android SDK, Docker, GitHub 저장소 접근
+- [x] 작업자용·관리자용 Galaxy 폰+워치, 개발자 모드와 Health Platform 개발자 모드
+
 - git 저장소(완료). 폴더는 아래처럼 둔다.
 
 ```
 Project_3/
+  1.4.1/              Samsung Health Sensor SDK (저장소 밖, 빌드에서 직접 참조)
+  signing/            safeshift.jks, key.properties (저장소 밖)
   app/                기존 앱 (참고용, 수정하지 않음, 저장소 밖)
   safe_shift/         git 저장소 (github.com/StarBlossom99/safe_shift)
     phone/            새 Flutter 앱 (작업자·관리자 공용)
@@ -51,9 +60,12 @@ Project_3/
     docs/
 ```
 
-- 패키지명을 정해 폰 `android/app/build.gradle.kts`와 워치 `app/build.gradle.kts`의 `applicationId`를 같게 맞춘다. 두 앱은 같은 키로 서명해야 하므로 키스토어 하나를 팀 공용으로 쓴다(기존 `signing/psafety.keystore`를 쓰거나 새로 만든다). 키 파일은 저장소에 올리지 않는다.
+- 폰 `android/app/build.gradle.kts`와 워치 `app/build.gradle.kts`의 `applicationId`를 `com.safeshift.app`으로 맞춘다. 두 빌드 모두 저장소 옆 `../signing/key.properties`를 읽어 `safeshift.jks`로 서명하고, 파일이 없으면 `signing/`에 키를 두라는 오류를 낸다. macOS와 Windows에서 모두 경로가 맞아야 한다.
+- 워치 빌드는 Samsung SDK를 저장소에 복사하지 않고 `../1.4.1/libs/samsung-health-sensor-api-1.4.1.aar`를 직접 참조한다.
+- Gradle은 JDK 21과 25에서 모두 실행되는 버전을 쓰고, 컴파일 대상 Java 버전은 빌드 설정에 고정한다(기존 앱의 Gradle 8.x는 JDK 25에서 돌지 않는다).
 - 폰 앱: `flutter create`로 만들고 Dart SDK는 기존과 같은 `^3.9.0`에 맞춘다. `android/`에 `play-services-wearable:19.0.0` 의존성을 미리 넣는다.
-- 서버: Spring Boot 3, Java 17 이상, MySQL 8. 로컬 MySQL은 Docker Compose로 띄운다.
+- 서버: Spring Boot 3, Java 21(팀 JDK), MySQL 8. 로컬 MySQL은 Docker Compose로 띄운다.
+- 빌드·실행 명령을 macOS와 Windows용으로 CLAUDE.md "저장소 구조"에 적는다(예: `./gradlew` / `.\gradlew.bat`).
 - 기기: 작업자용 Galaxy 폰+워치 1쌍, 관리자용 1쌍을 확보한다. 워치는 1인 1워치다(워치는 폰 한 대와만 페어링되고, 다른 폰에 붙이려면 초기화해야 한다). 워치는 Health Platform 개발자 모드를 켠다(버전 정보 여러 번 탭).
 
 **완료 기준**
