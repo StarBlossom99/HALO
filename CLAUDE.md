@@ -22,7 +22,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 아래 결정은 원 기획서와 다른 부분이 있으며, 다를 때는 이 목록을 따른다.
 
-- **생체 신호는 서버에 저장하지 않는다.** 수집·저장·분석은 작업자 폰 내부 DB에서 끝난다. 서버에는 작업자 상태(정상/주의/위험)와 관리자 알림 기록만 올린다. 서버 스키마와 API에 측정값·요약값·기준선 컬럼을 넣지 않는다.
+- **생체 신호는 서버에 저장하지 않는다.** 수집·저장·분석은 작업자 폰 내부 DB에서 끝난다. 서버에는 작업자 상태(정상/주의/위험)와 관리자 알림 기록만 올린다. 서버 스키마와 API에 측정값·요약값·기준선 컬럼을 넣지 않는다. 작업 전·후 설문 응답과 PVT-B 결과도 폰에만 두고, PVT-B는 판정에 쓰지 않는다. 작업 전 설문을 내지 않으면 근무를 시작할 수 없다(폰에서 확인, 2026-11-05).
+- **수집 동의가 있어야 근무할 수 있다**(2026-11-05). 동의 기록은 서버 `user_consents`에 둔다(5단계). 동의를 철회하면 폰의 생체 데이터를 지우고 근무를 시작할 수 없다(14단계).
 - **작업자 상태는 폰이 정한다.** 폰이 열린 사유 목록(SOS, 낙상, 생체 이상, 배터리, 미착용, 연결 끊김) 중 가장 높은 단계를 상태로 삼고, 바뀔 때만 서버에 보낸다. 서버는 오래된 보고를 버리기만 한다. 예외로 폰 하트비트가 끊기면(`PHONE_OFFLINE`) 서버가 직접 주의로 표시한다.
 - **작업자와 관리자는 같은 폰 앱을 쓴다.** 로그인한 계정의 `role`(WORKER/MANAGER)로 화면과 켜지는 서비스가 갈린다. 관리자 웹 대시보드는 만들지 않는다. 회원가입은 없고 계정은 미리 만들어 나눠 준다.
 - **알림:** SOS는 위험으로 즉시, 배터리 10% 이하·미착용·연결 60초 끊김은 주의로 즉시 관리자에게 간다. 생체 이상(주의)은 작업자 워치에서 10초 안에 취소할 수 있고, 취소하지 않으면 관리자에게 간다. 낙상(위험)도 10초 카운트다운 동안 응답하면 보내지 않는다. 10초 타이머는 작업자 폰에서만 잰다. 관리자에게는 FCM으로 폰을 진동시키고, 관리자 폰이 관리자 워치로 전달한다.
@@ -98,7 +99,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     - Dart: `lib/services/` — `auth_service.dart`, `api_client.dart`, `samsung_watch_service.dart`, `measurement_db.dart`, `survey_service.dart` / `lib/screens/` — `login_screen.dart`, `splash_screen.dart`, `sos_screen.dart`, `pvt_screen.dart`
 - 워치 앱: `../app/P-Safety-Solution-Watch-App/` (0.1.12)
     - `SamsungTrackingService.kt`(측정 포그라운드 서비스, 폰 메시지 리스너), `SamsungHealthSensorManager.kt`(SDK 트래커), `WatchDataRelay.kt`(메시지 경로 `/psafety/samsung/...`), `OffBodyMonitor.kt`(착용 판정), `TrackingPrefs.kt`
-- 화면 시안: `../docs/safe-shift.html`(작업자·관리자 화면)
+- 화면 시안: `../docs/safe-shift-v3.html`(작업자·관리자 화면). UI 시안을 바꾸기로 하기 전까지 이 파일을 기준으로 한다(2026-11-05). 문서에서 "safe-shift"는 이 시안을 뜻한다.
 - Samsung Sensor SDK 원본: `../1.4.1/`. 재배포 조건을 확인하기 전에는 SDK 파일을 이 저장소에 올리지 않는다. 워치 빌드는 `../1.4.1/libs/samsung-health-sensor-api-1.4.1.aar`를 직접 참조한다.
 
 ## 워치·폰 통신 규칙
@@ -152,8 +153,8 @@ CSV를 읽을 때 주의할 점:
 ## 신호 처리 기준(원 기획서)
 
 - 대역통과 필터 0.5–5Hz, SQI 0.6 이상 구간만 사용, 움직임·들뜸 노이즈 구간은 버린다.
-- 피크 검출로 PPI(맥파 박동간격)를 구하고 HRV 등 생체지표를 계산한다. 작업 강도는 3축 가속도로 수치화한다.
-- 분석기는 Python(NumPy·SciPy·NeuroKit2)으로 먼저 설계·검증하고, 폰에서는 같은 로직을 Kotlin으로 옮겨 네이티브 서비스 안에서 돌린다.
+- 피크 검출로 PPI(맥파 박동간격)를 구하고 HRV 등 생체지표 12개를 계산한다. 작업 강도는 3축 가속도로 수치화한다.
+- 분석기는 Python(NumPy·SciPy·NeuroKit2, 원 기획서는 BioSPPy도 사용)으로 먼저 설계·검증하고, 폰에서는 같은 로직을 Kotlin으로 옮겨 네이티브 서비스 안에서 돌린다.
 
 ## 평가 지표(목표치)
 
