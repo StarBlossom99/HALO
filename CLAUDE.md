@@ -68,7 +68,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 진행 상황
 
-- 현재 단계: **0단계(개발 환경과 저장소) 진행 중(2026-11-05, `step/00-setup`).** 폰·워치·서버 프로젝트를 만들어 빌드되고, 서버 `/api/health`는 로컬 MySQL로 확인했다. 워치는 SM-R935N에 설치해 측정 서비스와 PPG·ACC·HR 수신을 확인했다(2026-11-05). 폰은 SM-S926N에서 실행을 확인했다. 팀원 간 APK 덮어 설치 확인이 남았다.
+- 현재 단계: **0단계(개발 환경과 저장소) 진행 중(2026-11-05, `step/00-setup`).** 폰·워치·서버 프로젝트를 만들어 빌드되고, 서버 `/api/health`는 로컬 MySQL로 확인했다. 워치는 SM-R935N에 설치해 측정 서비스와 PPG·ACC·HR 수신을 확인했다(2026-11-05). 폰은 SM-S926N에서 실행을 확인했고, 팀원 간 APK 덮어 설치도 양방향으로 통과했다(인증서 SHA-256 일치). 완료 기준을 모두 통과해 `main` PR과 `step-00` 태그가 남았다.
 - 단계마다 `step/NN-이름` 브랜치(예: `step/03-vitals`)에서 작업하고, 완료 기준을 통과하면 `main`에 합친 뒤 `step-NN` 태그를 단다.
 
 ### 확인이 필요한 점
