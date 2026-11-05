@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Matches the phone app's own primary blue family (lib/theme/app_colors.dart's
+         primaryContainer, 0xFF0052CC) but a shade brighter for legibility on a small AMOLED
+         round-watch screen against pure black. -->
+    <color name="brand_blue">#4C7EFF</color>
+    <color name="brand_blue_pressed">#3A63CC</color>
+
+    <!-- "연동 해제" (stop) pill: red reads as "recording/active, tap to stop", same convention a
+         fitness watch's own record button uses, distinct at a glance from the blue "start" state. -->
+    <color name="brand_red">#FF5C5C</color>
+    <color name="brand_red_pressed">#CC4747</color>
+
+    <color name="watch_text_secondary">#B3B3B3</color>
+</resources>

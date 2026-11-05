@@ -38,10 +38,27 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | --- | --- | --- |
 | `phone/` | 작업자·관리자 공용 폰 앱 | Flutter(Dart `^3.9.0`) + Android 네이티브(Kotlin) |
 | `watch/` | 갤럭시 워치 앱(센서 수집, 알림 진동·취소) | Wear OS, Samsung Health Sensor SDK 1.4.1 |
-| `server/` | 로그인·역할 권한, 작업자 상태, 관리자 알림(FCM) | Spring Boot 3, Java 21, MySQL 8 |
+| `server/` | 로그인·역할 권한, 작업자 상태, 관리자 알림(FCM) | Spring Boot 4.1, Java 21, MySQL 8 |
 | `docs/` | 개발 가이드라인, 단계별 계획 | |
 
-빌드 명령과 실행 방법은 각 프로젝트를 만드는 0단계에서 이 섹션에 추가한다.
+### 빌드와 실행
+
+팀 전체가 **JDK 21, Flutter 3.47.9**로 빌드한다. Gradle·AGP는 폰 9.3.1·9.1.0, 워치 8.12·8.9.1, 서버 Gradle 9.8.2(Spring Boot 4.1.2)로 고정하고, 팀 합의 없이 올리지 않는다(Android Studio의 업그레이드 제안도 수락하지 않는다). 버전표와 맞추는 방법은 [docs/setup.md](docs/setup.md) 2절에 있다. 폰·워치 빌드는 디버그·릴리스 모두 `../signing/`의 팀 키로 서명하고, 키가 없으면 오류로 멈춘다. 워치 빌드는 `../1.4.1/libs/`의 SDK aar를 직접 참조한다.
+
+| 대상 | macOS | Windows (PowerShell) |
+| --- | --- | --- |
+| 폰 실행 | `cd phone; flutter run` | 같음 |
+| 폰 APK | `cd phone; flutter build apk --debug` | 같음 |
+| 폰 테스트 | `cd phone; flutter analyze; flutter test` | 같음 |
+| 워치 설치 | `cd watch; ./gradlew :app:installDebug` | `cd watch; .\gradlew.bat :app:installDebug` |
+| 워치 APK | `cd watch; ./gradlew :app:assembleDebug` | `cd watch; .\gradlew.bat :app:assembleDebug` |
+| MySQL | `cd server; docker compose up -d --wait` | 같음 |
+| 서버 실행 | `cd server; ./gradlew bootRun` | `cd server; .\gradlew.bat bootRun` |
+| 서버 테스트 | `cd server; ./gradlew test` | `cd server; .\gradlew.bat test` |
+
+- 서버 확인: `curl http://localhost:8080/api/health` → DB 연결 시 200 `{"success":true,"message":"OK","data":{"db":"UP"}}`, 끊기면 503. DB 접속 정보는 `compose.yaml`의 로컬 기본값이고 환경 변수(`DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`)로 바꾼다.
+- 워치는 `watch/local.properties`에 `sdk.dir`(Android SDK 경로)이 있어야 한다. Android Studio로 열면 자동으로 생기고, 명령줄로만 빌드하면 직접 만든다. 폰은 `flutter` 명령이 만든다.
+- 워치 Kotlin 소스의 패키지(`com.lifecare.p_safety_solution`)와 `namespace`는 기존 그대로이고 `applicationId`만 `com.safeshift.app`이다. 폰은 `namespace`와 `applicationId` 모두 `com.safeshift.app`이다.
 
 ### 코드 배치 원칙
 
@@ -51,7 +68,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 진행 상황
 
-- 현재 단계: **0단계(개발 환경과 저장소) 진행 전, 시작 준비 완료(2026-11-04).** 패키지명·백엔드·관리자 폰 결정, 팀 공용 서명 키 배포와 지문 확인, 팀원 개발 환경(JDK 21)과 실기기 준비가 끝났다. 저장소에는 아직 문서만 있다.
+- 현재 단계: **0단계(개발 환경과 저장소) 진행 중(2026-11-05, `step/00-setup`).** 폰·워치·서버 프로젝트를 만들어 빌드되고, 서버 `/api/health`는 로컬 MySQL로 확인했다. 워치는 SM-R935N에 설치해 측정 서비스와 PPG·ACC·HR 수신을 확인했다(2026-11-05). 폰은 SM-S926N에서 실행을 확인했고, 팀원 간 APK 덮어 설치도 양방향으로 통과했다(인증서 SHA-256 일치). 완료 기준을 모두 통과해 `main` PR과 `step-00` 태그가 남았다.
 - 단계마다 `step/NN-이름` 브랜치(예: `step/03-vitals`)에서 작업하고, 완료 기준을 통과하면 `main`에 합친 뒤 `step-NN` 태그를 단다.
 
 ### 확인이 필요한 점
@@ -82,6 +99,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 폰 앱과 워치 앱은 `applicationId`가 같고 같은 키로 서명해야 Wear OS Data Layer 메시지가 전달된다. 기존 팀이 Galaxy 워치 실기기에서 패키지명이 다르면 메시지가 전달되지 않는 것을 확인했다(폰 logcat에 "Failed to deliver message to AppKey").
 - 서명 키는 팀 공용 `safeshift.jks`(alias `safeshift`) 하나다. 저장소 옆 `signing/` 폴더에 `key.properties`와 함께 두고, 저장소에 올리지 않고 팀 내부 채널로 공유한다. 설정 방법과 지문 확인은 [docs/setup.md](docs/setup.md)에 있다.
 - 기존 폰 앱은 매니페스트에 등록한 `WearableListenerService`가 동작하지 않아 런타임 `MessageClient` 리스너를 쓴다. 워치 앱의 리스너는 측정 서비스가 돌 때만 등록된다.
+- 폰의 Flutter↔네이티브 워치 채널은 MethodChannel `com.safeshift.app/watch` 하나로 두고, 단계마다 메서드를 추가한다(2026-11-05 결정). 기존 앱의 `com.lifecare.p_safety_solution/samsung/...` 채널 이름은 쓰지 않는다. 메시지 경로(`/psafety/...`)는 기존 것을 그대로 쓴다.
 - 기존 연결 판정은 10초마다 점검하고 20초 동안 데이터가 없으면 끊김이다. 측정 휴식 15초와 겹치므로 알림용 판정은 60초 유예를 둔다.
 
 ## Sensor SDK 참고 사항

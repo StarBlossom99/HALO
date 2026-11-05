@@ -20,13 +20,42 @@ Project_3/            (Windows 예: C:\project\)
 | --- | --- | --- |
 | Git | 아무 버전 | `git --version` |
 | JDK | **21** (팀 통일) | `java -version` |
-| Flutter | Dart `^3.9.0`과 호환되는 버전 | `flutter --version` |
+| Flutter | **3.47.9** (팀 통일, Dart 3.13.7) | `flutter --version` |
 | Android Studio | 최신 | Android SDK와 adb 포함 |
 | Docker Desktop | 최신 | `docker --version`, 서버 MySQL을 띄울 때 실행해 둔다 |
 
-빌드는 **JDK 21에서만** 한다. 워치·폰 빌드의 Gradle 8.x는 JDK 25에서 돌지 않는다. Android Studio에 들어 있는 JDK(JBR)는 버전이 25일 수 있으므로, 그렇다면 JDK 21을 따로 설치해 쓰고 `JAVA_HOME`과 Android Studio의 **Gradle JDK**를 21로 맞춘다. `Unsupported class file major version 69` 같은 오류가 나면 JDK 25로 빌드하고 있다는 뜻이다.
+팀원마다 빌드 결과가 같도록 **JDK는 21, Flutter는 3.47.9로 통일**한다. 버전이 다르면 내 PC에서는 되는 빌드가 다른 팀원 PC에서 깨질 수 있다.
 
-### Windows: JDK 21 설정
+### 빌드 도구 버전 (2026-11-05 기준)
+
+Gradle과 AGP는 저장소 설정 파일에 고정되어 있어 따로 설치하지 않는다. `gradlew`(폰은 `flutter` 명령)가 처음 실행될 때 적힌 버전을 자동으로 내려받는다. 아래 버전은 팀 합의 없이 바꾸지 않는다. Android Studio가 "AGP 업그레이드"나 "Gradle 업그레이드"를 제안해도 수락하지 않는다.
+
+| 프로젝트 | Gradle | AGP | Kotlin | 기타 | 정해진 파일 |
+| --- | --- | --- | --- | --- | --- |
+| 폰(`phone/android`) | 9.3.1 | 9.1.0 | 2.4.0 | Flutter 3.47.9가 만든 기본값 | `gradle/wrapper/gradle-wrapper.properties`, `settings.gradle.kts` |
+| 워치(`watch`) | 8.12 | 8.9.1 | 2.4.10 | 기존 워치 앱 0.1.12와 같음 | `gradle/wrapper/gradle-wrapper.properties`, `build.gradle.kts` |
+| 서버(`server`) | 9.8.2 | - | - | Spring Boot 4.1.2 | `gradle/wrapper/gradle-wrapper.properties`, `build.gradle.kts` |
+
+프로젝트마다 Gradle 버전이 달라도 각자 자기 wrapper 버전을 따로 내려받아 쓰므로 서로 부딪히지 않는다. 폰 빌드는 Flutter SDK 안의 Gradle 플러그인을 쓰므로 Flutter 버전이 다르면 AGP 9.1.0과 맞지 않아 빌드가 깨질 수 있다. 그래서 Flutter 버전을 고정한다.
+
+### Flutter 3.47.9 맞추기
+
+`flutter --version`의 첫 줄이 `Flutter 3.47.9`가 아니면 Flutter SDK를 그 버전으로 바꾼다. `flutter upgrade`는 최신 stable로 올라가 버전이 달라지므로 쓰지 않는다. 명령은 macOS와 Windows(PowerShell)가 같다.
+
+```
+cd (flutter --version에 나온 Flutter 설치 폴더)
+git fetch --tags
+git checkout 3.47.9
+flutter --version
+```
+
+`flutter --version`이 처음 실행될 때 해당 버전의 엔진을 내려받는다. 폰 앱의 `pubspec.yaml`에 `flutter: ">=3.47.9"`를 적어 두어, 이보다 낮은 버전이면 `flutter pub get`이 실패한다.
+
+### JDK 21 맞추기
+
+빌드는 **JDK 21에서만** 한다. 워치 빌드의 Gradle 8.12는 JDK 25에서 돌지 않고, 폰·서버도 같은 JDK로 빌드해야 결과가 같다. Android Studio에 들어 있는 JDK(JBR)는 버전이 25일 수 있으므로, 그렇다면 JDK 21을 따로 설치해 쓰고 `JAVA_HOME`과 Android Studio의 **Gradle JDK**를 21로 맞춘다. `Unsupported class file major version 69` 같은 오류가 나면 JDK 25로 빌드하고 있다는 뜻이다.
+
+#### Windows: JDK 21 설정
 
 1. 설치되어 있는지 찾는다.
 
@@ -104,6 +133,15 @@ git remote -v                    # origin이 github.com/StarBlossom99/safe_shift
 - 폰: 개발자 옵션, USB 디버깅.
 - 워치: 개발자 옵션, ADB 디버깅, 무선 디버깅. Health Platform 개발자 모드(설정에서 Health Platform 버전 정보를 여러 번 탭).
 - 워치는 Galaxy Wearable 앱으로 각자의 폰에 미리 페어링해 둔다.
+- PC에서 워치에 설치하려면 워치와 PC를 같은 Wi-Fi에 두고 무선으로 연결한다. 포트는 페어링 화면과 무선 디버깅 메인 화면이 서로 다르다. 페어링은 PC마다 처음 한 번만 하고, 다시 연결할 때는 `adb connect`만 쓴다. 메인 화면 포트는 바뀔 수 있으니 그때마다 확인한다.
+
+    ```bash
+    adb pair <IP>:<페어링-포트> <6자리-코드>   # 워치: 무선 디버깅 → 새 기기 페어링 화면의 값
+    adb connect <IP>:<메인-포트>               # 워치: 무선 디버깅 메인 화면의 값
+    adb devices                                # 워치가 device 상태로 나오면 연결된 것이다
+    ```
+
+- USB로 연결한 폰이 `adb devices`에 안 나오면 `adb kill-server`, `adb start-server` 후 다시 확인한다. 이렇게 하면 워치의 무선 연결도 끊기므로 `adb connect`를 다시 한다.
 
 ## 6. 작업 시작
 

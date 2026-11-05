@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | `phone/` | 작업자·관리자 공용 폰 앱 | Flutter + Android 네이티브(Kotlin) |
 | `watch/` | 갤럭시 워치 앱(센서 수집, 알림 진동·취소) | Wear OS, Samsung Health Sensor SDK |
-| `server/` | 로그인·역할 권한, 작업자 상태, 관리자 알림(FCM) | Spring Boot 3, MySQL 8 |
+| `server/` | 로그인·역할 권한, 작업자 상태, 관리자 알림(FCM) | Spring Boot 4.1, MySQL 8 |
 | `docs/` | 개발 가이드라인, 단계별 계획 | |
 
 ## 개발 순서

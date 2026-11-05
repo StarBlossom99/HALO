@@ -43,7 +43,7 @@
 
 - [x] 패키지명 `com.safeshift.app`, 백엔드 자체 Spring Boot, 관리자 폰 Android로 결정
 - [x] 팀 공용 서명 키 `safeshift.jks`(alias `safeshift`)를 만들어 팀원에게 나눠 주고 SHA256 지문이 같은지 확인
-- [x] 팀원 개발 환경: JDK 21, Flutter, Android SDK, Docker, GitHub 저장소 접근
+- [x] 팀원 개발 환경: JDK 21, Flutter 3.47.9(2026-11-05 전원 통일 확인), Android SDK, Docker, GitHub 저장소 접근
 - [x] 작업자용·관리자용 Galaxy 폰+워치, 개발자 모드와 Health Platform 개발자 모드
 
 - git 저장소(완료). 폴더는 아래처럼 둔다.
@@ -62,18 +62,18 @@ Project_3/
 
 - 폰 `android/app/build.gradle.kts`와 워치 `app/build.gradle.kts`의 `applicationId`를 `com.safeshift.app`으로 맞춘다. 두 빌드 모두 저장소 옆 `../signing/key.properties`를 읽어 `safeshift.jks`로 서명하고, 파일이 없으면 `signing/`에 키를 두라는 오류를 낸다. macOS와 Windows에서 모두 경로가 맞아야 한다.
 - 워치 빌드는 Samsung SDK를 저장소에 복사하지 않고 `../1.4.1/libs/samsung-health-sensor-api-1.4.1.aar`를 직접 참조한다.
-- 빌드는 JDK 21에서만 실행한다고 정한다(2026-11-05 결정). 그래서 기존 워치 앱의 Gradle 8.12를 그대로 쓰고, 컴파일 대상 Java 버전은 빌드 설정에 고정한다. Gradle 8.x는 JDK 25에서 돌지 않으므로 JDK 25로는 빌드하지 않는다.
+- 빌드는 JDK 21에서만 실행한다고 정한다(2026-11-05 결정). 그래서 기존 워치 앱의 Gradle 8.12를 그대로 쓰고, 컴파일 대상 Java 버전은 빌드 설정에 고정한다. Gradle 8.x는 JDK 25에서 돌지 않으므로 JDK 25로는 빌드하지 않는다. Flutter는 3.47.9로 통일하고, 폰·워치·서버의 Gradle·AGP 버전은 [setup.md](setup.md) 2절의 표로 고정한다.
 - 폰 앱: `flutter create`로 만들고 Dart SDK는 기존과 같은 `^3.9.0`에 맞춘다. `android/`에 `play-services-wearable:19.0.0` 의존성을 미리 넣는다.
-- 서버: Spring Boot 3, Java 21(팀 JDK), MySQL 8. 로컬 MySQL은 Docker Compose로 띄운다.
+- 서버: Spring Boot 4.1, Java 21(팀 JDK), MySQL 8. 로컬 MySQL은 Docker Compose로 띄운다. 처음 계획은 Spring Boot 3이었지만 3.5의 무료 지원이 끝나 start.spring.io가 4.x만 제공하므로 4.1로 정했다(2026-11-05).
 - 빌드·실행 명령을 macOS와 Windows용으로 CLAUDE.md "저장소 구조"에 적는다(예: `./gradlew` / `.\gradlew.bat`).
 - 기기: 작업자용 Galaxy 폰+워치 1쌍, 관리자용 1쌍을 확보한다. 워치는 1인 1워치다(워치는 폰 한 대와만 페어링되고, 다른 폰에 붙이려면 초기화해야 한다). 워치는 Health Platform 개발자 모드를 켠다(버전 정보 여러 번 탭).
 
 **완료 기준**
 
-- [ ] 새 폰 앱이 실기기에서 빈 화면으로 실행된다
-- [ ] 워치 앱을 새 패키지명으로 빌드해 설치하고 측정 토글이 켜진다
-- [ ] 서버 `GET /api/health`가 200을 돌려주고 MySQL에 연결된다
-- [ ] 팀원이 각자 빌드한 APK가 서로 덮어 설치된다(서명 키 같음)
+- [x] 새 폰 앱이 실기기에서 빈 화면으로 실행된다
+- [x] 워치 앱을 새 패키지명으로 빌드해 설치하고 측정 토글이 켜진다
+- [x] 서버 `GET /api/health`가 200을 돌려주고 MySQL에 연결된다
+- [x] 팀원이 각자 빌드한 APK가 서로 덮어 설치된다(서명 키 같음)
 
 ### 1단계. 워치-폰 통신 검증
 
@@ -81,11 +81,14 @@ Project_3/
 
 **만들 것**
 
-- 폰(네이티브): `MessageClient` 리스너를 등록하고 `/psafety/samsung/ping`을 보내 `/pong`을 기다리는 최소 코드.
-- 폰(Flutter): MethodChannel `checkConnection` 하나와 결과(REACHABLE / NOT_RESPONDING / NOT_PAIRED)를 보여 주는 디버그 화면.
-- 폰→워치 방향 확인: 임의 경로(`/psafety/test`)로 메시지를 보내 워치 logcat에 찍히는지 본다. 10단계 진동 알림이 이 경로를 쓴다. 워치 리스너는 측정 서비스 안에 있으므로 측정을 켜 둔 상태에서 한다.
-- 워치 리스너 방식 확인: 워치에 매니페스트로 등록한 `WearableListenerService`를 하나 추가해 `/psafety/test`를 받아 logcat에 찍는다. 관리자 워치처럼 측정 서비스가 없는 워치가 알림을 받으려면 이 방식이 필요하다. 센서를 쓰지 않는 서비스는 맞는 포그라운드 서비스 유형이 마땅치 않아 계속 띄워 두기 어렵기 때문이다. 기존 팀이 실패한 것은 폰 쪽 등록이므로 워치 쪽은 따로 확인한다.
-- 워치: 패키지명과 위 확인용 리스너 외에는 바꾸지 않는다.
+- 폰(네이티브): `MessageClient` 리스너를 등록하고 `/psafety/samsung/ping`을 보내 `/pong`을 기다리는 최소 코드. 기존 `SamsungManager.kt`(1,300줄 이상)를 통째로 가져오지 않고, 연결 확인·PING 전송·5초 타임아웃·PONG 수신만 Kotlin 클래스 하나로 옮긴다. `MainActivity`는 Kotlin으로 쓴다(기존 Java `MainActivity`의 채널 등록 부분만 옮겨 적는다).
+- 폰(Flutter): MethodChannel **`com.safeshift.app/watch`**(2026-11-05 결정, 이후 단계도 이 이름에 메서드를 추가한다)에 `checkConnection`과 `sendTest` 두 메서드를 두고, 결과(REACHABLE / NOT_RESPONDING / NOT_PAIRED)와 테스트 메시지 왕복 시간을 보여 주는 디버그 화면.
+- 폰→워치 방향 확인: `/psafety/test`로 메시지를 보내 워치에 도착하는지 본다. 10단계 진동 알림이 이 경로를 쓴다. 워치 리스너는 측정 서비스 안에 있으므로 측정을 켜 둔 상태에서 한다.
+- 도착 시간은 **왕복 시간으로 잰다**(2026-11-05 결정). 폰과 워치 시각이 어긋나 있어도 보정할 필요가 없기 때문이다. 폰은 일련번호를 담아 `/psafety/test`를 보내고 보낸 시각(`SystemClock.elapsedRealtime`)을 기억한다. 워치는 받자마자 같은 일련번호와 받은 쪽(`tracking`: 측정 서비스, `listener`: 매니페스트 등록 서비스)을 담아 `/psafety/test_reply`로 돌려준다. 폰은 회신이 온 시각과의 차이를 왕복 시간으로 기록한다. 기존 PING/PONG과 같은 구조다.
+- 워치 리스너 방식 확인: 워치에 매니페스트로 등록한 `WearableListenerService`를 하나 추가해 `/psafety/test`를 받는다(intent-filter `MESSAGE_RECEIVED`, `pathPrefix="/psafety/test"`). 관리자 워치처럼 측정 서비스가 없는 워치가 알림을 받으려면 이 방식이 필요하다. 센서를 쓰지 않는 서비스는 맞는 포그라운드 서비스 유형이 마땅치 않아 계속 띄워 두기 어렵기 때문이다. 기존 팀이 실패한 것은 폰 쪽 등록이므로 워치 쪽은 따로 확인한다. 측정이 켜져 있으면 두 리스너가 모두 받아 회신이 두 번 오므로, 회신의 받은 쪽 값으로 구분한다.
+- 워치: 패키지명 외에 아래 두 가지만 바꾼다.
+    - 측정 서비스(`SamsungTrackingService`)의 메시지 리스너에 `/psafety/test` 분기를 추가해, 받으면 logcat에 한 줄 남기고 `/psafety/test_reply`(받은 쪽 `tracking`)를 보낸다. 지금 리스너는 모르는 경로를 아무 기록 없이 버리므로(`else -> Unit`) 이 분기가 없으면 도착을 확인할 수 없다.
+    - 위 확인용 `WearableListenerService`. 받으면 logcat에 한 줄 남기고 `/psafety/test_reply`(받은 쪽 `listener`)를 보낸다.
 
 **가져올 기존 코드:** `SamsungManager.kt`의 `checkReachability`와 PING/PONG 부분, `MainActivity.java`의 SAMSUNG 블록 중 MethodChannel 등록, `samsung_watch_service.dart`의 `checkConnection`.
 
@@ -93,8 +96,8 @@ Project_3/
 
 - [ ] 연결 확인 버튼을 누르면 REACHABLE이 나온다
 - [ ] 워치 측정을 끄면 NOT_RESPONDING, 블루투스를 끄면 NOT_PAIRED가 나온다
-- [ ] 폰→워치 테스트 메시지가 워치에 도착한다. 워치 화면이 꺼져 있을 때와 휴식 단계(15초)일 때 각각 도착 시간을 잰다
-- [ ] 워치 측정을 끈 상태에서도 매니페스트 등록 `WearableListenerService`가 테스트 메시지를 받는다. 안 되면 10단계 관리자 워치 설계를 바꿔야 하므로 팀에 알린다
+- [ ] 폰→워치 테스트 메시지가 워치에 도착하고 회신이 돌아온다. 워치 화면이 켜져 있을 때·꺼져 있을 때·휴식 단계(15초)일 때 각각 왕복 시간을 10회 이상 재서 중앙값·최댓값을 기록했다
+- [ ] 워치 측정을 끈 상태에서도 매니페스트 등록 `WearableListenerService`가 테스트 메시지를 받아 `listener` 회신이 온다. 워치 화면이 꺼진 상태에서도 확인한다. 안 되면 10단계 관리자 워치 설계를 바꿔야 하므로 팀에 알린다
 
 **주의:** 메시지가 안 가면 폰 logcat에서 "Failed to deliver message to AppKey"를 찾는다. 이 로그가 있으면 패키지명이나 서명 키가 다른 것이다.
 
