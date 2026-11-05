@@ -1,0 +1,109 @@
+package com.safeshift.server.auth;
+
+import com.safeshift.server.auth.AuthDtos.TokenResponse;
+import com.safeshift.server.common.ApiException;
+import com.safeshift.server.user.User;
+import com.safeshift.server.user.UserRepository;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.Optional;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** 로그인, 토큰 갱신, 로그아웃을 처리한다. */
+@Service
+public class AuthService {
+
+    // refresh 토큰 길이. 추측할 수 없도록 256비트 난수를 쓴다.
+    private static final int REFRESH_TOKEN_BYTES = 32;
+
+    private final UserRepository userRepository;
+    private final RefreshTokenRepository refreshTokenRepository;
+    private final AccessTokenService accessTokenService;
+    private final PasswordEncoder passwordEncoder;
+    private final JwtProperties properties;
+    private final SecureRandom random = new SecureRandom();
+
+    // 없는 아이디도 비밀번호 검사를 거치게 해서, 응답 시간으로 아이디 존재 여부를 알 수 없게 한다.
+    private final String dummyPasswordHash;
+
+    public AuthService(UserRepository userRepository, RefreshTokenRepository refreshTokenRepository,
+            AccessTokenService accessTokenService, PasswordEncoder passwordEncoder, JwtProperties properties) {
+        this.userRepository = userRepository;
+        this.refreshTokenRepository = refreshTokenRepository;
+        this.accessTokenService = accessTokenService;
+        this.passwordEncoder = passwordEncoder;
+        this.properties = properties;
+        this.dummyPasswordHash = passwordEncoder.encode("dummy-password");
+    }
+
+    /** 아이디와 비밀번호를 확인하고 토큰을 발급한다. 어느 쪽이 틀렸는지는 알려 주지 않는다. */
+    @Transactional
+    public TokenResponse login(String loginId, String password) {
+        Optional<User> user = userRepository.findByLoginId(loginId);
+        String hash = user.map(User::getPasswordHash).orElse(dummyPasswordHash);
+        boolean matches = passwordEncoder.matches(password, hash);
+        if (user.isEmpty() || !matches) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "아이디 또는 비밀번호가 올바르지 않습니다");
+        }
+        return issueTokens(user.get());
+    }
+
+    /** refresh 토큰을 새것으로 바꾼다(회전). 쓴 토큰은 지워져서 다시 쓸 수 없다. */
+    @Transactional
+    public TokenResponse refresh(String rawToken) {
+        String hash = sha256(rawToken);
+        RefreshToken token = refreshTokenRepository.findByTokenHash(hash).orElseThrow(this::invalidRefreshToken);
+        if (!token.getExpiresAt().isAfter(Instant.now())) {
+            throw invalidRefreshToken();
+        }
+        // 같은 토큰으로 동시에 들어온 요청은 여기서 0이 나와 거절된다.
+        if (refreshTokenRepository.consume(hash) == 0) {
+            throw invalidRefreshToken();
+        }
+        User user = userRepository.findById(token.getUserId()).orElseThrow(this::invalidRefreshToken);
+        return issueTokens(user);
+    }
+
+    /** 계정의 refresh 토큰을 모두 지운다. access 토큰은 만료될 때까지 남는다. */
+    @Transactional
+    public void logout(long userId) {
+        refreshTokenRepository.deleteAllOfUser(userId);
+    }
+
+    /** 새 access·refresh 토큰을 만들고 refresh 토큰의 해시만 저장한다. */
+    private TokenResponse issueTokens(User user) {
+        Instant now = Instant.now();
+        refreshTokenRepository.deleteExpiredOfUser(user.getId(), now);
+        byte[] bytes = new byte[REFRESH_TOKEN_BYTES];
+        random.nextBytes(bytes);
+        String rawRefreshToken = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        refreshTokenRepository.save(
+                new RefreshToken(user.getId(), sha256(rawRefreshToken), now.plus(properties.refreshTtl())));
+        return new TokenResponse(accessTokenService.issue(user), rawRefreshToken, user.getId(), user.getLoginId(),
+                user.getName(), user.getRole());
+    }
+
+    /** 폰이 다시 로그인해야 하는 경우의 오류. */
+    private ApiException invalidRefreshToken() {
+        return new ApiException(HttpStatus.UNAUTHORIZED, "다시 로그인해 주세요");
+    }
+
+    /** 토큰 저장용 해시. 256비트 난수라 bcrypt 같은 느린 해시가 필요 없다. */
+    private static String sha256(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException e) {
+            // Java 플랫폼은 SHA-256을 반드시 제공하므로 여기에 오지 않는다.
+            throw new IllegalStateException(e);
+        }
+    }
+}

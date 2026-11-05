@@ -5,7 +5,7 @@ import '../watch/watch_link.dart';
 /// 1단계 워치 통신 확인용 디버그 화면.
 ///
 /// 연결 상태 확인, 왕복 시간 10회 측정, 휴식 단계 왕복 시간 측정을 버튼으로 실행한다.
-/// 2단계에서 정식 화면이 생기면 디버그 메뉴로 옮긴다.
+/// 작업자 화면의 계정 메뉴에서 "워치 디버그"로 들어온다.
 class WatchDebugScreen extends StatefulWidget {
   const WatchDebugScreen({super.key});
 

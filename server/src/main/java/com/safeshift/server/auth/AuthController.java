@@ -1,0 +1,44 @@
+package com.safeshift.server.auth;
+
+import com.safeshift.server.auth.AuthDtos.LoginRequest;
+import com.safeshift.server.auth.AuthDtos.RefreshRequest;
+import com.safeshift.server.auth.AuthDtos.TokenResponse;
+import com.safeshift.server.common.ApiResponse;
+import jakarta.validation.Valid;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/** 로그인, 토큰 갱신, 로그아웃 API. */
+@RestController
+@RequestMapping("/api/auth")
+public class AuthController {
+
+    private final AuthService authService;
+
+    public AuthController(AuthService authService) {
+        this.authService = authService;
+    }
+
+    /** 아이디와 비밀번호로 토큰을 발급한다. */
+    @PostMapping("/login")
+    public ApiResponse<TokenResponse> login(@Valid @RequestBody LoginRequest request) {
+        return ApiResponse.ok(authService.login(request.loginId(), request.password()));
+    }
+
+    /** refresh 토큰을 새 토큰 쌍으로 바꾼다. */
+    @PostMapping("/refresh")
+    public ApiResponse<TokenResponse> refresh(@Valid @RequestBody RefreshRequest request) {
+        return ApiResponse.ok(authService.refresh(request.refreshToken()));
+    }
+
+    /** access 토큰의 계정을 로그아웃한다. */
+    @PostMapping("/logout")
+    public ApiResponse<Void> logout(@AuthenticationPrincipal Jwt jwt) {
+        authService.logout(Long.parseLong(jwt.getSubject()));
+        return ApiResponse.ok(null);
+    }
+}

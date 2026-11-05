@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 서버 호출에 필요하다. 없으면 release 빌드가 서버에 붙지 못한다. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="SAFE SHIFT"
         android:name="${applicationName}"
