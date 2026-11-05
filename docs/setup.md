@@ -133,6 +133,15 @@ git remote -v                    # origin이 github.com/StarBlossom99/safe_shift
 - 폰: 개발자 옵션, USB 디버깅.
 - 워치: 개발자 옵션, ADB 디버깅, 무선 디버깅. Health Platform 개발자 모드(설정에서 Health Platform 버전 정보를 여러 번 탭).
 - 워치는 Galaxy Wearable 앱으로 각자의 폰에 미리 페어링해 둔다.
+- PC에서 워치에 설치하려면 워치와 PC를 같은 Wi-Fi에 두고 무선으로 연결한다. 포트는 페어링 화면과 무선 디버깅 메인 화면이 서로 다르다. 페어링은 PC마다 처음 한 번만 하고, 다시 연결할 때는 `adb connect`만 쓴다. 메인 화면 포트는 바뀔 수 있으니 그때마다 확인한다.
+
+    ```bash
+    adb pair <IP>:<페어링-포트> <6자리-코드>   # 워치: 무선 디버깅 → 새 기기 페어링 화면의 값
+    adb connect <IP>:<메인-포트>               # 워치: 무선 디버깅 메인 화면의 값
+    adb devices                                # 워치가 device 상태로 나오면 연결된 것이다
+    ```
+
+- USB로 연결한 폰이 `adb devices`에 안 나오면 `adb kill-server`, `adb start-server` 후 다시 확인한다. 이렇게 하면 워치의 무선 연결도 끊기므로 `adb connect`를 다시 한다.
 
 ## 6. 작업 시작
 
