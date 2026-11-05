@@ -22,7 +22,7 @@ Project_3/            (Windows 예: C:\project\)
 | JDK | **21** (팀 통일) | `java -version` |
 | Flutter | **3.47.9** (팀 통일, Dart 3.13.7) | `flutter --version` |
 | Android Studio | 최신 | Android SDK와 adb 포함 |
-| Docker Desktop | 최신 | `docker --version`, 서버 MySQL을 띄울 때 실행해 둔다 |
+| Docker Desktop | 최신 | `docker --version`, 공용 DB 대신 로컬 MySQL을 쓸 때만 필요하다 |
 
 팀원마다 빌드 결과가 같도록 **JDK는 21, Flutter는 3.47.9로 통일**한다. 버전이 다르면 내 PC에서는 되는 빌드가 다른 팀원 PC에서 깨질 수 있다.
 

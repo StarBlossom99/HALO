@@ -161,10 +161,29 @@ flowchart TD
 | `worker_status` | worker_id(1인 1행), status(NORMAL/CAUTION/DANGER), 사유 코드 목록, 변경 시각 | 폰이 보낸 변경 시각(오래된 보고를 버리는 데 씀), 마지막 하트비트 시각, 워치 연결 여부. 측정값은 두지 않는다 |
 | `devices` | Data Layer node_id, 모델명, 워치 앱 버전, 배정된 worker_id(1인 1워치) | 연동 시각, 마지막 통신 시각, 교체 이력. 시리얼 번호는 Android 10부터 일반 앱이 읽을 수 없어 두지 않는다. 워치를 초기화하면 node id가 바뀌므로 다시 등록하는 경로가 필요하다 |
 | `app_installs` | user_id, 폰 기기 ID, FCM 토큰, 폰 앱 버전, 마지막 하트비트 | 관리자 푸시 수신, SOS 대응 완료를 작업자 폰에 알리는 데, "폰 오프라인" 감지에 쓴다 |
+| `refresh_tokens` | user_id, token_hash(SHA-256), expires_at | 토큰 회전용. 원문은 저장하지 않고, 한 번 쓰면 행을 지운다 |
 | `alerts` | id, worker_id, 사유 코드, level(CAUTION/DANGER), 발생 시각(폰 기준), 서버 수신 시각 | 처리 상태(OPEN/ACKNOWLEDGED/RESOLVED/AUTO_CLEARED), 확인·완료 시각과 담당 관리자, 발생 당시 구역, SOS 위치, 중복 방지용 client_event_id. 측정값·기준선 값은 넣지 않는다 |
 | `notification_deliveries` | alert_id, 받는 사람, 채널(FCM/워치), 발송·수신·확인 시각 | 통보 지연 3초 측정과 미확인 재알림용 |
 | `daily_surveys` | worker_id, 근무일, 설문 버전, 응답(JSON), 제출 시각 | (worker_id, 근무일) 유일 키. 관리자에게는 요약 플래그만 보여 주고 원문은 숨길지 정한다 |
 | `measurement_configs` | site_id 또는 worker_id, 측정 초(기본 105), 휴식 초(기본 15), 버전, 수정자·수정 시각 | 수집 주기를 나중에 바꿀 수 있도록 서버가 내려준다 |
+
+스키마는 Flyway로 관리한다. 파일은 `server/src/main/resources/db/migration/V번호__설명.sql`이고, 서버가 켜질 때 적용되지 않은 파일만 실행한다. 이미 적용한 파일은 고치지 말고 다음 번호의 새 파일을 추가한다. 시험 계정은 `db/seed-local/`에 있고 `gradlew bootRun`(local 프로필)에서만 들어간다.
+
+### 서버 API
+
+응답은 모두 `{success, message, data}` 형식이다. 토큰이 없거나 만료되면 401, 역할이 맞지 않으면 403이다.
+
+| API | 권한 | 요청 | `data` |
+| --- | --- | --- | --- |
+| `POST /api/auth/login` | 없음 | `loginId`, `password` | `accessToken`, `refreshToken`, `userId`, `loginId`, `name`, `role`. 아이디·비밀번호가 틀리면 401 |
+| `POST /api/auth/refresh` | 없음 | `refreshToken` | 로그인과 같다. 쓴 토큰은 바로 무효가 되고, 없거나 만료되거나 이미 쓴 토큰이면 401 |
+| `POST /api/auth/logout` | 로그인 | 없음 | 없음. 그 계정의 refresh 토큰을 모두 지운다 |
+| `GET /api/me` | 로그인 | 없음 | `name`, `employeeNo`, `zones`(`id`, `name` 목록). 작업자는 오늘 또는 가장 최근 근무 구역, 관리자는 담당 구역 전체 |
+| `GET /api/health` | 없음 | 없음 | `db`. DB가 끊기면 503 |
+| `/api/worker/**` | WORKER | | 3단계부터 추가 |
+| `/api/manager/**` | MANAGER | | 7단계부터 추가 |
+
+access 토큰은 30분(`JWT_ACCESS_TTL`), refresh 토큰은 14일(`JWT_REFRESH_TTL`) 유효하다. 갱신 응답이 폰에 도착하지 못하면 폰에 남은 옛 토큰은 이미 무효라 다시 로그인해야 한다.
 
 ### 상태 사유
 
