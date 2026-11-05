@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## 팀 공통 규칙
 
 - 답변과 문서는 한국어로 쓴다. 코드 식별자와 커밋 메시지 형식은 이 저장소의 기존 관례를 따른다.
-- 작업을 시작하기 전에 [docs/step-plan.md](docs/step-plan.md)에서 지금 진행 중인 단계를 읽고, 그 단계의 "만들 것"과 "완료 기준" 범위 안에서 작업한다. 다음 단계의 기능을 미리 만들지 않는다.
+- 작업을 시작하기 전에 [docs/step-plan.md](docs/step-plan.md)에서 지금 진행 중인 단계를 읽고, 그 단계의 "만들 것"과 "완료 기준" 범위 안에서 작업한다. 다음 단계의 기능을 미리 만들지 않는다. 지금은 1단계와 2단계를 다른 팀원이 동시에 개발하므로, step-plan.md의 "1·2단계 동시 진행 약속"에 적힌 파일 담당을 지키고 상대 단계 담당 파일은 고치지 않는다.
 - 완료 기준을 실기기로 확인했으면 `docs/step-plan.md`의 해당 체크박스를 `[x]`로 바꾸고, 아래 "진행 상황"을 갱신한다.
 - 새로 확인한 사실(센서 실제 주기, 푸시 지연, 실패 원인 등)은 이 파일이나 `docs/`에 기록한다.
 - 팀 개발 규칙(브랜치, PR, 문서 반영, 보안)은 [CONTRIBUTING.md](CONTRIBUTING.md)에 있다. 작업을 마칠 때는 그 4절의 표에 따라 문서 갱신을 코드 변경과 함께 제안한다.
@@ -68,7 +68,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 진행 상황
 
-- 현재 단계: **1단계(워치-폰 통신 검증) 진행 중(2026-11-05, `step/01-watch-link`).**
+- 현재 단계: **1단계와 2단계를 동시에 진행 중(2026-11-05).** 파일 담당과 합치는 순서는 [step-plan.md](docs/step-plan.md)의 "1·2단계 동시 진행 약속"을 따른다.
+- 1단계(워치-폰 통신 검증): 진행 중, 브랜치 `step/01-watch-link`.
+- 2단계(서버 기초, 로그인, 역할 분기): 진행 중, 브랜치 `step/02-login`.
 - 0단계 완료(2026-11-05, PR #1, 태그 `step-00`): 폰·워치·서버 프로젝트가 빌드되고 서버 `/api/health`가 로컬 MySQL로 200을 돌려준다. 워치는 SM-R935N에서 측정 서비스와 PPG·ACC·HR 수신을, 폰은 SM-S926N에서 실행을 확인했다. 팀원 간 APK 덮어 설치는 폰·워치 모두 양방향으로 통과했다(인증서 SHA-256 일치).
 - 단계마다 `step/NN-이름` 브랜치(예: `step/03-vitals`)에서 작업하고, 완료 기준을 통과하면 `main`에 합친 뒤 `step-NN` 태그를 단다.
 
