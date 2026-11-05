@@ -43,7 +43,7 @@
 
 - [x] 패키지명 `com.safeshift.app`, 백엔드 자체 Spring Boot, 관리자 폰 Android로 결정
 - [x] 팀 공용 서명 키 `safeshift.jks`(alias `safeshift`)를 만들어 팀원에게 나눠 주고 SHA256 지문이 같은지 확인
-- [x] 팀원 개발 환경: JDK 21, Flutter, Android SDK, Docker, GitHub 저장소 접근
+- [x] 팀원 개발 환경: JDK 21, Flutter 3.47.9(2026-11-05 전원 통일 확인), Android SDK, Docker, GitHub 저장소 접근
 - [x] 작업자용·관리자용 Galaxy 폰+워치, 개발자 모드와 Health Platform 개발자 모드
 
 - git 저장소(완료). 폴더는 아래처럼 둔다.
