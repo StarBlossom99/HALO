@@ -43,7 +43,7 @@ Claude는 작업할 때마다 CLAUDE.md를 읽고, 팀원은 문서를 보고 �
 | 인터페이스를 만들거나 바꿨다(서버 API, 워치↔폰 메시지 경로와 내용, DB 스키마, FCM 메시지 형식) | `docs/guide.md`의 해당 부분. 팀 채널에도 알린다 |
 | 설계 결정을 바꿔야 한다 | 먼저 팀과 합의한 뒤 CLAUDE.md "확정된 설계 결정"과 `docs/guide.md`를 함께 고친다 |
 
-`step/NN-이름` 브랜치에서 `main`으로 올린 PR은 GitHub Actions가 `docs/troubleshooting.md`에 `## N단계` 섹션이 있는지 검사하고, 없으면 실패로 표시한다.
+PR 템플릿(`.github/pull_request_template.md`)에 이 표의 확인 항목이 체크박스로 들어 있다. 단계 브랜치를 `main`으로 올릴 때는 트러블슈팅 기록 항목을 체크하고, 리뷰어는 기록이 들어 있는지 본다.
 
 CLAUDE.md는 모든 대화에 통째로 들어가므로 짧게 유지한다. 긴 설명, 측정 결과 표, API 명세는 `docs/`에 두고 CLAUDE.md에는 한두 줄 요약과 링크만 남긴다.
 
