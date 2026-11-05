@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Round-watch safe: the status text lives in a weighted ScrollView that absorbs all the spare
+     vertical space, so however long a multi-line error gets it can never push the toggle button
+     off-screen. The button keeps its natural size, pinned below, always visible and tappable. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000"
+    android:orientation="vertical"
+    android:gravity="center_horizontal"
+    android:padding="16dp">
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="true">
+
+        <TextView
+            android:id="@+id/status_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:gravity="center"
+            android:text="@string/app_name"
+            android:textColor="@color/watch_text_secondary"
+            android:fontFamily="sans-serif-medium"
+            android:lineSpacingExtra="2dp"
+            android:letterSpacing="0.01"
+            android:textSize="13sp" />
+    </ScrollView>
+
+    <!-- Single toggle: "연동 시작" (off) / "연동 해제" (on). Off calls stopService() on
+         SamsungTrackingService, whose onDestroy() unsets every tracker and disconnects the
+         Health Sensor SDK, so nothing is left sampling or relaying and battery is not drained.
+         Full-stadium pill (btn_pill_start/stop.xml) + textAllCaps/stateListAnimator/elevation
+         all stripped so it reads as a flat rounded control, not AppCompat's default
+         drop-shadowed rectangular Material button. MainActivity.renderToggle swaps both the
+         drawable and text per state. -->
+    <Button
+        android:id="@+id/toggle_btn"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:minWidth="140dp"
+        android:paddingHorizontal="28dp"
+        android:paddingVertical="14dp"
+        android:background="@drawable/btn_pill_start"
+        android:stateListAnimator="@null"
+        android:elevation="0dp"
+        android:textAllCaps="false"
+        android:textStyle="bold"
+        android:fontFamily="sans-serif-medium"
+        android:textColor="#FFFFFF"
+        android:textSize="15sp"
+        android:text="연동 시작" />
+
+    <!-- App version, so whoever sets up a watch can see which build is on it. -->
+    <TextView
+        android:id="@+id/version_text"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:textColor="@color/watch_text_secondary"
+        android:textSize="11sp" />
+
+</LinearLayout>

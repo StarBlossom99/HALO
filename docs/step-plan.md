@@ -64,7 +64,7 @@ Project_3/
 - 워치 빌드는 Samsung SDK를 저장소에 복사하지 않고 `../1.4.1/libs/samsung-health-sensor-api-1.4.1.aar`를 직접 참조한다.
 - 빌드는 JDK 21에서만 실행한다고 정한다(2026-11-05 결정). 그래서 기존 워치 앱의 Gradle 8.12를 그대로 쓰고, 컴파일 대상 Java 버전은 빌드 설정에 고정한다. Gradle 8.x는 JDK 25에서 돌지 않으므로 JDK 25로는 빌드하지 않는다.
 - 폰 앱: `flutter create`로 만들고 Dart SDK는 기존과 같은 `^3.9.0`에 맞춘다. `android/`에 `play-services-wearable:19.0.0` 의존성을 미리 넣는다.
-- 서버: Spring Boot 3, Java 21(팀 JDK), MySQL 8. 로컬 MySQL은 Docker Compose로 띄운다.
+- 서버: Spring Boot 4.1, Java 21(팀 JDK), MySQL 8. 로컬 MySQL은 Docker Compose로 띄운다. 처음 계획은 Spring Boot 3이었지만 3.5의 무료 지원이 끝나 start.spring.io가 4.x만 제공하므로 4.1로 정했다(2026-11-05).
 - 빌드·실행 명령을 macOS와 Windows용으로 CLAUDE.md "저장소 구조"에 적는다(예: `./gradlew` / `.\gradlew.bat`).
 - 기기: 작업자용 Galaxy 폰+워치 1쌍, 관리자용 1쌍을 확보한다. 워치는 1인 1워치다(워치는 폰 한 대와만 페어링되고, 다른 폰에 붙이려면 초기화해야 한다). 워치는 Health Platform 개발자 모드를 켠다(버전 정보 여러 번 탭).
 
@@ -72,7 +72,7 @@ Project_3/
 
 - [ ] 새 폰 앱이 실기기에서 빈 화면으로 실행된다
 - [ ] 워치 앱을 새 패키지명으로 빌드해 설치하고 측정 토글이 켜진다
-- [ ] 서버 `GET /api/health`가 200을 돌려주고 MySQL에 연결된다
+- [x] 서버 `GET /api/health`가 200을 돌려주고 MySQL에 연결된다
 - [ ] 팀원이 각자 빌드한 APK가 서로 덮어 설치된다(서명 키 같음)
 
 ### 1단계. 워치-폰 통신 검증

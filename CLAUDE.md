@@ -38,10 +38,27 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | --- | --- | --- |
 | `phone/` | 작업자·관리자 공용 폰 앱 | Flutter(Dart `^3.9.0`) + Android 네이티브(Kotlin) |
 | `watch/` | 갤럭시 워치 앱(센서 수집, 알림 진동·취소) | Wear OS, Samsung Health Sensor SDK 1.4.1 |
-| `server/` | 로그인·역할 권한, 작업자 상태, 관리자 알림(FCM) | Spring Boot 3, Java 21, MySQL 8 |
+| `server/` | 로그인·역할 권한, 작업자 상태, 관리자 알림(FCM) | Spring Boot 4.1, Java 21, MySQL 8 |
 | `docs/` | 개발 가이드라인, 단계별 계획 | |
 
-빌드 명령과 실행 방법은 각 프로젝트를 만드는 0단계에서 이 섹션에 추가한다.
+### 빌드와 실행
+
+모두 JDK 21에서 실행한다. Gradle은 워치 8.12, 폰 9.3.1(`flutter create` 기본), 서버 9.8.2다. 폰·워치 빌드는 디버그·릴리스 모두 `../signing/`의 팀 키로 서명하고, 키가 없으면 오류로 멈춘다. 워치 빌드는 `../1.4.1/libs/`의 SDK aar를 직접 참조한다.
+
+| 대상 | macOS | Windows (PowerShell) |
+| --- | --- | --- |
+| 폰 실행 | `cd phone; flutter run` | 같음 |
+| 폰 APK | `cd phone; flutter build apk --debug` | 같음 |
+| 폰 테스트 | `cd phone; flutter analyze; flutter test` | 같음 |
+| 워치 설치 | `cd watch; ./gradlew :app:installDebug` | `cd watch; .\gradlew.bat :app:installDebug` |
+| 워치 APK | `cd watch; ./gradlew :app:assembleDebug` | `cd watch; .\gradlew.bat :app:assembleDebug` |
+| MySQL | `cd server; docker compose up -d --wait` | 같음 |
+| 서버 실행 | `cd server; ./gradlew bootRun` | `cd server; .\gradlew.bat bootRun` |
+| 서버 테스트 | `cd server; ./gradlew test` | `cd server; .\gradlew.bat test` |
+
+- 서버 확인: `curl http://localhost:8080/api/health` → DB 연결 시 200 `{"success":true,"message":"OK","data":{"db":"UP"}}`, 끊기면 503. DB 접속 정보는 `compose.yaml`의 로컬 기본값이고 환경 변수(`DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`)로 바꾼다.
+- 워치는 `watch/local.properties`에 `sdk.dir`(Android SDK 경로)이 있어야 한다. Android Studio로 열면 자동으로 생기고, 명령줄로만 빌드하면 직접 만든다. 폰은 `flutter` 명령이 만든다.
+- 워치 Kotlin 소스의 패키지(`com.lifecare.p_safety_solution`)와 `namespace`는 기존 그대로이고 `applicationId`만 `com.safeshift.app`이다. 폰은 `namespace`와 `applicationId` 모두 `com.safeshift.app`이다.
 
 ### 코드 배치 원칙
 
@@ -51,7 +68,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 진행 상황
 
-- 현재 단계: **0단계(개발 환경과 저장소) 진행 전, 시작 준비 완료(2026-11-04).** 패키지명·백엔드·관리자 폰 결정, 팀 공용 서명 키 배포와 지문 확인, 팀원 개발 환경(JDK 21)과 실기기 준비가 끝났다. 저장소에는 아직 문서만 있다.
+- 현재 단계: **0단계(개발 환경과 저장소) 진행 중(2026-11-05, `step/00-setup`).** 폰·워치·서버 프로젝트를 만들어 빌드되고, 서버 `/api/health`는 로컬 MySQL로 확인했다. 실기기 설치(폰 빈 화면, 워치 측정 토글)와 팀원 간 APK 덮어 설치 확인이 남았다.
 - 단계마다 `step/NN-이름` 브랜치(예: `step/03-vitals`)에서 작업하고, 완료 기준을 통과하면 `main`에 합친 뒤 `step-NN` 태그를 단다.
 
 ### 확인이 필요한 점

@@ -1,0 +1,24 @@
+# 로컬 개발용 MySQL. 실행: docker compose up -d (server/ 폴더에서)
+# 비밀번호는 로컬 전용 기본값이다. 바꾸려면 server/.env에 DB_PASSWORD 등을 적는다(.env는 git 제외).
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: safeshift-mysql
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:-safeshift}
+      MYSQL_USER: ${DB_USER:-safeshift}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-safeshift}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-safeshift-root}
+      TZ: Asia/Seoul
+    ports:
+      - "${DB_PORT:-3306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  mysql-data:

@@ -1,0 +1,9 @@
+<resources>
+    <!-- MainActivity extends AppCompatActivity, which requires a Theme.AppCompat descendant:
+         Theme.DeviceDefault (the manifest's previous theme) crashed setContentView with
+         "You need to use a Theme.AppCompat theme (or descendant) with this activity." on real
+         hardware. NoActionBar since a round watch screen has no room/use for one. -->
+    <style name="AppTheme" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>

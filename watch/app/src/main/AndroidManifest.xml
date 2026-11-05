@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-feature android:name="android.hardware.type.watch" />
+
+    <!-- Samsung Health Sensor SDK permissions (see developer.samsung.com/health/sensor/guide/permission-request.html).
+         BODY_SENSORS covers Wear OS versions below Android 16; the READ_ADDITIONAL_HEALTH_DATA
+         one is Samsung-specific and required regardless of OS version for raw PPG/ACC. -->
+    <uses-permission android:name="android.permission.BODY_SENSORS" />
+    <!-- Continuous ACC/PPG/HR trackers keep sampling with the screen off / app backgrounded via
+         SamsungTrackingService (health FGS). On Android 13+ that requires BODY_SENSORS_BACKGROUND
+         on top of BODY_SENSORS; without it the trackers fail with a permission error once the
+         watch leaves the foreground. It must be requested as a SEPARATE follow-up after
+         BODY_SENSORS is already granted (the OS rejects asking for both at once). -->
+    <uses-permission android:name="android.permission.BODY_SENSORS_BACKGROUND" />
+    <uses-permission android:name="com.samsung.android.hardware.sensormanager.permission.READ_ADDITIONAL_HEALTH_DATA" />
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+
+    <!-- SamsungTrackingService (foreground service, keeps tracking alive with the screen off /
+         app backgrounded). FOREGROUND_SERVICE_HEALTH is required for foregroundServiceType="health"
+         starting Android 14 (ignored, harmlessly, below that). POST_NOTIFICATIONS is required for
+         the ongoing notification a foreground service must show, starting Android 13. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Exact alarm ending a rest step's sleep (SamsungTrackingService.startRestSleep). -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_HEALTH" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:theme="@style/AppTheme">
+
+        <!-- Runs standalone on the watch: no paired phone-app install-together relationship,
+             since this is sideloaded directly over ADB for now (see project README). -->
+        <meta-data
+            android:name="com.google.android.wearable.standalone"
+            android:value="true" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".SamsungTrackingService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="health" />
+    </application>
+</manifest>
