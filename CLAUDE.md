@@ -69,7 +69,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## 진행 상황
 
 - 현재 단계: **1단계와 2단계를 동시에 진행 중(2026-11-05).** 파일 담당과 합치는 순서는 [step-plan.md](docs/step-plan.md)의 "1·2단계 동시 진행 약속"을 따른다.
-- 1단계(워치-폰 통신 검증): 진행 중, 브랜치 `step/01-watch-link`.
+- 1단계(워치-폰 통신 검증): 완료 기준 통과, PR 대기(담당: 허재석), 브랜치 `step/01-watch-link`.
 - 2단계(서버 기초, 로그인, 역할 분기): 진행 중, 브랜치 `step/02-login`.
 - 0단계 완료(2026-11-05, PR #1, 태그 `step-00`): 폰·워치·서버 프로젝트가 빌드되고 서버 `/api/health`가 로컬 MySQL로 200을 돌려준다. 워치는 SM-R935N에서 측정 서비스와 PPG·ACC·HR 수신을, 폰은 SM-S926N에서 실행을 확인했다. 팀원 간 APK 덮어 설치는 폰·워치 모두 양방향으로 통과했다(인증서 SHA-256 일치).
 - 단계마다 `step/NN-이름` 브랜치(예: `step/03-vitals`)에서 작업하고, 완료 기준을 통과하면 `main`에 합친 뒤 `step-NN` 태그를 단다.
@@ -82,7 +82,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - [ ] **EDA가 수집되지 않는 이유:** Watch6·Watch7 CSV 세 개 모두 `eda[uS]` 값이 한 건도 없다. 기종이 EDA를 지원하지 않는지, 워치 앱 설정이나 스케줄 문제인지 확인한다. 기존 워치 코드 주석에는 2026-09-18 실기기에서 `EDA_CONTINUOUS`가 지원 목록에 있었다고 적혀 있지만 기종이 없다. EDA가 Watch8 이후만 지원된다면 "Watch8은 EDA는 되지만 PPG가 안 되고, Watch6·7은 반대"일 수 있어, Watch8 재확인 때 함께 본다. EDA는 앱에 보여 줄 신호 4종 중 하나라 결과에 따라 요구사항을 조정해야 할 수 있다.
 - [ ] **폰 계산 HR1(`hr_raw`)이 드물게 나오는 이유:** 전송 주기 8초마다 나와야 하는데 간격 중앙값이 8~40초였고, 11-03 Watch6 파일은 PPG 약 7만 행에 HR1이 59건뿐이다. 13단계에서 HR1을 쓸지 정하기 전에 원인(추정기 조건, 전송 묶음 등)을 확인한다.
 - [ ] **워치 배터리가 8시간을 버티는지:** Watch6(11-03) 측정 중 73분 동안 84%→70%(시간당 약 11.5%, 완충 시 약 8.7시간)였다. SpO2·알림 화면·진동을 넣기 전 수치라 여유가 거의 없다. 4단계 8시간 수집에서 잰다.
-- [ ] **워치에서 매니페스트 등록 `WearableListenerService`가 동작하는지:** 관리자 워치(측정 없음)가 알림을 받으려면 필요하다. 1단계에서 확인한다.
+- [x] **워치에서 매니페스트 등록 `WearableListenerService`가 동작하는지:** 동작한다(2026-11-05, SM-R935N). 결과는 아래 "워치·폰 통신 규칙"에 있다.
 
 ## 기존 앱(참고용, 저장소 밖)
 
@@ -102,6 +102,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 폰 앱과 워치 앱은 `applicationId`가 같고 같은 키로 서명해야 Wear OS Data Layer 메시지가 전달된다. 기존 팀이 Galaxy 워치 실기기에서 패키지명이 다르면 메시지가 전달되지 않는 것을 확인했다(폰 logcat에 "Failed to deliver message to AppKey").
 - 서명 키는 팀 공용 `safeshift.jks`(alias `safeshift`) 하나다. 저장소 옆 `signing/` 폴더에 `key.properties`와 함께 두고, 저장소에 올리지 않고 팀 내부 채널로 공유한다. 설정 방법과 지문 확인은 [docs/setup.md](docs/setup.md)에 있다.
 - 기존 폰 앱은 매니페스트에 등록한 `WearableListenerService`가 동작하지 않아 런타임 `MessageClient` 리스너를 쓴다. 워치 앱의 리스너는 측정 서비스가 돌 때만 등록된다.
+- 워치에서는 매니페스트 등록 `WearableListenerService`가 동작한다(2026-11-05, SM-R935N). 측정을 끈 상태에서 화면이 켜져 있을 때·꺼져 있을 때 각각 10/10회 받았고, 앱 프로세스가 없을 때도 메시지가 프로세스를 띄웠다(첫 왕복 1,065ms, 이후 중앙값 약 400ms).
+- 폰 블루투스를 꺼도 워치가 Wi-Fi에 있으면 `connectedNodes`에 남고 PING은 클라우드 경로로 넘어가 블루투스가 돌아온 뒤에야 답이 온다(2026-11-05). 그래서 연결 판정은 `isNearby`인 기기만 센다. 워치 Wi-Fi까지 꺼진 직후에는 목록에 남아도 전송이 `TARGET_NODE_NOT_CONNECTED`(4000)로 바로 실패한다.
 - 폰의 Flutter↔네이티브 워치 채널은 MethodChannel `com.safeshift.app/watch` 하나로 두고, 단계마다 메서드를 추가한다(2026-11-05 결정). 기존 앱의 `com.lifecare.p_safety_solution/samsung/...` 채널 이름은 쓰지 않는다. 메시지 경로(`/psafety/...`)는 기존 것을 그대로 쓴다.
 - 기존 연결 판정은 10초마다 점검하고 20초 동안 데이터가 없으면 끊김이다. 측정 휴식 15초와 겹치므로 알림용 판정은 60초 유예를 둔다.
 

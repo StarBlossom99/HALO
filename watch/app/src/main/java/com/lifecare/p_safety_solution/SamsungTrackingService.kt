@@ -253,6 +253,10 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
                 WatchDataRelay.PATH_SET_PPG_INTERVAL -> setPpgFlushInterval(String(event.data, Charsets.UTF_8).toLongOrNull())
                 WatchDataRelay.PATH_SET_MEASURE_TIMES -> setMeasureTimes(String(event.data, Charsets.UTF_8))
                 WatchDataRelay.PATH_RESTART_SENSORS -> SamsungHealthSensorManager.restartSensors("phone request")
+                // 1단계 왕복 시간 측정: 측정 서비스가 받았음을 tracking으로 회신한다.
+                WatchDataRelay.PATH_TEST -> WatchDataRelay.sendTestReply(
+                    this, event.sourceNodeId, event.data, WatchDataRelay.RECEIVER_TRACKING,
+                )
                 else -> Unit
             }
         }

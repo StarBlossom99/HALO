@@ -54,5 +54,19 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="health" />
+
+        <!-- 1단계 확인용 리스너. /psafety/test로 시작하는 메시지가 오면 시스템이 앱을 띄워 실행한다.
+             Data Layer가 호출할 수 있도록 exported="true"로 둔다. 자세한 내용은 TestMessageListenerService. -->
+        <service
+            android:name=".TestMessageListenerService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data
+                    android:host="*"
+                    android:pathPrefix="/psafety/test"
+                    android:scheme="wear" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

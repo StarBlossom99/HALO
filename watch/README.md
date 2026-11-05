@@ -7,4 +7,9 @@
 - 서명: 디버그·릴리스 모두 저장소 옆 `signing/`의 팀 키를 쓴다.
 - Samsung SDK는 저장소에 넣지 않고 저장소 옆 `1.4.1/libs/samsung-health-sensor-api-1.4.1.aar`를 직접 참조한다.
 
+1단계에서 통신 확인용으로 아래를 더했다.
+
+- 측정 서비스의 메시지 리스너에 `/psafety/test` 분기를 넣었다. 회신의 받은 쪽은 `tracking`이다.
+- 매니페스트 등록 `TestMessageListenerService`를 추가했다. 회신의 받은 쪽은 `listener`이다.
+
 빌드: `./gradlew :app:installDebug`(Windows: `.\gradlew.bat :app:installDebug`). `local.properties`에 `sdk.dir`이 필요하다.
