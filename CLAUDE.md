@@ -43,7 +43,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ### 빌드와 실행
 
-모두 JDK 21에서 실행한다. Gradle은 워치 8.12, 폰 9.3.1(`flutter create` 기본), 서버 9.8.2다. 폰·워치 빌드는 디버그·릴리스 모두 `../signing/`의 팀 키로 서명하고, 키가 없으면 오류로 멈춘다. 워치 빌드는 `../1.4.1/libs/`의 SDK aar를 직접 참조한다.
+팀 전체가 **JDK 21, Flutter 3.47.9**로 빌드한다. Gradle·AGP는 폰 9.3.1·9.1.0, 워치 8.12·8.9.1, 서버 Gradle 9.8.2(Spring Boot 4.1.2)로 고정하고, 팀 합의 없이 올리지 않는다(Android Studio의 업그레이드 제안도 수락하지 않는다). 버전표와 맞추는 방법은 [docs/setup.md](docs/setup.md) 2절에 있다. 폰·워치 빌드는 디버그·릴리스 모두 `../signing/`의 팀 키로 서명하고, 키가 없으면 오류로 멈춘다. 워치 빌드는 `../1.4.1/libs/`의 SDK aar를 직접 참조한다.
 
 | 대상 | macOS | Windows (PowerShell) |
 | --- | --- | --- |
