@@ -275,6 +275,15 @@ class WatchDataRelay(private val context: Context) {
         const val PATH_PING = "/psafety/samsung/ping"
         const val PATH_PONG = "/psafety/samsung/pong"
 
+        // 1단계 왕복 시간 측정용 경로. 폰이 PATH_TEST로 일련번호를 보내면 워치가
+        // PATH_TEST_REPLY로 "<일련번호>,<받은 쪽>"을 돌려준다. 폰의 WatchLink.kt와 문자열이 같아야 한다.
+        const val PATH_TEST = "/psafety/test"
+        const val PATH_TEST_REPLY = "/psafety/test_reply"
+
+        // 회신에 담는 받은 쪽 이름. tracking은 측정 서비스, listener는 매니페스트 리스너다.
+        const val RECEIVER_TRACKING = "tracking"
+        const val RECEIVER_LISTENER = "listener"
+
         // Phone -> watch: "what time is it on your clock" (payload: request id); answered on
         // PATH_TIME_REPLY. Must match the phone's SamsungManager.PATH_TIME_*.
         const val PATH_TIME_REQUEST = "/psafety/samsung/time_request"
@@ -318,5 +327,17 @@ class WatchDataRelay(private val context: Context) {
 
         // Chunks newer than this jump the backlog queue -- see WatchLogStore.due.
         private const val LIVE_MS = 60_000L
+
+        /**
+         * 테스트 메시지를 받았다고 logcat에 남기고 보낸 폰([nodeId])으로 회신한다.
+         * [TestMessageListenerService]는 측정 서비스의 relay 없이도 회신해야 하므로 companion에 둔다.
+         */
+        fun sendTestReply(context: Context, nodeId: String, seq: ByteArray, receiver: String) {
+            val seqText = String(seq, Charsets.UTF_8)
+            Log.i(TAG, "test message $seqText received by $receiver")
+            Wearable.getMessageClient(context)
+                .sendMessage(nodeId, PATH_TEST_REPLY, "$seqText,$receiver".toByteArray(Charsets.UTF_8))
+                .addOnFailureListener { e -> Log.w(TAG, "sendTestReply failed", e) }
+        }
     }
 }
