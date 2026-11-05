@@ -62,7 +62,7 @@ Project_3/
 
 - 폰 `android/app/build.gradle.kts`와 워치 `app/build.gradle.kts`의 `applicationId`를 `com.safeshift.app`으로 맞춘다. 두 빌드 모두 저장소 옆 `../signing/key.properties`를 읽어 `safeshift.jks`로 서명하고, 파일이 없으면 `signing/`에 키를 두라는 오류를 낸다. macOS와 Windows에서 모두 경로가 맞아야 한다.
 - 워치 빌드는 Samsung SDK를 저장소에 복사하지 않고 `../1.4.1/libs/samsung-health-sensor-api-1.4.1.aar`를 직접 참조한다.
-- Gradle은 JDK 21과 25에서 모두 실행되는 버전을 쓰고, 컴파일 대상 Java 버전은 빌드 설정에 고정한다(기존 앱의 Gradle 8.x는 JDK 25에서 돌지 않는다).
+- 빌드는 JDK 21에서만 실행한다고 정한다(2026-11-05 결정). 그래서 기존 워치 앱의 Gradle 8.12를 그대로 쓰고, 컴파일 대상 Java 버전은 빌드 설정에 고정한다. Gradle 8.x는 JDK 25에서 돌지 않으므로 JDK 25로는 빌드하지 않는다.
 - 폰 앱: `flutter create`로 만들고 Dart SDK는 기존과 같은 `^3.9.0`에 맞춘다. `android/`에 `play-services-wearable:19.0.0` 의존성을 미리 넣는다.
 - 서버: Spring Boot 3, Java 21(팀 JDK), MySQL 8. 로컬 MySQL은 Docker Compose로 띄운다.
 - 빌드·실행 명령을 macOS와 Windows용으로 CLAUDE.md "저장소 구조"에 적는다(예: `./gradlew` / `.\gradlew.bat`).

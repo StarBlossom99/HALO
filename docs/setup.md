@@ -24,7 +24,7 @@ Project_3/            (Windows 예: C:\project\)
 | Android Studio | 최신 | Android SDK와 adb 포함 |
 | Docker Desktop | 최신 | `docker --version`, 서버 MySQL을 띄울 때 실행해 둔다 |
 
-Android Studio에 들어 있는 JDK(JBR)는 버전이 25일 수 있다. 기존 참고 앱의 Gradle 8.x는 JDK 25에서 돌지 않으므로 JDK 21을 따로 설치해 쓴다.
+빌드는 **JDK 21에서만** 한다. 워치·폰 빌드의 Gradle 8.x는 JDK 25에서 돌지 않는다. Android Studio에 들어 있는 JDK(JBR)는 버전이 25일 수 있으므로, 그렇다면 JDK 21을 따로 설치해 쓰고 `JAVA_HOME`과 Android Studio의 **Gradle JDK**를 21로 맞춘다. `Unsupported class file major version 69` 같은 오류가 나면 JDK 25로 빌드하고 있다는 뜻이다.
 
 ### Windows: JDK 21 설정
 
