@@ -8,6 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 작업을 시작하기 전에 [docs/step-plan.md](docs/step-plan.md)에서 지금 진행 중인 단계를 읽고, 그 단계의 "만들 것"과 "완료 기준" 범위 안에서 작업한다. 다음 단계의 기능을 미리 만들지 않는다.
 - 완료 기준을 실기기로 확인했으면 `docs/step-plan.md`의 해당 체크박스를 `[x]`로 바꾸고, 아래 "진행 상황"을 갱신한다.
 - 새로 확인한 사실(센서 실제 주기, 푸시 지연, 실패 원인 등)은 이 파일이나 `docs/`에 기록한다.
+- 단계의 완료 기준을 모두 통과하면 `main`으로 PR을 올리기 전에, 요청이 없어도 그 단계의 문제를 [docs/troubleshooting.md](docs/troubleshooting.md) 맨 위 "기록 규칙"대로 정리해 같은 PR에 넣는다.
 - 팀 개발 규칙(브랜치, PR, 문서 반영, 보안)은 [CONTRIBUTING.md](CONTRIBUTING.md)에 있다. 작업을 마칠 때는 그 4절의 표에 따라 문서 갱신을 코드 변경과 함께 제안한다.
 - 생체 데이터(`bio_data/`), 키, 비밀번호가 커밋에 들어가지 않게 한다. 서버 API, 워치↔폰 메시지, 사유 코드, DB 스키마를 바꾸는 작업이면 다른 파트에 영향이 있다고 먼저 알린다.
 

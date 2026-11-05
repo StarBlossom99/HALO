@@ -143,6 +143,7 @@ Claude에게 시킨다.
 - CLAUDE.md "저장소 구조": 새로 만든 프로젝트의 빌드·실행 명령
 - CLAUDE.md "Sensor SDK 참고 사항" 등: 실기기에서 새로 알게 된 사실
 - `docs/guide.md`: API나 메시지 형식을 정했거나 바꿨다면 그 내용
+- `docs/troubleshooting.md`: 단계가 끝날 때 그 단계의 문제와 해결 방법
 
 문서 변경은 코드와 같은 PR에 넣는다.
 
