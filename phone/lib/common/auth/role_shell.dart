@@ -1,0 +1,156 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../api/api_client.dart';
+import '../theme/app_colors.dart';
+import '../theme/app_text_styles.dart';
+import 'auth_service.dart';
+import 'login_screen.dart';
+import 'me.dart';
+
+/// 하단 탭 1개의 이름과 아이콘.
+class RoleTab {
+  const RoleTab(this.label, this.icon);
+
+  final String label;
+  final IconData icon;
+}
+
+/// 작업자·관리자 화면의 공통 뼈대. 하단 탭, 계정 메뉴, 세션 만료 처리를 맡는다.
+class RoleShell extends StatefulWidget {
+  const RoleShell({super.key, required this.tabs, this.accountItems = const []});
+
+  /// 하단 탭 목록. 내용은 이후 단계에서 채운다.
+  final List<RoleTab> tabs;
+
+  /// 계정 메뉴의 로그아웃 위에 넣을 항목.
+  final List<Widget> accountItems;
+
+  @override
+  State<RoleShell> createState() => _RoleShellState();
+}
+
+class _RoleShellState extends State<RoleShell> {
+  int _tabIndex = 0;
+  late final StreamSubscription<void> _sessionExpired;
+
+  @override
+  void initState() {
+    super.initState();
+    // refresh 토큰까지 만료되면 ApiClient가 세션을 지우고 알려 준다.
+    _sessionExpired = ApiClient.instance.onSessionExpired.listen((_) => _goToLogin());
+  }
+
+  @override
+  void dispose() {
+    _sessionExpired.cancel();
+    super.dispose();
+  }
+
+  /// 쌓인 화면을 모두 닫고 로그인 화면으로 간다.
+  void _goToLogin() {
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const LoginScreen()),
+      (_) => false,
+    );
+  }
+
+  /// 로그아웃 메뉴.
+  Future<void> _logout() async {
+    await AuthService.instance.logout();
+    _goToLogin();
+  }
+
+  /// 계정 메뉴를 연다. 열 때마다 서버에서 내 정보를 읽으므로 토큰 자동 갱신도 이때 일어난다.
+  void _openAccountMenu() {
+    final me = ApiClient.instance.get('/api/me', Me.fromJson);
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.surfaceContainer,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _AccountHeader(me: me),
+            const Divider(height: 1),
+            ...widget.accountItems,
+            ListTile(
+              leading: const Icon(Icons.logout),
+              title: const Text('로그아웃'),
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                _logout();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.tabs[_tabIndex].label),
+        actions: [
+          IconButton(
+            tooltip: '계정',
+            icon: const Icon(Icons.account_circle_outlined),
+            onPressed: _openAccountMenu,
+          ),
+        ],
+      ),
+      // 탭을 옮겨도 각 탭의 상태가 유지되도록 모두 만들어 둔다.
+      body: IndexedStack(
+        index: _tabIndex,
+        children: [
+          for (final tab in widget.tabs)
+            Center(
+              child: Text('${tab.label} 준비 중', style: AppTextStyles.bodyLg),
+            ),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tabIndex,
+        onDestinationSelected: (index) => setState(() => _tabIndex = index),
+        destinations: [
+          for (final tab in widget.tabs) NavigationDestination(icon: Icon(tab.icon), label: tab.label),
+        ],
+      ),
+    );
+  }
+}
+
+/// 계정 메뉴 맨 위의 이름, 사번, 구역. 서버에 닿지 못하면 저장된 이름만 보여 준다.
+class _AccountHeader extends StatelessWidget {
+  const _AccountHeader({required this.me});
+
+  final Future<Me> me;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Me>(
+      future: me,
+      builder: (context, snapshot) {
+        final info = snapshot.data;
+        final String detail;
+        if (info != null) {
+          final zones = info.zoneNames.isEmpty ? '구역 없음' : info.zoneNames.join(', ');
+          detail = '${info.employeeNo} · $zones';
+        } else if (snapshot.hasError) {
+          detail = '서버에 연결할 수 없습니다';
+        } else {
+          detail = '불러오는 중...';
+        }
+        return ListTile(
+          leading: const Icon(Icons.account_circle),
+          title: Text(info?.name ?? AuthService.instance.name ?? ''),
+          subtitle: Text(detail),
+        );
+      },
+    );
+  }
+}

@@ -4,4 +4,6 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- 개발 서버는 http://로 붙는다. debug 빌드에만 허용하고 release는 https만 쓴다. -->
+    <application android:usesCleartextTraffic="true"/>
 </manifest>
