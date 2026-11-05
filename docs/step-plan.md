@@ -81,11 +81,14 @@ Project_3/
 
 **만들 것**
 
-- 폰(네이티브): `MessageClient` 리스너를 등록하고 `/psafety/samsung/ping`을 보내 `/pong`을 기다리는 최소 코드.
-- 폰(Flutter): MethodChannel `checkConnection` 하나와 결과(REACHABLE / NOT_RESPONDING / NOT_PAIRED)를 보여 주는 디버그 화면.
-- 폰→워치 방향 확인: 임의 경로(`/psafety/test`)로 메시지를 보내 워치 logcat에 찍히는지 본다. 10단계 진동 알림이 이 경로를 쓴다. 워치 리스너는 측정 서비스 안에 있으므로 측정을 켜 둔 상태에서 한다.
-- 워치 리스너 방식 확인: 워치에 매니페스트로 등록한 `WearableListenerService`를 하나 추가해 `/psafety/test`를 받아 logcat에 찍는다. 관리자 워치처럼 측정 서비스가 없는 워치가 알림을 받으려면 이 방식이 필요하다. 센서를 쓰지 않는 서비스는 맞는 포그라운드 서비스 유형이 마땅치 않아 계속 띄워 두기 어렵기 때문이다. 기존 팀이 실패한 것은 폰 쪽 등록이므로 워치 쪽은 따로 확인한다.
-- 워치: 패키지명과 위 확인용 리스너 외에는 바꾸지 않는다.
+- 폰(네이티브): `MessageClient` 리스너를 등록하고 `/psafety/samsung/ping`을 보내 `/pong`을 기다리는 최소 코드. 기존 `SamsungManager.kt`(1,300줄 이상)를 통째로 가져오지 않고, 연결 확인·PING 전송·5초 타임아웃·PONG 수신만 Kotlin 클래스 하나로 옮긴다. `MainActivity`는 Kotlin으로 쓴다(기존 Java `MainActivity`의 채널 등록 부분만 옮겨 적는다).
+- 폰(Flutter): MethodChannel **`com.safeshift.app/watch`**(2026-11-05 결정, 이후 단계도 이 이름에 메서드를 추가한다)에 `checkConnection`과 `sendTest` 두 메서드를 두고, 결과(REACHABLE / NOT_RESPONDING / NOT_PAIRED)와 테스트 메시지 왕복 시간을 보여 주는 디버그 화면.
+- 폰→워치 방향 확인: `/psafety/test`로 메시지를 보내 워치에 도착하는지 본다. 10단계 진동 알림이 이 경로를 쓴다. 워치 리스너는 측정 서비스 안에 있으므로 측정을 켜 둔 상태에서 한다.
+- 도착 시간은 **왕복 시간으로 잰다**(2026-11-05 결정). 폰과 워치 시각이 어긋나 있어도 보정할 필요가 없기 때문이다. 폰은 일련번호를 담아 `/psafety/test`를 보내고 보낸 시각(`SystemClock.elapsedRealtime`)을 기억한다. 워치는 받자마자 같은 일련번호와 받은 쪽(`tracking`: 측정 서비스, `listener`: 매니페스트 등록 서비스)을 담아 `/psafety/test_reply`로 돌려준다. 폰은 회신이 온 시각과의 차이를 왕복 시간으로 기록한다. 기존 PING/PONG과 같은 구조다.
+- 워치 리스너 방식 확인: 워치에 매니페스트로 등록한 `WearableListenerService`를 하나 추가해 `/psafety/test`를 받는다(intent-filter `MESSAGE_RECEIVED`, `pathPrefix="/psafety/test"`). 관리자 워치처럼 측정 서비스가 없는 워치가 알림을 받으려면 이 방식이 필요하다. 센서를 쓰지 않는 서비스는 맞는 포그라운드 서비스 유형이 마땅치 않아 계속 띄워 두기 어렵기 때문이다. 기존 팀이 실패한 것은 폰 쪽 등록이므로 워치 쪽은 따로 확인한다. 측정이 켜져 있으면 두 리스너가 모두 받아 회신이 두 번 오므로, 회신의 받은 쪽 값으로 구분한다.
+- 워치: 패키지명 외에 아래 두 가지만 바꾼다.
+    - 측정 서비스(`SamsungTrackingService`)의 메시지 리스너에 `/psafety/test` 분기를 추가해, 받으면 logcat에 한 줄 남기고 `/psafety/test_reply`(받은 쪽 `tracking`)를 보낸다. 지금 리스너는 모르는 경로를 아무 기록 없이 버리므로(`else -> Unit`) 이 분기가 없으면 도착을 확인할 수 없다.
+    - 위 확인용 `WearableListenerService`. 받으면 logcat에 한 줄 남기고 `/psafety/test_reply`(받은 쪽 `listener`)를 보낸다.
 
 **가져올 기존 코드:** `SamsungManager.kt`의 `checkReachability`와 PING/PONG 부분, `MainActivity.java`의 SAMSUNG 블록 중 MethodChannel 등록, `samsung_watch_service.dart`의 `checkConnection`.
 
@@ -93,8 +96,8 @@ Project_3/
 
 - [ ] 연결 확인 버튼을 누르면 REACHABLE이 나온다
 - [ ] 워치 측정을 끄면 NOT_RESPONDING, 블루투스를 끄면 NOT_PAIRED가 나온다
-- [ ] 폰→워치 테스트 메시지가 워치에 도착한다. 워치 화면이 꺼져 있을 때와 휴식 단계(15초)일 때 각각 도착 시간을 잰다
-- [ ] 워치 측정을 끈 상태에서도 매니페스트 등록 `WearableListenerService`가 테스트 메시지를 받는다. 안 되면 10단계 관리자 워치 설계를 바꿔야 하므로 팀에 알린다
+- [ ] 폰→워치 테스트 메시지가 워치에 도착하고 회신이 돌아온다. 워치 화면이 켜져 있을 때·꺼져 있을 때·휴식 단계(15초)일 때 각각 왕복 시간을 10회 이상 재서 중앙값·최댓값을 기록했다
+- [ ] 워치 측정을 끈 상태에서도 매니페스트 등록 `WearableListenerService`가 테스트 메시지를 받아 `listener` 회신이 온다. 워치 화면이 꺼진 상태에서도 확인한다. 안 되면 10단계 관리자 워치 설계를 바꿔야 하므로 팀에 알린다
 
 **주의:** 메시지가 안 가면 폰 logcat에서 "Failed to deliver message to AppKey"를 찾는다. 이 로그가 있으면 패키지명이나 서명 키가 다른 것이다.
 
