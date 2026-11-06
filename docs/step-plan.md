@@ -226,6 +226,7 @@ Project_3/
 - 디버그용 CSV 내보내기: 기존 `CsvExporter.kt`를 가져와 기존 분석 툴 형식(`galaxy_watch_full_...csv`)을 유지한다. `ibi_list[ms]`, `ibi_status_list[code]` 열도 유지한다. 서버 업로드가 아니라 팀원이 직접 파일로 주고받는 것이며, 13단계 분석기 설계에 쓴다.
 - DB 암호화 방식(예: SQLCipher)을 여기서 정한다. 나중에 바꾸면 기존 데이터를 옮겨야 한다.
 - 디버그 메뉴의 '수집 기록' 화면(2026-11-05 추가): 기존 앱의 블록 라벨 화면을 가져와, 실험 중 활동 블록의 시작·끝을 초 단위로 남긴다. 수기 기록보다 정확해 13단계 데이터 라벨링에 쓴다. 블록 목록은 실험 활동(보행, 계단, 중량물 운반, 계단+중량물, 휴식 등)으로 바꾼다. 라벨은 기존처럼 `raw_samples`와 따로 저장하고, CSV를 내보낼 때 `label_block`, `label_posture`, `memo`, `wrist` 열로 합친다. 가져올 파일: `collect_screen.dart`, `collect_label_service.dart`, `CollectLabelStore.kt`, `CsvExporter.kt`의 라벨 병합 부분.
+- 시험 계정 추가(2026-11-06): 지금은 `worker01`, `manager01` 두 계정뿐이다. 같은 계정을 두 사람이 쓰면 한 사람이 로그아웃할 때 다른 사람도 최대 30분 뒤 로그인이 풀리고, 5단계부터는 워치 등록(`watch_node_id`)·작업자 상태(`worker_status` 1행)·FCM 토큰이 계정당 하나라 서로 덮어쓴다. `server/src/main/resources/db/seed-local/R__local_seed.sql`에 팀원 수만큼 작업자 계정(`worker02`~)과 관리자 계정(`manager02`~)을 더한다. 비밀번호는 기존 계정과 같게 두고, 원문은 저장소에 적지 않는다.
 
 **완료 기준**
 
@@ -237,6 +238,7 @@ Project_3/
 - [ ] 내보낸 CSV를 `CLAUDE.md`의 CSV 설명대로 읽을 수 있다
 - [ ] 쓰는 워치에서 IBI 목록이 실제로 채워지는지 확인해 `CLAUDE.md`에 기록했다(SM-R935N 등)
 - [ ] 수집 기록 화면에서 남긴 블록이 CSV의 `label_block`에 해당 구간 행마다 들어간다
+- [ ] 팀원마다 자기 작업자 계정이 있고, 관리자 계정이 2개 이상 있다(시드 파일, 공용 DB에서 로그인 확인)
 
 ### 5단계. 워치 연동 등록과 기기 상태
 
