@@ -1,0 +1,141 @@
+package com.safeshift.app
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.util.Log
+
+/**
+ * 화면이 꺼져도 워치 수신을 이어 가는 포그라운드 서비스. 작업자로 로그인했을 때만 켠다.
+ *
+ * 수신 자체는 [WatchLink]의 리스너가 한다. 이 서비스는 앱 프로세스를 살려 두고, 주기적으로 워치에
+ * 상태를 물어 연결이 돌아왔을 때 배터리·착용 값과 운영 일정이 다시 맞춰지게 한다.
+ */
+class WatchService : Service() {
+    private val handler = Handler(Looper.getMainLooper())
+
+    // 화면이 꺼지면 CPU가 잠들어 아래 주기 작업이 멈추므로 서비스가 도는 동안 CPU를 깨워 둔다.
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    /** 주기 작업. 하나가 실패해도 다음 주기가 예약되도록 순서를 지킨다. */
+    private val heartbeat = object : Runnable {
+        override fun run() {
+            handler.postDelayed(this, HEARTBEAT_INTERVAL_MS)
+            WatchLink.requestWatchState(applicationContext)
+            WatchVitals.writeSummary()
+        }
+    }
+
+    /** 알림을 띄워 포그라운드로 올리고 수신을 시작한다. */
+    override fun onCreate() {
+        super.onCreate()
+        if (!hasConnectPermission(this)) {
+            // 시스템이 재시작한 경우 권한이 없을 수 있다. connectedDevice 유형은 이 권한이 필요하다.
+            Log.w(TAG, "BLUETOOTH_CONNECT missing, stopping")
+            stopSelf()
+            return
+        }
+        startForeground(NOTIFICATION_ID, buildNotification())
+        wakeLock = getSystemService(PowerManager::class.java)
+            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "safeshift:watchRelay")
+            ?.apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        WatchLink.ensureListening(applicationContext)
+        VitalsLog.write(applicationContext, "service created")
+        heartbeat.run()
+    }
+
+    /** 시스템이 프로세스를 죽여도 다시 켜지도록 START_STICKY를 돌려준다. */
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        VitalsLog.write(applicationContext, "service start intent=${intent != null}")
+        return START_STICKY
+    }
+
+    /** 주기 작업을 멈추고 CPU 잠금을 푼다. */
+    override fun onDestroy() {
+        handler.removeCallbacks(heartbeat)
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+        VitalsLog.write(applicationContext, "service destroyed")
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    /** 포그라운드 서비스에 필요한 알림을 만든다. 채널은 처음 한 번만 실제로 만들어진다. */
+    private fun buildNotification(): Notification {
+        val channel = NotificationChannel(CHANNEL_ID, "워치 연결", NotificationManager.IMPORTANCE_LOW)
+        channel.setShowBadge(false)
+        getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
+        return Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+            .setContentTitle("SAFE SHIFT")
+            .setContentText("워치 수신 중")
+            .setOngoing(true)
+            .build()
+    }
+
+    companion object {
+        private const val TAG = "WatchService"
+        private const val CHANNEL_ID = "watch_connection"
+        private const val NOTIFICATION_ID = 3102
+
+        // 워치에 상태를 묻고 수신 기록을 남기는 간격.
+        private const val HEARTBEAT_INTERVAL_MS = 60_000L
+
+        // 작업자 세션이 있어 재부팅 뒤에도 서비스를 켜야 하는지 기록하는 곳.
+        // 토큰은 Flutter 보안 저장소에 있어 부팅 때 읽을 수 없으므로 이 표시만 따로 둔다.
+        private const val PREFS = "watch_service"
+        private const val KEY_ENABLED = "enabled"
+
+        /** connectedDevice 포그라운드 서비스에 필요한 권한이 있는지. */
+        fun hasConnectPermission(context: Context): Boolean =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+
+        /** 작업자 로그인 뒤 서비스를 켜고, 재부팅 때도 켜지도록 표시한다. 켜졌는지 돌려준다. */
+        fun enable(context: Context): Boolean {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ENABLED, true).apply()
+            return start(context)
+        }
+
+        /** 로그아웃하면 서비스를 끄고 표시와 메모리의 최신값을 지운다. */
+        fun disable(context: Context) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ENABLED, false).apply()
+            context.stopService(Intent(context, WatchService::class.java))
+            WatchVitals.clear()
+        }
+
+        /** 재부팅이나 앱 업데이트 뒤 호출한다. 작업자 세션이 있을 때만 서비스를 켠다. */
+        fun startIfEnabled(context: Context) {
+            if (context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)) start(context)
+        }
+
+        /** 서비스를 켠다. 시스템이 거부해도 앱이 죽지 않게 실패로만 돌려준다. */
+        private fun start(context: Context): Boolean {
+            if (!hasConnectPermission(context)) return false
+            return try {
+                context.startForegroundService(Intent(context, WatchService::class.java))
+                true
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "startForegroundService rejected", e)
+                false
+            } catch (e: SecurityException) {
+                Log.w(TAG, "startForegroundService rejected", e)
+                false
+            }
+        }
+    }
+}

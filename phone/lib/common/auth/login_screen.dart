@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../theme/app_colors.dart';
 import '../theme/app_text_styles.dart';
+import '../watch/watch_link.dart';
 import 'auth_service.dart';
 import 'role_home.dart';
 
@@ -22,6 +24,21 @@ class _LoginScreenState extends State<LoginScreen> {
 
   // 화면에 보여 주는 오류 문구. 없으면 null이다.
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _stopWatchReception();
+  }
+
+  /// 로그인 화면에 왔다면 세션이 없으므로 작업자 수신 서비스를 끈다. 로그아웃, 세션 만료, 시작 시 토큰 거절이 모두 여기로 온다.
+  Future<void> _stopWatchReception() async {
+    try {
+      await WatchLink.instance.stopVitalsService();
+    } on MissingPluginException {
+      // 네이티브가 없는 위젯 테스트에서는 끌 서비스가 없다.
+    }
+  }
 
   @override
   void dispose() {

@@ -1,12 +1,24 @@
 package com.safeshift.app
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 /** 앱의 시작 화면. Flutter를 띄우고, Flutter가 네이티브 워치 기능을 부를 채널을 연결한다. */
 class MainActivity : FlutterActivity() {
-    /** Flutter 엔진이 준비되면 워치 메시지 리스너를 등록하고 MethodChannel을 연결한다. */
+    // 권한 창의 결과를 기다리는 Flutter 호출. 없으면 null이다.
+    private var pendingPermissionResult: MethodChannel.Result? = null
+
+    /** Flutter 엔진이 준비되면 워치 메시지 리스너를 등록하고 채널을 연결한다. */
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         WatchLink.ensureListening(applicationContext)
@@ -22,13 +34,71 @@ class MainActivity : FlutterActivity() {
                     "sendTest" -> WatchLink.sendTest(applicationContext) { result.success(it) }
                     // 워치에 측정·휴식 일정 전송. 성공 여부를 돌려준다.
                     "sendRestSchedule" -> WatchLink.sendRestSchedule(applicationContext) { result.success(it) }
+                    // 수신에 필요한 권한 요청. 서비스를 켤 수 있으면 true를 돌려준다.
+                    "requestPermissions" -> requestWatchPermissions(result)
+                    // 작업자 수신 서비스 켜기. 켜졌으면 true를 돌려준다.
+                    "startVitalsService" -> result.success(WatchService.enable(applicationContext))
+                    // 작업자 수신 서비스 끄기.
+                    "stopVitalsService" -> {
+                        WatchService.disable(applicationContext)
+                        result.success(null)
+                    }
+                    // 배터리 최적화 제외 요청.
+                    "requestBatteryExemption" -> {
+                        requestBatteryExemption()
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }
+        // 신호별 최신값을 Flutter로 흘려보낸다.
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, VITALS_CHANNEL)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink) = WatchVitals.attachSink(events)
+
+                override fun onCancel(arguments: Any?) = WatchVitals.detachSink()
+            })
+    }
+
+    /** 블루투스 연결과 알림 권한을 요청한다. 이미 있으면 창을 띄우지 않는다. */
+    private fun requestWatchPermissions(result: MethodChannel.Result) {
+        val needed = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(Manifest.permission.BLUETOOTH_CONNECT)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
+        }.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (needed.isEmpty()) {
+            result.success(true)
+            return
+        }
+        // 이전 요청이 끝나지 않았다면 그 호출이 영원히 기다리지 않게 먼저 끝낸다.
+        pendingPermissionResult?.success(WatchService.hasConnectPermission(this))
+        pendingPermissionResult = result
+        requestPermissions(needed.toTypedArray(), PERMISSION_REQUEST_CODE)
+    }
+
+    /** 권한 창의 결과를 기다리던 Flutter 호출에 돌려준다. */
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != PERMISSION_REQUEST_CODE) return
+        pendingPermissionResult?.success(WatchService.hasConnectPermission(this))
+        pendingPermissionResult = null
+    }
+
+    /** 배터리 최적화에서 제외되지 않았으면 시스템 요청 창을 띄운다. */
+    @SuppressLint("BatteryLife")
+    private fun requestBatteryExemption() {
+        val power = getSystemService(PowerManager::class.java) ?: return
+        if (power.isIgnoringBatteryOptimizations(packageName)) return
+        startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
     }
 
     private companion object {
         // 워치 기능 채널 이름. lib/common/watch/watch_link.dart와 같아야 하므로 함께 바꾼다.
         const val WATCH_CHANNEL = "com.safeshift.app/watch"
+
+        // 생체 신호 채널 이름. lib/worker/worker_vitals_controller.dart와 같아야 하므로 함께 바꾼다.
+        const val VITALS_CHANNEL = "com.safeshift.app/watch/vitals"
+
+        const val PERMISSION_REQUEST_CODE = 3103
     }
 }

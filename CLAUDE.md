@@ -73,7 +73,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 진행 상황
 
-- 현재 단계: **2단계까지 완료, 3단계 시작 전(2026-11-05).** 묶음 A(0~2단계)가 끝났다.
+- 현재 단계: **3단계 진행 중(2026-11-06).** 묶음 A(0~2단계)가 끝났다.
+- 3단계(생체 신호 수신과 화면 표시): 진행 중(담당: 허재석), 브랜치 `step/03-vitals`. 폰 SM-S926N과 워치 SM-R935N에서 완료 기준 6개를 확인했고 PR 대기 중이다.
 - 2단계 완료(2026-11-05, PR #3, 태그 `step-02`, 담당: 허재석): 서버 로그인·JWT 역할 권한·Flyway 스키마와 폰 로그인·자동 로그인·역할별 탭을 만들었다. 1단계를 합친 상태로 폰 SM-S926N과 워치 SM-R935N에서 완료 기준 5개를 확인했다.
 - 1단계 완료(2026-11-05, PR #2, 태그 `step-01`, 담당: 허재석): 폰 SM-S926N과 워치 SM-R935N에서 연결 판정(REACHABLE·NOT_RESPONDING·NOT_PAIRED)과 테스트 메시지 왕복을 확인했다. 측정이 켜져 있으면 왕복 중앙값 70~90ms, 꺼져 있으면 매니페스트 리스너가 받아 370~715ms다. 측정값은 [step-plan.md](docs/step-plan.md) 1단계에 있다.
 - 0단계 완료(2026-11-05, PR #1, 태그 `step-00`): 폰·워치·서버 프로젝트가 빌드되고 서버 `/api/health`가 로컬 MySQL로 200을 돌려준다. 워치는 SM-R935N에서 측정 서비스와 PPG·ACC·HR 수신을, 폰은 SM-S926N에서 실행을 확인했다. 팀원 간 APK 덮어 설치는 폰·워치 모두 양방향으로 통과했다(인증서 SHA-256 일치).
@@ -84,7 +85,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 2026-11-04에 `bio_data/`의 Watch6·Watch7 CSV와 기술 검토로 남긴 항목이다. 확인되면 체크하고 결과를 아래 "Sensor SDK 참고 사항"이나 `docs/`에 반영한다.
 
 - [ ] **Watch8에서도 `green_status` -1 문제가 사라졌는지:** -1 문제는 Watch8(SM-L325N)에서 났는데, 이번 CSV에는 Watch8 기록이 없다. Watch8로 수집해 `ppg_green_status` 분포를 확인한다.
-- [ ] **EDA가 수집되지 않는 이유:** Watch6·Watch7 CSV 세 개 모두 `eda[uS]` 값이 한 건도 없다. 기종이 EDA를 지원하지 않는지, 워치 앱 설정이나 스케줄 문제인지 확인한다. 기존 워치 코드 주석에는 2026-09-18 실기기에서 `EDA_CONTINUOUS`가 지원 목록에 있었다고 적혀 있지만 기종이 없다. EDA가 Watch8 이후만 지원된다면 "Watch8은 EDA는 되지만 PPG가 안 되고, Watch6·7은 반대"일 수 있어, Watch8 재확인 때 함께 본다. EDA는 앱에 보여 줄 신호 4종 중 하나라 결과에 따라 요구사항을 조정해야 할 수 있다.
+- [x] **EDA가 수집되지 않는 이유(SM-R935N은 해결):** 2026-11-06 SM-R935N의 지원 트래커 목록에 `EDA_CONTINUOUS`가 없었고 SDK가 `not Supported on this device`로 거절했다. 이 기종은 EDA를 측정할 수 없고 앱은 카드에 `-`를 표시한다. 다른 기종은 아래 내용으로 확인한다. Watch6·Watch7 CSV 세 개 모두 `eda[uS]` 값이 한 건도 없다. 기종이 EDA를 지원하지 않는지, 워치 앱 설정이나 스케줄 문제인지 확인한다. 기존 워치 코드 주석에는 2026-09-18 실기기에서 `EDA_CONTINUOUS`가 지원 목록에 있었다고 적혀 있지만 기종이 없다. EDA가 Watch8 이후만 지원된다면 "Watch8은 EDA는 되지만 PPG가 안 되고, Watch6·7은 반대"일 수 있어, Watch8 재확인 때 함께 본다. EDA는 앱에 보여 줄 신호 4종 중 하나라 결과에 따라 요구사항을 조정해야 할 수 있다.
 - [ ] **폰 계산 HR1(`hr_raw`)이 드물게 나오는 이유:** 전송 주기 8초마다 나와야 하는데 간격 중앙값이 8~40초였고, 11-03 Watch6 파일은 PPG 약 7만 행에 HR1이 59건뿐이다. 13단계에서 HR1을 쓸지 정하기 전에 원인(추정기 조건, 전송 묶음 등)을 확인한다.
 - [ ] **워치 배터리가 8시간을 버티는지:** Watch6(11-03) 측정 중 73분 동안 84%→70%(시간당 약 11.5%, 완충 시 약 8.7시간)였다. SpO2·알림 화면·진동을 넣기 전 수치라 여유가 거의 없다. 4단계 8시간 수집에서 잰다.
 - [x] **워치에서 매니페스트 등록 `WearableListenerService`가 동작하는지:** 동작한다(2026-11-05, SM-R935N). 결과는 아래 "워치·폰 통신 규칙"에 있다.
@@ -109,7 +110,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 기존 폰 앱은 매니페스트에 등록한 `WearableListenerService`가 동작하지 않아 런타임 `MessageClient` 리스너를 쓴다. 워치 앱의 리스너는 측정 서비스가 돌 때만 등록된다.
 - 워치에서는 매니페스트 등록 `WearableListenerService`가 동작한다(2026-11-05, SM-R935N). 측정을 끈 상태에서 화면이 켜져 있을 때·꺼져 있을 때 각각 10/10회 받았고, 앱 프로세스가 없을 때도 메시지가 프로세스를 띄웠다(첫 왕복 1,065ms, 이후 중앙값 약 400ms).
 - 폰 블루투스를 꺼도 워치가 Wi-Fi에 있으면 `connectedNodes`에 남고 PING은 클라우드 경로로 넘어가 블루투스가 돌아온 뒤에야 답이 온다(2026-11-05). 그래서 연결 판정은 `isNearby`인 기기만 센다. 워치 Wi-Fi까지 꺼진 직후에는 목록에 남아도 전송이 `TARGET_NODE_NOT_CONNECTED`(4000)로 바로 실패한다.
-- 폰의 Flutter↔네이티브 워치 채널은 MethodChannel `com.safeshift.app/watch` 하나로 두고, 단계마다 메서드를 추가한다(2026-11-05 결정). 기존 앱의 `com.lifecare.p_safety_solution/samsung/...` 채널 이름은 쓰지 않는다. 메시지 경로(`/psafety/...`)는 기존 것을 그대로 쓴다.
+- 폰의 Flutter↔네이티브 워치 채널은 MethodChannel `com.safeshift.app/watch` 하나로 두고, 단계마다 메서드를 추가한다(2026-11-05 결정). 생체 신호 최신값은 EventChannel `com.safeshift.app/watch/vitals` 하나로 보낸다(2026-11-06). 기존 앱의 `com.lifecare.p_safety_solution/samsung/...` 채널 이름은 쓰지 않는다. 메시지 경로(`/psafety/...`)는 기존 것을 그대로 쓴다.
 - 기존 연결 판정은 10초마다 점검하고 20초 동안 데이터가 없으면 끊김이다. 측정 휴식 15초와 겹치므로 알림용 판정은 60초 유예를 둔다.
 
 ## Sensor SDK 참고 사항
@@ -117,7 +118,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Sensor SDK는 에뮬레이터에서 동작하지 않는다. 실제 Galaxy Watch4 이상이 필요하고, 워치의 Health Platform에서 개발자 모드를 켜야 한다(Health Platform 버전 정보를 여러 번 탭).
 - **`green_status` -1 문제는 이후 수집에서 나타나지 않았다.** 2026-10-22 Galaxy Watch8(SM-L325N, Health Platform 1.7.00.05)에서는 `PPG_CONTINUOUS`의 `green_status`가 항상 -1("상위 우선순위 센서 동작 중")이고 Green 값이 0 근처 잡음, 삼성 HR도 대부분 -10이었다. 2026-10-30·11-03에 Galaxy Watch6 2대와 Watch7로 수집한 CSV에서는 PPG 행 전부(약 10만 행)가 status 0이고 측정 중 25Hz로 들어왔다. Watch8을 다시 쓸 때는 첫 수집에서 `ppg_green_status` 분포를 확인한다.
 - **2026-10-30·11-03 수집(Watch6·Watch7)에서 확인한 사항:** EDA 값이 한 건도 없었다(기종 지원 여부 확인 필요). SpO2는 Watch7에서 11건 들어왔지만 값이 모두 0이고 status는 -4 또는 0이었다. 폰 계산 HR1(`hr_raw`)은 전송 주기 8초보다 드물게(간격 중앙값 8~40초) 나왔다. 삼성 HR은 약 1Hz이고, Watch6(11-03)는 74%가 status 1이었다.
-- SDK 데이터 특이사항: 화면이 꺼져 있으면 데이터가 배치로 한꺼번에 들어온다. HR 배치에서는 IBI 전체가 첫 데이터 포인트에만 담긴다. `hr_status`가 1이면 성공, -2는 움직임, -3은 미착용, -8/-10은 신호 약함이다.
+- SDK 데이터 특이사항: 화면이 꺼져 있으면 데이터가 배치로 한꺼번에 들어온다. HR 배치에서는 IBI 전체가 첫 데이터 포인트에만 담긴다. `hr_status`가 1이면 성공, -2는 움직임, -3은 미착용, -8/-10은 신호 약함이다. 착용 중에도 유효·무효가 몇 초 단위로 섞여 들어오므로(2026-11-06 SM-R935N), 폰은 마지막 유효 값을 30초 유지하고 그동안 유효 값이 없을 때만 신호 약함으로 본다.
 - SpO2는 연속 측정이 없고 `SPO2_ON_DEMAND`뿐이다. 다른 광학 센서와 동시에 켜면 서로 간섭하므로 PPG를 끄고 재야 하고, 약 30초 동안 팔을 움직이지 않아야 한다. 기존 코드 기준으로 한 번 시작하면 스스로 멈추지 않아 측정 창이 끝나면 직접 해제한다. 현재 워치 스케줄에는 SpO2가 없어 측정되지 않는다(워치 0.1.5 이하만 측정).
 
 ## 수집 생체 신호와 CSV 형식
@@ -130,7 +131,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | 3축 가속도 | `acc_x[raw]`, `acc_y[raw]`, `acc_z[raw]` | `ACCELEROMETER_CONTINUOUS` | 25Hz | 상태 코드 없음 |
 | 심박(삼성 HR, HR2) | `hr_device[bpm]`, `hr_device_status[code]` | `HEART_RATE_CONTINUOUS` | 약 1Hz | status 1 |
 | 박동 간격(IBI) | `ibi_list[ms]`, `ibi_status_list[code]` | `HEART_RATE_CONTINUOUS` | HR과 함께 | `;`로 구분된 목록, status 의미는 SDK 문서 확인 필요 |
-| 피부·주변 온도 | `temp_object[degC]`, `temp_ambient[degC]`, `temp_status[code]` | `SKIN_TEMPERATURE_CONTINUOUS`(기본), `SKIN_TEMPERATURE_ON_DEMAND` | 약 120초(측정 주기당 1회, Watch6 실측) | status 0 |
+| 피부·주변 온도 | `temp_object[degC]`, `temp_ambient[degC]`, `temp_status[code]` | `SKIN_TEMPERATURE_CONTINUOUS`(기본), `SKIN_TEMPERATURE_ON_DEMAND` | 약 120초(측정 주기당 1회, Watch6 실측, SM-R935N 2026-11-06 120초) | status 0 |
 | 피부 전도도(EDA) | `eda[uS]`, `eda_status[code]` | `EDA_CONTINUOUS` | 기본 60초 중 30초만 켬. Watch6·Watch7 수집에서는 값 없음 | status 의미 미문서화 |
 | 혈중 산소(SpO2) | `spo2[%]`, `spo2_hr[bpm]`, `spo2_status[code]` | `SPO2_ON_DEMAND` | 현재 미측정 | 스케줄에 없어 대부분 빈칸. 들어와도 값 0·status -4인 경우가 있었음 |
 | 폰 계산 심박(HR1) | `hr_raw[bpm]` | 폰이 PPG Green으로 계산 | 2초 또는 전송 주기(기본 8초) | 0.5~4Hz 필터, 최근 8초 구간 |
