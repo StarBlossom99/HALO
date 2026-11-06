@@ -126,7 +126,20 @@ flowchart LR
 | `/psafety/samsung/pong` | 워치 → 폰 | 빈 값 |
 | `/psafety/test` | 폰 → 워치 | 일련번호. 10단계 진동 알림도 이 경로를 쓴다 |
 | `/psafety/test_reply` | 워치 → 폰 | `<일련번호>,<받은 쪽>`. 받은 쪽은 `tracking` 또는 `listener` |
-| `/psafety/samsung/set_schedule` | 폰 → 워치 | `{"steps":[{"name","ms","sensors","sleep"}]}`. 1단계에서는 휴식 측정 버튼만 보낸다. 워치가 저장해 다시 켜도 유지한다 |
+| `/psafety/samsung/set_schedule` | 폰 → 워치 | `{"steps":[{"name","ms","sensors","sleep"}],"edaDuty":{"onMs","periodMs"}}`. 3단계부터 측정 서비스가 응답하면 운영 일정을 보낸다. 워치가 저장해 다시 켜도 유지하고, 같은 내용이면 무시한다 |
+
+3단계에서 추가로 쓰기 시작한 메시지는 다음과 같다. 경로 문자열은 폰 `WatchVitals.kt`와 워치 `WatchDataRelay.kt`에 따로 있으므로 함께 바꾼다.
+
+| 경로 | 방향 | 내용 |
+| --- | --- | --- |
+| `/psafety/samsung/set_interval` | 폰 → 워치 | 내용은 쓰지 않는다. 워치가 배터리, 착용, `watch_info`를 다시 보낸다. 폰은 1분마다 보낸다 |
+| `/psafety/samsung/watch_info` | 워치 → 폰 | `{"version","schedule","eda"}`. `eda`는 워치 0.1.13부터 있고 EDA 지원 여부다. 아직 모르면 키가 없다(2026-11-06) |
+| `/psafety/samsung/chunk` | 워치 → 폰 | `{"e","id","path","data"}`. 센서 묶음. `path`는 `hr_device`, `temperature`, `eda`, `ppg_raw`, `acc` 경로다 |
+| `/psafety/samsung/ack` | 폰 → 워치 | 받은 청크 `id` 목록(JSON 배열). 워치는 ACK받지 못한 청크를 20초마다 다시 보내고 12시간까지 보관한다 |
+| `/psafety/samsung/battery` | 워치 → 폰 | `{"percent","charging","t"}` |
+| `/psafety/samsung/wear` | 워치 → 폰 | `{"worn","t"}` |
+
+3단계에서는 저장소가 없어 ACK한 청크의 값은 최신값으로만 남는다. 폰 내부 DB 저장은 4단계에서 붙인다.
 
 ## 알림 흐름
 

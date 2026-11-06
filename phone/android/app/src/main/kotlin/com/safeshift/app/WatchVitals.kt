@@ -1,0 +1,323 @@
+package com.safeshift.app
+
+import android.content.Context
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.util.Log
+import com.google.android.gms.wearable.Wearable
+import io.flutter.plugin.common.EventChannel
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * 워치가 보낸 생체 신호를 받아 신호별 최신값을 메모리에 들고 있는 네이티브 담당 객체.
+ *
+ * - 청크 수신과 ACK: 워치는 청크를 ACK받을 때까지 다시 보내므로 받으면 ACK한다. 3단계는 저장하지
+ *   않으므로 ACK한 청크의 값은 최신값으로만 남는다. 폰 내부 DB 저장은 4단계에서 붙인다.
+ * - 측정 시각 기준: 화면이 꺼져 있으면 묶음이 늦게 오거나 순서가 섞이므로, 수신 시각이 아니라
+ *   측정 시각이 가장 늦은 유효 값을 최신값으로 삼는다.
+ * - 화면 갱신: 묶음이 몰려도 Flutter로는 [PUBLISH_INTERVAL_MS]에 한 번만 보낸다.
+ *
+ * JSON 파싱은 전용 스레드에서 한다. PPG 청크가 몰릴 때 메인 스레드가 막히면 ANR이 나기 때문이다.
+ */
+object WatchVitals {
+    // logcat에서 이 클래스의 로그를 찾을 때 쓰는 태그.
+    private const val TAG = "WatchVitals"
+
+    // 워치와 주고받는 메시지 경로. 워치의 WatchDataRelay.kt와 문자열이 같아야 하므로 함께 바꾼다.
+    private const val PATH_CHUNK = "/psafety/samsung/chunk"
+    private const val PATH_ACK = "/psafety/samsung/ack"
+    private const val PATH_PPG_RAW = "/psafety/samsung/ppg_raw"
+    private const val PATH_ACC = "/psafety/samsung/acc"
+    private const val PATH_HR_DEVICE = "/psafety/samsung/hr_device"
+    private const val PATH_TEMPERATURE = "/psafety/samsung/temperature"
+    private const val PATH_EDA = "/psafety/samsung/eda"
+    private const val PATH_BATTERY = "/psafety/samsung/battery"
+    private const val PATH_WEAR = "/psafety/samsung/wear"
+    private const val PATH_WATCH_INFO = "/psafety/samsung/watch_info"
+
+    // 유효한 값의 상태 코드. CLAUDE.md "수집 생체 신호" 표를 따른다. EDA는 의미가 문서화되지 않아
+    // 다른 센서와 같은 0으로 두었다.
+    private const val HR_STATUS_VALID = 1
+    private const val TEMP_STATUS_VALID = 0
+    private const val EDA_STATUS_VALID = 0
+
+    // 청크를 받은 뒤 이만큼 기다렸다가 ACK를 한 번에 보낸다.
+    private const val ACK_DELAY_MS = 300L
+
+    // 재전송을 걸러 내려고 기억하는 청크 수. 워치의 전송 창보다 충분히 크다.
+    private const val MAX_SEEN_CHUNKS = 20_000
+
+    // Flutter로 최신값을 보내는 최소 간격.
+    private const val PUBLISH_INTERVAL_MS = 1_000L
+
+    // 유효한 값 없이 이 시간이 지나야 신호 약함으로 본다. 워치 HR은 정상 착용 중에도 유효·무효가
+    // 몇 초 단위로 섞여 들어오므로, 표본 하나로 판단하면 카드가 깜빡인다.
+    private const val SIGNAL_HOLD_MS = 30_000L
+
+    /** 신호 하나의 마지막 유효 값과, 유효 여부와 상관없는 마지막 표본의 측정 시각. */
+    private class Signal(val validStatus: Int) {
+        var value: Double? = null
+        var validAt: Long? = null
+        var sampleAt: Long? = null
+
+        /** 표본 하나를 반영한다. 늦게 도착한 오래된 표본은 최신값을 덮어쓰지 못한다. */
+        fun add(sampleValue: Double, measuredAt: Long, status: Int) {
+            val latestValid = validAt
+            if (status == validStatus && (latestValid == null || measuredAt >= latestValid)) {
+                value = sampleValue
+                validAt = measuredAt
+            }
+            val latestSample = sampleAt
+            if (latestSample == null || measuredAt >= latestSample) sampleAt = measuredAt
+        }
+
+        /** 마지막 유효 값을 아직 보여 줘도 되는지. */
+        val valid: Boolean
+            get() {
+                val sample = sampleAt ?: return false
+                val lastValid = validAt ?: return false
+                return sample - lastValid <= SIGNAL_HOLD_MS
+            }
+
+        /** 화면에 보여 줄 측정 시각. 신호가 약하면 마지막 표본의 시각이다. */
+        val shownAt: Long?
+            get() = if (valid) validAt else sampleAt
+
+        /** 값을 모두 지운다. */
+        fun clear() {
+            value = null
+            validAt = null
+            sampleAt = null
+        }
+    }
+
+    // 파싱과 상태 변경을 모두 이 스레드에서 하므로 아래 변수에 잠금이 필요 없다.
+    private val workerThread = HandlerThread("watch-vitals").apply { start() }
+    private val worker = Handler(workerThread.looper)
+    private val main = Handler(Looper.getMainLooper())
+
+    private lateinit var appContext: Context
+
+    // Flutter 쪽 수신자. 화면이 없으면 null이고, 메인 스레드에서만 쓴다.
+    private var sink: EventChannel.EventSink? = null
+
+    // 재전송 판별용으로 받은 청크를 기억한다. 넣은 순서가 유지되어 오래된 것부터 지운다.
+    private val seenChunks = LinkedHashSet<String>()
+
+    // 워치별로 아직 보내지 않은 ACK 청크 번호.
+    private val pendingAcks = mutableMapOf<String, MutableList<Long>>()
+
+    // 신호별 최신값.
+    private val hr = Signal(HR_STATUS_VALID)
+    private val temperature = Signal(TEMP_STATUS_VALID)
+    private val eda = Signal(EDA_STATUS_VALID)
+    private var batteryPercent: Int? = null
+    private var charging: Boolean? = null
+    private var worn: Boolean? = null
+    private var edaSupported: Boolean? = null
+    private var watchVersion: String? = null
+    private var lastReceivedAt: Long? = null
+
+    // 다음 기록 때까지 모은 신호별 표본 수. 3단계 완료 기준의 주기 측정에 쓴다.
+    private val counts = sortedMapOf<String, Int>()
+
+    // 다음 기록 때까지 모은 신호별 상태 코드 표본 수. 키는 "ppg:0"처럼 신호와 코드를 잇는다.
+    private val statusCounts = sortedMapOf<String, Int>()
+
+    // 화면으로 보낼 변경이 예약돼 있는지.
+    private var publishScheduled = false
+
+    // 워치 앱이 응답한 뒤 운영 일정을 보냈는지.
+    private var scheduleSent = false
+
+    private val flushAcks = Runnable { sendAcks() }
+    private val publish = Runnable {
+        publishScheduled = false
+        val snapshot = snapshot()
+        main.post { sink?.success(snapshot) }
+    }
+
+    /** 앱 컨텍스트를 기억한다. [WatchLink.ensureListening]이 메시지를 받기 전에 부른다. */
+    fun init(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    /** Flutter 수신자를 연결한다. 화면이 다시 켜지면 바로 최신값을 보여 주도록 한 번 보낸다. */
+    fun attachSink(eventSink: EventChannel.EventSink) {
+        sink = eventSink
+        worker.post { schedulePublish() }
+    }
+
+    /** Flutter 수신자를 끊는다. 서비스는 화면과 상관없이 계속 받는다. */
+    fun detachSink() {
+        sink = null
+    }
+
+    /** 로그아웃하면 이전 작업자의 값이 남지 않게 지운다. */
+    fun clear() {
+        worker.post {
+            hr.clear()
+            temperature.clear()
+            eda.clear()
+            batteryPercent = null
+            charging = null
+            worn = null
+            edaSupported = null
+            watchVersion = null
+            lastReceivedAt = null
+            scheduleSent = false
+            schedulePublish()
+        }
+    }
+
+    /** 워치 메시지를 전용 스레드로 넘긴다. 잘못된 메시지 하나가 앱을 멈추면 안 되므로 버린다. */
+    fun onMessage(path: String, nodeId: String, data: ByteArray) {
+        worker.post {
+            try {
+                val json = String(data, Charsets.UTF_8)
+                if (path == PATH_CHUNK) onChunk(json, nodeId) else dispatch(path, json)
+                schedulePublish()
+            } catch (e: Exception) {
+                Log.w(TAG, "dropping unparseable message on $path", e)
+            }
+        }
+    }
+
+    /** 지금까지 모은 표본 수를 기록 파일에 쓰고 비운다. [WatchService]가 주기적으로 부른다. */
+    fun writeSummary() {
+        worker.post {
+            VitalsLog.write(
+                appContext,
+                "summary samples=$counts status=$statusCounts battery=$batteryPercent worn=$worn " +
+                    "edaSupported=$edaSupported lastReceivedAt=$lastReceivedAt",
+            )
+            counts.clear()
+            statusCounts.clear()
+        }
+    }
+
+    /** 청크 하나를 처리한다. 재전송이면 값은 건너뛰고 ACK만 다시 보낸다. */
+    private fun onChunk(json: String, nodeId: String) {
+        val chunk = JSONObject(json)
+        val id = chunk.getLong("id")
+        val key = chunk.getString("e") + ":" + id
+        if (seenChunks.add(key)) {
+            if (seenChunks.size > MAX_SEEN_CHUNKS) seenChunks.remove(seenChunks.first())
+            // 내용이 잘못된 청크도 ACK한다. 안 그러면 워치가 영원히 다시 보낸다.
+            try {
+                dispatch(chunk.getString("path"), chunk.get("data").toString())
+            } catch (e: Exception) {
+                Log.w(TAG, "dropping unparseable chunk $key", e)
+            }
+        }
+        pendingAcks.getOrPut(nodeId) { mutableListOf() } += id
+        worker.removeCallbacks(flushAcks)
+        worker.postDelayed(flushAcks, ACK_DELAY_MS)
+    }
+
+    /** 모아 둔 ACK를 워치별로 보낸다. 전송에 실패하면 워치가 재전송하므로 다시 시도하지 않는다. */
+    private fun sendAcks() {
+        val acks = pendingAcks.toMap()
+        pendingAcks.clear()
+        acks.forEach { (nodeId, ids) ->
+            Wearable.getMessageClient(appContext)
+                .sendMessage(nodeId, PATH_ACK, JSONArray(ids).toString().toByteArray())
+                .addOnFailureListener { e -> Log.w(TAG, "ack send failed", e) }
+        }
+    }
+
+    /** 경로에 따라 신호별 처리로 나눈다. 이번 단계에서 쓰지 않는 경로는 무시한다. */
+    private fun dispatch(path: String, json: String) {
+        lastReceivedAt = System.currentTimeMillis()
+        when (path) {
+            PATH_HR_DEVICE -> collect(hr, JSONArray(json), "hr") { it.getDouble("bpm") }
+            PATH_TEMPERATURE -> collect(temperature, JSONArray(json), "temperature") { it.getDouble("objectTemp") }
+            PATH_EDA -> collect(eda, JSONArray(json), "eda") { it.getDouble("skinConductance") }
+            PATH_PPG_RAW -> countPpg(JSONArray(json))
+            PATH_ACC -> logBatch("acc", JSONArray(json))
+            PATH_BATTERY -> {
+                val status = JSONObject(json)
+                batteryPercent = status.getInt("percent")
+                charging = status.optBoolean("charging")
+            }
+            PATH_WEAR -> worn = JSONObject(json).getBoolean("worn")
+            PATH_WATCH_INFO -> onWatchInfo(JSONObject(json))
+            else -> Log.d(TAG, "ignoring $path")
+        }
+    }
+
+    /** 표본 묶음 [samples]를 측정 시각 기준으로 [signal]에 반영하고 상태 코드 분포를 센다. */
+    private fun collect(signal: Signal, samples: JSONArray, name: String, value: (JSONObject) -> Double) {
+        for (index in 0 until samples.length()) {
+            val sample = samples.getJSONObject(index)
+            val status = sample.getInt("status")
+            signal.add(value(sample), sample.getLong("t"), status)
+            countStatus(name, status)
+        }
+        logBatch(name, samples)
+    }
+
+    /** 신호 [name]의 상태 코드 [status] 표본을 하나 센다. */
+    private fun countStatus(name: String, status: Int) {
+        val key = "$name:$status"
+        statusCounts[key] = (statusCounts[key] ?: 0) + 1
+    }
+
+    /** 묶음의 표본 수와 측정 시각 범위를 기록한다. 주기와 공백을 이 기록으로 잰다. 값은 적지 않는다. */
+    private fun logBatch(name: String, samples: JSONArray) {
+        val size = samples.length()
+        counts[name] = (counts[name] ?: 0) + size
+        if (size == 0) return
+        val first = samples.getJSONObject(0).getLong("t")
+        val last = samples.getJSONObject(size - 1).getLong("t")
+        VitalsLog.write(appContext, "$name size=$size first=$first last=$last")
+    }
+
+    /** PPG 표본 수와 Green 상태 코드 분포를 센다. 값은 3단계에서 쓰지 않는다. */
+    private fun countPpg(samples: JSONArray) {
+        logBatch("ppg", samples)
+        for (index in 0 until samples.length()) {
+            countStatus("ppg", samples.getJSONObject(index).optInt("greenStatus", Int.MIN_VALUE))
+        }
+    }
+
+    /** 워치 앱 정보를 기억한다. 이 메시지는 측정 서비스가 돌 때만 오므로 이때 운영 일정을 보낸다. */
+    private fun onWatchInfo(info: JSONObject) {
+        watchVersion = info.optString("version")
+        edaSupported = if (info.has("eda")) info.getBoolean("eda") else edaSupported
+        VitalsLog.write(appContext, "watchInfo version=$watchVersion edaSupported=$edaSupported")
+        if (scheduleSent) return
+        scheduleSent = true
+        WatchLink.sendOperatingSchedule(appContext) { sent ->
+            VitalsLog.write(appContext, "schedule sent=$sent")
+            if (!sent) worker.post { scheduleSent = false }
+        }
+    }
+
+    /** 변경을 묶어 [PUBLISH_INTERVAL_MS]마다 한 번만 Flutter로 보내도록 예약한다. */
+    private fun schedulePublish() {
+        if (publishScheduled) return
+        publishScheduled = true
+        worker.postDelayed(publish, PUBLISH_INTERVAL_MS)
+    }
+
+    /** Flutter로 보낼 최신값 묶음. 키는 `worker_vitals_controller.dart`와 같아야 한다. */
+    private fun snapshot(): Map<String, Any?> = mapOf(
+        "hr" to hr.value,
+        "hrAt" to hr.shownAt,
+        "hrValid" to hr.valid,
+        "temperature" to temperature.value,
+        "temperatureAt" to temperature.shownAt,
+        "temperatureValid" to temperature.valid,
+        "eda" to eda.value,
+        "edaAt" to eda.shownAt,
+        "edaValid" to eda.valid,
+        "edaSupported" to edaSupported,
+        "battery" to batteryPercent,
+        "charging" to charging,
+        "worn" to worn,
+        "lastReceivedAt" to lastReceivedAt,
+    )
+}

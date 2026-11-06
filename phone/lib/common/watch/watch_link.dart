@@ -81,6 +81,26 @@ class WatchLink {
     return await _channel.invokeMethod<bool>('sendRestSchedule') ?? false;
   }
 
+  /// 수신에 필요한 권한을 요청한다. 수신 서비스를 켤 수 있으면 true를 돌려준다.
+  Future<bool> requestPermissions() async {
+    return await _channel.invokeMethod<bool>('requestPermissions') ?? false;
+  }
+
+  /// 작업자 수신 서비스를 켠다. 켜졌으면 true를 돌려준다.
+  Future<bool> startVitalsService() async {
+    return await _channel.invokeMethod<bool>('startVitalsService') ?? false;
+  }
+
+  /// 작업자 수신 서비스를 끈다.
+  Future<void> stopVitalsService() async {
+    await _channel.invokeMethod<void>('stopVitalsService');
+  }
+
+  /// 배터리 최적화 제외를 요청한다. 이미 제외돼 있으면 창이 뜨지 않는다.
+  Future<void> requestBatteryExemption() async {
+    await _channel.invokeMethod<void>('requestBatteryExemption');
+  }
+
   /// 테스트 메시지를 1회 보내고 받은 쪽별 왕복 시간을 돌려준다.
   Future<WatchTestResult> sendTest() async {
     final result = await _channel.invokeMapMethod<String, Object?>('sendTest');

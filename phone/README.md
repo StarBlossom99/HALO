@@ -9,3 +9,5 @@
 - 아이콘: SAFE SHIFT 로고로 교체했다(워치 앱과 같은 이미지).
 - 서명: 디버그·릴리스 모두 저장소 옆 `signing/`의 팀 키를 쓴다(`android/app/build.gradle.kts`).
 - 워치 통신: `play-services-wearable:19.0.0`을 쓴다. 네이티브는 `WatchLink.kt`, Dart는 `lib/common/watch/watch_link.dart`이고 채널은 `com.safeshift.app/watch` 하나다.
+- 생체 신호: `WatchVitals.kt`가 청크 수신·ACK·신호별 최신값을 맡고, `WatchService.kt`(포그라운드 서비스)가 화면이 꺼져도 수신을 이어 간다. 작업자로 로그인하면 켜고 로그인 화면에서 끈다. 값은 저장하지 않으며 Dart는 `lib/worker/worker_vitals_controller.dart`로 받는다.
+- 수신 기록: 생체 값 없이 표본 수와 측정 시각만 남긴다. 꺼내는 방법은 `adb exec-out run-as com.safeshift.app cat files/vitals_log.txt`다.

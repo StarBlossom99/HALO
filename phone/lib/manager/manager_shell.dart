@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../common/auth/role_shell.dart';
 
-/// 관리자 화면. 탭 구성은 safe-shift.html과 같다.
+/// 관리자 화면. 탭 구성은 safe-shift 시안과 같다.
 class ManagerShell extends StatelessWidget {
   const ManagerShell({super.key});
 

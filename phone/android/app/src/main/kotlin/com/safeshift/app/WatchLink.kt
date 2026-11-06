@@ -13,7 +13,8 @@ import com.google.android.gms.wearable.Wearable
  *
  * - 연결 확인: PING을 보내고 PONG을 기다려 워치 상태를 판정한다.
  * - 왕복 시간 측정: 테스트 메시지를 보내고 회신까지 걸린 시간을 잰다.
- * - 측정 일정 전송: 워치에 측정·휴식 일정을 보낸다(1단계 측정용).
+ * - 측정 일정 전송: 워치에 측정·휴식 일정을 보낸다.
+ * - 생체 신호 메시지는 [WatchVitals]로 넘긴다.
  *
  * 메시지 수신은 매니페스트에 등록한 WearableListenerService가 아니라 실행 중에 붙이는
  * [MessageClient] 리스너로 받는다. 기존 앱이 폰에서 매니페스트 방식을 썼을 때 Play 서비스가
@@ -39,10 +40,15 @@ object WatchLink {
     private const val PATH_TEST = "/psafety/test"
     private const val PATH_TEST_REPLY = "/psafety/test_reply"
     private const val PATH_SET_SCHEDULE = "/psafety/samsung/set_schedule"
+    private const val PATH_SET_INTERVAL = "/psafety/samsung/set_interval"
 
     // 워치에 보내는 측정 일정의 길이. 설계 기본값인 측정 105초 + 휴식 15초다.
     private const val SCHEDULE_MEASURE_MS = 105_000L
     private const val SCHEDULE_REST_MS = 15_000L
+
+    // EDA는 기존 기본값대로 60초 중 30초만 켠다.
+    private const val EDA_ON_MS = 30_000L
+    private const val EDA_PERIOD_MS = 60_000L
 
     // PONG을 기다리는 최대 시간. 넘기면 NOT_RESPONDING이다.
     private const val PING_TIMEOUT_MS = 5_000L
@@ -99,7 +105,7 @@ object WatchLink {
         when (event.path) {
             PATH_PONG -> finishCheck(Reachability.REACHABLE)
             PATH_TEST_REPLY -> onTestReply(String(event.data, Charsets.UTF_8))
-            else -> Unit
+            else -> WatchVitals.onMessage(event.path, event.sourceNodeId, event.data)
         }
     }
 
@@ -107,6 +113,7 @@ object WatchLink {
     fun ensureListening(context: Context) {
         if (listening) return
         listening = true
+        WatchVitals.init(context)
         Wearable.getMessageClient(context.applicationContext).addListener(messageListener)
         Log.i(TAG, "MessageClient listener registered")
     }
@@ -206,12 +213,41 @@ object WatchLink {
         if (round.roundTripMs.size == 2) finishTest() else handler.postDelayed(testTimeout, SECOND_REPLY_GRACE_MS)
     }
 
+    /** 측정 단계 이름이 [measureName]인 운영 일정(측정 105초 + 휴식 15초) JSON을 만든다. */
+    private fun scheduleJson(measureName: String): String =
+        """{"steps":[""" +
+            """{"name":"$measureName","ms":$SCHEDULE_MEASURE_MS,""" +
+            """"sensors":["ppg","temp_c","acc","hr","eda"]},""" +
+            """{"name":"rest","ms":$SCHEDULE_REST_MS,"sensors":[]}],""" +
+            """"edaDuty":{"onMs":$EDA_ON_MS,"periodMs":$EDA_PERIOD_MS}}"""
+
     /**
      * 1단계 측정용. 휴식 단계의 왕복 시간을 재려고 워치에 105초 측정 + 15초 휴식 일정을 보낸다.
      * 워치는 지금과 같은 일정이면 무시하므로, 이름에 시각을 넣어 매번 측정 단계부터 다시 시작시킨다.
      * 전송 성공 여부를 [callback]으로 알려 준다.
      */
     fun sendRestSchedule(context: Context, callback: (Boolean) -> Unit) {
+        sendToNearbyWatch(context, PATH_SET_SCHEDULE, scheduleJson("measure-${SystemClock.elapsedRealtime()}"), callback)
+    }
+
+    /**
+     * 운영 일정을 워치에 보낸다. 내용이 항상 같아 다시 보내도 워치가 돌던 주기를 처음부터 시작하지 않는다.
+     * 전송 성공 여부를 [callback]으로 알려 준다.
+     */
+    fun sendOperatingSchedule(context: Context, callback: (Boolean) -> Unit) {
+        sendToNearbyWatch(context, PATH_SET_SCHEDULE, scheduleJson("measure"), callback)
+    }
+
+    /**
+     * 워치에 지금 상태(배터리, 착용, 앱 정보)를 다시 보내 달라고 요청한다. 내용은 워치가 쓰지 않는다.
+     * 워치는 이 값들을 바뀔 때만 보내므로, 폰이 켜지거나 다시 연결되면 먼저 물어봐야 한다.
+     */
+    fun requestWatchState(context: Context) {
+        sendToNearbyWatch(context, PATH_SET_INTERVAL, (SCHEDULE_MEASURE_MS + SCHEDULE_REST_MS).toString()) {}
+    }
+
+    /** 직접 연결된 워치 하나에 메시지를 보내고 전송 성공 여부를 [callback]으로 알려 준다. */
+    private fun sendToNearbyWatch(context: Context, path: String, payload: String, callback: (Boolean) -> Unit) {
         val appContext = context.applicationContext
         Wearable.getNodeClient(appContext).connectedNodes
             .addOnSuccessListener { nodes ->
@@ -220,12 +256,8 @@ object WatchLink {
                     callback(false)
                     return@addOnSuccessListener
                 }
-                val json = """{"steps":[""" +
-                    """{"name":"measure-${SystemClock.elapsedRealtime()}","ms":$SCHEDULE_MEASURE_MS,""" +
-                    """"sensors":["ppg","acc","hr"]},""" +
-                    """{"name":"rest","ms":$SCHEDULE_REST_MS,"sensors":[]}]}"""
                 Wearable.getMessageClient(appContext)
-                    .sendMessage(node.id, PATH_SET_SCHEDULE, json.toByteArray(Charsets.UTF_8))
+                    .sendMessage(node.id, path, payload.toByteArray(Charsets.UTF_8))
                     .addOnCompleteListener { callback(it.isSuccessful) }
             }
             .addOnFailureListener { e ->

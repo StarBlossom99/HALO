@@ -247,7 +247,7 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
                     // charging state, which is otherwise only ever sent on a change.
                     resendBattery()
                     resendWear()
-                    relay.sendWatchInfo(appVersionName())
+                    relay.sendWatchInfo(appVersionName(), SamsungHealthSensorManager.edaSupported)
                 }
                 WatchDataRelay.PATH_SET_SCHEDULE -> setSchedule(String(event.data, Charsets.UTF_8))
                 WatchDataRelay.PATH_SET_PPG_INTERVAL -> setPpgFlushInterval(String(event.data, Charsets.UTF_8).toLongOrNull())
@@ -652,6 +652,8 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
 
     override fun onConnected() {
         isTracking = true
+        // 폰의 요청이 SDK 연결보다 먼저 오면 EDA 지원 여부가 빠지므로, 알게 된 뒤 다시 보낸다.
+        relay.sendWatchInfo(appVersionName(), SamsungHealthSensorManager.edaSupported)
     }
 
     override fun onDisconnected() {

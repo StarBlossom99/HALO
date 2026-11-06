@@ -9,12 +9,15 @@ import 'auth_service.dart';
 import 'login_screen.dart';
 import 'me.dart';
 
-/// 하단 탭 1개의 이름과 아이콘.
+/// 하단 탭 1개의 이름, 아이콘, 내용.
 class RoleTab {
-  const RoleTab(this.label, this.icon);
+  const RoleTab(this.label, this.icon, {this.child});
 
   final String label;
   final IconData icon;
+
+  /// 탭 내용. 아직 만들지 않은 탭은 null이다.
+  final Widget? child;
 }
 
 /// 작업자·관리자 화면의 공통 뼈대. 하단 탭, 계정 메뉴, 세션 만료 처리를 맡는다.
@@ -108,9 +111,7 @@ class _RoleShellState extends State<RoleShell> {
         index: _tabIndex,
         children: [
           for (final tab in widget.tabs)
-            Center(
-              child: Text('${tab.label} 준비 중', style: AppTextStyles.bodyLg),
-            ),
+            tab.child ?? Center(child: Text('${tab.label} 준비 중', style: AppTextStyles.bodyLg)),
         ],
       ),
       bottomNavigationBar: NavigationBar(
