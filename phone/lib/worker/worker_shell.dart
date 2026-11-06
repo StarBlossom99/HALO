@@ -5,7 +5,7 @@ import '../common/debug/watch_debug_screen.dart';
 import 'worker_status_tab.dart';
 import 'worker_vitals_controller.dart';
 
-/// 작업자 화면. 탭 구성은 safe-shift 시안과 같다. 화면이 뜨면 워치 수신을 시작한다.
+/// 작업자 화면. safe-shift 시안에서 설문용 '건강 체크' 탭을 뺐다(2026-11-06). 화면이 뜨면 워치 수신을 시작한다.
 class WorkerShell extends StatefulWidget {
   const WorkerShell({super.key});
 
@@ -26,7 +26,6 @@ class _WorkerShellState extends State<WorkerShell> {
     return RoleShell(
       tabs: const [
         RoleTab('내 상태', Icons.favorite_outline, child: WorkerStatusTab()),
-        RoleTab('건강 체크', Icons.checklist),
         RoleTab('내 기록', Icons.history),
       ],
       accountItems: [
