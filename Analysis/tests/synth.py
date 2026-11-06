@@ -1,0 +1,91 @@
+"""정답을 아는 합성 세트 CSV 만들기 (실제 CSV 와 같은 형식).
+
+세트 1개 = 기준선 3분(HR 70) → 부하 150초(HR 70→130) → 휴식 330초 (HR = 72 + 58·e^(−t/60))
+  - 회복 1분 HR ≈ 72 + 58·e^(−1) ≈ 93.3
+  - 기준선+10(=80) 도달 ≈ 60·ln(58/8) ≈ 118.9초
+  - IBI 는 ±jitter 를 번갈아 더해 RMSSD ≈ 2·jitter (기준선 20 → 40ms, 회복 10 → 20ms)
+  - 휴식 블록은 10번째 박동마다 status −1 → 회복 구간 유효 IBI ≈ 90%
+"""
+from __future__ import annotations
+
+import math
+from datetime import datetime, timedelta
+from pathlib import Path
+
+HEADER = ("time[KST],phone_received_time[KST],ppg_green[raw],ppg_green_status[code],ppg_red[raw],ppg_red_status[code],"
+          "ppg_ir[raw],ppg_ir_status[code],acc_x[raw],acc_y[raw],acc_z[raw],hr_device[bpm],hr_device_status[code],"
+          "ibi_list[ms],ibi_status_list[code],ibi_ppg[ms],hr_raw[bpm],hrv_rmssd[ms],temp_object[degC],temp_ambient[degC],"
+          "temp_status[code],spo2[%],spo2_hr[bpm],spo2_status[code],eda[uS],eda_status[code],battery[%],"
+          "ppg_send_interval[s](phone_time),set_temp[s](phone_time),set_rest[s](phone_time),set_ppg[s](phone_time),"
+          "label_block,label_posture,memo,wrist(phone_time)")
+COLS = [c for c in HEADER.split(",")]
+
+BASE_S, LOAD_S, REST_S = 180, 150, 330
+
+
+def hr_at(phase: str, t: float) -> float:
+    if phase == "base":
+        return 70.0
+    if phase == "load":
+        return 70.0 + 60.0 * min(t / 120.0, 1.0)
+    return 72.0 + 58.0 * math.exp(-t / 60.0)
+
+
+def make_csv(path: Path, day: str = "2026-11-10", starts: tuple[str, ...] = ("09:00:00", "16:00:00"),
+             device: str = "Galaxy Watch8 (TEST) (abcd1234)") -> Path:
+    rows: list[dict] = []
+
+    def add(t: datetime, **vals):
+        r = {c: "" for c in COLS}
+        r["time[KST]"] = t.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]
+        r["phone_received_time[KST]"] = (t + timedelta(seconds=3)).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]
+        r.update(vals)
+        rows.append(r)
+
+    for k, st in enumerate(starts):
+        t0 = datetime.fromisoformat(f"{day}T{st}")
+        phases = [("base", "안정 앉음", BASE_S, 20.0), ("load", "기타", LOAD_S, 15.0), ("rest", "휴식", REST_S, 10.0)]
+        add(t0, **{"battery[%]": str(90 - 10 * k), "label_block": "안정 앉음", "label_posture": "sitting"})
+        off = 0.0
+        for phase, label, dur, jitter in phases:
+            p0 = t0 + timedelta(seconds=off)
+            # 가속도 5Hz (정지: 작은 흔들림, 부하: 큰 흔들림)
+            amp = 400 if phase == "load" else 15
+            for i in range(int(dur * 5)):
+                tt = p0 + timedelta(seconds=i / 5)
+                z = 4000 + amp * math.sin(i * 1.3)
+                vals = {"acc_x[raw]": "10", "acc_y[raw]": "20", "acc_z[raw]": f"{z:.0f}", "label_block": label, "label_posture": "sitting"}
+                if phase == "load" and i == 0:
+                    vals["memo"] = "중량계단"
+                add(tt, **vals)
+            # HR 1Hz
+            for s in range(dur):
+                add(p0 + timedelta(seconds=s, milliseconds=500),
+                    **{"hr_device[bpm]": f"{hr_at(phase, s):.0f}", "hr_device_status[code]": "1", "label_block": label})
+            # IBI: 박동을 이어 붙이고 8초마다 한 줄
+            bt, sign, chunk, n = 0.0, 1, [], 0
+            while bt < dur:
+                ibi = 60000.0 / hr_at(phase, bt) + sign * jitter
+                sign = -sign
+                n += 1
+                bad = phase == "rest" and n % 10 == 0
+                chunk.append((ibi, -1 if bad else 0))
+                bt += ibi / 1000
+                if sum(x for x, _ in chunk) >= 8000 or bt >= dur:
+                    tt = p0 + timedelta(seconds=min(bt, dur - 0.001))
+                    add(tt, **{"ibi_list[ms]": ";".join(f"{x:.0f}" for x, _ in chunk),
+                               "ibi_status_list[code]": ";".join(str(s) for _, s in chunk), "label_block": label})
+                    chunk = []
+            off += dur
+        # 회복 5분 안(휴식 시작 +270초)에 배터리 값이 한 번 바뀜 → 배터리 종료 값
+        add(t0 + timedelta(seconds=off - REST_S + 270), **{"battery[%]": str(88 - 10 * k), "label_block": "휴식"})
+
+    rows.sort(key=lambda r: r["time[KST]"])
+    meta = (f"# participant_id=SYNTH | device_id={device} | app_version=0.1.71+71 | session_start={day}T00:00:00.000"
+            f" | session_end={day}T23:59:59.000 | timezone=Asia/Seoul (UTC+09:00) | ppg_send_interval_at_start=8s"
+            f" | measure_times=measure 600s rest 1s | wrist=왼쪽")
+    with open(path, "w", encoding="utf-8-sig", newline="") as fh:
+        fh.write(meta + "\n" + HEADER + "\n")
+        for r in rows:
+            fh.write(",".join(r[c] for c in COLS) + "\n")
+    return path

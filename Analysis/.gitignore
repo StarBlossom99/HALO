@@ -1,0 +1,14 @@
+# 가상환경·캐시
+.venv/
+__pycache__/
+.pytest_cache/
+
+# 생체 원시 CSV (민감정보) — 저장소에 올리지 않음
+data/
+
+# 그래프·요약·엑셀 백업
+reports/
+
+# 실제 데이터가 들어가는 현황판 사본. 빈 양식은 templates/ 에 둔다
+/회복탄력성_수집현황판.xlsx
+~$*.xlsx

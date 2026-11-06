@@ -1,0 +1,56 @@
+# 회복탄력성 분석 설정 (본 수집용)
+# 경로는 이 파일이 있는 Analysis/ 기준
+
+workbook: 회복탄력성_수집현황판.xlsx   # 실제 데이터가 들어가는 사본 (git 제외). 빈 양식은 templates/
+reports_dir: reports                    # 그래프·요약 CSV (git 제외)
+
+# 날짜 → 일차. 수집 날짜가 정해지면 채운다. (따옴표 필수)
+days: {}
+#  "2026-11-10": D1
+#  "2026-11-11": D2
+#  "2026-11-12": D3
+
+# 참가자 → 워치 식별 문자열 목록.
+# CSV 1번째 줄의 device_id(예: "Galaxy Watch8 (RETT) (4ad4965f)"), participant_id, 파일 이름 중
+# 하나에 이 문자열이 들어 있으면 그 참가자로 본다. 괄호 안 노드 id(8자리)를 권장.
+participants: {}
+#  P1: ["4ad4965f"]
+#  P2: ["xxxxxxxx"]
+#  P3: ["xxxxxxxx"]
+#  P4: ["xxxxxxxx"]
+
+# 앱 라벨·메모 문구 (수집계획 표준 세트 프로토콜과 철자까지 같아야 함)
+labels:
+  baseline: 안정 앉음
+  load: 기타
+  rest: 휴식
+  load_memo: 중량계단
+
+windows:
+  baseline_s: 180              # 기준선 = 안정 앉음 블록의 마지막 3분
+  recovery_s: 300              # 회복 = 휴식 블록 시작부터 5분
+  recovery_rmssd_start_s: 120  # 회복 RMSSD = 회복 2~5분
+  hr_1min_s: 60                # 회복 1분 HR = 휴식 시작 +60초
+  hr_1min_halfwidth_s: 5       #   ±5초 안 유효 HR 의 중앙값
+  recovered_margin_bpm: 10     # 회복 소요시간 = 기준선 평균 HR +10bpm 이내 첫 도달
+  hr_smooth_samples: 5         # 부하 최고 HR·회복 소요 판정용 HR 이동 중앙값 (약 5초)
+
+ibi:
+  min_ms: 300
+  max_ms: 2000
+  max_change: 0.20             # 직전 유효 박동 대비 ±20%
+  max_chunk_gap_s: 5           # 묶음 사이 공백이 이보다 크면 연속 구간을 끊음
+  min_pairs: 10                # RMSSD 에 필요한 이웃 유효 박동 쌍 최소 개수
+
+quality:
+  segment_gap_s: 30            # 구간요약에서 데이터가 이만큼 비면 연속 구간을 나눔
+
+accel:
+  bin_s: 10
+  min_samples: 25              # 10초 칸에 가속도 샘플이 이보다 적으면 표준편차 계산 안 함
+  movement_std: 60             # 움직임 표시 기준 (임시값, 정지 12~30 / 타이핑 140~330 사이. 4명 데이터로 재확인)
+
+excel:
+  sheet: 세트기록
+  header_row: 4
+  first_row: 5

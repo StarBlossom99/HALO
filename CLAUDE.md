@@ -44,7 +44,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | `phone/` | 작업자·관리자 공용 폰 앱 | Flutter(Dart `^3.9.0`) + Android 네이티브(Kotlin) |
 | `watch/` | 갤럭시 워치 앱(센서 수집, 알림 진동·취소) | Wear OS, Samsung Health Sensor SDK 1.4.1 |
 | `server/` | 로그인·역할 권한, 작업자 상태, 관리자 알림(FCM) | Spring Boot 4.1, Java 21, MySQL 8 |
-| `docs/` | 개발 가이드라인, 단계별 계획 | |
+| `Analysis/` | 회복탄력성 수집 데이터 분석(CSV → 세트 분할 → 회복 지표 → 현황판 엑셀). 앱과 별개인 오프라인 분석이며 원시 CSV·결과는 git 제외. 사용법은 [Analysis/README.md](Analysis/README.md) | Python 3.14, venv(`Analysis/.venv`) |
+| `docs/` | 개발 가이드라인, 단계별 계획, 분석 설계·수집 계획(`docs/분석관련문서/`) | |
 
 ### 빌드와 실행
 
@@ -60,6 +61,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | 로컬 MySQL(선택) | `cd server; docker compose up -d --wait` | 같음 |
 | 서버 실행 | `cd server; ./gradlew bootRun` | `cd server; .\gradlew.bat bootRun` |
 | 서버 테스트 | `cd server; ./gradlew test` | `cd server; .\gradlew.bat test` |
+| 분석 실행 | `cd Analysis; .venv/bin/python analyze.py data/<날짜>` | `cd Analysis; .\.venv\Scripts\python analyze.py data/<날짜>` |
+| 분석 테스트 | `cd Analysis; .venv/bin/python -m pytest -q` | `cd Analysis; .\.venv\Scripts\python -m pytest -q` |
 
 - 서버 확인: `curl http://localhost:8080/api/health` → DB 연결 시 200 `{"success":true,"message":"OK","data":{"db":"UP"}}`, 끊기면 503. 팀은 공용 MySQL 8.0을 쓴다(2026-11-05). 접속 값은 `server/.env`(git 제외)에 `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`로 적고 팀 채널로만 공유한다. 8080이 이미 쓰이는 PC는 `SERVER_PORT`도 적는다. 값이 없으면 `compose.yaml`의 로컬 MySQL 기본값으로 붙는다.
 - 서버 스키마는 Flyway(`server/src/main/resources/db/migration/`)로 관리한다. 공용 DB에 적용된 파일을 고치면 모든 팀원의 서버가 멈추므로 새 번호로 추가한다. `gradlew bootRun`은 `local` 프로필로 켜져 시험 계정(`worker01`, `manager01`)을 넣는다. 공용 DB 규칙은 [server/README.md](server/README.md)에 있다.
