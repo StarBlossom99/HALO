@@ -19,9 +19,11 @@ SERVER_PORT=8081
 **공용 DB 규칙**
 
 - 서버를 켜기 전에 `git pull`로 최신 코드를 받는다. 다른 팀원이 적용한 Flyway 파일이 내 코드에 없으면 서버 시작이 멈춘다.
-- 적용된 Flyway 파일(`db/migration/`, `db/seed-local/`)은 고치지 않는다. 구조를 바꿀 때는 다음 번호의 `V` 파일을 추가한다.
-- 테이블과 `flyway_schema_history`를 직접 바꾸지 않는다. 공용 DB에서 쓴 `DELETE`, `UPDATE`는 모든 팀원에게 바로 적용된다.
+- 적용된 `V` 파일(`db/migration/`)은 고치지 않는다. 구조를 바꿀 때는 다음 번호의 `V` 파일을 추가한다. 시험 데이터(`db/seed-local/R__local_seed.sql`)는 반복 실행 파일이라 스키마가 바뀌면 함께 고친다. 고치면 다음 서버 시작 때 다시 실행된다.
+- `V` 파일이나 시험 데이터를 바꾼 PR을 합친 뒤에는 모든 팀원이 `main`을 받고 나서 서버를 켠다. 받지 않은 코드로 켜면 서버가 시작되지 않는다. 시험 데이터가 바뀐 경우에는 공용 DB에 실패 기록까지 남아 최신 코드의 서버도 켜지지 않는다(2026-11-06 확인, 복구 방법은 [troubleshooting.md](../docs/troubleshooting.md) "DB 단순화").
+- 테이블과 `flyway_schema_history`를 직접 바꾸지 않는다. 공용 DB에서 쓴 `DELETE`, `UPDATE`는 모든 팀원에게 바로 적용된다. 예외로 위의 실패 기록을 지울 때는 팀 채널에 알린 뒤 한 사람만 한다.
 - 공용 DB는 MySQL 8.0이다. SQL은 8.0에서 동작하게 쓴다.
+- 2026-11-06 DB 단순화 때 한 번만 예외로 공용 DB를 비우고 V1을 다시 썼다. 그 이전 코드(`main` `bdc3f04` 이하)는 지금 DB에서 `Migration checksum mismatch for migration version 1`로 시작되지 않는다.
 
 혼자 시험할 DB가 필요하면 `.env`의 `DB_*`를 지우고 `docker compose up -d --wait`로 로컬 MySQL(`compose.yaml`, 8.4)을 쓴다. 3306이 이미 쓰이는 PC는 `.env`에 `DB_PORT=3307`을 적는다.
 
