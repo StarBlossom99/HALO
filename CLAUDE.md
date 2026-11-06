@@ -93,6 +93,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - [ ] **워치 배터리가 8시간을 버티는지:** Watch6(11-03) 측정 중 73분 동안 84%→70%(시간당 약 11.5%, 완충 시 약 8.7시간)였다. SpO2·알림 화면·진동을 넣기 전 수치라 여유가 거의 없다. 4단계 8시간 수집에서 잰다.
 - [x] **워치에서 매니페스트 등록 `WearableListenerService`가 동작하는지:** 동작한다(2026-11-05, SM-R935N). 결과는 아래 "워치·폰 통신 규칙"에 있다.
 
+## 산출문서와 화면 시안
+
+- 기획서, 요구사항 정의서, DB 요구사항 분석서, 테이블 명세서와 화면 시안의 최신본은 [docs/산출문서/](docs/산출문서/README.md)에 둔다(2026-11-06). 설계를 바꾸면 같은 PR에서 이 폴더의 해당 문서를 고치거나, 고칠 문서를 PR에 적는다. 다른 위치에 산출문서를 따로 두지 않는다.
+- 화면 시안: `docs/산출문서/safe-shift-v3-2.html`(작업자·관리자 화면). 문서에서 "safe-shift"는 이 시안을 뜻한다.
+
 ## 기존 앱(참고용, 저장소 밖)
 
 새 앱은 기존 P-Safety 앱에서 필요한 파일만 단계마다 복사해 온다. 기존 앱, 화면 시안, Samsung SDK는 팀원이 각자 사본을 가지고 있고 저장소에는 없다. 아래 경로는 저장소와 같은 상위 폴더에 두는 배치(`Project_3/app`, `Project_3/1.4.1`, `Project_3/signing`, `Project_3/docs`, `Project_3/safe_shift`) 기준이다. `1.4.1/`과 `signing/`은 빌드가 직접 참조하므로 모든 팀원이 이 배치를 지킨다. 팀원 중 Windows 사용자가 있으므로 명령을 안내할 때는 macOS와 Windows(PowerShell)용을 함께 적는다. 위치가 다르면 Claude에게 실제 경로를 알려 준다. 기존 앱에는 서명 키와 API 키가 코드에 들어 있으므로 통째로 이 저장소에 올리지 않는다.
@@ -103,7 +108,6 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     - Dart: `lib/services/` — `auth_service.dart`, `api_client.dart`, `samsung_watch_service.dart`, `measurement_db.dart`, `survey_service.dart` / `lib/screens/` — `login_screen.dart`, `splash_screen.dart`, `sos_screen.dart`, `pvt_screen.dart`
 - 워치 앱: `../app/P-Safety-Solution-Watch-App/` (0.1.12)
     - `SamsungTrackingService.kt`(측정 포그라운드 서비스, 폰 메시지 리스너), `SamsungHealthSensorManager.kt`(SDK 트래커), `WatchDataRelay.kt`(메시지 경로 `/psafety/samsung/...`), `OffBodyMonitor.kt`(착용 판정), `TrackingPrefs.kt`
-- 화면 시안: `../docs/safe-shift-v3.html`(작업자·관리자 화면). UI 시안을 바꾸기로 하기 전까지 이 파일을 기준으로 한다(2026-11-05). 문서에서 "safe-shift"는 이 시안을 뜻한다.
 - Samsung Sensor SDK 원본: `../1.4.1/`. 재배포 조건을 확인하기 전에는 SDK 파일을 이 저장소에 올리지 않는다. 워치 빌드는 `../1.4.1/libs/samsung-health-sensor-api-1.4.1.aar`를 직접 참조한다.
 
 ## 워치·폰 통신 규칙
