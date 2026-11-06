@@ -125,7 +125,7 @@ class _RoleShellState extends State<RoleShell> {
   }
 }
 
-/// 계정 메뉴 맨 위의 이름, 사번, 구역. 서버에 닿지 못하면 저장된 이름만 보여 준다.
+/// 계정 메뉴 맨 위의 이름과 사번. 서버에 닿지 못하면 저장된 이름만 보여 준다.
 class _AccountHeader extends StatelessWidget {
   const _AccountHeader({required this.me});
 
@@ -139,8 +139,7 @@ class _AccountHeader extends StatelessWidget {
         final info = snapshot.data;
         final String detail;
         if (info != null) {
-          final zones = info.zoneNames.isEmpty ? '구역 없음' : info.zoneNames.join(', ');
-          detail = '${info.employeeNo} · $zones';
+          detail = info.employeeNo;
         } else if (snapshot.hasError) {
           detail = '서버에 연결할 수 없습니다';
         } else {
