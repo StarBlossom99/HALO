@@ -1,0 +1,111 @@
+"""IBI 펼치기·필터·RMSSD.
+
+CSV 한 줄의 ibi_list 는 약 8초 묶음(';' 구분)이고 ibi_status_list 와 순서가 같다.
+묶음 안 박동 시각은 '줄 시각 = 마지막 박동 시각'으로 보고 뒤에서부터 IBI 를 빼서 추정한다.
+
+필터 (분석설계 7절):
+  1) status == 0
+  2) min_ms ~ max_ms
+  3) 직전 유효 박동 대비 ±max_change 이내
+     '직전 유효 박동' = 1)·2)를 통과한 바로 앞 박동. 3)에서 탈락한 박동도 다음 비교의 기준이 된다.
+     (3)을 통과한 값만 기준으로 삼으면 한 번 튄 값이 통과했을 때 기준이 거기 고정돼
+      이후 정상 박동이 줄줄이 탈락한다 — 11-06 테스트 11:20:36 의 1262ms 사례)
+  블록이 바뀌거나 묶음 사이가 비면(연결 끊김) 기준을 초기화한다.
+
+RMSSD 는 같은 블록·같은 연속 구간 안에서, 원래 순서상 바로 이웃한 두 유효 박동의 차이만 쓴다.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+
+def extract_beats(rows: pd.DataFrame) -> pd.DataFrame:
+    chunks = rows[rows["ibi_list"] != ""]
+    recs = []
+    for chunk_no, (t, ibis, stats, label) in enumerate(
+        zip(chunks["t"], chunks["ibi_list"], chunks["ibi_status_list"], chunks["label_block"])
+    ):
+        vals = pd.to_numeric(pd.Series(ibis.split(";")), errors="coerce").to_numpy(dtype=float)
+        sts = pd.to_numeric(pd.Series(stats.split(";")), errors="coerce").to_numpy(dtype=float)
+        n = min(len(vals), len(sts))
+        if len(vals) != len(sts):
+            print(f"  [경고] {t}: ibi_list({len(vals)})와 ibi_status_list({len(sts)}) 개수 다름 → 앞 {n}개만 사용")
+        vals, sts = vals[:n], sts[:n]
+        span = np.nansum(vals)
+        # 뒤쪽 박동부터 거꾸로 누적: 각 박동 이후 남은 IBI 합만큼 앞당긴다
+        after = np.concatenate([np.cumsum(vals[::-1])[::-1][1:], [0.0]]) if n else np.array([])
+        after = np.nan_to_num(after)
+        for i in range(n):
+            recs.append(
+                {
+                    "t": t - pd.to_timedelta(after[i], unit="ms"),
+                    "chunk_t": t,
+                    "chunk": chunk_no,
+                    "chunk_span_ms": span,
+                    "ibi": vals[i],
+                    "status": sts[i],
+                    "label": label,
+                }
+            )
+    cols = ["t", "chunk_t", "chunk", "chunk_span_ms", "ibi", "status", "label"]
+    return pd.DataFrame(recs, columns=cols)
+
+
+def apply_filters(beats: pd.DataFrame, min_ms: float, max_ms: float, max_change: float,
+                  max_chunk_gap_s: float, **_) -> pd.DataFrame:
+    b = beats.copy()
+    if b.empty:
+        for c in ["ok_status", "ok_range", "valid"]:
+            b[c] = pd.Series(dtype=bool)
+        b["seg"] = pd.Series(dtype=int)
+        b["seq"] = pd.Series(dtype=int)
+        return b
+
+    b["seq"] = np.arange(len(b))
+    b["ok_status"] = b["status"] == 0
+    b["ok_range"] = b["ok_status"] & b["ibi"].between(min_ms, max_ms)
+
+    # 연속 구간 번호: 라벨이 바뀌거나, 묶음 시작(줄 시각 − 묶음 길이)이 앞 묶음 끝보다 max_chunk_gap_s 이상 늦으면 끊김
+    first = b.groupby("chunk", sort=True).first()
+    gap = (first["chunk_t"] - pd.to_timedelta(first["chunk_span_ms"], unit="ms")
+           - first["chunk_t"].shift()).dt.total_seconds()
+    new_seg = (gap > max_chunk_gap_s) | (first["label"] != first["label"].shift())
+    seg_of_chunk = new_seg.cumsum()
+    b["seg"] = b["chunk"].map(seg_of_chunk).astype(int)
+
+    valid = np.zeros(len(b), dtype=bool)
+    prev, prev_seg = None, None
+    for i, (ok, v, s) in enumerate(zip(b["ok_range"].to_numpy(), b["ibi"].to_numpy(), b["seg"].to_numpy())):
+        if s != prev_seg:
+            prev, prev_seg = None, s
+        if not ok:
+            continue
+        valid[i] = prev is None or abs(v - prev) <= max_change * prev
+        prev = v
+    b["valid"] = valid
+    return b
+
+
+def rmssd(beats: pd.DataFrame, min_pairs: int = 10) -> tuple[float, int]:
+    """(RMSSD ms, 사용한 차이 개수). 이웃한 유효 박동 쌍이 min_pairs 미만이면 NaN."""
+    v = beats[beats["valid"]].sort_values("seq")
+    if len(v) < 2:
+        return float("nan"), 0
+    d = np.diff(v["ibi"].to_numpy())
+    adjacent = (np.diff(v["seq"].to_numpy()) == 1) & (np.diff(v["seg"].to_numpy()) == 0)
+    d = d[adjacent]
+    if len(d) < min_pairs:
+        return float("nan"), int(len(d))
+    return float(np.sqrt(np.mean(d ** 2))), int(len(d))
+
+
+def ratios(beats: pd.DataFrame) -> dict:
+    n = len(beats)
+    if n == 0:
+        return {"n_beats": 0, "ratio_status_range": float("nan"), "ratio_valid": float("nan")}
+    return {
+        "n_beats": n,
+        "ratio_status_range": float(beats["ok_range"].mean()),
+        "ratio_valid": float(beats["valid"].mean()),
+    }

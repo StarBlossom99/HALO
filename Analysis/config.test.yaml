@@ -1,0 +1,11 @@
+# 11-06 사전 테스트 CSV(data/test/) 확인용 설정. 본 수집 현황판은 건드리지 않도록 경로를 따로 둔다.
+# 실행: python analyze.py data/test --config config.test.yaml
+
+workbook: reports/test/회복탄력성_수집현황판_test.xlsx   # 필요하면 templates/ 의 빈 양식을 복사해 사용
+reports_dir: reports/test
+
+days:
+  "2026-11-06": D1
+
+participants:
+  P1: ["4ad4965f"]   # Galaxy Watch8 (RETT) — 테스트용 임시 매핑
