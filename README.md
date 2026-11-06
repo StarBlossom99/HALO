@@ -25,7 +25,7 @@
 | B. 작업자 데이터 | 3 생체 신호 수신·표시 · 4 폰 내부 DB · 5 워치 연동·기기 상태 |
 | C. 알림 파이프라인 | 6 폰 상태 엔진·서버 반영 · 7 관리자 화면 · 8 푸시 알림 · 9 SOS |
 | D. 워치 확장 | 10 워치 앱 수정 · 11 10초 취소 흐름 |
-| E. 기능 완성 | 12 작업 전·후 설문 · 13 개인 기준선 분석기 · 14 운영 안정성 |
+| E. 기능 완성 | 12 (삭제) · 13 개인 기준선 분석기 · 14 운영 안정성 |
 | F. 검증 | 15 통합 테스트와 평가 지표 측정 |
 
 각 단계의 상세 내용과 완료 기준은 [docs/step-plan.md](docs/step-plan.md), 설계 배경·위험 요소·DB 설계는 [docs/guide.md](docs/guide.md)에 있다. 팀 개발 규칙은 [CONTRIBUTING.md](CONTRIBUTING.md), Claude와 함께 한 단계를 개발하는 순서는 [docs/dev-flow.md](docs/dev-flow.md), Claude Code로 작업할 때의 규칙은 [CLAUDE.md](CLAUDE.md), 단계별로 겪은 문제와 해결 방법은 [docs/troubleshooting.md](docs/troubleshooting.md)에 있다.

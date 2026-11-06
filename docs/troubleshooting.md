@@ -17,7 +17,7 @@ SAFE SHIFT를 개발하면서 겪은 문제와 해결 방법을 단계별로 모
 
 ## 요약
 
-0~3단계에서 문제 25건을 기록했고, 모두 해결하거나 우회했다. 원인을 끝까지 확인하지 못한 항목은 표에 그렇게 적었다.
+0~3단계와 DB 단순화에서 문제 28건을 기록했고, 모두 해결하거나 우회했다. 원인을 끝까지 확인하지 못한 항목은 표에 그렇게 적었다.
 
 | 단계 | 건수 | 가장 영향이 컸던 문제 |
 | --- | --- | --- |
@@ -25,6 +25,7 @@ SAFE SHIFT를 개발하면서 겪은 문제와 해결 방법을 단계별로 모
 | 1단계: 워치-폰 통신 | 4 | 블루투스를 꺼도 워치가 연결 목록에 남아 판정이 틀림 |
 | 2단계: 서버·로그인 | 9 | 8080 포트의 Oracle이 대신 응답해 첫 시험 결과를 폐기 |
 | 3단계: 신호 수신·표시 | 4 | 착용 중에도 HR 유효·무효가 섞여 들어와 카드가 깜빡임 |
+| DB 단순화(2026-11-06) | 3 | (V2 방식) 최신 코드를 받지 않은 서버 하나가 공용 DB에 실패 기록을 남겨 모든 서버가 켜지지 않음. V1 재작성으로 바꿈 |
 
 다음 규칙을 지키면 같은 문제를 피할 수 있다.
 
@@ -33,6 +34,8 @@ SAFE SHIFT를 개발하면서 겪은 문제와 해결 방법을 단계별로 모
 - 서명 확인은 앱이 깔린 상태의 덮어 설치와 SHA-256 비교로 한다.
 - 워치 연결 판정은 `connectedNodes` 목록만 믿지 않고 `isNearby`를 함께 본다.
 - 공용 DB에 적용된 Flyway 파일은 고치지 않는다.
+- 스키마를 바꾼 PR이 합쳐지면 `main`을 받은 뒤에 서버를 켠다.
+- 마이그레이션은 `.env`의 공용 DB가 아니라 로컬 MySQL 8.0 컨테이너에서 먼저 시험한다.
 
 ## 0단계: 개발 환경
 
@@ -89,6 +92,33 @@ SAFE SHIFT를 개발하면서 겪은 문제와 해결 방법을 단계별로 모
 | Git Bash에서 `adb pull /sdcard/...`가 `failed to stat`으로 실패함 | Git Bash가 `/sdcard` 경로를 Windows 경로로 바꿈 | `MSYS_NO_PATHCONV=1`을 지정하고 실행 | PowerShell을 쓰거나 이 변수를 지정 |
 | 무선 연결한 워치의 `adb logcat -d`가 60초 안에 끝나지 않음 | 확인하지 못함. 로그 양과 무선 전송 속도의 영향으로 추정 | 워치 앱의 `watch_service_log.txt`를 `adb pull`로 받아 확인 | 워치 상태는 앱 기록 파일로 확인 |
 
+## DB 단순화(2026-11-06)
+
+3단계 뒤에 서버 테이블을 4개로 줄였다. 처음에는 V2로 테이블을 지우려 했지만, 공용 DB를 함께 쓰는 위험이 커서 공용 DB를 비우고 V1을 다시 쓰는 방식으로 바꿨다. 두 방식 모두 로컬 MySQL 8.0 컨테이너에서 재현해 확인했다.
+
+| 증상 | 원인 | 해결 | 재발 방지 |
+| --- | --- | --- | --- |
+| (V2 방식) V2가 적용된 DB에 옛 코드로 서버를 켜면 `Table 'safeshift.sites' doesn't exist`로 시작 실패하고, 그 뒤에는 최신 코드도 `Detected failed repeatable migration: local seed`로 시작 실패 | 옛 시험 데이터(`R__local_seed.sql`)가 체크섬이 달라 다시 실행되며 지워진 `sites`에 INSERT하고, 실패가 `flyway_schema_history`에 `success = 0` 행으로 남음 | V2를 버리고 공용 DB를 비운 뒤 V1을 다시 씀. 같은 실패 기록이 남으면 팀에 알리고 한 사람이 `DELETE FROM flyway_schema_history WHERE success = 0;` 후 최신 코드로 켬(로컬에서 복구 확인) | 시험 데이터를 바꾼 PR을 합친 뒤에는 `main`을 받고 서버를 켬([server/README.md](../server/README.md)) |
+| 초기화하지 않은 DB(이전 V1 적용)에 새 코드로 서버를 켜면 `Migration checksum mismatch for migration version 1` | V1 파일 내용이 바뀌어 체크섬이 다름 | 아래 초기화 절차로 DB를 비운 뒤 켬 | 적용된 V 파일은 다시 고치지 않음. 이번이 유일한 예외 |
+| 시험 중 공용 DB에 스키마 변경이 먼저 적용될 위험 | `server/.env`가 공용 DB를 가리키고 `bootRun`이 그 값을 읽음 | `SPRING_DATASOURCE_URL` 등 환경 변수로 로컬 MySQL 8.0 컨테이너를 가리켜 시험(환경 변수가 `.env`보다 우선) | 스키마 변경은 공용 DB와 같은 8.0 컨테이너에서 빈 DB·기존 DB 두 경우를 먼저 시험 |
+
+V1 재작성 방식에서는 옛 코드로 새 DB에 서버를 켜도 검증 단계에서 멈추고 실패 기록을 남기지 않는다. 최신 코드는 그 뒤에도 정상으로 켜진다(로컬 확인). 시험용 계정을 `docker exec ... mysql`로 넣을 때 한글이 깨지면 `--default-character-set=utf8mb4`를 붙인다.
+
+**초기화 절차(합친 뒤 한 번).** 공용 DB는 팀 채널에 알린 뒤 한 사람만 한다. 시험 계정 외의 데이터는 없고, 모든 팀원의 로그인 세션이 끊긴다.
+
+1. 모든 팀원이 서버를 끈다.
+2. 공용 DB에 아래 SQL을 실행한다. 일반 계정 권한으로 동작하는 것을 확인했다.
+
+```sql
+SET FOREIGN_KEY_CHECKS = 0;
+DROP TABLE IF EXISTS work_shifts, manager_zones, app_installs, refresh_tokens, zones, sites, users, flyway_schema_history;
+SET FOREIGN_KEY_CHECKS = 1;
+SHOW TABLES;  -- 아무것도 나오지 않아야 한다
+```
+
+3. `main`을 받은 한 사람이 서버를 켜고 로그에서 `Migrating schema ... to version "1 - create users and tokens"`와 `/api/health` 200을 확인한다.
+4. 나머지 팀원은 `main`을 받은 뒤 서버를 켠다. 로컬 MySQL(`compose.yaml`)을 쓰던 팀원은 `docker compose down -v`로 로컬 DB를 지운 뒤 `docker compose up -d --wait`로 다시 만든다.
+
 ## 남은 한계
 
 아래 항목은 고치지 않고 알고 넘어갔다.
@@ -101,6 +131,7 @@ SAFE SHIFT를 개발하면서 겪은 문제와 해결 방법을 단계별로 모
 | 서버 실행 | 시드가 적용된 DB에 local 프로필 없이 서버를 띄우면 Flyway 검증에서 멈춤 | 배포 준비 때 |
 | 폰 빌드 | release 빌드는 https 서버가 없어 접속할 수 없음 | https 서버 준비 후 |
 | DB | 공용 DB는 MySQL 8.0, compose는 8.4로 버전이 다름 | 정해지지 않음 |
+| DB | 이전 APK는 `/api/me`의 `zones`가 없어 계정 메뉴에 '서버에 연결할 수 없습니다'를 표시함 | 팀원이 새 APK를 설치하면 해결 |
 | 워치 통신 | 워치가 잠드는 휴식 조건의 왕복 시간은 재지 않음 | `sleep`을 켜기로 하면 |
 | 워치 통신 | ACK한 청크의 값은 최신값으로만 남고 저장되지 않음(이전의 20초 재전송은 3단계에서 해결) | 4단계 |
 | 워치 측정 | EDA 미지원 기종도 일정에 `eda`가 있어 워치가 1분에 2번쯤 트래커 열기를 시도하고 실패 로그를 남김. 측정 영향은 없었음 | 정해지지 않음 |

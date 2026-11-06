@@ -24,9 +24,10 @@ void main() {
   testWidgets('작업자는 작업자 탭을 본다', (tester) async {
     await pumpHome(tester, 'WORKER');
 
-    for (final tab in ['내 상태', '건강 체크', '내 기록']) {
+    for (final tab in ['내 상태', '내 기록']) {
       expect(find.widgetWithText(NavigationDestination, tab), findsOneWidget);
     }
+    expect(find.widgetWithText(NavigationDestination, '건강 체크'), findsNothing);
     expect(find.widgetWithText(NavigationDestination, '현장 현황'), findsNothing);
   });
 
