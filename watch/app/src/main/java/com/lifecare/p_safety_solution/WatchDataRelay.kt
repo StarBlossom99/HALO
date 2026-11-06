@@ -229,9 +229,11 @@ class WatchDataRelay(private val context: Context) {
 
     /** This app's version + what it understands, so the phone can tell a 0.1.6+ watch (runs
      * [PATH_SET_SCHEDULE]) from an older one (legacy measure times only). Sent on every phone
-     * (re)connect, like the battery. */
-    fun sendWatchInfo(versionName: String) {
-        sendDirect(PATH_WATCH_INFO, JSONObject().put("version", versionName).put("schedule", 1).toString())
+     * (re)connect, like the battery. [edaSupported]가 null이면 아직 모르는 것이므로 "eda" 키를 뺀다. */
+    fun sendWatchInfo(versionName: String, edaSupported: Boolean?) {
+        val info = JSONObject().put("version", versionName).put("schedule", 1)
+        if (edaSupported != null) info.put("eda", edaSupported)
+        sendDirect(PATH_WATCH_INFO, info.toString())
     }
 
     /** Non-sensor status (battery): live only, not logged. */

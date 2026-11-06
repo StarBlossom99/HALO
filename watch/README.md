@@ -13,3 +13,7 @@
 - 매니페스트 등록 `TestMessageListenerService`를 추가했다. 회신의 받은 쪽은 `listener`이다.
 
 빌드: `./gradlew :app:installDebug`(Windows: `.\gradlew.bat :app:installDebug`). `local.properties`에 `sdk.dir`이 필요하다.
+
+3단계(앱 0.1.13)에서 아래를 더했다.
+
+- SDK의 지원 트래커 목록으로 EDA 지원 여부를 읽어 `watch_info`의 `eda`로 폰에 알린다.

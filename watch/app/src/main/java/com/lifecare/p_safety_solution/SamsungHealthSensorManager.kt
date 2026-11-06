@@ -318,10 +318,28 @@ object SamsungHealthSensorManager {
         }
     }
 
+    /** 이 워치가 EDA 트래커를 지원하는지. SDK에 연결되기 전이거나 목록을 읽지 못했으면 null이다. */
+    @Volatile
+    var edaSupported: Boolean? = null
+        private set
+
+    /** SDK의 지원 트래커 목록을 읽어 EDA 지원 여부를 기록한다. 폰 화면이 미지원 기기를 구분하는 근거다. */
+    private fun readTrackerCapability() {
+        edaSupported = try {
+            val types = healthTrackingService?.trackingCapability?.supportHealthTrackerTypes
+            log("SUPPORTED_TRACKERS ${types?.joinToString(",")}")
+            types?.contains(HealthTrackerType.EDA_CONTINUOUS)
+        } catch (e: Exception) {
+            Log.w(TAG, "tracker capability read failed", e)
+            null
+        }
+    }
+
     private fun onSdkConnected() {
         log("CONNECTED")
         sdkConnected = true
         reconnectAttempt = 0
+        readTrackerCapability()
         listeners.forEach { it.onConnected() }
         startContinuousTrackers()
     }
