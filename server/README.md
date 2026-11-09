@@ -32,19 +32,24 @@ DB_PORT=포트
 DB_NAME=DB 이름
 DB_USER=계정
 DB_PASSWORD=비밀번호
+# 공용 서버의 access 토큰 서명 키(32바이트 이상). 팀 채널의 값을 쓴다. 처음 만드는 사람은 openssl rand -base64 48
+JWT_SECRET=키
 ```
+
+- **`JWT_SECRET`이 있어야 공용 서버가 켜진다**(2026-11-09). 통합 시험은 폰들이 같은 Wi-Fi로 공용 서버에 접속하는 방식이라([docs/setup.md](../docs/setup.md) "같은 Wi-Fi로 공용 서버에 붙기") 같은 Wi-Fi의 다른 기기도 서버에 닿는다. `local` 프로필의 개발용 키는 저장소에 공개돼 있어, 그 키로 켜면 누구나 관리자 토큰을 만들 수 있다(개발용 키로 만든 관리자 토큰이 `local` 프로필에서는 200, `shared` 프로필에서는 401임을 확인). 그래서 `shared` 프로필은 `JWT_SECRET`을 반드시 읽고, `bootRunShared`도 키가 없으면 먼저 멈춘다.
+- 팀원 모두 같은 키를 쓴다. 키가 달라도 서버는 켜지지만, 다른 팀원이 켠 공용 서버로 바뀌면 폰이 access 토큰을 한 번 갱신한다(refresh 토큰은 DB에 있어 로그인은 유지된다).
 
 | 파일 | 내용 | 읽는 명령 |
 | --- | --- | --- |
 | `server/.env` | 로컬 개발용 값(`SERVER_PORT`, `DB_*`) | `gradlew bootRun`, `docker compose` |
-| `server/.env.shared` | 공용 DB 값(`DB_*` 5개, 팀 채널로만 공유) | `gradlew bootRunShared` |
+| `server/.env.shared` | 공용 DB 값(`DB_*` 5개)과 공용 서버 키(`JWT_SECRET`). 팀 채널로만 공유 | `gradlew bootRunShared` |
 
 - **평소 개발과 브랜치 시험:** 로컬 MySQL과 `gradlew bootRun`. 어느 브랜치든 공용 DB에 영향이 없다.
 - **공용 DB 통합 시험:** `gradlew bootRunShared`. 아래가 모두 맞을 때만 실행되고, 아니면 이유를 알리고 멈춘다. 다른 브랜치나 커밋하지 않은 Flyway 파일과 시드가 공용 DB에 실행되는 사고를 막기 위해서다.
   - 지금 브랜치가 `main`이고 `origin/main`과 같다.
   - 커밋하지 않은 변경과 git에 추가하지 않은 새 파일이 없다(예: 커밋 전 `V3__test.sql`).
   - `server/src` 안에 `.gitignore`에 걸린 파일이 없다.
-  - `server/.env.shared`가 있다.
+  - `server/.env.shared`가 있고, 그 안에 `JWT_SECRET`(32바이트 이상, 개발용 키가 아닌 값)이 있다.
 - **`bootRun` 거부:** `bootRun`에 `--args`나 `SPRING_PROFILES_ACTIVE`로 `shared` 프로필을 넘기면 거부한다.
 - **서버 쪽 검사:** 서버는 시작할 때 최종 DB 주소를 확인해, `localhost`가 아닌 주소는 `bootRunShared`로 켰을 때만 붙는다(`SharedDbGuard`). 환경 변수(`DB_HOST`, `SPRING_DATASOURCE_URL`)나 IDE에서 `ServerApplication`을 바로 실행해 공용 DB 주소가 들어가도 시작을 멈춘다. 운영 배포 때는 운영 프로필에서 이 검사를 끄는 예외가 필요하다.
 
