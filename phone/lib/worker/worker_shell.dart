@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../common/auth/role_shell.dart';
 import '../common/debug/watch_debug_screen.dart';
+import 'vitals_export.dart';
 import 'worker_status_tab.dart';
 import 'worker_vitals_controller.dart';
 
@@ -29,6 +30,15 @@ class _WorkerShellState extends State<WorkerShell> {
         RoleTab('내 기록', Icons.history),
       ],
       accountItems: [
+        // 4단계 디버그용 CSV 내보내기. 팀원이 수집 데이터를 파일로 꺼내 분석 스크립트에 넣을 때 쓴다.
+        ListTile(
+          leading: const Icon(Icons.download_outlined),
+          title: const Text('CSV 내보내기'),
+          onTap: () {
+            Navigator.of(context).pop();
+            exportVitalsCsv(context);
+          },
+        ),
         // 1단계 워치 통신 확인 화면으로 들어가는 디버그 메뉴.
         ListTile(
           leading: const Icon(Icons.watch_outlined),

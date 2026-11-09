@@ -24,8 +24,7 @@ class WorkerVitals {
   const WorkerVitals({
     this.hr,
     this.temperature,
-    this.eda,
-    this.edaSupported,
+    this.ibi,
     this.batteryPercent,
     this.charging,
     this.worn,
@@ -37,8 +36,7 @@ class WorkerVitals {
     return WorkerVitals(
       hr: _reading(map, 'hr'),
       temperature: _reading(map, 'temperature'),
-      eda: _reading(map, 'eda'),
-      edaSupported: map['edaSupported'] as bool?,
+      ibi: _reading(map, 'ibi'),
       batteryPercent: (map['battery'] as num?)?.toInt(),
       charging: map['charging'] as bool?,
       worn: map['worn'] as bool?,
@@ -70,11 +68,8 @@ class WorkerVitals {
   /// 피부 온도.
   final VitalReading? temperature;
 
-  /// 피부 전도도.
-  final VitalReading? eda;
-
-  /// 워치의 EDA 지원 여부. 아직 모르거나 예전 워치 앱이면 null이다.
-  final bool? edaSupported;
+  /// 마지막 박동 간격(IBI, ms). 워치 HR 묶음에 함께 온다.
+  final VitalReading? ibi;
 
   /// 워치 배터리(%).
   final int? batteryPercent;

@@ -1,0 +1,240 @@
+package com.safeshift.app
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import java.io.BufferedWriter
+import java.io.IOException
+import java.io.OutputStreamWriter
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
+
+/**
+ * [VitalsStore]에 저장된 하루치를 CSV로 만들어 휴대폰 `Download/` 폴더에 저장한다.
+ *
+ * 형식은 기존 앱 `CsvExporter.kt`의 Galaxy 형식을 따른다. `Analysis/`의 분석 스크립트가 이 형식을 읽는다.
+ * - 1번째 줄: `# participant_id=... | device_id=... | ...` 식별 정보
+ * - 2번째 줄: 단위를 붙인 열 이름. `time`은 워치 측정 시각이다.
+ * - 같은 측정 시각의 값을 한 줄에 모은다. 빈칸은 그 시각에 측정이 없다는 뜻이며 앞 값을 채우지 않는다.
+ * - 한 HR 표본의 IBI는 `;`로 이어 `ibi_list`, `ibi_status_list`에 넣는다.
+ *
+ * 하루치를 메모리에 올리지 않고 커서로 한 줄씩 쓴다. 기존 앱은 하루치를 한 번에 읽다가 메모리 부족으로 꺼졌다.
+ */
+object CsvExport {
+    /** 저장 결과. 그날 데이터가 없으면 [path]가 null이다. */
+    data class Result(val path: String?, val lines: Int)
+
+    // 열 이름과 단위. CSV 열 순서이며 헤더에는 `이름[단위]`로 적는다.
+    private val columnUnits = linkedMapOf(
+        "phone_received_time" to "",
+        "ppg_green" to "raw", "ppg_green_status" to "code",
+        "acc_x" to "raw", "acc_y" to "raw", "acc_z" to "raw",
+        "hr_device" to "bpm", "hr_device_status" to "code",
+        "ibi_list" to "ms", "ibi_status_list" to "code",
+        "temp_object" to "degC", "temp_ambient" to "degC", "temp_status" to "code",
+        "battery" to "%", "charging" to "flag", "wear" to "flag",
+    )
+    private val columns = columnUnits.keys.toList()
+
+    // 시각 형식. 'T'를 넣으면 엑셀이 날짜로 바꾸면서 밀리초를 숨기지 않는다.
+    private const val ISO_SECOND = "yyyy-MM-dd'T'HH:mm:ss"
+
+    /**
+     * [day](`yyyy-MM-dd`, 폰 시간대)의 데이터를 `Download/`에 저장한다. [participant]는 CSV 첫 줄의
+     * `participant_id`로 들어간다(로그인 아이디). 오래 걸리므로 메인 스레드에서 부르지 않는다.
+     */
+    fun exportDay(context: Context, day: String, participant: String): Result {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) throw IOException("Android 10 이상에서만 저장할 수 있습니다")
+        val (start, end) = dayRange(day)
+        val db = VitalsStore.database(context)
+        val (first, last) = db.rawQuery(
+            "SELECT MIN(measured_at), MAX(measured_at) FROM ${VitalsStore.TABLE} WHERE measured_at >= ? AND measured_at < ?",
+            arrayOf(start.toString(), end.toString()),
+        ).use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) to it.getLong(1) else return Result(null, 0) }
+
+        val watch = meta(db, VitalsStore.KEY_WATCH_NODE, end)
+        val hm = SimpleDateFormat("HHmm", Locale.US)
+        val fileName = "galaxy_watch_full_${day}_${fileSafe(watch)}_${hm.format(first)}-${hm.format(last)}.csv"
+        val resolver = context.contentResolver
+        val uri = resolver.insert(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, "text/csv")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+            },
+        ) ?: throw IOException("Download 폴더에 파일을 만들지 못했습니다")
+        try {
+            val stream = resolver.openOutputStream(uri) ?: throw IOException("파일을 열지 못했습니다")
+            val lines = BufferedWriter(OutputStreamWriter(stream, Charsets.UTF_8), 1 shl 16).use { out ->
+                // 엑셀이 한글을 UTF-8로 읽도록 BOM을 넣는다.
+                out.write(0xFEFF)
+                writeHeader(out, db, participant, first, last, end)
+                writeRows(out, db, start, end)
+            }
+            return Result("${Environment.DIRECTORY_DOWNLOADS}/$fileName", lines)
+        } catch (e: Exception) {
+            // 반쯤 쓴 파일이 Download에 남지 않게 지운다.
+            runCatching { resolver.delete(uri, null, null) }
+            throw e
+        }
+    }
+
+    /** `#` 식별 줄과 열 이름 줄을 쓴다. */
+    private fun writeHeader(out: BufferedWriter, db: SQLiteDatabase, participant: String, first: Long, last: Long, end: Long) {
+        val zone = TimeZone.getDefault()
+        val offsetMin = zone.getOffset(first) / 60_000
+        val absMin = kotlin.math.abs(offsetMin)
+        val offsetText = "UTC%s%02d:%02d".format(Locale.US, if (offsetMin < 0) "-" else "+", absMin / 60, absMin % 60)
+        val zoneLabel = if (offsetMin == 9 * 60) "KST" else offsetText
+        val session = SimpleDateFormat(ISO_SECOND, Locale.US)
+        out.write(
+            "# participant_id=${clean(participant)}" +
+                " | device_id=${meta(db, VitalsStore.KEY_WATCH_NODE, end)}" +
+                " | app_version=${meta(db, VitalsStore.KEY_APP_VERSION, end)}" +
+                " | watch_app_version=${meta(db, VitalsStore.KEY_WATCH_APP_VERSION, end)}" +
+                " | session_start=${session.format(first)} | session_end=${session.format(last)}" +
+                " | timezone=${zone.id} ($offsetText)" +
+                " | schedule=${meta(db, VitalsStore.KEY_SCHEDULE, end)}\n",
+        )
+        out.write("time[$zoneLabel],")
+        out.write(
+            columns.joinToString(",") { column ->
+                val unit = columnUnits[column]
+                when {
+                    column == "phone_received_time" -> "$column[$zoneLabel]"
+                    unit.isNullOrEmpty() -> column
+                    else -> "$column[$unit]"
+                }
+            },
+        )
+        out.write("\n")
+    }
+
+    /** 측정 시각 순으로 읽어 같은 시각의 행을 한 줄로 모아 쓴다. 쓴 줄 수를 돌려준다. */
+    private fun writeRows(out: BufferedWriter, db: SQLiteDatabase, start: Long, end: Long): Int {
+        val rowTime = TimeText()
+        val receivedTime = TimeText()
+        // 한 줄의 열별 값. 값이 없는 칸(null)은 빈칸으로 쓴다.
+        val line = HashMap<String, String?>()
+        var currentAt = Long.MIN_VALUE
+        var latestReceived = Long.MIN_VALUE
+        var lines = 0
+
+        // 모은 한 줄을 쓰고 비운다.
+        fun flush() {
+            if (currentAt == Long.MIN_VALUE) return
+            line["phone_received_time"] = receivedTime.format(latestReceived)
+            out.write(rowTime.format(currentAt))
+            for (column in columns) {
+                out.write(",")
+                line[column]?.let { out.write(it) }
+            }
+            out.write("\n")
+            lines++
+            line.clear()
+            latestReceived = Long.MIN_VALUE
+        }
+
+        // 같은 시각의 IBI가 목록 순서대로 나오도록 id 순으로도 정렬한다.
+        db.rawQuery(
+            "SELECT measured_at, type, v1, v2, v3, status, received_at FROM ${VitalsStore.TABLE} " +
+                "WHERE measured_at >= ? AND measured_at < ? ORDER BY measured_at, id",
+            arrayOf(start.toString(), end.toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                val at = c.getLong(0)
+                if (at != currentAt) {
+                    flush()
+                    currentAt = at
+                }
+                latestReceived = maxOf(latestReceived, c.getLong(6))
+                val v1 = c.number(2)
+                val status = c.statusText(5)
+                when (c.getString(1)) {
+                    "ppg_green" -> { line["ppg_green"] = v1; line["ppg_green_status"] = status }
+                    "acc" -> { line["acc_x"] = v1; line["acc_y"] = c.number(3); line["acc_z"] = c.number(4) }
+                    "hr_device" -> { line["hr_device"] = v1; line["hr_device_status"] = status }
+                    "ibi" -> {
+                        line["ibi_list"] = line["ibi_list"]?.let { "$it;$v1" } ?: v1
+                        line["ibi_status_list"] = line["ibi_status_list"]?.let { "$it;$status" } ?: status
+                    }
+                    "temperature" -> {
+                        line["temp_object"] = v1
+                        line["temp_ambient"] = c.number(3)
+                        line["temp_status"] = status
+                    }
+                    "battery" -> { line["battery"] = v1; line["charging"] = c.number(3) }
+                    "wear" -> line["wear"] = v1
+                }
+            }
+        }
+        flush()
+        return lines
+    }
+
+    /** [key]의 값 중 [end] 전까지 마지막으로 남은 것. 없으면 unknown이다. */
+    private fun meta(db: SQLiteDatabase, key: String, end: Long): String =
+        db.rawQuery(
+            "SELECT value FROM ${VitalsStore.META_TABLE} WHERE key = ? AND at < ? ORDER BY at DESC LIMIT 1",
+            arrayOf(key, end.toString()),
+        ).use { if (it.moveToFirst()) clean(it.getString(0)) else "unknown" }
+
+    /** `#` 줄의 구분자와 겹치지 않게 `|`, 쉼표, 줄바꿈을 지운다. */
+    private fun clean(text: String): String = text.replace(Regex("[|,\\r\\n]"), " ").trim().ifEmpty { "unknown" }
+
+    /** 파일 이름에 쓸 수 있게 워치 이름을 줄인다. `Galaxy Watch7 (ABCD) (id)` → `GalaxyWatch7-ABCD` */
+    private fun fileSafe(watch: String): String =
+        watch.let { if (it.count { ch -> ch == '(' } >= 2) it.substringBeforeLast(" (") else it }
+            .replace(" (", "-")
+            .replace(Regex("[^A-Za-z0-9_-]"), "")
+            .ifEmpty { "unknown" }
+
+    /** `yyyy-MM-dd`의 0시부터 다음 날 0시 전까지(폰 시간대). */
+    private fun dayRange(day: String): Pair<Long, Long> {
+        val (year, month, date) = day.split("-").map { it.toInt() }
+        val calendar = Calendar.getInstance().apply {
+            clear()
+            set(year, month - 1, date, 0, 0, 0)
+        }
+        val start = calendar.timeInMillis
+        calendar.add(Calendar.DAY_OF_MONTH, 1)
+        return start to calendar.timeInMillis
+    }
+
+    /** 실수 칸을 글자로 쓴다. 정수 값은 `.0` 없이 쓴다. 값이 없으면 null이다. */
+    private fun Cursor.number(index: Int): String? {
+        if (isNull(index)) return null
+        val value = getDouble(index)
+        val whole = value.toLong()
+        return if (whole.toDouble() == value) whole.toString() else value.toString()
+    }
+
+    /** 상태 코드 칸을 글자로 쓴다. 값이 없으면 빈칸이다. */
+    private fun Cursor.statusText(index: Int): String = if (isNull(index)) "" else getInt(index).toString()
+
+    /** `yyyy-MM-ddTHH:mm:ss.SSS`. 초 단위까지는 1초에 한 번만 만들어 25Hz 줄을 빨리 쓴다. */
+    private class TimeText {
+        private val secondFormat = SimpleDateFormat(ISO_SECOND, Locale.US)
+        private var cachedSecond = Long.MIN_VALUE
+        private var cachedText = ""
+
+        /** [millis]를 글자로 바꾼다. */
+        fun format(millis: Long): String {
+            val second = Math.floorDiv(millis, 1000L)
+            if (second != cachedSecond) {
+                cachedSecond = second
+                cachedText = secondFormat.format(second * 1000L)
+            }
+            val ms = Math.floorMod(millis, 1000L).toInt()
+            val msText = if (ms < 10) "00$ms" else if (ms < 100) "0$ms" else ms.toString()
+            return "$cachedText.$msText"
+        }
+    }
+}

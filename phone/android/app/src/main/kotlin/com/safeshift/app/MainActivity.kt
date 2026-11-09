@@ -48,6 +48,8 @@ class MainActivity : FlutterActivity() {
                         requestBatteryExemption()
                         result.success(null)
                     }
+                    // 하루치 CSV를 Download 폴더에 저장. {path, lines}를 돌려주고, 데이터가 없으면 path가 null이다.
+                    "exportCsv" -> exportCsv(call.argument<String>("day"), call.argument<String>("participant"), result)
                     else -> result.notImplemented()
                 }
             }
@@ -82,6 +84,22 @@ class MainActivity : FlutterActivity() {
         if (requestCode != PERMISSION_REQUEST_CODE) return
         pendingPermissionResult?.success(WatchService.hasConnectPermission(this))
         pendingPermissionResult = null
+    }
+
+    /** 하루치가 수십만 줄이라 별도 스레드에서 CSV를 만들고, 결과는 메인 스레드에서 Flutter로 돌려준다. */
+    private fun exportCsv(day: String?, participant: String?, result: MethodChannel.Result) {
+        if (day == null) {
+            result.error("bad_args", "day가 없습니다", null)
+            return
+        }
+        Thread {
+            try {
+                val export = CsvExport.exportDay(applicationContext, day, participant ?: "unknown")
+                runOnUiThread { result.success(mapOf("path" to export.path, "lines" to export.lines)) }
+            } catch (e: Exception) {
+                runOnUiThread { result.error("export_failed", e.message ?: e.javaClass.simpleName, null) }
+            }
+        }.start()
     }
 
     /** 배터리 최적화에서 제외되지 않았으면 시스템 요청 창을 띄운다. */

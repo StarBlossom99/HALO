@@ -23,7 +23,7 @@
 | 자동 로그인 | 있음(`restoreSession` + 리프레시 토큰 회전) | 그대로 사용. 숨은 로컬 테스트 모드는 배포 빌드에서 제거 |
 | 워치 연동·자동 재연동 | OS(Galaxy Wearable) 페어링에 기대고, 앱은 워치 노드를 기억하고 핑/퐁으로 확인 | 1인 1워치. 계정과 워치(Data Layer node id)를 서버에 등록해 "연동"을 정의. 다른 워치가 붙으면 경고. 시리얼 번호는 일반 앱이 읽을 수 없다 |
 | 일일 자가 설문 | 연구용 설문 75문항(F0 7, F1 30, F2 17, F3 21)을 CSV로 읽음 | 만들지 않는다(2026-11-06 DB 단순화). 작업 전·후 설문과 PVT-B는 판정에 쓰지 않고 서버에도 가지 않아 뺐다 |
-| 생체 신호 4종 표시 | HR·온도는 수신. EDA는 Watch6·Watch7에서 값이 없음. **SpO2는 현재 워치 스케줄에 없어 측정 안 됨**(워치 0.1.5 이하만 측정) | SpO2는 연속 측정이 없어 휴식 중 온디맨드 측정으로 마지막 값만 표시. EDA는 지원 기종 확인 후 결정. 카드에 마지막 측정 시각 표시 |
+| 생체 신호 4종 표시 | HR·온도·IBI는 수신. EDA는 Watch6·Watch7에서 값이 없고 2026-11-09 범위에서 뺌. **SpO2는 현재 워치 스케줄에 없어 측정 안 됨**(워치 0.1.5 이하만 측정) | SpO2는 연속 측정이 없어 휴식 중 온디맨드 측정으로 마지막 값만 표시. EDA 카드 자리는 IBI(마지막 유효 박동 간격)로 바꿈. 카드에 마지막 측정 시각 표시 |
 | SOS 요청 | 길게 누르기 버튼 + 위치 + `POST /api/events` 있음 | 새 백엔드에 맞게 연결. 위치 첨부 |
 | 관리자 폰·워치 진동 알림 | 없음. 푸시(FCM) 라이브러리 없음, 워치 앱에 `VIBRATE` 권한·알림 화면 없음 | FCM 도입, 폰→워치 알림 메시지 경로 추가, 워치 알림 화면 구현 |
 | 개인 기준선 이상 탐지 | 폰에서 HR1(PPG)·RMSSD만 계산. 기준선·이상 판단 없음 | 폰 내부 분석기 신규(아래 분석 항목) |
@@ -126,14 +126,14 @@ flowchart LR
 | `/psafety/samsung/pong` | 워치 → 폰 | 빈 값 |
 | `/psafety/test` | 폰 → 워치 | 일련번호. 10단계 진동 알림도 이 경로를 쓴다 |
 | `/psafety/test_reply` | 워치 → 폰 | `<일련번호>,<받은 쪽>`. 받은 쪽은 `tracking` 또는 `listener` |
-| `/psafety/samsung/set_schedule` | 폰 → 워치 | `{"steps":[{"name","ms","sensors","sleep"}],"edaDuty":{"onMs","periodMs"}}`. 3단계부터 측정 서비스가 응답하면 운영 일정을 보낸다. 워치가 저장해 다시 켜도 유지하고, 같은 내용이면 무시한다 |
+| `/psafety/samsung/set_schedule` | 폰 → 워치 | `{"steps":[{"name","ms","sensors","sleep"}],"edaDuty":{"onMs","periodMs"}}`. `edaDuty`는 선택이고, 2026-11-09부터 폰은 `eda`와 `edaDuty`를 보내지 않는다. 3단계부터 측정 서비스가 응답하면 운영 일정을 보낸다. 워치가 저장해 다시 켜도 유지하고, 같은 내용이면 무시한다 |
 
 3단계에서 추가로 쓰기 시작한 메시지는 다음과 같다. 경로 문자열은 폰 `WatchVitals.kt`와 워치 `WatchDataRelay.kt`에 따로 있으므로 함께 바꾼다.
 
 | 경로 | 방향 | 내용 |
 | --- | --- | --- |
 | `/psafety/samsung/set_interval` | 폰 → 워치 | 내용은 쓰지 않는다. 워치가 배터리, 착용, `watch_info`를 다시 보낸다. 폰은 1분마다 보낸다 |
-| `/psafety/samsung/watch_info` | 워치 → 폰 | `{"version","schedule","eda"}`. `eda`는 워치 0.1.13부터 있고 EDA 지원 여부다. 아직 모르면 키가 없다(2026-11-06) |
+| `/psafety/samsung/watch_info` | 워치 → 폰 | `{"version","schedule","eda"}`. `eda`는 워치 0.1.13부터 있고 EDA 지원 여부다. 아직 모르면 키가 없다(2026-11-06). EDA를 뺀 뒤(2026-11-09) 폰은 이 값을 쓰지 않는다 |
 | `/psafety/samsung/chunk` | 워치 → 폰 | `{"e","id","path","data"}`. 센서 묶음. `path`는 `hr_device`, `temperature`, `eda`, `ppg_raw`, `acc` 경로다 |
 | `/psafety/samsung/ack` | 폰 → 워치 | 받은 청크 `id` 목록(JSON 배열). 워치는 ACK받지 못한 청크를 20초마다 다시 보내고 12시간까지 보관한다 |
 | `/psafety/samsung/battery` | 워치 → 폰 | `{"percent","charging","t"}` |
@@ -226,8 +226,8 @@ access 토큰은 30분(`JWT_ACCESS_TTL`), refresh 토큰은 14일(`JWT_REFRESH_T
 
 | 테이블 | 내용 | 보관 기간 |
 | --- | --- | --- |
-| `raw_samples` | PPG·가속도(25Hz), HR·IBI, 피부 온도, EDA, SpO2, 배터리. 수신 시각이 아니라 측정 시각 기준 | 며칠(예: 3일) 후 삭제 |
-| `window_features` | 구간(예: 1분)별 HR·HRV·피부 온도 요약, 활동 강도, 신호 품질, 분석 제외 사유. EDA처럼 기종마다 없는 값은 JSON 컬럼 하나에 둔다 | 기준선 학습 기간 이상 |
+| `raw_samples` | PPG·가속도(25Hz), HR·IBI, 피부 온도, SpO2, 배터리(EDA는 2026-11-09 제외). 수신 시각이 아니라 측정 시각 기준 | 며칠(예: 3일) 후 삭제 |
+| `window_features` | 구간(예: 1분)별 HR·HRV·피부 온도 요약, 활동 강도, 신호 품질, 분석 제외 사유. 기종마다 없는 값은 JSON 컬럼 하나에 둔다 | 기준선 학습 기간 이상 |
 | `baselines` | 활동 강도 구간별 평균·표준편차, 학습 샘플 수, 버전, 갱신 시각 | 계속 |
 | `local_alerts` | 생체 이상 판정 근거 값, 사용한 기준선 버전, 워치 전달·취소 여부. 서버 전송 여부는 `outbox`로 안다 | 오알림 분석용으로 보관 |
 | `active_reasons` | 현재 풀리지 않은 상태 사유와 발생 시각 | 사유가 풀리면 삭제 |
