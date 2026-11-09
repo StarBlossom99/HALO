@@ -1,0 +1,92 @@
+package com.safeshift.app
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
+
+/**
+ * 앱 전체에서 하나뿐인 로그인 세션([AuthCore]).
+ *
+ * 화면 없이 도는 네이티브 서비스(6단계 상태 전송·하트비트)도 여기서 토큰을 읽고 갱신한다. 401을 받으면
+ * `refresh(받은 토큰)` 뒤 `current()`를 다시 읽는다. 메인 스레드에서 부르지 않는다.
+ */
+object AuthSession {
+    @Volatile
+    private var core: AuthCore? = null
+
+    fun get(context: Context): AuthCore =
+        core ?: synchronized(this) {
+            core ?: AuthCore(AuthStore(context.applicationContext), HttpAuthServer()).also { core = it }
+        }
+}
+
+/**
+ * Flutter의 `AuthService`가 부르는 채널. 서버 호출은 작업 스레드 하나에서 차례로 처리하고 결과는 메인
+ * 스레드에서 돌려준다. 채널 이름은 lib/common/auth/auth_service.dart와 같아야 한다.
+ */
+object AuthChannel {
+    const val NAME = "com.safeshift.app/auth"
+
+    private val worker = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+
+    fun register(context: Context, messenger: BinaryMessenger) {
+        val appContext = context.applicationContext
+        MethodChannel(messenger, NAME).setMethodCallHandler { call, result ->
+            worker.execute {
+                val reply = try {
+                    Result.success(handle(AuthSession.get(appContext), call))
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+                main.post {
+                    reply.fold(
+                        onSuccess = { if (it === NOT_IMPLEMENTED) result.notImplemented() else result.success(it) },
+                        onFailure = { result.error("auth_failed", it.message ?: it.javaClass.simpleName, null) },
+                    )
+                }
+            }
+        }
+    }
+
+    // 모르는 메서드 표시.
+    private val NOT_IMPLEMENTED = Any()
+
+    private fun handle(auth: AuthCore, call: MethodCall): Any? = when (call.method) {
+        // 앱을 켤 때. 서버 주소를 기억하고 저장된 세션과 마지막 아이디를 돌려준다.
+        "restore" -> {
+            call.argument<String>("baseUrl")?.let(auth::configure)
+            snapshot(auth)
+        }
+        // 예전 버전이 Flutter에 저장한 세션을 옮긴다.
+        "importLegacy" -> {
+            val session = call.argument<Map<*, *>>("session")?.let(Session::fromMap)
+            auth.importLegacy(session, call.argument<String>("loginId"))
+            snapshot(auth)
+        }
+        "login" -> {
+            val login = auth.login(
+                call.argument<String>("baseUrl") ?: error("baseUrl이 없습니다"),
+                call.argument<String>("loginId") ?: "",
+                call.argument<String>("password") ?: "",
+            )
+            mapOf("session" to login.session?.toMap(), "message" to login.message)
+        }
+        "refresh" -> {
+            val outcome = auth.refresh(call.argument<String>("staleAccessToken"))
+            mapOf("outcome" to outcome.name, "session" to auth.current()?.toMap())
+        }
+        "logout" -> {
+            auth.logout()
+            null
+        }
+        else -> NOT_IMPLEMENTED
+    }
+
+    private fun snapshot(auth: AuthCore): Map<String, Any?> =
+        mapOf("session" to auth.current()?.toMap(), "loginId" to auth.lastLoginId())
+}

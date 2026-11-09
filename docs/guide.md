@@ -199,6 +199,8 @@ flowchart TD
 
 access 토큰은 30분(`JWT_ACCESS_TTL`), refresh 토큰은 14일(`JWT_REFRESH_TTL`) 유효하다. 갱신 응답이 폰에 도착하지 못하면 폰에 남은 옛 토큰은 이미 무효라 다시 로그인해야 한다.
 
+폰에서 토큰을 저장하고 이 세 API를 부르는 곳은 네이티브 `AuthCore`(`phone/android/.../AuthCore.kt`) 하나다(2026-11-09). refresh 토큰은 한 번 쓰면 무효가 되므로, 화면 없이 도는 네이티브 서비스(6단계)와 Flutter 화면이 각자 갱신하면 늦은 쪽이 거절되어 로그아웃된다. 서버 API를 부르는 네이티브 코드는 `AuthSession.get(context)`에서 access 토큰을 읽고, 401을 받으면 `refresh(받은 토큰)`을 부른 뒤 다시 읽는다. 자세한 규칙은 [phone/README.md](../phone/README.md) "로그인".
+
 ### 상태 사유
 
 | 사유 코드 | 발생 조건 | 알림 구분 | 취소 단계 |

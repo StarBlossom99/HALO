@@ -1,0 +1,105 @@
+package com.safeshift.app
+
+/** 토큰 갱신 결과. Flutter의 `RefreshOutcome`과 이름이 같아야 한다. */
+enum class RefreshOutcome { REFRESHED, REJECTED, UNREACHABLE }
+
+/** 로그인 결과. 실패하면 [message]를 화면에 보여 준다. */
+data class LoginResult(val session: Session?, val message: String?)
+
+/** 세션 저장소. 실제로는 [AuthStore], 테스트에서는 메모리 구현을 쓴다. */
+interface SessionStore {
+    fun load(): Session?
+    fun save(session: Session)
+
+    /** 세션을 지운다. 로그인 화면의 아이디 칸을 채우도록 마지막 아이디는 남긴다. */
+    fun clear()
+
+    /** 마지막으로 로그인한 아이디. 로그아웃해도 남는다. */
+    var lastLoginId: String?
+
+    /** 서버 주소. Flutter가 앱을 켤 때와 로그인할 때 알려 주고, 화면 없이 도는 서비스도 이 값을 쓴다. */
+    var baseUrl: String?
+}
+
+/**
+ * 로그인 세션의 주인. 토큰을 읽고 바꾸는 곳은 앱 전체에서 여기 하나다(2026-11-09).
+ *
+ * refresh 토큰은 한 번 쓰면 서버에서 지워진다. Flutter 화면과 네이티브 서비스(6단계 상태 전송·하트비트)가
+ * 각자 갱신하면 늦은 쪽이 거절되어 멀쩡한 세션이 끝난다. 그래서 모든 갱신이 이 객체를 거치고, 함수마다
+ * 잠금을 걸어 한 번에 하나씩 처리한다. 메인 스레드에서 부르지 않는다(서버 응답을 최대 10초 기다린다).
+ */
+class AuthCore(private val store: SessionStore, private val server: AuthServer) {
+
+    /** 저장된 세션. 없으면 null이다. */
+    @Synchronized
+    fun current(): Session? = store.load()
+
+    /** 마지막으로 로그인한 아이디. */
+    @Synchronized
+    fun lastLoginId(): String? = store.lastLoginId
+
+    /** 서버 주소를 기억한다. */
+    @Synchronized
+    fun configure(baseUrl: String) {
+        store.baseUrl = baseUrl
+    }
+
+    /** 아이디와 비밀번호로 로그인하고 세션을 저장한다. 어느 쪽이 틀렸는지는 서버 메시지를 그대로 쓴다. */
+    @Synchronized
+    fun login(baseUrl: String, loginId: String, password: String): LoginResult {
+        store.baseUrl = baseUrl
+        return when (val response = server.login(baseUrl, loginId, password)) {
+            is AuthResponse.Tokens -> {
+                store.save(response.session)
+                store.lastLoginId = response.session.loginId
+                LoginResult(response.session, null)
+            }
+            is AuthResponse.Rejected -> LoginResult(null, response.message ?: "로그인에 실패했습니다")
+            AuthResponse.Unreachable -> LoginResult(null, "서버에 연결할 수 없습니다")
+        }
+    }
+
+    /**
+     * access 토큰을 갱신한다. [staleAccessToken]은 부른 쪽이 들고 있던(401을 받은) access 토큰이다.
+     *
+     * 저장된 토큰이 이미 그것과 다르면 다른 쪽이 먼저 갱신한 것이므로 서버에 보내지 않고 REFRESHED를
+     * 돌려준다. 부른 쪽은 [current]로 새 토큰을 읽는다. 서버가 거절하면 세션을 지운다. 그 refresh 토큰은
+     * 다시 쓸 수 없기 때문이다. 서버에 닿지 못하면 세션을 그대로 둔다.
+     */
+    @Synchronized
+    fun refresh(staleAccessToken: String?): RefreshOutcome {
+        val session = store.load() ?: return RefreshOutcome.REJECTED
+        if (staleAccessToken != null && session.accessToken != staleAccessToken) return RefreshOutcome.REFRESHED
+        val baseUrl = store.baseUrl ?: return RefreshOutcome.UNREACHABLE
+        return when (val response = server.refresh(baseUrl, session.refreshToken)) {
+            is AuthResponse.Tokens -> {
+                store.save(response.session)
+                RefreshOutcome.REFRESHED
+            }
+            is AuthResponse.Rejected -> {
+                store.clear()
+                RefreshOutcome.REJECTED
+            }
+            AuthResponse.Unreachable -> RefreshOutcome.UNREACHABLE
+        }
+    }
+
+    /** 서버의 refresh 토큰을 지우고 폰 세션도 지운다. 서버 호출이 실패해도 폰 세션은 지운다. */
+    @Synchronized
+    fun logout() {
+        val session = store.load()
+        val baseUrl = store.baseUrl
+        if (session != null && baseUrl != null) server.logout(baseUrl, session.accessToken)
+        store.clear()
+    }
+
+    /**
+     * 예전 앱(Flutter가 토큰을 저장하던 버전)의 세션을 한 번 옮겨 온다. 이미 세션이 있으면 덮어쓰지 않는다.
+     * 옮길 세션이 없어도 마지막 아이디는 옮긴다.
+     */
+    @Synchronized
+    fun importLegacy(session: Session?, loginId: String?) {
+        if (session != null && store.load() == null) store.save(session)
+        if (store.lastLoginId == null) store.lastLoginId = session?.loginId ?: loginId
+    }
+}
