@@ -14,10 +14,16 @@ public class MeService {
         this.userRepository = userRepository;
     }
 
-    /** [userId] 계정의 이름과 사번을 돌려준다. 토큰은 유효한데 계정이 지워졌으면 401이다. */
+    /** [userId] 계정의 이름, 사번, 첫 로그인 상태, 등록 워치를 돌려준다. */
     public MeResponse getMe(long userId) {
-        User user = userRepository.findById(userId)
+        User user = find(userId);
+        return new MeResponse(user.getName(), user.getEmployeeNo(), user.isMustChangePassword(),
+                user.isConsentAgreed(), user.getWatchNodeId());
+    }
+
+    /** [userId] 계정을 찾는다. 토큰은 유효한데 계정이 지워졌으면 401이다. */
+    public User find(long userId) {
+        return userRepository.findById(userId)
                 .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "계정을 찾을 수 없습니다"));
-        return new MeResponse(user.getName(), user.getEmployeeNo());
     }
 }

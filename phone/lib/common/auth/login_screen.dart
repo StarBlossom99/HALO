@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../api/api_client.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text_styles.dart';
 import '../watch/watch_link.dart';
+import 'account_setup.dart';
 import 'auth_service.dart';
 import 'role_home.dart';
 
@@ -31,8 +33,11 @@ class _LoginScreenState extends State<LoginScreen> {
     _stopWatchReception();
   }
 
-  /// 로그인 화면에 왔다면 세션이 없으므로 작업자 수신 서비스를 끈다. 로그아웃, 세션 만료, 시작 시 토큰 거절이 모두 여기로 온다.
+  /// 로그인 화면에 왔다면 세션이 없으므로 작업자 수신 서비스를 끄고 첫 로그인 상태 복사본을 지운다.
+  /// 로그아웃, 세션 만료, 시작 시 토큰 거절이 모두 여기로 온다. 네이티브는 이때 동의·등록 워치도 지워
+  /// 다음 로그인 전까지 워치 데이터를 저장하지 않는다.
   Future<void> _stopWatchReception() async {
+    await AccountSetup.instance.clear();
     try {
       await WatchLink.instance.stopVitalsService();
     } on MissingPluginException {
@@ -47,7 +52,8 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  /// 로그인 버튼. 성공하면 역할별 화면으로 이동한다.
+  /// 로그인 버튼. 성공하면 서버에서 첫 로그인 상태를 읽고, 비밀번호 변경·동의·워치 등록 중 남은 화면이나
+  /// 역할별 화면으로 이동한다.
   Future<void> _login() async {
     final loginId = _loginIdController.text.trim();
     final password = _passwordController.text;
@@ -63,15 +69,25 @@ class _LoginScreenState extends State<LoginScreen> {
     final result = await AuthService.instance.login(loginId, password);
     if (!mounted) return;
 
-    final home = homeForRole(AuthService.instance.role);
-    if (!result.success || home == null) {
+    if (!result.success || homeForRole(AuthService.instance.role) == null) {
       setState(() {
         _submitting = false;
         _error = result.message ?? '이 계정은 앱을 사용할 수 없습니다.';
       });
       return;
     }
-    Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => home));
+    try {
+      await AccountSetup.instance.refresh();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _error = e.message;
+      });
+      return;
+    }
+    if (!mounted) return;
+    goToNextSetupScreen(context);
   }
 
   @override

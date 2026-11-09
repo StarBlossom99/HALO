@@ -72,6 +72,27 @@ public class AuthService {
         return issueTokens(user);
     }
 
+    /**
+     * 현재 비밀번호를 확인하고 새 비밀번호로 바꾼다. 새 비밀번호가 규칙을 어기거나 현재와 같으면 400이다.
+     * 바꾼 뒤에도 지금 로그인은 유지한다. 첫 로그인 흐름이 끊기지 않게 하기 위해서다.
+     */
+    @Transactional
+    public void changePassword(long userId, String currentPassword, String newPassword) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "계정을 찾을 수 없습니다"));
+        if (!passwordEncoder.matches(currentPassword, user.getPasswordHash())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "현재 비밀번호가 올바르지 않습니다");
+        }
+        String violation = PasswordPolicy.violation(newPassword);
+        if (violation != null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, violation);
+        }
+        if (newPassword.equals(currentPassword)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "현재 비밀번호와 다른 비밀번호를 입력해 주세요");
+        }
+        user.changePassword(passwordEncoder.encode(newPassword));
+    }
+
     /** 계정의 refresh 토큰을 모두 지운다. access 토큰은 만료될 때까지 남는다. */
     @Transactional
     public void logout(long userId) {

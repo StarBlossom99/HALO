@@ -172,8 +172,8 @@ flowchart TD
 
 | 테이블 | 주요 컬럼 | 만드는 단계와 비고 |
 | --- | --- | --- |
-| `users` | id, employee_no(사번), name, phone, login_id, password_hash(bcrypt), role(WORKER/MANAGER) | V1. 단계마다 컬럼을 더한다. 5단계: PK 이름을 `user_id`로 통일, `must_change_password`, 수집 동의(`consent_agreed`, `consent_agreed_at`), 등록 워치(`watch_node_id`). 로그인 잠금·동의서 버전·철회 시각·워치 모델/앱 버전/등록 시각은 두지 않는다(2026-11-06). 8단계: `fcm_token`(로그아웃하면 지움). 13단계: `birth_year`(나이는 저장하지 않고 폰이 계산). 재직 여부·비상 연락처는 정해지지 않음 |
-| `worker_status` | user_id(1인 1행, `users.user_id` 참조), status(NORMAL/WARNING), 사유 코드 목록, 폰이 보낸 변경 시각 | 6단계. 근무 단계 `phase`(근무 전/근무 중/휴게/근무 종료)와 `phase_changed_at`, 마지막 하트비트 시각, 워치 연결 여부도 여기에 둔다. 측정값은 두지 않는다 |
+| `users` | id, employee_no(사번), name, phone, login_id, password_hash(bcrypt), role(WORKER/MANAGER) | V1. 단계마다 컬럼을 더한다. 5단계(V2): `must_change_password`(기본 참), 수집 동의(`consent_agreed`, `consent_agreed_at`), 등록 워치(`watch_node_id`). PK 이름은 `id`로 둔다(2026-11-09). `user_id`로 바꾸면 V2 적용 뒤 예전 코드 서버의 시드가 없는 `id` 열에 INSERT하다 실패하고, 그 실패 기록 때문에 최신 코드도 켜지지 않는 것을 MySQL 8.0에서 재현했다. 다른 테이블의 `user_id`는 `users.id`를 가리킨다. 로그인 잠금·동의서 버전·철회 시각·워치 모델/앱 버전/등록 시각은 두지 않는다(2026-11-06). 8단계: `fcm_token`(로그아웃하면 지움). 13단계: `birth_year`(나이는 저장하지 않고 폰이 계산). 재직 여부·비상 연락처는 정해지지 않음 |
+| `worker_status` | user_id(1인 1행, `users.id` 참조), status(NORMAL/WARNING), 사유 코드 목록, 폰이 보낸 변경 시각 | 6단계. 근무 단계 `phase`(근무 전/근무 중/휴게/근무 종료)와 `phase_changed_at`, 마지막 하트비트 시각, 워치 연결 여부도 여기에 둔다. 측정값은 두지 않는다 |
 | `alerts` | id, user_id, client_event_id(중복 방지), 사유 코드, 발생 시각(폰 기준), 서버 수신 시각(`received_at`) | 6단계. 위험 수준은 두지 않는다(2026-11-06, 긴급도는 사유 코드로 안다). `received_at`은 통보 지연을 폰→서버와 서버→관리자 폰 구간으로 나누고, 같은 사유 재알림 억제(5분)를 서버 시계로 판정하는 데 쓴다. 처리 상태(OPEN/ACKNOWLEDGED/RESOLVED/AUTO_CLEARED), 확인 시각·확인자, 완료 시각·완료자, 사유 문구. 8단계에 FCM 발송 시각(`sent_at`)과 관리자 폰 최초 수신 시각(`delivered_at`), 9단계에 SOS 위치(`lat`, `lng`)를 더한다. 측정값·기준선 값은 넣지 않는다 |
 | `refresh_tokens` | user_id, token_hash(SHA-256), expires_at | V1. 토큰 회전용. 원문은 저장하지 않고, 한 번 쓰면 행을 지운다 |
 
@@ -192,7 +192,11 @@ flowchart TD
 | `POST /api/auth/login` | 없음 | `loginId`, `password` | `accessToken`, `refreshToken`, `userId`, `loginId`, `name`, `role`. 아이디·비밀번호가 틀리면 401 |
 | `POST /api/auth/refresh` | 없음 | `refreshToken` | 로그인과 같다. 쓴 토큰은 바로 무효가 되고, 없거나 만료되거나 이미 쓴 토큰이면 401 |
 | `POST /api/auth/logout` | 로그인 | 없음 | 없음. 그 계정의 refresh 토큰을 모두 지운다 |
-| `GET /api/me` | 로그인 | 없음 | `name`, `employeeNo`. 구역(`zones`)은 2026-11-06에 뺐다 |
+| `POST /api/auth/password` | 로그인 | `currentPassword`, `newPassword` | 없음. 새 비밀번호는 8~64자, 영문과 숫자를 각각 1개 이상, 현재와 달라야 한다. 현재 비밀번호가 틀리거나 규칙을 어기면 400. 성공하면 `mustChangePassword`가 거짓이 되고 지금 로그인은 유지된다(5단계) |
+| `GET /api/me` | 로그인 | 없음 | `name`, `employeeNo`, `mustChangePassword`, `consentAgreed`, `watchNodeId`(등록 전 null). 폰은 이 값으로 첫 로그인 흐름 중 어디부터 보여 줄지 정한다(5단계). 구역(`zones`)은 2026-11-06에 뺐다 |
+| `POST /api/worker/consent` | WORKER | 없음 | 없음. 수집 동의와 시각을 남긴다. 거절은 폰이 로그아웃하므로 기록하지 않는다(5단계) |
+| `POST /api/worker/devices` | WORKER | `nodeId`(1~64자) | `nodeId`. 계정의 워치를 등록하거나 바꾼다(5단계) |
+| `GET /api/worker/devices/me` | WORKER | 없음 | `nodeId`. 등록 전이면 null(5단계) |
 | `GET /api/health` | 없음 | 없음 | `db`. DB가 끊기면 503 |
 | `/api/worker/**` | WORKER | | 3단계부터 추가 |
 | `/api/manager/**` | MANAGER | | 7단계부터 추가 |

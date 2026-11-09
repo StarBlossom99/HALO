@@ -1,0 +1,164 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import '../../worker/setup/consent_screen.dart';
+import '../../worker/setup/watch_register_screen.dart';
+import '../api/api_client.dart';
+import '../watch/watch_link.dart';
+import 'auth_service.dart';
+import 'change_password_screen.dart';
+import 'me.dart';
+import 'role_home.dart';
+
+/// 첫 로그인 흐름의 단계(5단계). 작업자는 비밀번호 변경 → 수집 동의 → 워치 등록, 관리자는 비밀번호 변경만 한다.
+enum SetupStep { changePassword, consent, registerWatch, done }
+
+/// [role]과 계정 상태로 다음 단계를 정한다.
+SetupStep nextSetupStep({
+  required String? role,
+  required bool mustChangePassword,
+  required bool consentAgreed,
+  required String? watchNodeId,
+}) {
+  if (mustChangePassword) return SetupStep.changePassword;
+  if (role != 'WORKER') return SetupStep.done;
+  if (!consentAgreed) return SetupStep.consent;
+  if (watchNodeId == null) return SetupStep.registerWatch;
+  return SetupStep.done;
+}
+
+/// 새 비밀번호 규칙. 서버 `PasswordPolicy`와 같다. 어기면 이유를, 지키면 null을 돌려준다.
+String? passwordViolation(String password) {
+  if (password.length < 8) return '비밀번호는 8자 이상이어야 합니다';
+  if (password.length > 64) return '비밀번호는 64자 이하여야 합니다';
+  final hasLetter = RegExp(r'[A-Za-z]').hasMatch(password);
+  final hasDigit = RegExp(r'[0-9]').hasMatch(password);
+  if (!hasLetter || !hasDigit) return '비밀번호에 영문과 숫자를 모두 넣어 주세요';
+  return null;
+}
+
+/// 계정의 첫 로그인 상태(비밀번호 변경, 수집 동의, 등록 워치)를 들고 있다.
+///
+/// 서버 `GET /api/me`가 원본이고, 서버에 닿지 못하는 시작 화면에서도 같은 판단을 하도록 폰에 복사본을 둔다.
+/// 동의와 등록 워치는 네이티브 수신 서비스에도 알린다. 네이티브는 둘 다 맞을 때만 워치 데이터를 받는다.
+class AccountSetup {
+  AccountSetup._();
+
+  /// 앱 전체에서 하나만 쓰는 인스턴스.
+  static final AccountSetup instance = AccountSetup._();
+
+  static const _storage = FlutterSecureStorage();
+  static const _keyMustChange = 'setup_must_change_password';
+  static const _keyConsent = 'setup_consent_agreed';
+  static const _keyWatch = 'setup_watch_node_id';
+
+  // 저장된 값이 없으면 아직 아무것도 마치지 않은 것으로 본다.
+  bool _mustChangePassword = true;
+  bool _consentAgreed = false;
+  String? _watchNodeId;
+
+  /// 계정에 등록한 워치의 노드 id. 등록 전이면 null이다.
+  String? get watchNodeId => _watchNodeId;
+
+  /// 수집 동의를 했는지.
+  bool get consentAgreed => _consentAgreed;
+
+  /// 지금 계정의 다음 단계.
+  SetupStep get nextStep => nextSetupStep(
+        role: AuthService.instance.role,
+        mustChangePassword: _mustChangePassword,
+        consentAgreed: _consentAgreed,
+        watchNodeId: _watchNodeId,
+      );
+
+  /// 폰에 저장된 복사본을 읽는다.
+  Future<void> load() async {
+    try {
+      final values = await Future.wait([
+        _storage.read(key: _keyMustChange),
+        _storage.read(key: _keyConsent),
+        _storage.read(key: _keyWatch),
+      ]).timeout(const Duration(seconds: 5));
+      _mustChangePassword = values[0] != 'false';
+      _consentAgreed = values[1] == 'true';
+      _watchNodeId = values[2];
+    } catch (_) {
+      // 읽지 못하면 처음 상태로 둔다. 서버 값으로 곧 덮어쓴다.
+    }
+  }
+
+  /// 서버에서 내 정보를 다시 읽어 복사본을 고친다. 서버에 닿지 못하면 저장된 값을 그대로 쓴다.
+  /// 세션이 끝났으면(401) [ApiException]을 던진다.
+  Future<void> refresh() async {
+    try {
+      final me = await ApiClient.instance.get('/api/me', Me.fromJson);
+      await _save(mustChangePassword: me.mustChangePassword, consentAgreed: me.consentAgreed, watchNodeId: me.watchNodeId);
+    } on ApiException catch (e) {
+      if (e.statusCode == 401) rethrow;
+    }
+  }
+
+  /// 비밀번호를 바꿨다.
+  Future<void> markPasswordChanged() =>
+      _save(mustChangePassword: false, consentAgreed: _consentAgreed, watchNodeId: _watchNodeId);
+
+  /// 수집 동의를 했다.
+  Future<void> markConsentAgreed() =>
+      _save(mustChangePassword: _mustChangePassword, consentAgreed: true, watchNodeId: _watchNodeId);
+
+  /// 워치를 등록했다.
+  Future<void> markWatchRegistered(String nodeId) =>
+      _save(mustChangePassword: _mustChangePassword, consentAgreed: _consentAgreed, watchNodeId: nodeId);
+
+  /// 로그아웃할 때 복사본을 지운다.
+  Future<void> clear() async {
+    _mustChangePassword = true;
+    _consentAgreed = false;
+    _watchNodeId = null;
+    await Future.wait([
+      _storage.delete(key: _keyMustChange),
+      _storage.delete(key: _keyConsent),
+      _storage.delete(key: _keyWatch),
+    ]);
+  }
+
+  /// 동의와 등록 워치를 네이티브 수신 서비스에 알린다. 작업자 화면을 띄울 때마다 부른다.
+  Future<void> syncNative() async {
+    try {
+      await WatchLink.instance.setWorkerSession(consent: _consentAgreed, watchNodeId: _watchNodeId);
+    } on MissingPluginException {
+      // 네이티브가 없는 위젯 테스트에서는 알릴 곳이 없다.
+    }
+  }
+
+  /// 값을 메모리와 secure storage에 저장하고 네이티브에도 알린다.
+  Future<void> _save({required bool mustChangePassword, required bool consentAgreed, required String? watchNodeId}) async {
+    _mustChangePassword = mustChangePassword;
+    _consentAgreed = consentAgreed;
+    _watchNodeId = watchNodeId;
+    await Future.wait([
+      _storage.write(key: _keyMustChange, value: mustChangePassword.toString()),
+      _storage.write(key: _keyConsent, value: consentAgreed.toString()),
+      if (watchNodeId == null) _storage.delete(key: _keyWatch) else _storage.write(key: _keyWatch, value: watchNodeId),
+    ]);
+    await syncNative();
+  }
+}
+
+/// 지금 계정이 다음에 볼 화면. 첫 로그인 흐름을 마쳤으면 역할별 화면이고, 모르는 역할이면 null이다.
+Widget? screenForNextStep() {
+  return switch (AccountSetup.instance.nextStep) {
+    SetupStep.changePassword => const ChangePasswordScreen(),
+    SetupStep.consent => const ConsentScreen(),
+    SetupStep.registerWatch => const WatchRegisterScreen(),
+    SetupStep.done => homeForRole(AuthService.instance.role),
+  };
+}
+
+/// 첫 로그인 흐름의 다음 화면으로 바꾼다. 뒤로 가기로 앞 단계에 돌아가지 못하게 쌓인 화면을 모두 닫는다.
+void goToNextSetupScreen(BuildContext context) {
+  final next = screenForNextStep();
+  if (next == null) return;
+  Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => next), (_) => false);
+}

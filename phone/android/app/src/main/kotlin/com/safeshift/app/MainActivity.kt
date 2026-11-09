@@ -38,11 +38,24 @@ class MainActivity : FlutterActivity() {
                     "requestPermissions" -> requestWatchPermissions(result)
                     // 작업자 수신 서비스 켜기. 켜졌으면 true를 돌려준다.
                     "startVitalsService" -> result.success(WatchService.enable(applicationContext))
-                    // 작업자 수신 서비스 끄기.
+                    // 작업자 수신 서비스 끄기. 로그인 화면에 오면 부르므로 작업자 세션과 화면 값도 지운다.
                     "stopVitalsService" -> {
                         WatchService.disable(applicationContext)
+                        WorkerSession.clear(applicationContext)
+                        WatchVitals.clear()
                         result.success(null)
                     }
+                    // 수집 동의 여부와 등록 워치를 네이티브에 알린다. 둘 다 맞아야 워치 데이터를 받는다.
+                    "setWorkerSession" -> {
+                        WorkerSession.set(
+                            applicationContext,
+                            call.argument<Boolean>("consent") == true,
+                            call.argument<String>("watchNodeId"),
+                        )
+                        result.success(null)
+                    }
+                    // 직접 연결된 워치. {nodeId, name} 또는 null을 돌려준다.
+                    "connectedWatch" -> WatchLink.connectedWatch(applicationContext) { result.success(it) }
                     // 배터리 최적화 제외 요청.
                     "requestBatteryExemption" -> {
                         requestBatteryExemption()
