@@ -113,7 +113,10 @@ DEFAULTS = {
         "battery_gap_s": 60,  # 마지막 배터리 값 ~ 세트 시작 사이에 이보다 긴 데이터 공백이 있으면 그 값은 버림
     },
     "accel": {"bin_s": 10, "min_samples": 25, "movement_std": 60},
-    "excel": {"sheet": "세트기록", "header_row": 4, "first_row": 5},
+    # main_days: 양식에 행이 미리 있는 본 수집 일차. 그 밖 일차(매일 한 세트)는 맨 아래에 행을 만듦
+    # skip_days: 현황판에 쓰지 않는 일차 (D0 = 11-09 시범)
+    "excel": {"sheet": "세트기록", "header_row": 4, "first_row": 5,
+              "main_days": ["D1", "D2", "D3"], "skip_days": ["D0"]},
 }
 
 

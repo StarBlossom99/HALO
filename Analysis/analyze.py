@@ -231,7 +231,8 @@ def main(argv=None) -> int:
             print("--no-excel: 현황판에 쓰지 않음")
         elif to_write:
             written = write_sets(cfg.workbook, to_write, cfg.excel["sheet"], cfg.excel["header_row"],
-                                 cfg.excel["first_row"], cfg.reports_dir / "backup")
+                                 cfg.excel["first_row"], cfg.reports_dir / "backup",
+                                 main_days=tuple(cfg.excel["main_days"]), skip_days=tuple(cfg.excel["skip_days"]))
             print(f"현황판 기입 ({cfg.workbook.name}): {', '.join(written) or '없음'}")
     else:
         print("\n세트 없음 — 현황판은 바꾸지 않음")
