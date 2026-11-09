@@ -1,0 +1,217 @@
+package com.safeshift.app
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.DatabaseUtils
+import android.database.sqlite.SQLiteDatabase
+import android.util.Log
+
+/**
+ * 워치 측정값을 폰 SQLite(`vitals.db`)에 저장하는 네이티브 담당 객체.
+ *
+ * - 형식: 기존 앱 `SamsungFullNativeWriter.kt`처럼 모든 신호를 한 테이블(`raw_samples`)에 행 하나씩 쓴다.
+ *   유효하지 않은 상태 코드의 값도 그대로 남긴다. 분석에서 공백과 나쁜 값을 구분해야 하기 때문이다.
+ * - 쓰기: [WatchVitals]의 전용 스레드에서 청크마다 트랜잭션 하나로, 청크 번호와 함께 쓴다([insertChunk]). 저장에 성공한
+ *   청크만 ACK하므로 ACK한 청크는 저장돼 있고, 같은 청크는 두 번 저장되지 않는다.
+ * - 읽기: [CsvExport]가 다른 스레드에서 같은 연결을 쓴다. WAL을 켜서 쓰는 중에도 읽을 수 있다.
+ * - 암호화(SQLCipher 등)는 팀 결정 뒤 [database]만 바꿔 붙인다. 지금 데이터는 시험용이라 바꿀 때 지워도 된다.
+ */
+object VitalsStore {
+    // logcat에서 이 클래스의 로그를 찾을 때 쓰는 태그.
+    private const val TAG = "VitalsStore"
+
+    private const val DB_NAME = "vitals.db"
+
+    /** 측정값 테이블. 신호 종류(`type`)마다 v1~v3의 뜻이 다르며 [Row]에 정리했다. */
+    const val TABLE = "raw_samples"
+
+    /** 워치 이름, 앱 버전처럼 CSV 첫 줄에 넣을 식별 정보. 값이 바뀔 때만 한 줄씩 쌓는다. */
+    const val META_TABLE = "meta_log"
+
+    /**
+     * 저장한 워치 청크 번호(`<epoch>:<id>`). 측정값과 같은 트랜잭션으로 써서, 앱이 다시 켜진 뒤 온 재전송도
+     * 두 번 저장하지 않는다([ChunkIntake]). 워치는 ACK받지 못한 청크를 최대 12시간 들고 있으므로
+     * [CHUNK_RETENTION_MS] 동안 남긴다.
+     */
+    private const val CHUNK_TABLE = "received_chunks"
+
+    /** 메타 키: 워치 이름과 노드 id. 예: `Galaxy Watch7 (ABCD) (4ad4965f)` */
+    const val KEY_WATCH_NODE = "watch_node"
+
+    /** 메타 키: 폰 앱 버전. */
+    const val KEY_APP_VERSION = "app_version"
+
+    /** 메타 키: 워치 앱 버전. */
+    const val KEY_WATCH_APP_VERSION = "watch_app_version"
+
+    /** 메타 키: 워치에 보낸 측정·휴식 일정. */
+    const val KEY_SCHEDULE = "schedule"
+
+    // 보관 기간. 임시값이며 4단계 8시간 수집으로 DB 크기를 잰 뒤 정한다.
+    private const val RETENTION_MS = 7L * 24 * 60 * 60 * 1000
+
+    // 청크 번호를 남기는 기간. 워치 보관 기간(12시간)보다 넉넉하게 둔다.
+    private const val CHUNK_RETENTION_MS = 2L * 24 * 60 * 60 * 1000
+
+    // 오래된 행 삭제를 이 간격보다 자주 하지 않는다.
+    private const val PRUNE_INTERVAL_MS = 60L * 60 * 1000
+
+    /**
+     * 저장할 행 하나. [type]별 값의 뜻:
+     * - `ppg_green`: v1 Green 원시값, status Green 상태 코드
+     * - `acc`: v1~v3 x, y, z
+     * - `hr_device`: v1 bpm, status HR 상태 코드
+     * - `ibi`: v1 간격(ms), v2 HR 표본 안의 순서, status 박동 상태 코드
+     * - `temperature`: v1 피부 온도, v2 주변 온도, status 상태 코드
+     * - `battery`: v1 %, v2 충전 중이면 1
+     * - `wear`: v1 착용이면 1
+     */
+    class Row(
+        val measuredAt: Long,
+        val type: String,
+        val v1: Double? = null,
+        val v2: Double? = null,
+        val v3: Double? = null,
+        val status: Int? = null,
+    )
+
+    private var db: SQLiteDatabase? = null
+    private var lastPruneAt = 0L
+
+    /** DB 연결을 연다. 처음 열 때 테이블과 인덱스를 만든다. */
+    @Synchronized
+    fun database(context: Context): SQLiteDatabase {
+        db?.let { return it }
+        val file = context.applicationContext.getDatabasePath(DB_NAME)
+        file.parentFile?.mkdirs()
+        val opened = SQLiteDatabase.openOrCreateDatabase(file, null)
+        opened.enableWriteAheadLogging()
+        opened.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE(
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              measured_at INTEGER NOT NULL,
+              type TEXT NOT NULL,
+              v1 REAL,
+              v2 REAL,
+              v3 REAL,
+              status INTEGER,
+              received_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        // CSV 내보내기와 보관 기간 삭제는 시각으로, '내 기록' 그래프는 신호 종류와 시각으로 찾는다.
+        opened.execSQL("CREATE INDEX IF NOT EXISTS idx_raw_samples_time ON $TABLE(measured_at)")
+        opened.execSQL("CREATE INDEX IF NOT EXISTS idx_raw_samples_type_time ON $TABLE(type, measured_at)")
+        opened.execSQL("CREATE TABLE IF NOT EXISTS $META_TABLE(at INTEGER NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL)")
+        opened.execSQL("CREATE TABLE IF NOT EXISTS $CHUNK_TABLE(chunk_key TEXT PRIMARY KEY, received_at INTEGER NOT NULL)")
+        db = opened
+        return opened
+    }
+
+    /** [rows]를 트랜잭션 하나로 쓴다. 저장이 실패해도 수신 서비스가 멈추면 안 되므로 로그만 남긴다. */
+    fun insert(context: Context, rows: List<Row>) {
+        if (rows.isEmpty()) return
+        try {
+            val database = database(context)
+            val receivedAt = System.currentTimeMillis()
+            database.beginTransaction()
+            try {
+                rows.forEach { database.insert(TABLE, null, values(it, receivedAt)) }
+                database.setTransactionSuccessful()
+            } finally {
+                database.endTransaction()
+            }
+            pruneIfDue(database)
+        } catch (e: Exception) {
+            Log.w(TAG, "insert failed (${rows.size} rows)", e)
+        }
+    }
+
+    /** [ChunkIntake]가 쓰는 청크 저장소. */
+    fun chunkStore(context: Context): ChunkStore = object : ChunkStore {
+        override fun has(key: String): Boolean = try {
+            DatabaseUtils.longForQuery(database(context), "SELECT COUNT(*) FROM $CHUNK_TABLE WHERE chunk_key = ?", arrayOf(key)) > 0
+        } catch (e: Exception) {
+            Log.w(TAG, "chunk lookup failed", e)
+            false
+        }
+
+        override fun insert(key: String, rows: List<Row>): Boolean = insertChunk(context, key, rows)
+    }
+
+    /**
+     * 청크 번호 [key]와 [rows]를 트랜잭션 하나로 쓴다. 이미 저장한 청크면 값을 다시 쓰지 않고 true를 돌려준다.
+     * 실패하면 아무것도 남기지 않고 false를 돌려준다. 이때 ACK하지 않아야 워치가 다시 보낸다.
+     */
+    fun insertChunk(context: Context, key: String, rows: List<Row>): Boolean {
+        return try {
+            val database = database(context)
+            val receivedAt = System.currentTimeMillis()
+            database.beginTransaction()
+            try {
+                val marked = database.insertWithOnConflict(
+                    CHUNK_TABLE, null,
+                    ContentValues().apply {
+                        put("chunk_key", key)
+                        put("received_at", receivedAt)
+                    },
+                    SQLiteDatabase.CONFLICT_IGNORE,
+                )
+                // -1이면 이미 있는 번호다. 값은 처음 받았을 때 저장됐다.
+                if (marked != -1L) {
+                    rows.forEach { if (database.insert(TABLE, null, values(it, receivedAt)) == -1L) error("row insert failed") }
+                }
+                database.setTransactionSuccessful()
+            } finally {
+                database.endTransaction()
+            }
+            // 저장은 끝났으므로 오래된 행 정리가 실패해도 ACK는 보낸다.
+            runCatching { pruneIfDue(database) }.onFailure { Log.w(TAG, "prune failed", it) }
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "chunk insert failed ($key, ${rows.size} rows)", e)
+            false
+        }
+    }
+
+    /** 메타 정보 [key]를 [value]로 남긴다. 마지막 값과 같으면 쓰지 않는다. */
+    fun logMeta(context: Context, key: String, value: String) {
+        try {
+            val database = database(context)
+            val last = database.rawQuery(
+                "SELECT value FROM $META_TABLE WHERE key = ? ORDER BY at DESC LIMIT 1",
+                arrayOf(key),
+            ).use { if (it.moveToFirst()) it.getString(0) else null }
+            if (last == value) return
+            database.insert(META_TABLE, null, ContentValues().apply {
+                put("at", System.currentTimeMillis())
+                put("key", key)
+                put("value", value)
+            })
+        } catch (e: Exception) {
+            Log.w(TAG, "meta insert failed ($key)", e)
+        }
+    }
+
+    /** [row]를 DB 한 행의 값으로 바꾼다. */
+    private fun values(row: Row, receivedAt: Long) = ContentValues().apply {
+        put("measured_at", row.measuredAt)
+        put("type", row.type)
+        put("v1", row.v1)
+        put("v2", row.v2)
+        put("v3", row.v3)
+        put("status", row.status)
+        put("received_at", receivedAt)
+    }
+
+    /** 보관 기간이 지난 행을 [PRUNE_INTERVAL_MS]에 한 번 지운다. */
+    private fun pruneIfDue(database: SQLiteDatabase) {
+        val now = System.currentTimeMillis()
+        if (now - lastPruneAt < PRUNE_INTERVAL_MS) return
+        lastPruneAt = now
+        val deleted = database.delete(TABLE, "measured_at < ?", arrayOf((now - RETENTION_MS).toString()))
+        if (deleted > 0) Log.i(TAG, "pruned $deleted rows")
+        database.delete(CHUNK_TABLE, "received_at < ?", arrayOf((now - CHUNK_RETENTION_MS).toString()))
+    }
+}

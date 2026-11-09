@@ -56,20 +56,46 @@ public class AuthService {
         return issueTokens(user.get());
     }
 
-    /** refresh 토큰을 새것으로 바꾼다(회전). 쓴 토큰은 지워져서 다시 쓸 수 없다. */
+    /**
+     * refresh 토큰을 새것으로 바꾼다(회전). 쓴 토큰은 바로 지우지 않고 유예 시간(`JWT_REFRESH_GRACE`, 기본 30분)
+     * 뒤에 만료되게 앞당긴다(2026-11-09).
+     *
+     * 갱신 응답이 폰에 도착하지 못하면 폰에는 방금 쓴 옛 토큰만 남는다. 바로 지우면 다음 갱신이 거절되어
+     * 작업자가 로그아웃되고, 6단계부터는 그 작업자 상태가 서버에 올라오지 않는다. 유예 시간 안에 옛 토큰이 다시
+     * 오면 새 토큰을 한 번 더 준다. 여러 번 써도 만료 시각은 처음 쓴 때 기준이라 늘어나지 않는다.
+     */
     @Transactional
     public TokenResponse refresh(String rawToken) {
         String hash = sha256(rawToken);
         RefreshToken token = refreshTokenRepository.findByTokenHash(hash).orElseThrow(this::invalidRefreshToken);
-        if (!token.getExpiresAt().isAfter(Instant.now())) {
+        Instant now = Instant.now();
+        if (!token.getExpiresAt().isAfter(now)) {
             throw invalidRefreshToken();
         }
-        // 같은 토큰으로 동시에 들어온 요청은 여기서 0이 나와 거절된다.
-        if (refreshTokenRepository.consume(hash) == 0) {
-            throw invalidRefreshToken();
-        }
+        refreshTokenRepository.expireNoLaterThan(hash, now.plus(properties.refreshGrace()));
         User user = userRepository.findById(token.getUserId()).orElseThrow(this::invalidRefreshToken);
         return issueTokens(user);
+    }
+
+    /**
+     * 현재 비밀번호를 확인하고 새 비밀번호로 바꾼다. 새 비밀번호가 규칙을 어기거나 현재와 같으면 400이다.
+     * 바꾼 뒤에도 지금 로그인은 유지한다. 첫 로그인 흐름이 끊기지 않게 하기 위해서다.
+     */
+    @Transactional
+    public void changePassword(long userId, String currentPassword, String newPassword) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "계정을 찾을 수 없습니다"));
+        if (!passwordEncoder.matches(currentPassword, user.getPasswordHash())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "현재 비밀번호가 올바르지 않습니다");
+        }
+        String violation = PasswordPolicy.violation(newPassword);
+        if (violation != null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, violation);
+        }
+        if (newPassword.equals(currentPassword)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "현재 비밀번호와 다른 비밀번호를 입력해 주세요");
+        }
+        user.changePassword(passwordEncoder.encode(newPassword));
     }
 
     /** 계정의 refresh 토큰을 모두 지운다. access 토큰은 만료될 때까지 남는다. */

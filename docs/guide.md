@@ -8,7 +8,7 @@
 
 **생체 신호는 서버로 보내지 않는다.** 수집·저장·분석은 작업자 폰 안에서 끝난다. 서버에는 폰이 정한 작업자 상태(정상/경고)와 관리자 알림 기록만 올라간다.
 
-- **재사용:** 워치 데이터 수신(네이티브 `SamsungManager`, 포그라운드 서비스 `SamsungConnectionService`), 로그인 세션 관리(`AuthService`, `ApiClient`), 로컬 측정 저장(`MeasurementDb`), SOS 길게 누르기 버튼, 진동 유틸(`haptics.dart`)
+- **재사용:** 워치 데이터 수신(네이티브 `SamsungManager`, 포그라운드 서비스 `SamsungConnectionService`), 로그인 세션 관리(`AuthService`, `ApiClient`. 2026-11-09 토큰 저장·갱신은 네이티브 `AuthCore`로 옮김), 로컬 측정 저장(`MeasurementDb`), SOS 길게 누르기 버튼, 진동 유틸(`haptics.dart`)
 - **버림:** Corsano·Polar 워치 지원, Stroop 게임, S3 원시 PPG 업로드, 연구용 수집 라벨 화면
 - **새로 만듦:** 역할별 화면(`docs/산출문서/safe-shift-v3-2.html` 기준), 개인 기준선 분석기, 10초 취소 알림 흐름, 관리자 대시보드·알림 목록, 관리자 푸시 수신
 - **워치 앱 수정:** 진동 + 취소 화면, 관리자용 알림 수신 모드, 측정 서비스 자동 재시작
@@ -20,10 +20,10 @@
 | 요구 기능 | 현재 코드 상태 | 해야 할 일 |
 | --- | --- | --- |
 | 작업자/관리자 구분 로그인 | `AuthService`가 서버 응답의 `role`을 저장만 하고 어디서도 쓰지 않음 | 로그인 후 `role`로 화면 분기(`WorkerShell` / `ManagerShell`). 서버도 역할별 API 권한 검사 |
-| 자동 로그인 | 있음(`restoreSession` + 리프레시 토큰 회전) | 그대로 사용. 숨은 로컬 테스트 모드는 배포 빌드에서 제거 |
+| 자동 로그인 | 있음(`restoreSession` + 리프레시 토큰 회전) | 그대로 사용. 숨은 로컬 테스트 모드는 배포 빌드에서 제거. 2026-11-09에 토큰 저장과 갱신을 네이티브 `AuthCore`로 옮겼다(6단계 네이티브 서비스와 갱신이 겹치지 않게, 아래 "서버 API") |
 | 워치 연동·자동 재연동 | OS(Galaxy Wearable) 페어링에 기대고, 앱은 워치 노드를 기억하고 핑/퐁으로 확인 | 1인 1워치. 계정과 워치(Data Layer node id)를 서버에 등록해 "연동"을 정의. 다른 워치가 붙으면 경고. 시리얼 번호는 일반 앱이 읽을 수 없다 |
 | 일일 자가 설문 | 연구용 설문 75문항(F0 7, F1 30, F2 17, F3 21)을 CSV로 읽음 | 만들지 않는다(2026-11-06 DB 단순화). 작업 전·후 설문과 PVT-B는 판정에 쓰지 않고 서버에도 가지 않아 뺐다 |
-| 생체 신호 4종 표시 | HR·온도는 수신. EDA는 Watch6·Watch7에서 값이 없음. **SpO2는 현재 워치 스케줄에 없어 측정 안 됨**(워치 0.1.5 이하만 측정) | SpO2는 연속 측정이 없어 휴식 중 온디맨드 측정으로 마지막 값만 표시. EDA는 지원 기종 확인 후 결정. 카드에 마지막 측정 시각 표시 |
+| 생체 신호 4종 표시 | HR·온도·IBI는 수신. EDA는 Watch6·Watch7에서 값이 없고 2026-11-09 범위에서 뺌. **SpO2는 현재 워치 스케줄에 없어 측정 안 됨**(워치 0.1.5 이하만 측정) | SpO2는 연속 측정이 없어 휴식 중 온디맨드 측정으로 마지막 값만 표시. EDA 카드 자리는 IBI(마지막 유효 박동 간격)로 바꿈. 카드에 마지막 측정 시각 표시 |
 | SOS 요청 | 길게 누르기 버튼 + 위치 + `POST /api/events` 있음 | 새 백엔드에 맞게 연결. 위치 첨부 |
 | 관리자 폰·워치 진동 알림 | 없음. 푸시(FCM) 라이브러리 없음, 워치 앱에 `VIBRATE` 권한·알림 화면 없음 | FCM 도입, 폰→워치 알림 메시지 경로 추가, 워치 알림 화면 구현 |
 | 개인 기준선 이상 탐지 | 폰에서 HR1(PPG)·RMSSD만 계산. 기준선·이상 판단 없음 | 폰 내부 분석기 신규(아래 분석 항목) |
@@ -126,14 +126,14 @@ flowchart LR
 | `/psafety/samsung/pong` | 워치 → 폰 | 빈 값 |
 | `/psafety/test` | 폰 → 워치 | 일련번호. 10단계 진동 알림도 이 경로를 쓴다 |
 | `/psafety/test_reply` | 워치 → 폰 | `<일련번호>,<받은 쪽>`. 받은 쪽은 `tracking` 또는 `listener` |
-| `/psafety/samsung/set_schedule` | 폰 → 워치 | `{"steps":[{"name","ms","sensors","sleep"}],"edaDuty":{"onMs","periodMs"}}`. 3단계부터 측정 서비스가 응답하면 운영 일정을 보낸다. 워치가 저장해 다시 켜도 유지하고, 같은 내용이면 무시한다 |
+| `/psafety/samsung/set_schedule` | 폰 → 워치 | `{"steps":[{"name","ms","sensors","sleep"}],"edaDuty":{"onMs","periodMs"}}`. `edaDuty`는 선택이고, 2026-11-09부터 폰은 `eda`와 `edaDuty`를 보내지 않는다. 3단계부터 측정 서비스가 응답하면 운영 일정을 보낸다. 워치가 저장해 다시 켜도 유지하고, 같은 내용이면 무시한다 |
 
 3단계에서 추가로 쓰기 시작한 메시지는 다음과 같다. 경로 문자열은 폰 `WatchVitals.kt`와 워치 `WatchDataRelay.kt`에 따로 있으므로 함께 바꾼다.
 
 | 경로 | 방향 | 내용 |
 | --- | --- | --- |
 | `/psafety/samsung/set_interval` | 폰 → 워치 | 내용은 쓰지 않는다. 워치가 배터리, 착용, `watch_info`를 다시 보낸다. 폰은 1분마다 보낸다 |
-| `/psafety/samsung/watch_info` | 워치 → 폰 | `{"version","schedule","eda"}`. `eda`는 워치 0.1.13부터 있고 EDA 지원 여부다. 아직 모르면 키가 없다(2026-11-06) |
+| `/psafety/samsung/watch_info` | 워치 → 폰 | `{"version","schedule","eda"}`. `eda`는 워치 0.1.13부터 있고 EDA 지원 여부다. 아직 모르면 키가 없다(2026-11-06). EDA를 뺀 뒤(2026-11-09) 폰은 이 값을 쓰지 않는다 |
 | `/psafety/samsung/chunk` | 워치 → 폰 | `{"e","id","path","data"}`. 센서 묶음. `path`는 `hr_device`, `temperature`, `eda`, `ppg_raw`, `acc` 경로다 |
 | `/psafety/samsung/ack` | 폰 → 워치 | 받은 청크 `id` 목록(JSON 배열). 워치는 ACK받지 못한 청크를 20초마다 다시 보내고 12시간까지 보관한다 |
 | `/psafety/samsung/battery` | 워치 → 폰 | `{"percent","charging","t"}` |
@@ -172,16 +172,16 @@ flowchart TD
 
 | 테이블 | 주요 컬럼 | 만드는 단계와 비고 |
 | --- | --- | --- |
-| `users` | id, employee_no(사번), name, phone, login_id, password_hash(bcrypt), role(WORKER/MANAGER) | V1. 단계마다 컬럼을 더한다. 5단계: PK 이름을 `user_id`로 통일, `must_change_password`, 수집 동의(`consent_agreed`, `consent_agreed_at`), 등록 워치(`watch_node_id`). 로그인 잠금·동의서 버전·철회 시각·워치 모델/앱 버전/등록 시각은 두지 않는다(2026-11-06). 8단계: `fcm_token`(로그아웃하면 지움). 13단계: `birth_year`(나이는 저장하지 않고 폰이 계산). 재직 여부·비상 연락처는 정해지지 않음 |
-| `worker_status` | user_id(1인 1행, `users.user_id` 참조), status(NORMAL/WARNING), 사유 코드 목록, 폰이 보낸 변경 시각 | 6단계. 근무 단계 `phase`(근무 전/근무 중/휴게/근무 종료)와 `phase_changed_at`, 마지막 하트비트 시각, 워치 연결 여부도 여기에 둔다. 측정값은 두지 않는다 |
+| `users` | id, employee_no(사번), name, phone, login_id, password_hash(bcrypt), role(WORKER/MANAGER) | V1. 단계마다 컬럼을 더한다. 5단계(V2): `must_change_password`(기본 참), 수집 동의(`consent_agreed`, `consent_agreed_at`), 등록 워치(`watch_node_id`). PK 이름은 `id`로 둔다(2026-11-09). `user_id`로 바꾸면 V2 적용 뒤 예전 코드 서버의 시드가 없는 `id` 열에 INSERT하다 실패하고, 그 실패 기록 때문에 최신 코드도 켜지지 않는 것을 MySQL 8.0에서 재현했다. 다른 테이블의 `user_id`는 `users.id`를 가리킨다. 로그인 잠금·동의서 버전·철회 시각·워치 모델/앱 버전/등록 시각은 두지 않는다(2026-11-06). 8단계: `fcm_token`(로그아웃하면 지움). 13단계: `birth_year`(나이는 저장하지 않고 폰이 계산). 재직 여부·비상 연락처는 정해지지 않음 |
+| `worker_status` | user_id(1인 1행, `users.id` 참조), status(NORMAL/WARNING), 사유 코드 목록, 폰이 보낸 변경 시각 | 6단계. 근무 단계 `phase`(근무 전/근무 중/휴게/근무 종료)와 `phase_changed_at`, 마지막 하트비트 시각, 워치 연결 여부도 여기에 둔다. 측정값은 두지 않는다 |
 | `alerts` | id, user_id, client_event_id(중복 방지), 사유 코드, 발생 시각(폰 기준), 서버 수신 시각(`received_at`) | 6단계. 위험 수준은 두지 않는다(2026-11-06, 긴급도는 사유 코드로 안다). `received_at`은 통보 지연을 폰→서버와 서버→관리자 폰 구간으로 나누고, 같은 사유 재알림 억제(5분)를 서버 시계로 판정하는 데 쓴다. 처리 상태(OPEN/ACKNOWLEDGED/RESOLVED/AUTO_CLEARED), 확인 시각·확인자, 완료 시각·완료자, 사유 문구. 8단계에 FCM 발송 시각(`sent_at`)과 관리자 폰 최초 수신 시각(`delivered_at`), 9단계에 SOS 위치(`lat`, `lng`)를 더한다. 측정값·기준선 값은 넣지 않는다 |
-| `refresh_tokens` | user_id, token_hash(SHA-256), expires_at | V1. 토큰 회전용. 원문은 저장하지 않고, 한 번 쓰면 행을 지운다 |
+| `refresh_tokens` | user_id, token_hash(SHA-256), expires_at | V1. 토큰 회전용. 원문은 저장하지 않는다. 갱신에 쓴 토큰은 행을 지우지 않고 `expires_at`을 유예 시간(30분) 뒤로 앞당긴다(2026-11-09, 컬럼 변경 없음). V1 파일의 "한 번 쓰면 행을 지운다" 주석은 적용된 V 파일이라 고치지 않는다. 만료된 행은 그 계정이 다음에 로그인·갱신할 때 지운다 |
 
 - **두지 않는 것:** 처음 V1에 있던 `sites`, `zones`, `manager_zones`, `work_shifts`, `app_installs`는 2026-11-06에 공용 DB를 비우고 V1을 `users`, `refresh_tokens`만 만들도록 다시 써서 없앴다. 계획만 있던 `user_consents`, `devices`, `notification_deliveries`, `measurement_configs`는 만들지 않는다.
 - **잃는 것:** 동의는 여부와 마지막 동의 시각만 남고(버전·철회 시각 없음), 워치는 node id만 남는다. 워치 교체 이력과 관리자별 수신 기록은 남지 않는다. 로그인 실패 잠금과 요청 횟수 제한은 없다(2026-11-06). 통보 지연 3초는 첫 관리자 폰 수신(`delivered_at`)으로 재고, 서버 수신 시각(`received_at`)으로 구간을 나눈다. 근무·휴게 시각의 이력은 작업자 폰 `work_events`에만 있다.
 - **측정 주기:** 측정 105초 + 휴식 15초는 테이블 없이 서버 설정값으로 두고 API로 내려준다(14단계). 모든 작업자에게 같은 값이다.
 
-스키마는 Flyway로 관리한다. 파일은 `server/src/main/resources/db/migration/V번호__설명.sql`이고, 서버가 켜질 때 적용되지 않은 파일만 실행한다. 이미 적용한 파일은 고치지 말고 다음 번호의 새 파일을 추가한다. 시험 계정은 `db/seed-local/`에 있고 `gradlew bootRun`(local 프로필)에서만 들어간다.
+스키마는 Flyway로 관리한다. 파일은 `server/src/main/resources/db/migration/V번호__설명.sql`이고, 서버가 켜질 때 적용되지 않은 파일만 실행한다. 이미 적용한 파일은 고치지 말고 다음 번호의 새 파일을 추가한다. 시험 계정은 `db/seed-local/`에 있고 `gradlew bootRun`(local 프로필)에서만 들어간다. 평소에는 로컬 MySQL 8.0에 켜고, 공용 DB에는 최신 `main`에서 `gradlew bootRunShared`로만 켠다([server/README.md](../server/README.md)). 새 마이그레이션은 로컬에서 "옛 코드 → 새 스키마 → 옛 코드 → 새 코드" 순서로 시험한 뒤 합친다.
 
 ### 서버 API
 
@@ -190,14 +190,20 @@ flowchart TD
 | API | 권한 | 요청 | `data` |
 | --- | --- | --- | --- |
 | `POST /api/auth/login` | 없음 | `loginId`, `password` | `accessToken`, `refreshToken`, `userId`, `loginId`, `name`, `role`. 아이디·비밀번호가 틀리면 401 |
-| `POST /api/auth/refresh` | 없음 | `refreshToken` | 로그인과 같다. 쓴 토큰은 바로 무효가 되고, 없거나 만료되거나 이미 쓴 토큰이면 401 |
+| `POST /api/auth/refresh` | 없음 | `refreshToken` | 로그인과 같다. 쓴 토큰은 유예 시간(`JWT_REFRESH_GRACE`, 기본 30분) 뒤에 무효가 되고, 그 안에 다시 오면 새 토큰을 한 번 더 준다. 없거나 만료되거나 유예가 지난 토큰이면 401 |
 | `POST /api/auth/logout` | 로그인 | 없음 | 없음. 그 계정의 refresh 토큰을 모두 지운다 |
-| `GET /api/me` | 로그인 | 없음 | `name`, `employeeNo`. 구역(`zones`)은 2026-11-06에 뺐다 |
+| `POST /api/auth/password` | 로그인 | `currentPassword`, `newPassword` | 없음. 새 비밀번호는 8~64자, 영문과 숫자를 각각 1개 이상, 현재와 달라야 한다. 현재 비밀번호가 틀리거나 규칙을 어기면 400. 성공하면 `mustChangePassword`가 거짓이 되고 지금 로그인은 유지된다(5단계) |
+| `GET /api/me` | 로그인 | 없음 | `name`, `employeeNo`, `mustChangePassword`, `consentAgreed`, `watchNodeId`(등록 전 null). 폰은 이 값으로 첫 로그인 흐름 중 어디부터 보여 줄지 정한다(5단계). 구역(`zones`)은 2026-11-06에 뺐다 |
+| `POST /api/worker/consent` | WORKER | 없음 | 없음. 수집 동의와 시각을 남긴다. 거절은 폰이 로그아웃하므로 기록하지 않는다(5단계) |
+| `POST /api/worker/devices` | WORKER | `nodeId`(1~64자) | `nodeId`. 계정의 워치를 등록하거나 바꾼다(5단계) |
+| `GET /api/worker/devices/me` | WORKER | 없음 | `nodeId`. 등록 전이면 null(5단계) |
 | `GET /api/health` | 없음 | 없음 | `db`. DB가 끊기면 503 |
 | `/api/worker/**` | WORKER | | 3단계부터 추가 |
 | `/api/manager/**` | MANAGER | | 7단계부터 추가 |
 
-access 토큰은 30분(`JWT_ACCESS_TTL`), refresh 토큰은 14일(`JWT_REFRESH_TTL`) 유효하다. 갱신 응답이 폰에 도착하지 못하면 폰에 남은 옛 토큰은 이미 무효라 다시 로그인해야 한다.
+access 토큰은 30분(`JWT_ACCESS_TTL`), refresh 토큰은 14일(`JWT_REFRESH_TTL`) 유효하다. 갱신 응답이 폰에 도착하지 못해도 폰에 남은 옛 토큰을 유예 시간(30분) 안에 다시 쓰면 갱신된다(2026-11-09). 그 전에는 옛 토큰이 바로 무효라 다시 로그인해야 했고, 6단계부터는 그 작업자 상태가 서버에 올라오지 않게 된다. 폰은 실패한 갱신을 바로 다시 보내지 않고 다음 API 호출 때 보내므로, 통신이 끊긴 시간을 덮도록 access 토큰 수명과 같은 30분으로 두었다. 옛 토큰이 살아 있는 시간은 access 토큰 수명을 넘지 않는다. 같은 토큰을 여러 번 써도 유예는 처음 쓴 때 기준이라 늘어나지 않는다.
+
+폰에서 토큰을 저장하고 이 세 API를 부르는 곳은 네이티브 `AuthCore`(`phone/android/.../AuthCore.kt`) 하나다(2026-11-09). refresh 토큰은 갱신에 쓰면 유예 시간 뒤 무효가 되므로, 화면 없이 도는 네이티브 서비스(6단계)와 Flutter 화면이 토큰을 각자 들고 갱신하면 한쪽이 옛 토큰을 들고 있다가 거절되어 로그아웃된다. 서버 API를 부르는 네이티브 코드는 `AuthSession.get(context)`에서 access 토큰을 읽고, 401을 받으면 `refresh(받은 토큰)`을 부른 뒤 다시 읽는다. 자세한 규칙은 [phone/README.md](../phone/README.md) "로그인".
 
 ### 상태 사유
 
@@ -226,8 +232,10 @@ access 토큰은 30분(`JWT_ACCESS_TTL`), refresh 토큰은 14일(`JWT_REFRESH_T
 
 | 테이블 | 내용 | 보관 기간 |
 | --- | --- | --- |
-| `raw_samples` | PPG·가속도(25Hz), HR·IBI, 피부 온도, EDA, SpO2, 배터리. 수신 시각이 아니라 측정 시각 기준 | 며칠(예: 3일) 후 삭제 |
-| `window_features` | 구간(예: 1분)별 HR·HRV·피부 온도 요약, 활동 강도, 신호 품질, 분석 제외 사유. EDA처럼 기종마다 없는 값은 JSON 컬럼 하나에 둔다 | 기준선 학습 기간 이상 |
+| `raw_samples` | PPG·가속도(25Hz), HR·IBI, 피부 온도, SpO2, 배터리(EDA는 2026-11-09 제외). 수신 시각이 아니라 측정 시각 기준 | 며칠(예: 3일) 후 삭제(지금 임시 7일) |
+| `meta_log` | 워치 이름·노드 id, 폰·워치 앱 버전, 측정 일정. CSV 첫 줄에 넣는다. 값이 바뀔 때만 한 줄 | 계속 |
+| `received_chunks` | 저장한 워치 청크 번호(`<epoch>:<id>`). 측정값과 같은 트랜잭션으로 써서 재전송을 두 번 저장하지 않는다. 저장에 성공한 청크만 ACK한다(2026-11-09) | 2일(워치는 ACK받지 못한 청크를 최대 12시간 들고 있음) |
+| `window_features` | 구간(예: 1분)별 HR·HRV·피부 온도 요약, 활동 강도, 신호 품질, 분석 제외 사유. 기종마다 없는 값은 JSON 컬럼 하나에 둔다 | 기준선 학습 기간 이상 |
 | `baselines` | 활동 강도 구간별 평균·표준편차, 학습 샘플 수, 버전, 갱신 시각 | 계속 |
 | `local_alerts` | 생체 이상 판정 근거 값, 사용한 기준선 버전, 워치 전달·취소 여부. 서버 전송 여부는 `outbox`로 안다 | 오알림 분석용으로 보관 |
 | `active_reasons` | 현재 풀리지 않은 상태 사유와 발생 시각 | 사유가 풀리면 삭제 |
@@ -261,3 +269,10 @@ access 토큰은 30분(`JWT_ACCESS_TTL`), refresh 토큰은 14일(`JWT_REFRESH_T
 - [ ] 통신 불가 시 SOS: 문자(SMS) 대체 발송을 넣을지
 - [ ] 관리자 화면에 보여 줄 범위: 서버에 측정값이 없으므로 safe-shift 관리자 상세의 HR·SpO2·EDA 수치는 표시할 수 없다. 사유 문구(예: "심박이 개인 기준보다 높음")만 보낼지, 위치를 보여 줄지. 설문은 만들지 않는다
 - [ ] SpO2 측정 주기: 다른 광학 센서를 멈추고 약 30초 동안 움직이지 않아야 하므로, 휴식 단계 중 몇 번에 한 번 잴지
+- [x] 폰 로그인 세션의 주인: **네이티브 `AuthCore`**(2026-11-09, PR #23). 6단계 네이티브 서비스와 Flutter가 refresh 토큰을 따로 갱신하면 로그아웃되므로 토큰 저장·갱신은 한 곳에서만 한다
+- [x] 갱신 응답 유실: 서버가 쓴 refresh 토큰을 **30분** 더 받아 준다(2026-11-09, PR #24, `JWT_REFRESH_GRACE`). 업계에서 흔한 값(수십 초~1분)보다 길다. 폰이 실패한 갱신을 바로 다시 보내지 않기 때문이다. 줄이려면 폰의 즉시 재시도를 먼저 넣는다. 유예가 지난 토큰의 재사용 감지(도난 대응)는 넣지 않았다
+- [x] 통합 시험 환경: **팀원 PC 한 대의 공용 서버(`bootRunShared`)에 폰들이 같은 Wi-Fi로 붙는다**(2026-11-09, PR #25). 공용 서버는 비밀 `JWT_SECRET`으로만 켠다
+- [ ] 최종 시연 방식: 같은 방식으로 할지, 학교·클라우드 서버에 배포할지(13단계 무렵). 배포하면 https, `local` 프로필 없이 켤 때의 Flyway 시드 기록 처리, `SharedDbGuard` 예외, 공용 DB 시험 기록을 이어 쓸지를 함께 정한다. 학교가 서버를 줄 수 있는지는 6단계 전에 문의한다
+- [ ] 폰 DB 암호화(SQLCipher 등): 13단계 분석용 실험 데이터를 모으기 전에 정한다. 나중에 바꾸면 모은 데이터를 옮겨야 한다
+- [ ] 30분 넘게 통신이 끊겨 로그아웃됐을 때 작업자에게 알릴지(6단계)
+- [ ] 시드가 기존 계정을 덮어쓰는 방식: 5단계 비밀번호 변경이 들어오면 공용 DB에서 바꾼 비밀번호가 시드 수정 때마다 되돌아간다. 5단계 PR을 다시 올릴 때 정한다. `users.id`를 `user_id`로 바꿀지도 함께 정한다

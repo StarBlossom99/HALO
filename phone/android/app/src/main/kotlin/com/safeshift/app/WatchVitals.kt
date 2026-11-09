@@ -13,8 +13,8 @@ import org.json.JSONObject
 /**
  * 워치가 보낸 생체 신호를 받아 신호별 최신값을 메모리에 들고 있는 네이티브 담당 객체.
  *
- * - 청크 수신과 ACK: 워치는 청크를 ACK받을 때까지 다시 보내므로 받으면 ACK한다. 3단계는 저장하지
- *   않으므로 ACK한 청크의 값은 최신값으로만 남는다. 폰 내부 DB 저장은 4단계에서 붙인다.
+ * - 청크 수신과 ACK: 워치는 청크를 ACK받을 때까지 다시 보낸다. [ChunkIntake]가 값을 청크 번호와 함께
+ *   [VitalsStore]에 저장하고, 저장에 성공한 청크만 ACK한다. 같은 청크는 앱이 다시 켜진 뒤에도 두 번 저장하지 않는다.
  * - 측정 시각 기준: 화면이 꺼져 있으면 묶음이 늦게 오거나 순서가 섞이므로, 수신 시각이 아니라
  *   측정 시각이 가장 늦은 유효 값을 최신값으로 삼는다.
  * - 화면 갱신: 묶음이 몰려도 Flutter로는 [PUBLISH_INTERVAL_MS]에 한 번만 보낸다.
@@ -32,22 +32,24 @@ object WatchVitals {
     private const val PATH_ACC = "/psafety/samsung/acc"
     private const val PATH_HR_DEVICE = "/psafety/samsung/hr_device"
     private const val PATH_TEMPERATURE = "/psafety/samsung/temperature"
-    private const val PATH_EDA = "/psafety/samsung/eda"
     private const val PATH_BATTERY = "/psafety/samsung/battery"
     private const val PATH_WEAR = "/psafety/samsung/wear"
     private const val PATH_WATCH_INFO = "/psafety/samsung/watch_info"
 
-    // 유효한 값의 상태 코드. CLAUDE.md "수집 생체 신호" 표를 따른다. EDA는 의미가 문서화되지 않아
-    // 다른 센서와 같은 0으로 두었다.
+    // 유효한 값의 상태 코드. CLAUDE.md "수집 생체 신호" 표를 따른다. IBI는 분석 파트 기준(status 0)이다.
     private const val HR_STATUS_VALID = 1
     private const val TEMP_STATUS_VALID = 0
-    private const val EDA_STATUS_VALID = 0
+    private const val IBI_STATUS_VALID = 0
+
+    // 이 범위 밖의 IBI(ms)는 상태 코드가 유효해도 버린다. Analysis/config.yaml의 `ibi`와 같은 값이다.
+    private const val IBI_MIN_MS = 300.0
+    private const val IBI_MAX_MS = 2_000.0
+
+    // 범위를 벗어난 IBI에 붙이는 상태 코드. SDK가 쓰지 않는 값이며 상태 코드 분포에서 따로 보인다.
+    private const val IBI_STATUS_OUT_OF_RANGE = -100
 
     // 청크를 받은 뒤 이만큼 기다렸다가 ACK를 한 번에 보낸다.
     private const val ACK_DELAY_MS = 300L
-
-    // 재전송을 걸러 내려고 기억하는 청크 수. 워치의 전송 창보다 충분히 크다.
-    private const val MAX_SEEN_CHUNKS = 20_000
 
     // Flutter로 최신값을 보내는 최소 간격.
     private const val PUBLISH_INTERVAL_MS = 1_000L
@@ -103,8 +105,8 @@ object WatchVitals {
     // Flutter 쪽 수신자. 화면이 없으면 null이고, 메인 스레드에서만 쓴다.
     private var sink: EventChannel.EventSink? = null
 
-    // 재전송 판별용으로 받은 청크를 기억한다. 넣은 순서가 유지되어 오래된 것부터 지운다.
-    private val seenChunks = LinkedHashSet<String>()
+    // 청크 저장·재전송 걸러 내기·ACK 판단. 처음 청크를 받을 때 만든다([init] 뒤라 appContext가 있다).
+    private val intake by lazy { ChunkIntake(VitalsStore.chunkStore(appContext)) }
 
     // 워치별로 아직 보내지 않은 ACK 청크 번호.
     private val pendingAcks = mutableMapOf<String, MutableList<Long>>()
@@ -112,13 +114,15 @@ object WatchVitals {
     // 신호별 최신값.
     private val hr = Signal(HR_STATUS_VALID)
     private val temperature = Signal(TEMP_STATUS_VALID)
-    private val eda = Signal(EDA_STATUS_VALID)
+    private val ibi = Signal(IBI_STATUS_VALID)
     private var batteryPercent: Int? = null
     private var charging: Boolean? = null
     private var worn: Boolean? = null
-    private var edaSupported: Boolean? = null
     private var watchVersion: String? = null
     private var lastReceivedAt: Long? = null
+
+    // 이름을 조회해 저장한 마지막 워치 노드 id. 워치가 바뀌면 다시 조회한다.
+    private var knownNodeId: String? = null
 
     // 다음 기록 때까지 모은 신호별 표본 수. 3단계 완료 기준의 주기 측정에 쓴다.
     private val counts = sortedMapOf<String, Int>()
@@ -139,9 +143,15 @@ object WatchVitals {
         main.post { sink?.success(snapshot) }
     }
 
-    /** 앱 컨텍스트를 기억한다. [WatchLink.ensureListening]이 메시지를 받기 전에 부른다. */
+    /** 앱 컨텍스트를 기억하고 CSV에 넣을 폰 앱 버전을 남긴다. [WatchLink.ensureListening]이 메시지를 받기 전에 부른다. */
     fun init(context: Context) {
         appContext = context.applicationContext
+        worker.post {
+            runCatching {
+                val info = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+                VitalsStore.logMeta(appContext, VitalsStore.KEY_APP_VERSION, "${info.versionName}+${info.longVersionCode}")
+            }.onFailure { Log.w(TAG, "app version lookup failed", it) }
+        }
     }
 
     /** Flutter 수신자를 연결한다. 화면이 다시 켜지면 바로 최신값을 보여 주도록 한 번 보낸다. */
@@ -160,11 +170,10 @@ object WatchVitals {
         worker.post {
             hr.clear()
             temperature.clear()
-            eda.clear()
+            ibi.clear()
             batteryPercent = null
             charging = null
             worn = null
-            edaSupported = null
             watchVersion = null
             lastReceivedAt = null
             scheduleSent = false
@@ -175,7 +184,13 @@ object WatchVitals {
     /** 워치 메시지를 전용 스레드로 넘긴다. 잘못된 메시지 하나가 앱을 멈추면 안 되므로 버린다. */
     fun onMessage(path: String, nodeId: String, data: ByteArray) {
         worker.post {
+            // 동의하지 않았거나 등록되지 않은 워치면 저장도 ACK도 하지 않는다. 워치가 보관했다가 다시 보낸다.
+            if (!WorkerSession.accepts(appContext, nodeId)) {
+                Log.d(TAG, "ignoring $path from $nodeId: no consent or not the registered watch")
+                return@post
+            }
             try {
+                if (nodeId != knownNodeId) rememberWatch(nodeId)
                 val json = String(data, Charsets.UTF_8)
                 if (path == PATH_CHUNK) onChunk(json, nodeId) else dispatch(path, json)
                 schedulePublish()
@@ -191,26 +206,49 @@ object WatchVitals {
             VitalsLog.write(
                 appContext,
                 "summary samples=$counts status=$statusCounts battery=$batteryPercent worn=$worn " +
-                    "edaSupported=$edaSupported lastReceivedAt=$lastReceivedAt",
+                    "lastReceivedAt=$lastReceivedAt",
             )
             counts.clear()
             statusCounts.clear()
         }
     }
 
-    /** 청크 하나를 처리한다. 재전송이면 값은 건너뛰고 ACK만 다시 보낸다. */
+    /**
+     * CSV의 `device_id`로 쓸 워치 이름을 조회해 남긴다. 분석 스크립트가 괄호 안 노드 id로 참가자를 찾으므로
+     * `이름 (노드 id)` 형식이다. 이름을 못 찾으면 노드 id만 남긴다.
+     */
+    private fun rememberWatch(nodeId: String) {
+        knownNodeId = nodeId
+        Wearable.getNodeClient(appContext).connectedNodes
+            .addOnSuccessListener { nodes ->
+                val name = nodes.firstOrNull { it.id == nodeId }?.displayName
+                worker.post {
+                    VitalsStore.logMeta(appContext, VitalsStore.KEY_WATCH_NODE, if (name != null) "$name ($nodeId)" else nodeId)
+                }
+            }
+            .addOnFailureListener { e ->
+                Log.w(TAG, "watch name lookup failed", e)
+                worker.post { VitalsStore.logMeta(appContext, VitalsStore.KEY_WATCH_NODE, nodeId) }
+            }
+    }
+
+    /**
+     * 청크 하나를 처리한다. 이미 저장한 청크(재전송)면 값은 건너뛰고 ACK만 다시 보낸다. 저장에 실패하면 ACK하지
+     * 않아 워치가 다시 보내게 한다. 내용이 잘못된 청크는 값 없이 번호만 남기고 ACK한다. 안 그러면 워치가
+     * 영원히 다시 보낸다.
+     */
     private fun onChunk(json: String, nodeId: String) {
         val chunk = JSONObject(json)
         val id = chunk.getLong("id")
         val key = chunk.getString("e") + ":" + id
-        if (seenChunks.add(key)) {
-            if (seenChunks.size > MAX_SEEN_CHUNKS) seenChunks.remove(seenChunks.first())
-            // 내용이 잘못된 청크도 ACK한다. 안 그러면 워치가 영원히 다시 보낸다.
-            try {
-                dispatch(chunk.getString("path"), chunk.get("data").toString())
-            } catch (e: Exception) {
-                Log.w(TAG, "dropping unparseable chunk $key", e)
-            }
+        val stored = intake.receive(
+            key,
+            parse = { rows -> dispatch(chunk.getString("path"), chunk.get("data").toString(), rows) },
+            onParseError = { e -> Log.w(TAG, "dropping unparseable chunk $key", e) },
+        )
+        if (!stored) {
+            VitalsLog.write(appContext, "chunk $key not stored, not acking")
+            return
         }
         pendingAcks.getOrPut(nodeId) { mutableListOf() } += id
         worker.removeCallbacks(flushAcks)
@@ -228,23 +266,99 @@ object WatchVitals {
         }
     }
 
-    /** 경로에 따라 신호별 처리로 나눈다. 이번 단계에서 쓰지 않는 경로는 무시한다. */
-    private fun dispatch(path: String, json: String) {
-        lastReceivedAt = System.currentTimeMillis()
+    /**
+     * 경로에 따라 신호별 처리로 나누고 화면용 최신값을 갱신한다. 저장할 행은 [rows]가 있으면 거기에 모으고
+     * (청크: [ChunkIntake]가 청크 번호와 함께 저장), 없으면 바로 저장한다(배터리·착용처럼 청크가 아닌 메시지).
+     * 쓰지 않는 경로는 무시한다.
+     */
+    private fun dispatch(path: String, json: String, rows: MutableList<VitalsStore.Row>? = null) {
+        val now = System.currentTimeMillis()
+        lastReceivedAt = now
         when (path) {
-            PATH_HR_DEVICE -> collect(hr, JSONArray(json), "hr") { it.getDouble("bpm") }
-            PATH_TEMPERATURE -> collect(temperature, JSONArray(json), "temperature") { it.getDouble("objectTemp") }
-            PATH_EDA -> collect(eda, JSONArray(json), "eda") { it.getDouble("skinConductance") }
-            PATH_PPG_RAW -> countPpg(JSONArray(json))
-            PATH_ACC -> logBatch("acc", JSONArray(json))
+            PATH_HR_DEVICE -> {
+                val samples = JSONArray(json)
+                collect(hr, samples, "hr") { it.getDouble("bpm") }
+                collectIbi(samples)
+                store(samples, rows) { s ->
+                    val t = s.getLong("t")
+                    listOf(VitalsStore.Row(t, "hr_device", v1 = s.getDouble("bpm"), status = s.getInt("status"))) + ibiRows(s, t)
+                }
+            }
+            PATH_TEMPERATURE -> {
+                val samples = JSONArray(json)
+                collect(temperature, samples, "temperature") { it.getDouble("objectTemp") }
+                store(samples, rows) { s ->
+                    listOf(
+                        VitalsStore.Row(
+                            s.getLong("t"), "temperature",
+                            v1 = s.getDouble("objectTemp"), v2 = s.optDouble("ambientTemp").takeUnless { it.isNaN() },
+                            status = s.getInt("status"),
+                        ),
+                    )
+                }
+            }
+            PATH_PPG_RAW -> {
+                val samples = JSONArray(json)
+                countPpg(samples)
+                store(samples, rows) { s ->
+                    listOf(
+                        VitalsStore.Row(
+                            s.getLong("t"), "ppg_green",
+                            v1 = s.getDouble("green"), status = if (s.has("greenStatus")) s.getInt("greenStatus") else null,
+                        ),
+                    )
+                }
+            }
+            PATH_ACC -> {
+                val samples = JSONArray(json)
+                logBatch("acc", samples)
+                store(samples, rows) { s ->
+                    listOf(VitalsStore.Row(s.getLong("t"), "acc", v1 = s.getDouble("x"), v2 = s.getDouble("y"), v3 = s.getDouble("z")))
+                }
+            }
             PATH_BATTERY -> {
                 val status = JSONObject(json)
                 batteryPercent = status.getInt("percent")
                 charging = status.optBoolean("charging")
+                val row = VitalsStore.Row(
+                    status.optLong("t", now), "battery",
+                    v1 = status.getInt("percent").toDouble(), v2 = if (status.optBoolean("charging")) 1.0 else 0.0,
+                )
+                save(rows, listOf(row))
             }
-            PATH_WEAR -> worn = JSONObject(json).getBoolean("worn")
+            PATH_WEAR -> {
+                val status = JSONObject(json)
+                worn = status.getBoolean("worn")
+                val row = VitalsStore.Row(status.optLong("t", now), "wear", v1 = if (status.getBoolean("worn")) 1.0 else 0.0)
+                save(rows, listOf(row))
+            }
             PATH_WATCH_INFO -> onWatchInfo(JSONObject(json))
             else -> Log.d(TAG, "ignoring $path")
+        }
+    }
+
+    /** 표본 묶음 [samples]를 [toRows]로 행으로 바꿔 [save]한다. */
+    private fun store(samples: JSONArray, rows: MutableList<VitalsStore.Row>?, toRows: (JSONObject) -> List<VitalsStore.Row>) {
+        val all = ArrayList<VitalsStore.Row>(samples.length())
+        for (index in 0 until samples.length()) all += toRows(samples.getJSONObject(index))
+        save(rows, all)
+    }
+
+    /** [collected]를 [rows]에 모으거나, [rows]가 없으면(청크가 아닌 메시지) 바로 저장한다. */
+    private fun save(rows: MutableList<VitalsStore.Row>?, collected: List<VitalsStore.Row>) {
+        if (rows != null) rows += collected else VitalsStore.insert(appContext, collected)
+    }
+
+    /** HR 표본 [sample]의 IBI를 박동마다 한 행으로 바꾼다. 상태 코드는 워치가 보낸 값 그대로 둔다. */
+    private fun ibiRows(sample: JSONObject, measuredAt: Long): List<VitalsStore.Row> {
+        val intervals = sample.optJSONArray("ibi") ?: return emptyList()
+        val statuses = sample.optJSONArray("ibiStatus")
+        return (0 until intervals.length()).map { beat ->
+            VitalsStore.Row(
+                measuredAt, "ibi",
+                v1 = intervals.getDouble(beat), v2 = beat.toDouble(),
+                status = statuses?.takeIf { beat < it.length() }?.getInt(beat),
+            )
         }
     }
 
@@ -257,6 +371,33 @@ object WatchVitals {
             countStatus(name, status)
         }
         logBatch(name, samples)
+    }
+
+    /**
+     * HR 묶음 [samples]에 담긴 박동 간격(IBI)을 [ibi]에 반영한다. 표본마다 `ibi`와 `ibiStatus`가 같은
+     * 순서의 목록이고, 화면이 꺼져 있으면 묶음 전체의 목록이 첫 표본에만 담긴다. 같은 표본의 간격은
+     * 측정 시각이 같으므로 목록의 마지막 유효 간격이 최신값이 된다.
+     */
+    private fun collectIbi(samples: JSONArray) {
+        for (index in 0 until samples.length()) {
+            val sample = samples.getJSONObject(index)
+            val intervals = sample.optJSONArray("ibi") ?: continue
+            val statuses = sample.optJSONArray("ibiStatus")
+            val measuredAt = sample.getLong("t")
+            for (beat in 0 until intervals.length()) {
+                val intervalMs = intervals.getDouble(beat)
+                // 상태 코드 목록이 짧으면 그 간격은 유효한지 알 수 없으므로 범위 밖과 같이 버린다.
+                val sdkStatus = statuses?.optInt(beat, IBI_STATUS_OUT_OF_RANGE) ?: IBI_STATUS_OUT_OF_RANGE
+                val status = if (sdkStatus == IBI_STATUS_VALID && intervalMs !in IBI_MIN_MS..IBI_MAX_MS) {
+                    IBI_STATUS_OUT_OF_RANGE
+                } else {
+                    sdkStatus
+                }
+                ibi.add(intervalMs, measuredAt, status)
+                countStatus("ibi", status)
+            }
+            counts["ibi"] = (counts["ibi"] ?: 0) + intervals.length()
+        }
     }
 
     /** 신호 [name]의 상태 코드 [status] 표본을 하나 센다. */
@@ -286,13 +427,15 @@ object WatchVitals {
     /** 워치 앱 정보를 기억한다. 이 메시지는 측정 서비스가 돌 때만 오므로 이때 운영 일정을 보낸다. */
     private fun onWatchInfo(info: JSONObject) {
         watchVersion = info.optString("version")
-        edaSupported = if (info.has("eda")) info.getBoolean("eda") else edaSupported
-        VitalsLog.write(appContext, "watchInfo version=$watchVersion edaSupported=$edaSupported")
+        VitalsLog.write(appContext, "watchInfo version=$watchVersion")
+        watchVersion?.takeIf { it.isNotEmpty() }?.let { VitalsStore.logMeta(appContext, VitalsStore.KEY_WATCH_APP_VERSION, it) }
         if (scheduleSent) return
         scheduleSent = true
         WatchLink.sendOperatingSchedule(appContext) { sent ->
             VitalsLog.write(appContext, "schedule sent=$sent")
-            if (!sent) worker.post { scheduleSent = false }
+            worker.post {
+                if (sent) VitalsStore.logMeta(appContext, VitalsStore.KEY_SCHEDULE, WatchLink.scheduleSummary()) else scheduleSent = false
+            }
         }
     }
 
@@ -311,10 +454,9 @@ object WatchVitals {
         "temperature" to temperature.value,
         "temperatureAt" to temperature.shownAt,
         "temperatureValid" to temperature.valid,
-        "eda" to eda.value,
-        "edaAt" to eda.shownAt,
-        "edaValid" to eda.valid,
-        "edaSupported" to edaSupported,
+        "ibi" to ibi.value,
+        "ibiAt" to ibi.shownAt,
+        "ibiValid" to ibi.valid,
         "battery" to batteryPercent,
         "charging" to charging,
         "worn" to worn,

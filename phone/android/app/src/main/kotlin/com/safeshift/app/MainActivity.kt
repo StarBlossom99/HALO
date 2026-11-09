@@ -12,6 +12,7 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
 
 /** 앱의 시작 화면. Flutter를 띄우고, Flutter가 네이티브 워치 기능을 부를 채널을 연결한다. */
 class MainActivity : FlutterActivity() {
@@ -22,6 +23,8 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         WatchLink.ensureListening(applicationContext)
+        // 로그인 세션 채널. 토큰은 네이티브가 저장하고 갱신한다(AuthChannel.kt).
+        AuthChannel.register(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         // Dart의 호출 이름을 WatchLink의 기능으로 연결한다.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, WATCH_CHANNEL)
             .setMethodCallHandler { call, result ->
@@ -38,16 +41,39 @@ class MainActivity : FlutterActivity() {
                     "requestPermissions" -> requestWatchPermissions(result)
                     // 작업자 수신 서비스 켜기. 켜졌으면 true를 돌려준다.
                     "startVitalsService" -> result.success(WatchService.enable(applicationContext))
-                    // 작업자 수신 서비스 끄기.
+                    // 작업자 수신 서비스 끄기. 로그인 화면에 오면 부르므로 작업자 세션과 화면 값도 지운다.
                     "stopVitalsService" -> {
                         WatchService.disable(applicationContext)
-                        result.success(null)
+                        WatchVitals.clear()
+                        background.execute {
+                            WorkerSession.clear(applicationContext)
+                            runOnUiThread { result.success(null) }
+                        }
                     }
+                    // 수집 동의 여부와 등록 워치를 계정 번호와 함께 네이티브에 알린다. 지금 로그인한 작업자 계정의 값이고
+                    // 둘 다 맞아야 워치 데이터를 받는다. 디스크에 바로 쓰므로 작업 스레드에서 처리한다.
+                    "setWorkerSession" -> {
+                        val userId = call.argument<Number>("userId")?.toLong()
+                        val consent = call.argument<Boolean>("consent") == true
+                        val nodeId = call.argument<String>("watchNodeId")
+                        background.execute {
+                            if (userId == null) {
+                                WorkerSession.clear(applicationContext)
+                            } else {
+                                WorkerSession.set(applicationContext, userId, consent, nodeId)
+                            }
+                            runOnUiThread { result.success(null) }
+                        }
+                    }
+                    // 직접 연결된 워치. {nodeId, name} 또는 null을 돌려준다.
+                    "connectedWatch" -> WatchLink.connectedWatch(applicationContext) { result.success(it) }
                     // 배터리 최적화 제외 요청.
                     "requestBatteryExemption" -> {
                         requestBatteryExemption()
                         result.success(null)
                     }
+                    // 하루치 CSV를 Download 폴더에 저장. {path, lines}를 돌려주고, 데이터가 없으면 path가 null이다.
+                    "exportCsv" -> exportCsv(call.argument<String>("day"), call.argument<String>("participant"), result)
                     else -> result.notImplemented()
                 }
             }
@@ -84,6 +110,22 @@ class MainActivity : FlutterActivity() {
         pendingPermissionResult = null
     }
 
+    /** 하루치가 수십만 줄이라 별도 스레드에서 CSV를 만들고, 결과는 메인 스레드에서 Flutter로 돌려준다. */
+    private fun exportCsv(day: String?, participant: String?, result: MethodChannel.Result) {
+        if (day == null) {
+            result.error("bad_args", "day가 없습니다", null)
+            return
+        }
+        Thread {
+            try {
+                val export = CsvExport.exportDay(applicationContext, day, participant ?: "unknown")
+                runOnUiThread { result.success(mapOf("path" to export.path, "lines" to export.lines)) }
+            } catch (e: Exception) {
+                runOnUiThread { result.error("export_failed", e.message ?: e.javaClass.simpleName, null) }
+            }
+        }.start()
+    }
+
     /** 배터리 최적화에서 제외되지 않았으면 시스템 요청 창을 띄운다. */
     @SuppressLint("BatteryLife")
     private fun requestBatteryExemption() {
@@ -98,6 +140,10 @@ class MainActivity : FlutterActivity() {
 
         // 생체 신호 채널 이름. lib/worker/worker_vitals_controller.dart와 같아야 하므로 함께 바꾼다.
         const val VITALS_CHANNEL = "com.safeshift.app/watch/vitals"
+
+        // 작업자 세션 값을 디스크에 쓰는 스레드. 하나로 두어 지우기·저장이 부른 순서대로 끝나게 한다. 화면이
+        // 다시 만들어져도 순서가 섞이지 않도록 액티비티가 아니라 여기에 둔다.
+        val background = Executors.newSingleThreadExecutor()
 
         const val PERMISSION_REQUEST_CODE = 3103
     }

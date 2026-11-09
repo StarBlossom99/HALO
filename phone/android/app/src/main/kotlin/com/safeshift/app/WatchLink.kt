@@ -46,10 +46,6 @@ object WatchLink {
     private const val SCHEDULE_MEASURE_MS = 105_000L
     private const val SCHEDULE_REST_MS = 15_000L
 
-    // EDA는 기존 기본값대로 60초 중 30초만 켠다.
-    private const val EDA_ON_MS = 30_000L
-    private const val EDA_PERIOD_MS = 60_000L
-
     // PONG을 기다리는 최대 시간. 넘기면 NOT_RESPONDING이다.
     private const val PING_TIMEOUT_MS = 5_000L
 
@@ -162,6 +158,22 @@ object WatchLink {
             }
     }
 
+    /**
+     * 블루투스로 직접 연결된 워치의 노드 id와 이름을 [callback]으로 알려 준다. 없으면 null이다.
+     * 워치 등록과 '등록되지 않은 워치' 경고에 쓴다(5단계). 1인 1워치라 여러 대면 첫 번째를 쓴다.
+     */
+    fun connectedWatch(context: Context, callback: (Map<String, String>?) -> Unit) {
+        Wearable.getNodeClient(context.applicationContext).connectedNodes
+            .addOnSuccessListener { nodes ->
+                val node = nodes.firstOrNull { it.isNearby }
+                callback(node?.let { mapOf("nodeId" to it.id, "name" to it.displayName) })
+            }
+            .addOnFailureListener { e ->
+                Log.w(TAG, "getConnectedNodes failed", e)
+                callback(null)
+            }
+    }
+
     /** 진행 중인 연결 확인을 [result]로 끝내고 타임아웃을 지운다. 진행 중이 아니면 아무 일도 없다. */
     private fun finishCheck(result: Reachability) {
         handler.removeCallbacks(pongTimeout)
@@ -176,7 +188,10 @@ object WatchLink {
     fun sendTest(context: Context, callback: (Map<String, Any?>) -> Unit) {
         val appContext = context.applicationContext
         Wearable.getNodeClient(appContext).connectedNodes
-            .addOnSuccessListener { nodes ->
+            .addOnSuccessListener { allNodes ->
+                // 연결 확인과 같이 직접 연결된 기기(isNearby)에만 보낸다. Wi-Fi 클라우드 경유로 남은 워치까지
+                // 보내면 블루투스가 꺼졌을 때 클라우드 경로의 왕복 시간이 섞인다.
+                val nodes = allNodes.filter { it.isNearby }
                 // 이전 측정이 남아 있으면 끝내고 새 측정을 시작한다.
                 finishTest()
                 val round = TestRound(nextTestSeq++, SystemClock.elapsedRealtime(), callback)
@@ -213,13 +228,18 @@ object WatchLink {
         if (round.roundTripMs.size == 2) finishTest() else handler.postDelayed(testTimeout, SECOND_REPLY_GRACE_MS)
     }
 
-    /** 측정 단계 이름이 [measureName]인 운영 일정(측정 105초 + 휴식 15초) JSON을 만든다. */
+    /**
+     * 측정 단계 이름이 [measureName]인 운영 일정(측정 105초 + 휴식 15초) JSON을 만든다.
+     * EDA는 범위에서 뺐으므로(2026-11-09) 센서 목록에 넣지 않는다. 워치는 목록에 없는 트래커를 열지 않는다.
+     */
     private fun scheduleJson(measureName: String): String =
         """{"steps":[""" +
             """{"name":"$measureName","ms":$SCHEDULE_MEASURE_MS,""" +
-            """"sensors":["ppg","temp_c","acc","hr","eda"]},""" +
-            """{"name":"rest","ms":$SCHEDULE_REST_MS,"sensors":[]}],""" +
-            """"edaDuty":{"onMs":$EDA_ON_MS,"periodMs":$EDA_PERIOD_MS}}"""
+            """"sensors":["ppg","temp_c","acc","hr"]},""" +
+            """{"name":"rest","ms":$SCHEDULE_REST_MS,"sensors":[]}]}"""
+
+    /** CSV 첫 줄에 넣을 운영 일정 요약. 예: `measure 105s / rest 15s` */
+    fun scheduleSummary(): String = "measure ${SCHEDULE_MEASURE_MS / 1000}s / rest ${SCHEDULE_REST_MS / 1000}s"
 
     /**
      * 1단계 측정용. 휴식 단계의 왕복 시간을 재려고 워치에 105초 측정 + 15초 휴식 일정을 보낸다.

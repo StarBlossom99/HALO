@@ -58,14 +58,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | 폰 테스트 | `cd phone; flutter analyze; flutter test` | 같음 |
 | 워치 설치 | `cd watch; ./gradlew :app:installDebug` | `cd watch; .\gradlew.bat :app:installDebug` |
 | 워치 APK | `cd watch; ./gradlew :app:assembleDebug` | `cd watch; .\gradlew.bat :app:assembleDebug` |
-| 로컬 MySQL(선택) | `cd server; docker compose up -d --wait` | 같음 |
-| 서버 실행 | `cd server; ./gradlew bootRun` | `cd server; .\gradlew.bat bootRun` |
+| 로컬 MySQL 8.0 | `cd server; docker compose up -d --wait` | 같음 |
+| 서버 실행(로컬 DB) | `cd server; ./gradlew bootRun` | `cd server; .\gradlew.bat bootRun` |
+| 서버 실행(공용 DB) | `cd server; ./gradlew bootRunShared` | `cd server; .\gradlew.bat bootRunShared` |
 | 서버 테스트 | `cd server; ./gradlew test` | `cd server; .\gradlew.bat test` |
 | 분석 실행 | `cd Analysis; .venv/bin/python analyze.py data/<날짜>` | `cd Analysis; .\.venv\Scripts\python analyze.py data/<날짜>` |
 | 분석 테스트 | `cd Analysis; .venv/bin/python -m pytest -q` | `cd Analysis; .\.venv\Scripts\python -m pytest -q` |
 
-- 서버 확인: `curl http://localhost:8080/api/health` → DB 연결 시 200 `{"success":true,"message":"OK","data":{"db":"UP"}}`, 끊기면 503. 팀은 공용 MySQL 8.0을 쓴다(2026-11-05). 접속 값은 `server/.env`(git 제외)에 `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`로 적고 팀 채널로만 공유한다. 8080이 이미 쓰이는 PC는 `SERVER_PORT`도 적는다. 값이 없으면 `compose.yaml`의 로컬 MySQL 기본값으로 붙는다.
-- 서버 스키마는 Flyway(`server/src/main/resources/db/migration/`)로 관리한다. 공용 DB에 적용된 파일을 고치면 모든 팀원의 서버가 멈추므로 새 번호로 추가한다. `gradlew bootRun`은 `local` 프로필로 켜져 시험 계정(`worker01`, `manager01`)을 넣는다. 공용 DB 규칙은 [server/README.md](server/README.md)에 있다.
+- 서버 확인: `curl http://localhost:8081/api/health` → DB 연결 시 200 `{"success":true,"message":"OK","data":{"db":"UP"}}`, 끊기면 503. 평소 개발은 로컬 MySQL 8.0(`compose.yaml`)으로 하고, 팀 공용 MySQL 8.0은 통합 시험에만 쓴다(2026-11-09). 로컬 값은 `server/.env`, 공용 DB 값은 `server/.env.shared`에 `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`로 적고, `.env.shared`에는 공용 서버 키 `JWT_SECRET`도 적는다(둘 다 git 제외, 공용 값은 팀 채널로만 공유). 서버 기본 포트는 8081이고(2026-11-09 팀 표준), 8081이 이미 쓰이는 PC만 `.env`에 `SERVER_PORT`를 적는다. 폰 앱 기본 주소는 `http://localhost:8081`이고, 폰에서 `adb reverse tcp:8081 tcp:8081`로 PC 서버에 잇는다([docs/setup.md](docs/setup.md) "폰에서 PC 서버에 붙기"). `bootRunShared`는 최신 `main`(origin/main과 같고 커밋하지 않은 변경과 git에 추가하지 않은 새 파일이 없음)에서만 실행되고, `bootRun`에 `shared` 프로필을 넘기면 거부한다. 서버도 시작할 때 DB 주소를 검사해, 로컬이 아닌 주소는 `bootRunShared`로 켰을 때만 붙는다(`SharedDbGuard`, 환경 변수·IDE 실행도 막음).
+- 서버 스키마는 Flyway(`server/src/main/resources/db/migration/`)로 관리한다. 공용 DB에 적용된 파일을 고치면 모든 팀원의 서버가 멈추므로 새 번호로 추가한다. `gradlew bootRun`은 `local` 프로필로 켜져 시험 계정(`worker01`~`05`, `manager01`~`05`)을 넣는다. 공용 DB 규칙은 [server/README.md](server/README.md)에 있다.
 - 워치는 `watch/local.properties`에 `sdk.dir`(Android SDK 경로)이 있어야 한다. Android Studio로 열면 자동으로 생기고, 명령줄로만 빌드하면 직접 만든다. 폰은 `flutter` 명령이 만든다.
 - 워치 Kotlin 소스의 패키지(`com.lifecare.p_safety_solution`)와 `namespace`는 기존 그대로이고 `applicationId`만 `com.safeshift.app`이다. 폰은 `namespace`와 `applicationId` 모두 `com.safeshift.app`이다.
 
@@ -77,9 +78,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 진행 상황
 
-- 현재 단계: **3단계까지 완료, 4단계 시작 전(2026-11-06).** 묶음 B(3~5단계) 진행 중이다.
+- 현재 단계: **4·5단계 진행 중(2026-11-09).** 4단계 담당: 허재석, 브랜치 `step/04-phone-db`. 5단계는 PR #17(`step/05-device-link`, GitHub `Tovo-roll`)을 새 `main` 위로 옮긴 `step/05-device-link-rebased`에서 마무리한다. 묶음 B(3~5단계) 진행 중이다.
+- 5단계 첫 로그인·워치 등록(2026-11-09, 합치기 전): 서버 V2로 `users`에 `must_change_password`(기본 참), `consent_agreed`, `consent_agreed_at`, `watch_node_id`를 더했고 PK 이름은 `id`로 둔다. 폰은 로그인 뒤 비밀번호 변경 → 수집 동의 → 워치 등록 순서로 보내고(관리자는 비밀번호만), 네이티브는 지금 로그인한 작업자 계정이 동의했고 등록 워치가 보낸 데이터만 저장·ACK한다(`WorkerSession.kt`, 새 `main`으로 옮기며 네이티브 세션 확인을 더함). 연결 끊김 표시는 20초다. 동의서 본문은 `phone/assets/consent/collection_consent.txt`의 초안이며 팀 확인이 필요하다. 다른 워치 경고는 워치가 한 대 더 있어야 시험할 수 있다. V2와 시드 변경이 있으므로 합치기 전 팀에 알리고, 합친 뒤 모두 `main`을 받고 서버를 켠다.
+- 0~4단계 점검 뒤 실기기 재확인(2026-11-09, `main` `f4fcbaf`, 폰 SM-S931N, 워치 SM-R945N, PR #25 댓글): 예전 세션 이전, 자동 로그인 5회(`TotalTime` 중앙값 647ms, 5초 제한 문제는 재현 안 됨), 403, 로그아웃·재로그인(로컬 DB), 워치 연결 판정 3가지, 테스트 메시지 왕복이 모두 통과했다. 왕복 시간은 1단계 기록보다 2~3배 길었다(`tracking` 중앙값 239ms, 기기 조합 다름). 최근 앱 목록에서 밀어 닫은 뒤에도 수집이 이어지는 것도 같은 날 실기기로 확인했다(4단계 완료 기준). 아직 실기기로 보지 않은 것은 PR #25~#27 이후 동작(재부팅 뒤 수신 조건, 앱 재설치 뒤 청크 중복 없음), 공용 DB 로그인, Wi-Fi 통합 시험이다. 6단계 전에 학교 서버 사용 가능 여부를 문의한다. 산출문서 테이블 명세서의 다음 판에 refresh 토큰 유예(30분)를 반영한다.
+- 4단계 점검(2026-11-09, PR #27): 워치 청크는 번호를 `received_chunks`에 측정값과 같은 트랜잭션으로 남겨 앱이 다시 켜진 뒤의 재전송도 두 번 저장하지 않고, 저장에 성공한 청크만 ACK한다(`ChunkIntake.kt`). 두 번 저장되면 CSV의 IBI 목록이 두 배가 됐다. 4단계 완료 기준 "강제 종료"는 "최근 앱 목록에서 밀어 닫기"로 고쳤다(설정의 강제 중지는 Android가 서비스까지 멈춤). DB 암호화는 13단계 분석용 실험 데이터를 모으기 전에 정한다.
+- 3단계 점검(2026-11-09, PR #26): 재부팅·업데이트 뒤 수신 서비스는 "작업자로 켠 표시"와 함께 네이티브 작업자 세션이 남아 있을 때만 다시 켠다. 로그아웃·관리자 상태에서도 받은 값을 저장하는 문제는 5단계에서 작업자 세션·동의·등록 워치 조건으로 막고, 청크 중복 저장은 4단계 점검에서 고쳤다([step-plan.md](docs/step-plan.md) 3단계 "점검 메모"). 시험 폰은 한 사람이 자기 작업자 계정으로만 쓴다.
+- 0~2단계 점검(2026-11-09, PR #19~#25): 반복된 문제와 남은 문제를 단계별로 되짚었다. 폰·워치 빌드는 JDK 21이 아니면 멈추고(PR #19), 서버 기본 포트와 폰 앱 기본 주소를 `localhost:8081` + `adb reverse`로 통일했다(PR #20). 1단계 테스트 메시지도 직접 연결된 워치에만 보낸다(PR #21). 2단계 문서를 지금 코드에 맞췄다(PR #22). 6단계 전에 로그인 세션을 네이티브로 옮겨, Flutter와 네이티브 서비스가 refresh 토큰을 따로 써서 로그아웃되는 일을 막았다(PR #23, 예전 설치본의 세션은 자동으로 옮김). 0~2단계 실기기 재확인(`adb reverse` 로그인, 연결 판정·테스트 왕복, 2단계 완료 기준, 네이티브 세션)은 나중에 한 번에 한다. 갱신 응답이 폰에 못 가면 로그아웃되던 문제는 서버가 쓴 refresh 토큰을 30분 더 받아 주도록 해 막았다(PR #24, `JWT_REFRESH_GRACE`, DB 구조 변경 없음). 통합 시험(6단계부터)은 팀원 PC 한 대의 `bootRunShared` 공용 서버에 폰들이 같은 Wi-Fi로 붙는 방식으로 정했고(PR #25), 공용 서버는 `.env.shared`의 `JWT_SECRET` 없이는 켜지지 않는다([docs/setup.md](docs/setup.md) "같은 Wi-Fi로 공용 서버에 붙기"). 6단계 전에 학교 서버를 쓸 수 있는지 문의하고, 최종 시연 방식(학교·클라우드 배포와 그때의 Flyway 시드 기록 처리)은 13단계 무렵에 정한다. 시드가 바꾼 비밀번호를 덮어쓰는 문제는 5단계 시드가 이미 있는 계정의 비밀번호를 고치지 않도록 해 풀었다.
+- 공용 DB 보호(2026-11-09, PR #18): DB 문제의 원인이 모두 최신 `main`이 아닌 코드로 공용 DB에 서버를 켜는 것이어서, 로컬 MySQL을 공용 DB와 같은 8.0으로 맞추고 평소 개발은 로컬 DB로 한다. 공용 DB 값은 `server/.env.shared`로 옮기고 `gradlew bootRunShared`로만 켠다([server/README.md](server/README.md)). 5단계 PR #17은 닫아 두었고, 새 `main` 위로 옮겨 로컬 DB로 다시 시험해 올린다.
+- EDA 제외(2026-11-09): 분석 범위에서 EDA를 뺀 결정([분석설계_결정사항](docs/분석관련문서/분석설계_결정사항.md))에 맞춰 운영 일정에서 `eda`를 빼고, 작업자 '내 상태'의 EDA 카드를 IBI 카드(마지막 유효 박동 간격, ms)로 바꿨다. IBI 유효 기준은 분석 파트와 같이 status 0, 300~2000ms다. 워치 앱은 바꾸지 않았다(`watch_info`의 `eda`는 계속 오지만 폰이 쓰지 않는다).
+- 4단계 저장·CSV(2026-11-09): 폰이 받은 값을 ACK 전에 `vitals.db`의 `raw_samples`에 저장하고(`VitalsStore.kt`), 작업자 계정 메뉴 'CSV 내보내기'에서 날짜를 골라 `Download/`에 기존 Galaxy 형식 CSV로 저장한다(`CsvExport.kt`). SM-S926N에서 8분치 약 2만 줄 저장을 확인했다. 보관 기간은 임시 7일이고, DB 암호화·수집 기록 화면·'내 기록' 그래프·8시간 시험이 남았다. 로그아웃·미동의 상태의 저장은 5단계에서 막았다.
 - DB 단순화(2026-11-06, PR #9): 공용 DB를 비우고 V1을 `users`, `refresh_tokens`만 만들도록 다시 썼다(이번 한 번만 적용된 V1을 고친 예외). `/api/me`에서 구역을, 작업자 화면에서 '건강 체크' 탭을 뺐다. 공용 DB 초기화와 새 V1 적용을 마쳤다(2026-11-06 11:15). 팀원은 `main`을 받은 뒤 서버를 켜고, 로컬 MySQL을 쓰던 팀원은 [troubleshooting.md](docs/troubleshooting.md) "DB 단순화"대로 로컬 DB를 지운다. 새 APK 설치 후 다시 로그인해야 한다. 재시험을 마쳤다(2026-11-06, 폰 SM-S926N, 워치 SM-R935N 0.1.13): 2단계 완료 기준 5개와 3단계 HR·피부 온도·배터리·착용 표시를 실기기에서 확인했다.
-- 상태 2단계와 컬럼 정리(2026-11-06, 문서만 변경): 작업자 상태를 정상·경고 2단계로 바꾸고, 새 사유가 열릴 때마다 알림을 만든다. 설계안 컬럼 중 `users`의 로그인 잠금·동의서 버전·철회 시각·워치 모델/앱 버전/등록 시각, `alerts`의 `level`, 폰 `active_reasons.level`을 뺐고 `users.consent_agreed`를 더했다. `alerts.received_at`은 통보 지연을 구간별로 나눠 보려고 남긴다. 로그인 실패 잠금 대신 요청 횟수 제한도 두지 않는다. 같은 사유는 5분 안에 다시 알리지 않는다(SOS·낙상 제외). 모두 아직 만들지 않은 단계(5·6단계 이후)의 컬럼이라 코드와 공용 DB는 바뀌지 않았고 1~3단계 재시험은 필요 없다. PK·FK 이름 통일(`users.id` → `user_id`)은 5단계 마이그레이션 때 적용하며, 그때 서버 테스트와 2단계 로그인 완료 기준을 다시 확인한다.
+- 상태 2단계와 컬럼 정리(2026-11-06, 문서만 변경): 작업자 상태를 정상·경고 2단계로 바꾸고, 새 사유가 열릴 때마다 알림을 만든다. 설계안 컬럼 중 `users`의 로그인 잠금·동의서 버전·철회 시각·워치 모델/앱 버전/등록 시각, `alerts`의 `level`, 폰 `active_reasons.level`을 뺐고 `users.consent_agreed`를 더했다. `alerts.received_at`은 통보 지연을 구간별로 나눠 보려고 남긴다. 로그인 실패 잠금 대신 요청 횟수 제한도 두지 않는다. 같은 사유는 5분 안에 다시 알리지 않는다(SOS·낙상 제외). 모두 아직 만들지 않은 단계(5·6단계 이후)의 컬럼이라 코드와 공용 DB는 바뀌지 않았고 1~3단계 재시험은 필요 없다. PK·FK 이름 통일(`users.id` → `user_id`)은 2026-11-09 취소했다(V2 적용 뒤 예전 코드 서버가 공용 DB에 실패 기록을 남기는 것을 재현, docs/guide.md "서버 DB").
 - 3단계 완료(2026-11-06, PR #7, 태그 `step-03`, 담당: 허재석): 워치 청크 수신·ACK, 포그라운드 서비스·부팅 리시버, 작업자 '내 상태' 카드 4개(HR, 피부 온도, EDA, SpO2)와 워치 배터리·착용 표시를 만들었다. 값은 메모리에만 둔다. 폰 SM-S926N과 워치 SM-R935N(워치 앱 0.1.13)에서 완료 기준 6개를 확인했다. EDA 지원 여부를 알리려고 워치 앱을 고쳤다(`watch_info`의 `eda`). 로그아웃 뒤에도 리스너가 워치 청크를 받아 ACK하므로 4단계에서 정리한다.
 - 2단계 완료(2026-11-05, PR #3, 태그 `step-02`, 담당: 허재석): 서버 로그인·JWT 역할 권한·Flyway 스키마와 폰 로그인·자동 로그인·역할별 탭을 만들었다. 1단계를 합친 상태로 폰 SM-S926N과 워치 SM-R935N에서 완료 기준 5개를 확인했다.
 - 1단계 완료(2026-11-05, PR #2, 태그 `step-01`, 담당: 허재석): 폰 SM-S926N과 워치 SM-R935N에서 연결 판정(REACHABLE·NOT_RESPONDING·NOT_PAIRED)과 테스트 메시지 왕복을 확인했다. 측정이 켜져 있으면 왕복 중앙값 70~90ms, 꺼져 있으면 매니페스트 리스너가 받아 370~715ms다. 측정값은 [step-plan.md](docs/step-plan.md) 1단계에 있다.
@@ -91,7 +100,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 2026-11-04에 `bio_data/`의 Watch6·Watch7 CSV와 기술 검토로 남긴 항목이다. 확인되면 체크하고 결과를 아래 "Sensor SDK 참고 사항"이나 `docs/`에 반영한다.
 
 - [ ] **Watch8에서도 `green_status` -1 문제가 사라졌는지:** -1 문제는 Watch8(SM-L325N)에서 났는데, 이번 CSV에는 Watch8 기록이 없다. Watch8로 수집해 `ppg_green_status` 분포를 확인한다.
-- [x] **EDA가 수집되지 않는 이유(SM-R935N은 해결):** 2026-11-06 SM-R935N의 지원 트래커 목록에 `EDA_CONTINUOUS`가 없었고 SDK가 `not Supported on this device`로 거절했다. 이 기종은 EDA를 측정할 수 없고 앱은 카드에 `-`를 표시한다. 다른 기종은 아래 내용으로 확인한다. Watch6·Watch7 CSV 세 개 모두 `eda[uS]` 값이 한 건도 없다. 기종이 EDA를 지원하지 않는지, 워치 앱 설정이나 스케줄 문제인지 확인한다. 기존 워치 코드 주석에는 2026-09-18 실기기에서 `EDA_CONTINUOUS`가 지원 목록에 있었다고 적혀 있지만 기종이 없다. EDA가 Watch8 이후만 지원된다면 "Watch8은 EDA는 되지만 PPG가 안 되고, Watch6·7은 반대"일 수 있어, Watch8 재확인 때 함께 본다. EDA는 앱에 보여 줄 신호 4종 중 하나라 결과에 따라 요구사항을 조정해야 할 수 있다.
+- [x] **EDA가 수집되지 않는 이유(SM-R935N은 해결):** 2026-11-06 SM-R935N의 지원 트래커 목록에 `EDA_CONTINUOUS`가 없었고 SDK가 `not Supported on this device`로 거절했다. 이 기종은 EDA를 측정할 수 없다. 2026-11-09 EDA를 범위에서 빼서 더 확인하지 않는다. 다른 기종은 아래 내용으로 확인한다. Watch6·Watch7 CSV 세 개 모두 `eda[uS]` 값이 한 건도 없다. 기종이 EDA를 지원하지 않는지, 워치 앱 설정이나 스케줄 문제인지 확인한다. 기존 워치 코드 주석에는 2026-09-18 실기기에서 `EDA_CONTINUOUS`가 지원 목록에 있었다고 적혀 있지만 기종이 없다. EDA가 Watch8 이후만 지원된다면 "Watch8은 EDA는 되지만 PPG가 안 되고, Watch6·7은 반대"일 수 있어, Watch8 재확인 때 함께 본다. EDA는 앱에 보여 줄 신호 4종 중 하나라 결과에 따라 요구사항을 조정해야 할 수 있다.
 - [ ] **폰 계산 HR1(`hr_raw`)이 드물게 나오는 이유:** 전송 주기 8초마다 나와야 하는데 간격 중앙값이 8~40초였고, 11-03 Watch6 파일은 PPG 약 7만 행에 HR1이 59건뿐이다. 13단계에서 HR1을 쓸지 정하기 전에 원인(추정기 조건, 전송 묶음 등)을 확인한다.
 - [ ] **워치 배터리가 8시간을 버티는지:** Watch6(11-03) 측정 중 73분 동안 84%→70%(시간당 약 11.5%, 완충 시 약 8.7시간)였다. SpO2·알림 화면·진동을 넣기 전 수치라 여유가 거의 없다. 4단계 8시간 수집에서 잰다.
 - [x] **워치에서 매니페스트 등록 `WearableListenerService`가 동작하는지:** 동작한다(2026-11-05, SM-R935N). 결과는 아래 "워치·폰 통신 규칙"에 있다.
@@ -120,7 +129,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 기존 폰 앱은 매니페스트에 등록한 `WearableListenerService`가 동작하지 않아 런타임 `MessageClient` 리스너를 쓴다. 워치 앱의 리스너는 측정 서비스가 돌 때만 등록된다.
 - 워치에서는 매니페스트 등록 `WearableListenerService`가 동작한다(2026-11-05, SM-R935N). 측정을 끈 상태에서 화면이 켜져 있을 때·꺼져 있을 때 각각 10/10회 받았고, 앱 프로세스가 없을 때도 메시지가 프로세스를 띄웠다(첫 왕복 1,065ms, 이후 중앙값 약 400ms).
 - 폰 블루투스를 꺼도 워치가 Wi-Fi에 있으면 `connectedNodes`에 남고 PING은 클라우드 경로로 넘어가 블루투스가 돌아온 뒤에야 답이 온다(2026-11-05). 그래서 연결 판정은 `isNearby`인 기기만 센다. 워치 Wi-Fi까지 꺼진 직후에는 목록에 남아도 전송이 `TARGET_NODE_NOT_CONNECTED`(4000)로 바로 실패한다.
-- 폰의 Flutter↔네이티브 워치 채널은 MethodChannel `com.safeshift.app/watch` 하나로 두고, 단계마다 메서드를 추가한다(2026-11-05 결정). 생체 신호 최신값은 EventChannel `com.safeshift.app/watch/vitals` 하나로 보낸다(2026-11-06). 기존 앱의 `com.lifecare.p_safety_solution/samsung/...` 채널 이름은 쓰지 않는다. 메시지 경로(`/psafety/...`)는 기존 것을 그대로 쓴다.
+- 폰의 Flutter↔네이티브 워치 채널은 MethodChannel `com.safeshift.app/watch` 하나로 두고, 단계마다 메서드를 추가한다(2026-11-05 결정). 생체 신호 최신값은 EventChannel `com.safeshift.app/watch/vitals` 하나로 보낸다(2026-11-06). 로그인 세션은 MethodChannel `com.safeshift.app/auth`로 따로 둔다(2026-11-09). 토큰 저장과 로그인·갱신·로그아웃은 네이티브 `AuthCore`(`AuthCore.kt`) 한 곳만 하고, Dart `AuthService`와 네이티브 서비스는 이것을 부른다. refresh 토큰은 한 번 쓰면 무효가 되므로 토큰을 따로 저장하거나 갱신하는 코드를 새로 만들지 않는다([phone/README.md](phone/README.md) "로그인"). 기존 앱의 `com.lifecare.p_safety_solution/samsung/...` 채널 이름은 쓰지 않는다. 메시지 경로(`/psafety/...`)는 기존 것을 그대로 쓴다.
 - 기존 연결 판정은 10초마다 점검하고 20초 동안 데이터가 없으면 끊김이다. 측정 휴식 15초와 겹치므로 알림용 판정은 60초 유예를 둔다.
 
 ## Sensor SDK 참고 사항
@@ -140,9 +149,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | PPG Green | `ppg_green[raw]`, `ppg_green_status[code]` | `PPG_CONTINUOUS` | 25Hz | status 0 |
 | 3축 가속도 | `acc_x[raw]`, `acc_y[raw]`, `acc_z[raw]` | `ACCELEROMETER_CONTINUOUS` | 25Hz | 상태 코드 없음 |
 | 심박(삼성 HR, HR2) | `hr_device[bpm]`, `hr_device_status[code]` | `HEART_RATE_CONTINUOUS` | 약 1Hz | status 1 |
-| 박동 간격(IBI) | `ibi_list[ms]`, `ibi_status_list[code]` | `HEART_RATE_CONTINUOUS` | HR과 함께 | `;`로 구분된 목록, status 의미는 SDK 문서 확인 필요 |
+| 박동 간격(IBI) | `ibi_list[ms]`, `ibi_status_list[code]` | `HEART_RATE_CONTINUOUS` | HR과 함께. SM-R935N(2026-11-09) 측정 중 1분에 51~73개 | `;`로 구분된 목록. status 0만 쓴다(분석 파트 기준, 300~2000ms). SM-R935N에서 0이 약 65~77%, 나머지는 대부분 -1이었다 |
 | 피부·주변 온도 | `temp_object[degC]`, `temp_ambient[degC]`, `temp_status[code]` | `SKIN_TEMPERATURE_CONTINUOUS`(기본), `SKIN_TEMPERATURE_ON_DEMAND` | 약 120초(측정 주기당 1회, Watch6 실측, SM-R935N 2026-11-06 120초) | status 0 |
-| 피부 전도도(EDA) | `eda[uS]`, `eda_status[code]` | `EDA_CONTINUOUS` | 기본 60초 중 30초만 켬. Watch6·Watch7 수집에서는 값 없음 | status 의미 미문서화 |
+| 피부 전도도(EDA) | `eda[uS]`, `eda_status[code]` | `EDA_CONTINUOUS` | 기본 60초 중 30초만 켬. Watch6·Watch7 수집에서는 값 없음. 새 앱은 2026-11-09부터 측정하지 않음 | status 의미 미문서화 |
 | 혈중 산소(SpO2) | `spo2[%]`, `spo2_hr[bpm]`, `spo2_status[code]` | `SPO2_ON_DEMAND` | 현재 미측정 | 스케줄에 없어 대부분 빈칸. 들어와도 값 0·status -4인 경우가 있었음 |
 | 폰 계산 심박(HR1) | `hr_raw[bpm]` | 폰이 PPG Green으로 계산 | 2초 또는 전송 주기(기본 8초) | 0.5~4Hz 필터, 최근 8초 구간 |
 | 폰 계산 HRV | `hrv_rmssd[ms]` | 폰이 HR1의 RR 간격으로 계산 | HR1과 함께 | 최근 RR 60개의 RMSSD, 삼성 IBI는 쓰지 않음 |
@@ -158,7 +167,7 @@ CSV를 읽을 때 주의할 점:
 - 측정 주기 변경 시점은 `ppg_send_interval`, `set_temp`, `set_rest`, `set_ppg` 열에 남는다. `set_ppg`는 측정 시간을 뜻하고, 앱 0.1.67부터 `set_temp`는 항상 0이다.
 - 수집 화면의 라벨은 `label_block`, `label_posture`, `memo`, `wrist` 열에 들어간다. `label_*`는 블록 안의 모든 행에 들어가고, `memo`와 `wrist`는 기록 시각 이후 첫 행에만 들어간다.
 - 수집 파일마다 `ppg_green_status` 분포를 먼저 확인한다. -1이 섞이면 `hr_raw`와 `hrv_rmssd`가 나오지 않을 수 있다.
-- 피부 온도 주기는 Watch6 실측(약 120초)이다. EDA는 지원 기종에서 첫 수집 때 주기를 재서 표를 갱신한다.
+- 피부 온도 주기는 Watch6 실측(약 120초)이다. EDA는 2026-11-09 범위에서 뺐다.
 - 실측 CSV는 저장소의 `bio_data/`에 두며, 생체 데이터라 `.gitignore`로 제외되어 있다.
 
 ## 신호 처리 기준(원 기획서)

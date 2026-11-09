@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../common/auth/account_setup.dart';
 import '../common/watch/watch_link.dart';
 
 /// 값 하나와 측정 시각, 유효 여부.
@@ -24,8 +25,7 @@ class WorkerVitals {
   const WorkerVitals({
     this.hr,
     this.temperature,
-    this.eda,
-    this.edaSupported,
+    this.ibi,
     this.batteryPercent,
     this.charging,
     this.worn,
@@ -37,8 +37,7 @@ class WorkerVitals {
     return WorkerVitals(
       hr: _reading(map, 'hr'),
       temperature: _reading(map, 'temperature'),
-      eda: _reading(map, 'eda'),
-      edaSupported: map['edaSupported'] as bool?,
+      ibi: _reading(map, 'ibi'),
       batteryPercent: (map['battery'] as num?)?.toInt(),
       charging: map['charging'] as bool?,
       worn: map['worn'] as bool?,
@@ -70,11 +69,8 @@ class WorkerVitals {
   /// 피부 온도.
   final VitalReading? temperature;
 
-  /// 피부 전도도.
-  final VitalReading? eda;
-
-  /// 워치의 EDA 지원 여부. 아직 모르거나 예전 워치 앱이면 null이다.
-  final bool? edaSupported;
+  /// 마지막 박동 간격(IBI, ms). 워치 HR 묶음에 함께 온다.
+  final VitalReading? ibi;
 
   /// 워치 배터리(%).
   final int? batteryPercent;
@@ -101,8 +97,13 @@ class WorkerVitalsController extends ChangeNotifier {
 
   StreamSubscription<Object?>? _subscription;
 
+  // 연결된 워치가 등록 워치와 같은지 이 간격으로 다시 본다. 다른 워치를 붙이면 경고가 뜨게 하기 위해서다.
+  static const Duration _watchCheckInterval = Duration(seconds: 30);
+
   WorkerVitals _vitals = const WorkerVitals();
   bool _permissionMissing = false;
+  ConnectedWatch? _unregisteredWatch;
+  Timer? _watchCheckTimer;
 
   /// 신호별 최신값.
   WorkerVitals get vitals => _vitals;
@@ -110,12 +111,20 @@ class WorkerVitalsController extends ChangeNotifier {
   /// 권한이 없어 수신 서비스를 켜지 못했는지.
   bool get permissionMissing => _permissionMissing;
 
+  /// 폰에 연결된 워치가 계정에 등록된 워치와 다르면 그 워치. 같거나 연결된 워치가 없으면 null이다.
+  /// 네이티브는 이 워치의 데이터를 받지 않는다.
+  ConnectedWatch? get unregisteredWatch => _unregisteredWatch;
+
   /// 권한을 받고 수신 서비스를 켠 뒤 최신값을 듣기 시작한다. 작업자 화면에서만 부른다.
   Future<void> start() async {
     _subscription ??= _channel.receiveBroadcastStream().listen(
       (event) => apply(event as Map<Object?, Object?>),
       onError: (Object e) => debugPrint('생체 신호 채널 오류: $e'),
     );
+    // 앱을 다시 설치했거나 네이티브 값이 지워졌어도 받을 수 있도록 동의·등록 워치를 먼저 알린다.
+    await AccountSetup.instance.syncNative();
+    _watchCheckTimer ??= Timer.periodic(_watchCheckInterval, (_) => checkWatch());
+    await checkWatch();
     try {
       final link = WatchLink.instance;
       final started = await link.requestPermissions() && await link.startVitalsService();
@@ -125,6 +134,24 @@ class WorkerVitalsController extends ChangeNotifier {
     } on MissingPluginException {
       // 네이티브가 없는 위젯 테스트에서는 수신 없이 화면만 그린다.
     }
+  }
+
+  /// 연결된 워치가 등록 워치와 같은지 확인한다. '워치 다시 등록'을 마친 뒤에도 부른다.
+  Future<void> checkWatch() async {
+    ConnectedWatch? connected;
+    try {
+      connected = await WatchLink.instance.connectedWatch();
+    } on MissingPluginException {
+      return;
+    } on PlatformException catch (e) {
+      debugPrint('연결된 워치 확인 실패: $e');
+      return;
+    }
+    final registered = AccountSetup.instance.watchNodeId;
+    final unregistered = connected != null && connected.nodeId != registered ? connected : null;
+    if (unregistered?.nodeId == _unregisteredWatch?.nodeId) return;
+    _unregisteredWatch = unregistered;
+    notifyListeners();
   }
 
   /// 네이티브가 보낸 최신값을 반영하고 화면에 알린다.

@@ -1,11 +1,9 @@
-import 'dart:convert';
-
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:http/http.dart' as http;
 
 import '../config/app_config.dart';
 
-/// 토큰 갱신 결과.
+/// 토큰 갱신 결과. 네이티브 `RefreshOutcome`과 이름이 같다.
 enum RefreshOutcome {
   /// 새 토큰을 받았다.
   refreshed,
@@ -25,28 +23,28 @@ class AuthResult {
   final String? message;
 }
 
-/// 로그인 세션을 관리한다. 토큰과 사용자 정보를 secure storage에 보관하고 로그인·갱신·로그아웃을 호출한다.
+/// 로그인 세션을 화면에 보여 주고 로그인·갱신·로그아웃을 요청한다.
 ///
-/// 이 세 호출은 [ApiClient]를 거치지 않는다. 로그인은 토큰이 없고, 갱신을 ApiClient의 401 재시도로
-/// 보내면 갱신이 갱신을 다시 부르게 되기 때문이다.
+/// 토큰을 저장하고 서버에 로그인·갱신·로그아웃을 보내는 것은 네이티브 `AuthCore`(AuthCore.kt)다(2026-11-09).
+/// refresh 토큰은 갱신에 쓰면 서버가 유예 시간(30분) 뒤에 무효로 만든다. 화면 없이 도는 네이티브 서비스(6단계)와
+/// 이 클래스가 토큰을 각자 들고 갱신하면, 옛 토큰을 들고 있던 쪽이 유예가 지난 뒤 거절되어 세션이 끝난다. 그래서 갱신은 네이티브 한 곳에서만 하고, 이 클래스는 네이티브가
+/// 돌려준 세션을 메모리에 들고 있다.
 class AuthService {
   AuthService._();
 
   /// 앱 전체에서 하나만 쓰는 인스턴스.
   static final AuthService instance = AuthService._();
 
+  // 네이티브 세션 채널. 이름은 AuthChannel.kt와 같아야 한다.
+  static const _channel = MethodChannel('com.safeshift.app/auth');
+
+  // 2026-11-09 이전 버전은 토큰을 여기에 저장했다. 처음 켤 때 네이티브로 옮기고 지운다.
   // 앱의 FlutterSecureStorage는 모두 같은 기본 옵션을 써야 한다. 플러그인이 프로세스에서 처음 본
   // 옵션에 고정되어, 옵션을 섞으면 저장된 값이 시작 순서에 따라 비어 보인다(기존 앱 2026-10-05 확인).
-  static const _storage = FlutterSecureStorage();
-  static const _keyAccessToken = 'access_token';
-  static const _keyRefreshToken = 'refresh_token';
-  static const _keyUserId = 'user_id';
-  static const _keyLoginId = 'login_id';
-  static const _keyName = 'name';
-  static const _keyRole = 'role';
+  static const _legacyStorage = FlutterSecureStorage();
+  static const _legacyKeys = ['access_token', 'refresh_token', 'user_id', 'login_id', 'name', 'role'];
 
   String? _accessToken;
-  String? _refreshToken;
   int? _userId;
   String? _loginId;
   String? _name;
@@ -66,57 +64,65 @@ class AuthService {
 
   bool get isLoggedIn => _accessToken != null;
 
-  /// 저장된 세션을 메모리로 읽는다. 처음 호출할 때만 실행한다.
+  /// 네이티브에 저장된 세션을 메모리로 읽는다. 처음 호출할 때만 실행한다.
   ///
-  /// secure storage 읽기는 기기에 따라 멈출 수 있어 시간 제한을 둔다. 시간이 넘으면 세션이 없는 것으로 보고
+  /// 기기에 따라 저장소 읽기가 멈출 수 있어 시간 제한을 둔다. 시간이 넘으면 세션이 없는 것으로 보고
   /// 로그인 화면으로 간다. 앱이 켜지지 않는 것보다 낫기 때문이다.
   Future<void> restoreSession() async {
     if (_restored) return;
     _restored = true;
     try {
-      final results = await Future.wait([
-        _storage.read(key: _keyAccessToken),
-        _storage.read(key: _keyRefreshToken),
-        _storage.read(key: _keyUserId),
-        _storage.read(key: _keyLoginId),
-        _storage.read(key: _keyName),
-        _storage.read(key: _keyRole),
-      ]).timeout(const Duration(seconds: 5));
-      _accessToken = results[0];
-      _refreshToken = results[1];
-      _userId = results[2] == null ? null : int.tryParse(results[2]!);
-      _loginId = results[3];
-      _name = results[4];
-      _role = results[5];
+      await _restore().timeout(const Duration(seconds: 5));
     } catch (_) {
       // 읽기 실패나 시간 초과는 세션 없음으로 처리한다.
     }
   }
 
+  Future<void> _restore() async {
+    var snapshot = await _channel.invokeMapMethod<String, Object?>('restore', {'baseUrl': AppConfig.apiBaseUrl});
+    final legacy = await _readLegacy();
+    if (legacy != null) {
+      snapshot = await _channel.invokeMapMethod<String, Object?>('importLegacy', legacy);
+      await Future.wait(_legacyKeys.map((key) => _legacyStorage.delete(key: key)));
+    }
+    _applySnapshot(snapshot);
+  }
+
+  /// 예전 버전이 저장한 세션. 남은 값이 하나도 없으면 null이다.
+  Future<Map<String, Object?>?> _readLegacy() async {
+    final values = await Future.wait(_legacyKeys.map((key) => _legacyStorage.read(key: key)));
+    if (values.every((value) => value == null)) return null;
+    final [access, refresh, userId, loginId, name, role] = values;
+    final parsedUserId = userId == null ? null : int.tryParse(userId);
+    final complete =
+        access != null && refresh != null && parsedUserId != null && loginId != null && name != null && role != null;
+    return {
+      'session': complete
+          ? {
+              'accessToken': access,
+              'refreshToken': refresh,
+              'userId': parsedUserId,
+              'loginId': loginId,
+              'name': name,
+              'role': role,
+            }
+          : null,
+      'loginId': loginId,
+    };
+  }
+
   /// 로그인하고 세션을 저장한다.
   Future<AuthResult> login(String loginId, String password) async {
     try {
-      final response = await http
-          .post(
-            Uri.parse('${AppConfig.apiBaseUrl}/api/auth/login'),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'loginId': loginId, 'password': password}),
-          )
-          .timeout(const Duration(seconds: 10));
-      final decoded = jsonDecode(response.body) as Map<String, dynamic>;
-      final success = decoded['success'] as bool? ?? false;
-      if (!success) {
-        return AuthResult(success: false, message: decoded['message'] as String? ?? '로그인에 실패했습니다');
-      }
-      final data = decoded['data'] as Map<String, dynamic>;
-      await _saveSession(
-        accessToken: data['accessToken'] as String,
-        refreshToken: data['refreshToken'] as String,
-        userId: data['userId'] as int,
-        loginId: data['loginId'] as String,
-        name: data['name'] as String,
-        role: data['role'] as String,
+      final result = await _channel.invokeMapMethod<String, Object?>(
+        'login',
+        {'baseUrl': AppConfig.apiBaseUrl, 'loginId': loginId, 'password': password},
       );
+      final session = result?['session'] as Map<Object?, Object?>?;
+      if (session == null) {
+        return AuthResult(success: false, message: result?['message'] as String? ?? '로그인에 실패했습니다');
+      }
+      _applySession(session);
       return const AuthResult(success: true);
     } catch (_) {
       return const AuthResult(success: false, message: '서버에 연결할 수 없습니다');
@@ -125,105 +131,56 @@ class AuthService {
 
   /// access 토큰을 갱신한다. 동시에 불러도 요청은 하나만 보낸다.
   ///
-  /// 서버는 refresh 토큰을 한 번만 받으므로, 같은 토큰으로 두 번 보내면 늦은 쪽이 거절되어 멀쩡한 세션이
-  /// 지워진다. 세션을 끝내는 결과는 [RefreshOutcome.rejected]뿐이다.
+  /// 네이티브는 지금 들고 있는 access 토큰을 받아, 다른 쪽이 이미 갱신했으면 서버에 보내지 않고 새 토큰을
+  /// 돌려준다. 세션을 끝내는 결과는 [RefreshOutcome.rejected]뿐이다.
   Future<RefreshOutcome> refreshSession() {
     return _refreshInFlight ??= _doRefresh().whenComplete(() => _refreshInFlight = null);
   }
 
-  /// 실제 갱신 요청. 응답을 해석해 [RefreshOutcome]으로 바꾼다.
   Future<RefreshOutcome> _doRefresh() async {
-    final refreshToken = _refreshToken;
-    if (refreshToken == null) return RefreshOutcome.rejected;
-    final http.Response response;
+    if (_accessToken == null) return RefreshOutcome.rejected;
     try {
-      response = await http
-          .post(
-            Uri.parse('${AppConfig.apiBaseUrl}/api/auth/refresh'),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'refreshToken': refreshToken}),
-          )
-          .timeout(const Duration(seconds: 10));
+      final result = await _channel.invokeMapMethod<String, Object?>('refresh', {'staleAccessToken': _accessToken});
+      final outcome = switch (result?['outcome']) {
+        'REFRESHED' => RefreshOutcome.refreshed,
+        'REJECTED' => RefreshOutcome.rejected,
+        _ => RefreshOutcome.unreachable,
+      };
+      final session = result?['session'] as Map<Object?, Object?>?;
+      if (outcome == RefreshOutcome.refreshed && session != null) _applySession(session);
+      return outcome;
     } catch (_) {
+      // 채널 오류는 토큰에 대한 판정이 아니다.
       return RefreshOutcome.unreachable;
-    }
-    if (response.statusCode >= 500) return RefreshOutcome.unreachable;
-    try {
-      final decoded = jsonDecode(response.body) as Map<String, dynamic>;
-      final success = decoded['success'] as bool? ?? false;
-      if (!success) return RefreshOutcome.rejected;
-      final data = decoded['data'] as Map<String, dynamic>;
-      _accessToken = data['accessToken'] as String;
-      _refreshToken = data['refreshToken'] as String;
-      await Future.wait([
-        _storage.write(key: _keyAccessToken, value: _accessToken),
-        _storage.write(key: _keyRefreshToken, value: _refreshToken),
-      ]);
-      return RefreshOutcome.refreshed;
-    } catch (_) {
-      // JSON이 아닌 본문(프록시 오류 화면 등)은 토큰에 대한 판정이 아니다.
-      return response.statusCode == 401 || response.statusCode == 403
-          ? RefreshOutcome.rejected
-          : RefreshOutcome.unreachable;
     }
   }
 
   /// 로그아웃한다. 서버 호출이 실패해도 폰의 세션은 지운다.
   Future<void> logout() async {
-    final token = _accessToken;
-    if (token != null) {
-      try {
-        await http
-            .post(
-              Uri.parse('${AppConfig.apiBaseUrl}/api/auth/logout'),
-              headers: {'Authorization': 'Bearer $token'},
-            )
-            .timeout(const Duration(seconds: 10));
-      } catch (_) {
-        // 폰 세션은 아래에서 어차피 지운다.
-      }
+    try {
+      await _channel.invokeMethod<void>('logout');
+    } catch (_) {
+      // 메모리의 세션은 아래에서 어차피 지운다.
     }
-    await _clearSession();
-  }
-
-  /// 세션을 메모리와 secure storage에 저장한다.
-  Future<void> _saveSession({
-    required String accessToken,
-    required String refreshToken,
-    required int userId,
-    required String loginId,
-    required String name,
-    required String role,
-  }) async {
-    _accessToken = accessToken;
-    _refreshToken = refreshToken;
-    _userId = userId;
-    _loginId = loginId;
-    _name = name;
-    _role = role;
-    await Future.wait([
-      _storage.write(key: _keyAccessToken, value: accessToken),
-      _storage.write(key: _keyRefreshToken, value: refreshToken),
-      _storage.write(key: _keyUserId, value: userId.toString()),
-      _storage.write(key: _keyLoginId, value: loginId),
-      _storage.write(key: _keyName, value: name),
-      _storage.write(key: _keyRole, value: role),
-    ]);
-  }
-
-  /// 세션을 지운다. 로그인 화면의 아이디 칸을 미리 채우도록 아이디만 남긴다.
-  Future<void> _clearSession() async {
+    // 로그인 화면의 아이디 칸을 미리 채우도록 아이디만 남긴다.
     _accessToken = null;
-    _refreshToken = null;
     _userId = null;
     _name = null;
     _role = null;
-    await Future.wait([
-      _storage.delete(key: _keyAccessToken),
-      _storage.delete(key: _keyRefreshToken),
-      _storage.delete(key: _keyUserId),
-      _storage.delete(key: _keyName),
-      _storage.delete(key: _keyRole),
-    ]);
+  }
+
+  /// 네이티브의 `{session, loginId}`를 메모리에 반영한다.
+  void _applySnapshot(Map<String, Object?>? snapshot) {
+    _loginId = snapshot?['loginId'] as String? ?? _loginId;
+    final session = snapshot?['session'] as Map<Object?, Object?>?;
+    if (session != null) _applySession(session);
+  }
+
+  void _applySession(Map<Object?, Object?> session) {
+    _accessToken = session['accessToken'] as String;
+    _userId = (session['userId'] as num).toInt();
+    _loginId = session['loginId'] as String;
+    _name = session['name'] as String;
+    _role = session['role'] as String;
   }
 }

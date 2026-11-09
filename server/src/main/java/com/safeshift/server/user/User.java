@@ -8,8 +8,9 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.time.Instant;
 
-/** 로그인 계정. 회원가입이 없어 서버는 읽기만 한다. */
+/** 로그인 계정. 회원가입이 없어 미리 만든 계정을 쓰고, 첫 로그인 상태와 등록 워치만 바꾼다. */
 @Entity
 @Table(name = "users")
 public class User {
@@ -34,11 +35,26 @@ public class User {
     @Column(nullable = false)
     private Role role;
 
+    // 첫 로그인 때 비밀번호를 바꿔야 하는지. 바꾸면 거짓이 된다.
+    @Column(name = "must_change_password", nullable = false)
+    private boolean mustChangePassword;
+
+    // 생체 정보 수집에 동의했는지와 마지막 동의 시각.
+    @Column(name = "consent_agreed", nullable = false)
+    private boolean consentAgreed;
+
+    @Column(name = "consent_agreed_at")
+    private Instant consentAgreedAt;
+
+    // 등록한 워치의 Wear OS 노드 id. 아직 등록하지 않았으면 null이다.
+    @Column(name = "watch_node_id")
+    private String watchNodeId;
+
     /** JPA 전용 기본 생성자. */
     protected User() {
     }
 
-    /** 테스트에서 저장소 없이 계정을 만들 때 쓴다. */
+    /** 테스트에서 저장소 없이 계정을 만들 때 쓴다. 첫 로그인 전 상태로 만든다. */
     public User(Long id, String employeeNo, String name, String loginId, String passwordHash, Role role) {
         this.id = id;
         this.employeeNo = employeeNo;
@@ -46,6 +62,24 @@ public class User {
         this.loginId = loginId;
         this.passwordHash = passwordHash;
         this.role = role;
+        this.mustChangePassword = true;
+    }
+
+    /** 비밀번호 해시를 바꾸고 첫 로그인 변경을 마친 것으로 둔다. */
+    public void changePassword(String newPasswordHash) {
+        this.passwordHash = newPasswordHash;
+        this.mustChangePassword = false;
+    }
+
+    /** 수집 동의를 [at] 시각으로 남긴다. */
+    public void agreeConsent(Instant at) {
+        this.consentAgreed = true;
+        this.consentAgreedAt = at;
+    }
+
+    /** 계정의 워치를 [nodeId]로 등록한다. 이전 워치는 덮어쓴다. */
+    public void registerWatch(String nodeId) {
+        this.watchNodeId = nodeId;
     }
 
     public Long getId() {
@@ -70,5 +104,21 @@ public class User {
 
     public Role getRole() {
         return role;
+    }
+
+    public boolean isMustChangePassword() {
+        return mustChangePassword;
+    }
+
+    public boolean isConsentAgreed() {
+        return consentAgreed;
+    }
+
+    public Instant getConsentAgreedAt() {
+        return consentAgreedAt;
+    }
+
+    public String getWatchNodeId() {
+        return watchNodeId;
     }
 }

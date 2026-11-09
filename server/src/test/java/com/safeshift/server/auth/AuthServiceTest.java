@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import com.safeshift.server.auth.AuthDtos.TokenResponse;
@@ -37,7 +38,8 @@ class AuthServiceTest {
     @BeforeEach
     void setUp() {
         JwtProperties properties = new JwtProperties(
-                "test-secret-key-0123456789-0123456789", Duration.ofMinutes(30), Duration.ofDays(14));
+                "test-secret-key-0123456789-0123456789", Duration.ofMinutes(30), Duration.ofDays(14),
+                Duration.ofMinutes(30));
         authService = new AuthService(users, tokens, accessTokens, passwordEncoder, properties);
         User user = new User(7L, "E7", "시험", "tester", passwordEncoder.encode("right"), Role.WORKER);
         given(accessTokens.issue(user)).willReturn("access");
@@ -71,16 +73,33 @@ class AuthServiceTest {
     }
 
     @Test
-    void refreshConsumesTheOldTokenAndIssuesNewOne() {
+    void refreshIssuesNewTokenAndEndsTheOldOneAfterTheGrace() {
         given(tokens.findByTokenHash(anyString()))
-                .willReturn(Optional.of(new RefreshToken(7L, "hash", Instant.now().plusSeconds(60))));
-        given(tokens.consume(anyString())).willReturn(1);
+                .willReturn(Optional.of(new RefreshToken(7L, "hash", Instant.now().plus(Duration.ofDays(14)))));
+        Instant before = Instant.now();
 
         TokenResponse response = authService.refresh("old");
 
         assertThat(response.refreshToken()).isNotEqualTo("old");
-        verify(tokens).consume(anyString());
+        // 옛 토큰은 지우지 않고 30분 뒤에 만료되게 앞당긴다.
+        ArgumentCaptor<Instant> latest = ArgumentCaptor.forClass(Instant.class);
+        verify(tokens).expireNoLaterThan(anyString(), latest.capture());
+        assertThat(latest.getValue()).isBetween(before.plus(Duration.ofMinutes(30)), Instant.now().plus(Duration.ofMinutes(30)));
+        verify(tokens, never()).deleteAllOfUser(any());
         verify(tokens).save(any());
+    }
+
+    // 갱신 응답이 폰에 못 가서 폰이 같은 토큰을 다시 보낸 경우. 유예 시간 안이면 새 토큰을 한 번 더 준다.
+    @Test
+    void sameTokenWithinTheGraceStillWorks() {
+        given(tokens.findByTokenHash(anyString()))
+                .willReturn(Optional.of(new RefreshToken(7L, "hash", Instant.now().plus(Duration.ofMinutes(20)))));
+
+        TokenResponse first = authService.refresh("old");
+        TokenResponse second = authService.refresh("old");
+
+        assertThat(second.refreshToken()).isNotEqualTo(first.refreshToken());
+        verify(tokens, times(2)).save(any());
     }
 
     @Test
@@ -99,14 +118,48 @@ class AuthServiceTest {
         verify(tokens, never()).save(any());
     }
 
-    // 동시에 들어온 두 요청 중 늦은 쪽은 찾기에는 성공해도 지우기에서 0이 나온다.
-    @Test
-    void refreshTokenAlreadyConsumedByAnotherRequestIsRejected() {
-        given(tokens.findByTokenHash(anyString()))
-                .willReturn(Optional.of(new RefreshToken(7L, "hash", Instant.now().plusSeconds(60))));
-        given(tokens.consume(anyString())).willReturn(0);
+    /** [action]이 400 ApiException으로 끝나는지 확인한다. */
+    private void assertBadRequest(Runnable action) {
+        assertThatThrownBy(action::run)
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+    }
 
-        assertUnauthorized(() -> authService.refresh("old"));
-        verify(tokens, never()).save(any());
+    @Test
+    void changePasswordStoresNewHashAndFinishesFirstLogin() {
+        User user = users.findById(7L).orElseThrow();
+
+        authService.changePassword(7L, "right", "newpass12");
+
+        assertThat(passwordEncoder.matches("newpass12", user.getPasswordHash())).isTrue();
+        assertThat(user.isMustChangePassword()).isFalse();
+    }
+
+    @Test
+    void changePasswordChecksCurrentPasswordAndRules() {
+        assertBadRequest(() -> authService.changePassword(7L, "wrong", "newpass12"));
+        // 8자 미만, 숫자 없음, 영문 없음은 모두 거절한다.
+        assertBadRequest(() -> authService.changePassword(7L, "right", "abc1234"));
+        assertBadRequest(() -> authService.changePassword(7L, "right", "abcdefgh"));
+        assertBadRequest(() -> authService.changePassword(7L, "right", "12345678"));
+        assertThat(users.findById(7L).orElseThrow().isMustChangePassword()).isTrue();
+    }
+
+    @Test
+    void newPasswordMustDifferFromCurrent() {
+        User user = new User(8L, "E8", "시험", "same", passwordEncoder.encode("samepass1"), Role.WORKER);
+        given(users.findById(8L)).willReturn(Optional.of(user));
+
+        assertBadRequest(() -> authService.changePassword(8L, "samepass1", "samepass1"));
+    }
+
+    @Test
+    void graceMustBeShorterThanTheRefreshLifetime() {
+        assertThatThrownBy(() -> new JwtProperties(
+                "test-secret-key-0123456789-0123456789", Duration.ofMinutes(30), Duration.ofDays(14), Duration.ofDays(14)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new JwtProperties(
+                "test-secret-key-0123456789-0123456789", Duration.ofMinutes(30), Duration.ofDays(14), Duration.ofSeconds(-1)))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }

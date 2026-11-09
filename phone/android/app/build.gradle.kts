@@ -72,4 +72,9 @@ flutter {
 dependencies {
     // Wear OS Data Layer (MessageClient) for talking to the watch app. Used from step 1.
     implementation("com.google.android.gms:play-services-wearable:19.0.0")
+
+    // JVM 단위 테스트(src/test). 로그인 세션의 판정 로직(AuthCore, HttpAuthServer)을 기기 없이 검사한다.
+    // org.json은 Android에 들어 있지만 JVM 테스트에서는 빈 껍데기라 실제 구현을 따로 넣는다.
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

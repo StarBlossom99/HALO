@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:safe_shift/worker/worker_status_tab.dart';
 import 'package:safe_shift/worker/worker_vitals_controller.dart';
 
-// 네이티브 값을 읽는 방법과 카드 표시 규칙을 검사한다. 특히 EDA 미지원 기기는 '-'만 보여야 한다.
+// 네이티브 값을 읽는 방법과 카드 표시 규칙을 검사한다.
 void main() {
   final now = DateTime(2026, 11, 6, 9, 0, 0);
   final recent = now.subtract(const Duration(seconds: 5));
@@ -31,7 +31,7 @@ void main() {
       final vitals = WorkerVitals.fromMap({});
 
       expect(vitals.hr, isNull);
-      expect(vitals.edaSupported, isNull);
+      expect(vitals.ibi, isNull);
       expect(vitals.lastReceivedAt, isNull);
     });
   });
@@ -41,12 +41,12 @@ void main() {
       expect(problemOf(const WorkerVitals(), now), '수신 대기 중');
     });
 
-    test('측정 휴식 15초로는 끊김이 되지 않고 60초를 넘으면 끊김이다', () {
+    test('측정 휴식 15초로는 끊김이 되지 않고 20초를 넘으면 끊김이다', () {
       WorkerVitals receivedAgo(int seconds) =>
           WorkerVitals(worn: true, lastReceivedAt: now.subtract(Duration(seconds: seconds)));
 
       expect(problemOf(receivedAgo(15), now), isNull);
-      expect(problemOf(receivedAgo(61), now), '연결 끊김');
+      expect(problemOf(receivedAgo(21), now), '연결 끊김');
     });
 
     test('벗으면 미착용이다', () {
@@ -85,33 +85,18 @@ void main() {
     });
   });
 
-  group('EDA 카드', () {
-    test('미지원 기기는 연결 상태와 상관없이 - 만 보여 준다', () {
-      for (final problem in [null, '연결 끊김']) {
-        final card = edaCard(vitalsOf({'edaSupported': false}), problem);
+  group('IBI 카드', () {
+    test('유효한 간격은 ms 정수로 보여 준다', () {
+      final vitals = vitalsOf({'ibi': 712.4, 'ibiAt': recent.millisecondsSinceEpoch, 'ibiValid': true});
+      final card = readingCard(vitals.ibi, unit: 'ms', decimals: 0);
 
-        expect(card.value, '-');
-        expect(card.detail, isEmpty);
-        expect(card.warning, isFalse);
-      }
+      expect(card.value, '712');
+      expect(card.unit, 'ms');
+      expect(card.detail, '측정 08:59:55');
     });
 
-    test('지원 여부를 모르면 확인 중이다', () {
-      expect(edaCard(vitalsOf({}), null).detail, '확인 중');
-    });
-
-    test('지원하지만 값이 없으면 측정 전이다', () {
-      expect(edaCard(vitalsOf({'edaSupported': true}), null).detail, '측정 전');
-    });
-
-    test('값이 들어오면 지원 여부를 몰라도 보여 준다', () {
-      final card = edaCard(
-        vitalsOf({'eda': 1.234, 'edaAt': recent.millisecondsSinceEpoch, 'edaValid': true}),
-        null,
-      );
-
-      expect(card.value, '1.23');
-      expect(card.unit, 'µS');
+    test('간격을 받지 못했으면 측정 전이다', () {
+      expect(readingCard(vitalsOf({}).ibi, unit: 'ms', decimals: 0).detail, '측정 전');
     });
   });
 }

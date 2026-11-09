@@ -60,6 +60,10 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
+  # 수집 동의서 본문. 팀이 문구를 고치기 쉽도록 코드가 아니라 파일로 둔다(5단계).
+  assets:
+    - assets/consent/
+
   # To add assets to your application, add an assets section, like this:
   # assets:
   #   - images/a_dot_burr.jpeg

@@ -2,7 +2,8 @@
 # 비밀번호는 로컬 전용 기본값이다. 바꾸려면 server/.env에 DB_PASSWORD 등을 적는다(.env는 git 제외).
 services:
   mysql:
-    image: mysql:8.4
+    # 공용 DB와 같은 8.0을 쓴다. 8.4에서 되는 SQL이 공용 DB에서 안 될 수 있다.
+    image: mysql:8.0
     container_name: safeshift-mysql
     environment:
       MYSQL_DATABASE: ${DB_NAME:-safeshift}

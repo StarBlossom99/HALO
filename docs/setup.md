@@ -22,7 +22,7 @@ Project_3/            (Windows 예: C:\project\)
 | JDK | **21** (팀 통일) | `java -version` |
 | Flutter | **3.47.9** (팀 통일, Dart 3.13.7) | `flutter --version` |
 | Android Studio | 최신 | Android SDK와 adb 포함 |
-| Docker Desktop | 최신 | `docker --version`, 공용 DB 대신 로컬 MySQL을 쓸 때만 필요하다 |
+| Docker Desktop | 최신 | `docker --version`, 평소 서버 개발에 쓰는 로컬 MySQL 8.0(`server/compose.yaml`)을 켠다 |
 
 팀원마다 빌드 결과가 같도록 **JDK는 21, Flutter는 3.47.9로 통일**한다. 버전이 다르면 내 PC에서는 되는 빌드가 다른 팀원 PC에서 깨질 수 있다.
 
@@ -54,6 +54,8 @@ flutter --version
 ### JDK 21 맞추기
 
 빌드는 **JDK 21에서만** 한다. 워치 빌드의 Gradle 8.12는 JDK 25에서 돌지 않고, 폰·서버도 같은 JDK로 빌드해야 결과가 같다. Android Studio에 들어 있는 JDK(JBR)는 버전이 25일 수 있으므로, 그렇다면 JDK 21을 따로 설치해 쓰고 `JAVA_HOME`과 Android Studio의 **Gradle JDK**를 21로 맞춘다. `Unsupported class file major version 69` 같은 오류가 나면 JDK 25로 빌드하고 있다는 뜻이다.
+
+폰(`phone/android/settings.gradle.kts`)과 워치(`watch/settings.gradle.kts`) 빌드는 시작할 때 Gradle이 실행 중인 JDK를 검사해, 21이 아니면 지금 JDK 버전과 경로를 알리고 멈춘다(2026-11-09). 한국어 Windows의 JDK 17은 한글 메시지가 깨져 보이므로 맨 앞의 영어 줄 `JDK 21 required (current: ...)`을 본다. 워치는 JDK 25에서 이 검사 전에 위 오류로 먼저 멈출 수 있다. 서버는 `build.gradle.kts`의 toolchain이 JDK 21로 컴파일·실행하므로 따로 검사하지 않는다. Flutter가 쓰는 JDK는 `flutter doctor -v`의 `Java binary at`으로 확인하고, 21이 아니면 `flutter config --jdk-dir <JDK 21 경로>`로 바꾼다.
 
 #### Windows: JDK 21 설정
 
@@ -141,7 +143,43 @@ git remote -v                    # origin이 github.com/StarBlossom99/safe_shift
     adb devices                                # 워치가 device 상태로 나오면 연결된 것이다
     ```
 
-- USB로 연결한 폰이 `adb devices`에 안 나오면 `adb kill-server`, `adb start-server` 후 다시 확인한다. 이렇게 하면 워치의 무선 연결도 끊기므로 `adb connect`를 다시 한다.
+- USB로 연결한 폰이 `adb devices`에 안 나오면 `adb kill-server`, `adb start-server` 후 다시 확인한다. 이렇게 하면 워치의 무선 연결과 아래 `adb reverse`도 끊기므로 `adb connect`와 `adb reverse`를 다시 한다.
+
+### 폰에서 PC 서버에 붙기
+
+개발 중에는 앱의 서버 주소를 **`http://localhost:8081`로 통일**한다(2026-11-09). 앱 기본값(`phone/lib/common/config/app_config.dart`)과 서버 기본 포트(`server.port`)가 모두 8081이라 `--dart-define` 없이 빌드하면 된다. 폰의 `localhost:8081`은 `adb reverse`로 PC의 서버로 이어진다. 주소에 PC의 IP가 들어가지 않으므로 누가 빌드한 APK든 폰을 연결한 그 PC의 서버로 가고, Wi-Fi·방화벽과 상관없다.
+
+```bash
+adb devices                                  # 폰의 시리얼 확인(워치도 연결돼 있으면 둘 다 나온다)
+adb -s <폰-시리얼> reverse tcp:8081 tcp:8081  # 기기가 폰 하나뿐이면 -s 생략
+adb -s <폰-시리얼> reverse --list             # 연결 확인
+```
+
+- 폰을 다시 꽂거나 재부팅하거나 `adb kill-server`를 하면 풀린다. 앱이 '서버에 연결할 수 없습니다'를 보이면 이 명령부터 다시 한다. 무선 디버깅으로 연결한 폰에서도 동작한다. macOS와 Windows(PowerShell) 명령이 같다.
+- PC에서 8081을 다른 프로그램이 쓰면 `server/.env`에 다른 `SERVER_PORT`(예: 8082)를 적고 `adb reverse tcp:8081 tcp:8082`로 잇는다. 앱 주소는 그대로 8081이다.
+- 이 방식은 PC에 연결된 폰만 서버에 붙는다. 작업자 폰과 관리자 폰을 함께 쓰는 통합 시험(6단계부터)은 아래 "같은 Wi-Fi로 공용 서버에 붙기"를 따른다.
+
+### 같은 Wi-Fi로 공용 서버에 붙기 (통합 시험, 6단계부터)
+
+작업자 폰과 관리자 폰이 같은 서버에 붙어야 하는 시험은 **팀원 PC 한 대에서 `bootRunShared`로 공용 서버를 켜고, 폰들이 같은 Wi-Fi로 그 PC에 접속**한다(2026-11-09 결정). 학교·클라우드 서버 배포는 최종 시연 방식을 정할 때(13단계 무렵) 다시 본다.
+
+1. **Wi-Fi 확인(장소마다 처음 한 번):** PC와 폰을 같은 Wi-Fi에 연결하고 서버를 켠 뒤, 폰 브라우저에서 `http://<PC 주소>:8081/api/health`를 연다. `"db":"UP"`이 나오면 된다.
+    - 학교·카페 같은 공용 Wi-Fi는 기기끼리 접속을 막는 경우가 많다(클라이언트 격리). 페이지가 열리지 않으면 팀 전용 휴대폰 핫스팟이나 공유기를 쓴다.
+    - 8단계 FCM 알림을 받으려면 그 Wi-Fi로 인터넷도 돼야 한다(핫스팟이면 된다).
+2. **서버 PC 준비**
+    - PC 주소: macOS `ipconfig getifaddr en0`, Windows `ipconfig`의 IPv4 주소.
+    - 방화벽: 8081로 들어오는 연결을 허용한다. Windows는 서버를 처음 켤 때 뜨는 Java 허용 창에서 "개인 네트워크"를 허용한다. 창을 놓쳤으면 Windows Defender 방화벽 > 고급 설정 > 인바운드 규칙에서 TCP 8081을 허용한다. macOS는 시스템 설정 > 네트워크 > 방화벽이 켜져 있으면 java를 허용한다.
+    - 시험하는 동안 PC가 잠들지 않게 한다.
+    - 서버는 최신 `main`에서 `gradlew bootRunShared`로 켠다. `server/.env.shared`에 `JWT_SECRET`이 있어야 켜진다([server/README.md](../server/README.md)). 같은 Wi-Fi의 다른 기기도 서버에 닿으므로, 저장소에 공개된 개발용 키로는 켜지지 않게 막았다.
+3. **폰 앱:** PC 주소를 넣어 debug 빌드로 만든다. http 주소라 release 빌드는 로그인되지 않는다(`phone/README.md`).
+
+    ```bash
+    flutter build apk --debug --dart-define=API_BASE_URL=http://<PC 주소>:8081
+    ```
+
+    - PC 주소가 바뀌면 다시 빌드해 모든 폰에 다시 설치해야 한다. 공유기나 핫스팟에서 그 PC에 고정 주소를 지정해 두면 줄일 수 있다. 자주 바뀌어 번거로우면 debug 빌드의 서버 주소 변경 메뉴를 만든다(아직 없음).
+    - 이 APK는 `adb reverse`가 필요 없다. USB가 꽂혀 있어도 서버에는 Wi-Fi로 붙는다.
+4. **통신 끊김 시험:** 비행기 모드(또는 Wi-Fi 끄기)를 켜면 서버 연결이 실제로 끊긴다. `localhost:8081` APK(`adb reverse`)로는 이 시험을 하지 않는다. USB 터널은 비행기 모드에서도 끊기지 않아 시험이 통과해도 의미가 없다.
 
 ## 6. 작업 시작
 
