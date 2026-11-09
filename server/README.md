@@ -5,7 +5,7 @@ Spring Boot 4.1 + Java 21 + MySQL 8 백엔드(`com.safeshift.server`).
 1. `server/.env`(git 제외)에 로컬 개발용 값을 적는다(아래 예시).
 2. 로컬 MySQL 8.0 켜기: `docker compose up -d --wait`
 3. 실행: `./gradlew bootRun`(Windows: `.\gradlew.bat bootRun`). 로컬 DB에 붙는다.
-4. 확인: `curl http://localhost:8080/api/health` → 200 `{"success":true,"message":"OK","data":{"db":"UP"}}`
+4. 확인: `curl http://localhost:8081/api/health` → 200 `{"success":true,"message":"OK","data":{"db":"UP"}}`
 
 ```properties
 # server/.env: 로컬 개발용. compose.yaml 기본값과 같다(비밀 값 아님).
@@ -15,9 +15,11 @@ DB_PORT=3306
 DB_NAME=safeshift
 DB_USER=safeshift
 DB_PASSWORD=safeshift
-# 8080을 다른 프로그램이 쓰는 PC만 적는다.
-SERVER_PORT=8081
+# 서버 포트는 기본 8081(팀 표준)이라 적지 않는다. 8081을 다른 프로그램이 쓰는 PC만 다른 값을 적는다.
+# SERVER_PORT=8082
 ```
+
+폰 앱은 기본으로 `http://localhost:8081`에 붙는다. 폰에서 `adb reverse tcp:8081 tcp:8081`을 하면 이 서버로 이어진다. `SERVER_PORT`를 바꾼 PC는 `adb reverse tcp:8081 tcp:<그 포트>`로 잇는다([docs/setup.md](../docs/setup.md) "폰에서 PC 서버에 붙기").
 
 - **주석은 줄 맨 앞에만 쓴다.** 서버는 `.env`와 `.env.shared`를 `.properties` 형식으로 읽어 줄 맨 앞의 `#`만 주석으로 본다. `DB_PORT=3306  # 설명`처럼 값 뒤에 쓰면 `#` 뒤까지 값이 되어 서버가 DB에 붙지 못한다. `docker compose`는 값 뒤 주석을 지원해 컨테이너는 정상으로 뜨므로 원인을 찾기 어렵다(2026-11-09).
 

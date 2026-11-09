@@ -143,7 +143,21 @@ git remote -v                    # origin이 github.com/StarBlossom99/safe_shift
     adb devices                                # 워치가 device 상태로 나오면 연결된 것이다
     ```
 
-- USB로 연결한 폰이 `adb devices`에 안 나오면 `adb kill-server`, `adb start-server` 후 다시 확인한다. 이렇게 하면 워치의 무선 연결도 끊기므로 `adb connect`를 다시 한다.
+- USB로 연결한 폰이 `adb devices`에 안 나오면 `adb kill-server`, `adb start-server` 후 다시 확인한다. 이렇게 하면 워치의 무선 연결과 아래 `adb reverse`도 끊기므로 `adb connect`와 `adb reverse`를 다시 한다.
+
+### 폰에서 PC 서버에 붙기
+
+개발 중에는 앱의 서버 주소를 **`http://localhost:8081`로 통일**한다(2026-11-09). 앱 기본값(`phone/lib/common/config/app_config.dart`)과 서버 기본 포트(`server.port`)가 모두 8081이라 `--dart-define` 없이 빌드하면 된다. 폰의 `localhost:8081`은 `adb reverse`로 PC의 서버로 이어진다. 주소에 PC의 IP가 들어가지 않으므로 누가 빌드한 APK든 폰을 연결한 그 PC의 서버로 가고, Wi-Fi·방화벽과 상관없다.
+
+```bash
+adb devices                                  # 폰의 시리얼 확인(워치도 연결돼 있으면 둘 다 나온다)
+adb -s <폰-시리얼> reverse tcp:8081 tcp:8081  # 기기가 폰 하나뿐이면 -s 생략
+adb -s <폰-시리얼> reverse --list             # 연결 확인
+```
+
+- 폰을 다시 꽂거나 재부팅하거나 `adb kill-server`를 하면 풀린다. 앱이 '서버에 연결할 수 없습니다'를 보이면 이 명령부터 다시 한다. 무선 디버깅으로 연결한 폰에서도 동작한다. macOS와 Windows(PowerShell) 명령이 같다.
+- PC에서 8081을 다른 프로그램이 쓰면 `server/.env`에 다른 `SERVER_PORT`(예: 8082)를 적고 `adb reverse tcp:8081 tcp:8082`로 잇는다. 앱 주소는 그대로 8081이다.
+- 이 방식은 PC에 연결된 폰만 서버에 붙는다. 작업자 폰과 관리자 폰을 다른 팀원이 들고 시험하는 6단계부터는 모든 폰이 붙을 서버 주소를 따로 정한다.
 
 ## 6. 작업 시작
 
