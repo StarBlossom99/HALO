@@ -95,10 +95,13 @@ class WatchService : Service() {
         // 워치에 상태를 묻고 수신 기록을 남기는 간격.
         private const val HEARTBEAT_INTERVAL_MS = 60_000L
 
-        // 작업자 세션이 있어 재부팅 뒤에도 서비스를 켜야 하는지 기록하는 곳.
-        // 토큰은 Flutter 보안 저장소에 있어 부팅 때 읽을 수 없으므로 이 표시만 따로 둔다.
+        // 작업자로 로그인해 수신 서비스를 켰는지 기록하는 곳. 재부팅 뒤에는 이 표시와 함께 네이티브 세션
+        // (AuthSession)에 작업자 세션이 실제로 남아 있는지도 본다(2026-11-09, PR #23 뒤로 부팅 때도 세션을 읽을 수 있음).
         private const val PREFS = "watch_service"
         private const val KEY_ENABLED = "enabled"
+
+        // 서버가 주는 작업자 역할 이름. 관리자(MANAGER)는 워치 수신을 켜지 않는다.
+        private const val WORKER_ROLE = "WORKER"
 
         /** connectedDevice 포그라운드 서비스에 필요한 권한이 있는지. */
         fun hasConnectPermission(context: Context): Boolean =
@@ -118,9 +121,22 @@ class WatchService : Service() {
             WatchVitals.clear()
         }
 
-        /** 재부팅이나 앱 업데이트 뒤 호출한다. 작업자 세션이 있을 때만 서비스를 켠다. */
+        /**
+         * 재부팅이나 앱 업데이트 뒤 호출한다. 작업자로 켠 표시가 있고, 작업자 세션이 지금도 남아 있을 때만 켠다.
+         *
+         * 화면 없이 도는 동안 서버가 세션을 거절하면 네이티브가 세션을 지우지만 이 표시는 남는다. 세션을 보지 않으면
+         * 로그아웃된 폰에서 재부팅 때마다 서비스가 다시 켜진다. 표시는 지우지 않는다. Keystore가 잠깐 세션을 못 읽은
+         * 경우라면 앱을 열 때 다시 켜지게 하기 위해서다. 세션 읽기는 저장값만 보므로 부팅 리시버에서 불러도 된다.
+         */
         fun startIfEnabled(context: Context) {
-            if (context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)) start(context)
+            if (!context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)) return
+            val role = AuthSession.get(context).current()?.role
+            if (role != WORKER_ROLE) {
+                Log.i(TAG, "worker session not found (role=$role), not starting after boot/update")
+                VitalsLog.write(context, "boot start skipped: no worker session")
+                return
+            }
+            start(context)
         }
 
         /** 서비스를 켠다. 시스템이 거부해도 앱이 죽지 않게 실패로만 돌려준다. */
