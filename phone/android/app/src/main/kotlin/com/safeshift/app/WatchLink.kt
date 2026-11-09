@@ -172,7 +172,10 @@ object WatchLink {
     fun sendTest(context: Context, callback: (Map<String, Any?>) -> Unit) {
         val appContext = context.applicationContext
         Wearable.getNodeClient(appContext).connectedNodes
-            .addOnSuccessListener { nodes ->
+            .addOnSuccessListener { allNodes ->
+                // 연결 확인과 같이 직접 연결된 기기(isNearby)에만 보낸다. Wi-Fi 클라우드 경유로 남은 워치까지
+                // 보내면 블루투스가 꺼졌을 때 클라우드 경로의 왕복 시간이 섞인다.
+                val nodes = allNodes.filter { it.isNearby }
                 // 이전 측정이 남아 있으면 끝내고 새 측정을 시작한다.
                 finishTest()
                 val round = TestRound(nextTestSeq++, SystemClock.elapsedRealtime(), callback)
