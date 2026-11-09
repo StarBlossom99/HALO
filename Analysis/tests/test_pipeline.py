@@ -219,6 +219,25 @@ def test_unmapped_watch_is_not_written(tmp_path):
     assert all(ws[f"{c}{r}"].value is None for r in range(5, 37) for c in COLUMNS)
 
 
+def test_daily_set_after_main_days_gets_new_row_and_pilot_day_is_skipped(tmp_path):
+    # 본 수집(D1~D3) 뒤 매일 한 세트(D4 …)는 양식에 행이 없으므로 맨 아래에 새 행을 만든다.
+    # D0(11-09 시범)은 현황판에 쓰지 않는다.
+    daily = make_csv(tmp_path / "d4.csv", day="2026-11-13", starts=("09:00:00",))
+    pilot = make_csv(tmp_path / "d0.csv", day="2026-11-09", starts=("09:00:00",))
+    cfg_path = write_config(tmp_path, days='  "2026-11-09": D0\n  "2026-11-13": D4\n')
+    assert analyze.main([str(daily), str(pilot), "--config", str(cfg_path), "--no-plots"]) == 0
+    ws = load_workbook(tmp_path / "board.xlsx")["세트기록"]
+    assert ws.max_row == 37
+    assert [ws.cell(37, c).value for c in range(1, 5)] == ["P2_D4_1", "P2", "D4", "매일"]
+    assert ws["Q37"].value == pytest.approx(130, abs=0.5)
+    assert ws["X37"].value == "=IF(OR(Q37=\"\",R37=\"\"),\"\",Q37-R37)"  # 수식이 37행으로 옮겨짐
+    assert ws["X37"].fill.fgColor.rgb == ws["X36"].fill.fgColor.rgb
+    d_rule = next(dv for dv in ws.data_validations.dataValidation if "D5" in str(dv.sqref))
+    assert "D37" in str(d_rule.sqref) and "매일" in d_rule.formula1
+    assert any("AF37" in str(cf.sqref) for cf in ws.conditional_formatting)
+    assert all(ws[f"E{r}"].value is None for r in range(5, 37))  # D0 세트는 어디에도 안 씀
+
+
 # ---------- 11-06 사전 테스트 CSV (data/ 는 git 제외라 없으면 건너뜀) ----------
 
 @pytest.mark.skipif(not TEST_CSV.exists(), reason="data/test CSV 없음")
