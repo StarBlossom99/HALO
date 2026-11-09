@@ -41,12 +41,12 @@ void main() {
       expect(problemOf(const WorkerVitals(), now), '수신 대기 중');
     });
 
-    test('측정 휴식 15초로는 끊김이 되지 않고 60초를 넘으면 끊김이다', () {
+    test('측정 휴식 15초로는 끊김이 되지 않고 20초를 넘으면 끊김이다', () {
       WorkerVitals receivedAgo(int seconds) =>
           WorkerVitals(worn: true, lastReceivedAt: now.subtract(Duration(seconds: seconds)));
 
       expect(problemOf(receivedAgo(15), now), isNull);
-      expect(problemOf(receivedAgo(61), now), '연결 끊김');
+      expect(problemOf(receivedAgo(21), now), '연결 끊김');
     });
 
     test('벗으면 미착용이다', () {

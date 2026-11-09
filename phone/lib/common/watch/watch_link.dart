@@ -50,6 +50,17 @@ class WatchRttSummary {
   final int maxMs;
 }
 
+/// 폰에 직접 연결된 워치 하나.
+class ConnectedWatch {
+  const ConnectedWatch({required this.nodeId, required this.name});
+
+  /// Wear OS 노드 id. 서버에 등록하는 값이다.
+  final String nodeId;
+
+  /// Galaxy Wearable에 보이는 워치 이름.
+  final String name;
+}
+
 /// CSV 저장 결과.
 class CsvExportResult {
   const CsvExportResult({required this.path, required this.lines});
@@ -110,6 +121,22 @@ class WatchLink {
   /// 배터리 최적화 제외를 요청한다. 이미 제외돼 있으면 창이 뜨지 않는다.
   Future<void> requestBatteryExemption() async {
     await _channel.invokeMethod<void>('requestBatteryExemption');
+  }
+
+  /// [userId] 계정의 수집 동의 여부와 등록 워치를 네이티브에 알린다. 둘 다 맞고, 네이티브 로그인 세션이 같은
+  /// 작업자 계정일 때만 네이티브가 워치 데이터를 저장하고 ACK한다. [userId]가 null이면 지운다.
+  Future<void> setWorkerSession({required int? userId, required bool consent, required String? watchNodeId}) async {
+    await _channel.invokeMethod<void>(
+      'setWorkerSession',
+      {'userId': userId, 'consent': consent, 'watchNodeId': watchNodeId},
+    );
+  }
+
+  /// 블루투스로 직접 연결된 워치. 없으면 null이다.
+  Future<ConnectedWatch?> connectedWatch() async {
+    final result = await _channel.invokeMapMethod<String, Object?>('connectedWatch');
+    if (result == null) return null;
+    return ConnectedWatch(nodeId: result['nodeId'] as String, name: result['name'] as String? ?? '');
   }
 
   /// [day] 하루치 측정값을 휴대폰 `Download/` 폴더에 CSV로 저장한다. [participant]는 CSV 첫 줄에 들어간다.

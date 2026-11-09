@@ -118,6 +118,41 @@ class AuthServiceTest {
         verify(tokens, never()).save(any());
     }
 
+    /** [action]이 400 ApiException으로 끝나는지 확인한다. */
+    private void assertBadRequest(Runnable action) {
+        assertThatThrownBy(action::run)
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+    }
+
+    @Test
+    void changePasswordStoresNewHashAndFinishesFirstLogin() {
+        User user = users.findById(7L).orElseThrow();
+
+        authService.changePassword(7L, "right", "newpass12");
+
+        assertThat(passwordEncoder.matches("newpass12", user.getPasswordHash())).isTrue();
+        assertThat(user.isMustChangePassword()).isFalse();
+    }
+
+    @Test
+    void changePasswordChecksCurrentPasswordAndRules() {
+        assertBadRequest(() -> authService.changePassword(7L, "wrong", "newpass12"));
+        // 8자 미만, 숫자 없음, 영문 없음은 모두 거절한다.
+        assertBadRequest(() -> authService.changePassword(7L, "right", "abc1234"));
+        assertBadRequest(() -> authService.changePassword(7L, "right", "abcdefgh"));
+        assertBadRequest(() -> authService.changePassword(7L, "right", "12345678"));
+        assertThat(users.findById(7L).orElseThrow().isMustChangePassword()).isTrue();
+    }
+
+    @Test
+    void newPasswordMustDifferFromCurrent() {
+        User user = new User(8L, "E8", "시험", "same", passwordEncoder.encode("samepass1"), Role.WORKER);
+        given(users.findById(8L)).willReturn(Optional.of(user));
+
+        assertBadRequest(() -> authService.changePassword(8L, "samepass1", "samepass1"));
+    }
+
     @Test
     void graceMustBeShorterThanTheRefreshLifetime() {
         assertThatThrownBy(() -> new JwtProperties(

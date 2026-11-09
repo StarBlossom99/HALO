@@ -101,7 +101,8 @@ class WatchService : Service() {
         private const val KEY_ENABLED = "enabled"
 
         // 서버가 주는 작업자 역할 이름. 관리자(MANAGER)는 워치 수신을 켜지 않는다.
-        private const val WORKER_ROLE = "WORKER"
+        /** 작업자 역할 이름. 서버 `Role.WORKER`와 같다. */
+        const val WORKER_ROLE = "WORKER"
 
         /** connectedDevice 포그라운드 서비스에 필요한 권한이 있는지. */
         fun hasConnectPermission(context: Context): Boolean =

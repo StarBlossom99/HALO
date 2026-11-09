@@ -184,6 +184,11 @@ object WatchVitals {
     /** 워치 메시지를 전용 스레드로 넘긴다. 잘못된 메시지 하나가 앱을 멈추면 안 되므로 버린다. */
     fun onMessage(path: String, nodeId: String, data: ByteArray) {
         worker.post {
+            // 동의하지 않았거나 등록되지 않은 워치면 저장도 ACK도 하지 않는다. 워치가 보관했다가 다시 보낸다.
+            if (!WorkerSession.accepts(appContext, nodeId)) {
+                Log.d(TAG, "ignoring $path from $nodeId: no consent or not the registered watch")
+                return@post
+            }
             try {
                 if (nodeId != knownNodeId) rememberWatch(nodeId)
                 val json = String(data, Charsets.UTF_8)
