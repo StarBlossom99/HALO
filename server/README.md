@@ -25,7 +25,17 @@ SERVER_PORT=8081
 - 공용 DB는 MySQL 8.0이다. SQL은 8.0에서 동작하게 쓴다.
 - 2026-11-06 DB 단순화 때 한 번만 예외로 공용 DB를 비우고 V1을 다시 썼다. 그 이전 코드(`main` `bdc3f04` 이하)는 지금 DB에서 `Migration checksum mismatch for migration version 1`로 시작되지 않는다.
 
-혼자 시험할 DB가 필요하면 `.env`의 `DB_*`를 지우고 `docker compose up -d --wait`로 로컬 MySQL(`compose.yaml`, 8.4)을 쓴다. 3306이 이미 쓰이는 PC는 `.env`에 `DB_PORT=3307`을 적는다.
+DB 접속 값은 두 파일로 나눈다. 둘 다 git에서 제외된다.
+
+| 파일 | 내용 | 읽는 명령 |
+| --- | --- | --- |
+| `server/.env` | 로컬 개발용 값(`SERVER_PORT`, `DB_*`) | `gradlew bootRun`, `docker compose` |
+| `server/.env.shared` | 공용 DB 값(`DB_*` 5개, 팀 채널로만 공유) | `gradlew bootRunShared` |
+
+로컬 `.env`의 DB 값은 `compose.yaml` 기본값과 같게 `DB_HOST=localhost`, `DB_NAME=safeshift`, `DB_USER=safeshift`, `DB_PASSWORD=safeshift`로 적는다. `DB_PORT`는 3306이 비어 있으면 `3306`, 다른 MySQL(Windows `MySQL80` 서비스 등)이 쓰고 있으면 `3307`로 적는다.
+
+- **평소 개발과 브랜치 시험:** `docker compose up -d --wait`로 로컬 MySQL(공용 DB와 같은 8.0)을 켜고 `gradlew bootRun`. 어느 브랜치든 공용 DB에 영향이 없다.
+- **공용 DB 통합 시험:** `gradlew bootRunShared`. 최신 `main`(origin/main과 같고 커밋하지 않은 변경 없음)에서만 실행되고, 아니면 이유를 알리고 멈춘다. 다른 브랜치의 Flyway 파일과 시드가 공용 DB에 실행되는 사고를 막기 위해서다. `bootRun`에 `shared` 프로필을 넘기면 거부한다.
 
 `gradlew bootRun`은 `local` 프로필로 켜진다. 개발용 JWT 키를 쓰고 시험 계정을 넣는다.
 
