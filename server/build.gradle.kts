@@ -71,8 +71,22 @@ tasks.register<org.springframework.boot.gradle.tasks.run.BootRun>("bootRunShared
 	// 서버 쪽 SharedDbGuard가 보는 승인 표시. doFirst 검사가 실패하면 서버가 실행되지 않으므로 함께 넘어가지 않는다.
 	systemProperty("safeshift.shared-db-approved", "true")
 	doFirst {
-		if (!File(repoDir, "server/.env.shared").isFile) {
+		val envShared = File(repoDir, "server/.env.shared")
+		if (!envShared.isFile) {
 			throw GradleException("server/.env.shared가 없습니다. 팀 채널의 공용 DB 값으로 만든 뒤 다시 실행하세요.")
+		}
+		// 공용 서버는 같은 Wi-Fi의 다른 기기도 접속하므로(2026-11-09 통합 시험 방식), 저장소에 공개된 개발용 키로
+		// 켜지 않는다. 서버도 shared 프로필에서 JWT_SECRET이 없으면 시작하지 않지만, 여기서 먼저 알기 쉽게 알린다.
+		val jwtSecret = envShared.readLines()
+			.map { it.trim() }
+			.firstOrNull { it.startsWith("JWT_SECRET=") }
+			?.removePrefix("JWT_SECRET=")
+			?.trim()
+		if (jwtSecret == null || jwtSecret.toByteArray(Charsets.UTF_8).size < 32 || jwtSecret.startsWith("local-development-only")) {
+			throw GradleException(
+				"server/.env.shared에 JWT_SECRET(32바이트 이상, 개발용 키가 아닌 값)이 없습니다. " +
+					"팀 채널의 값을 한 줄로 넣거나 openssl rand -base64 48로 만든 뒤 다시 실행하세요(server/README.md)."
+			)
 		}
 		val branch = git(repoDir, "rev-parse", "--abbrev-ref", "HEAD")
 		if (branch != "main") {
