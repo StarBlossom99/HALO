@@ -2,6 +2,7 @@ package com.safeshift.app
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
 import android.util.Log
 
@@ -10,7 +11,8 @@ import android.util.Log
  *
  * - 형식: 기존 앱 `SamsungFullNativeWriter.kt`처럼 모든 신호를 한 테이블(`raw_samples`)에 행 하나씩 쓴다.
  *   유효하지 않은 상태 코드의 값도 그대로 남긴다. 분석에서 공백과 나쁜 값을 구분해야 하기 때문이다.
- * - 쓰기: [WatchVitals]의 전용 스레드에서 청크마다 트랜잭션 하나로 쓴다. ACK보다 먼저 쓰므로 ACK한 청크는 저장돼 있다.
+ * - 쓰기: [WatchVitals]의 전용 스레드에서 청크마다 트랜잭션 하나로, 청크 번호와 함께 쓴다([insertChunk]). 저장에 성공한
+ *   청크만 ACK하므로 ACK한 청크는 저장돼 있고, 같은 청크는 두 번 저장되지 않는다.
  * - 읽기: [CsvExport]가 다른 스레드에서 같은 연결을 쓴다. WAL을 켜서 쓰는 중에도 읽을 수 있다.
  * - 암호화(SQLCipher 등)는 팀 결정 뒤 [database]만 바꿔 붙인다. 지금 데이터는 시험용이라 바꿀 때 지워도 된다.
  */
@@ -26,6 +28,13 @@ object VitalsStore {
     /** 워치 이름, 앱 버전처럼 CSV 첫 줄에 넣을 식별 정보. 값이 바뀔 때만 한 줄씩 쌓는다. */
     const val META_TABLE = "meta_log"
 
+    /**
+     * 저장한 워치 청크 번호(`<epoch>:<id>`). 측정값과 같은 트랜잭션으로 써서, 앱이 다시 켜진 뒤 온 재전송도
+     * 두 번 저장하지 않는다([ChunkIntake]). 워치는 ACK받지 못한 청크를 최대 12시간 들고 있으므로
+     * [CHUNK_RETENTION_MS] 동안 남긴다.
+     */
+    private const val CHUNK_TABLE = "received_chunks"
+
     /** 메타 키: 워치 이름과 노드 id. 예: `Galaxy Watch7 (ABCD) (4ad4965f)` */
     const val KEY_WATCH_NODE = "watch_node"
 
@@ -40,6 +49,9 @@ object VitalsStore {
 
     // 보관 기간. 임시값이며 4단계 8시간 수집으로 DB 크기를 잰 뒤 정한다.
     private const val RETENTION_MS = 7L * 24 * 60 * 60 * 1000
+
+    // 청크 번호를 남기는 기간. 워치 보관 기간(12시간)보다 넉넉하게 둔다.
+    private const val CHUNK_RETENTION_MS = 2L * 24 * 60 * 60 * 1000
 
     // 오래된 행 삭제를 이 간격보다 자주 하지 않는다.
     private const val PRUNE_INTERVAL_MS = 60L * 60 * 1000
@@ -92,6 +104,7 @@ object VitalsStore {
         opened.execSQL("CREATE INDEX IF NOT EXISTS idx_raw_samples_time ON $TABLE(measured_at)")
         opened.execSQL("CREATE INDEX IF NOT EXISTS idx_raw_samples_type_time ON $TABLE(type, measured_at)")
         opened.execSQL("CREATE TABLE IF NOT EXISTS $META_TABLE(at INTEGER NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL)")
+        opened.execSQL("CREATE TABLE IF NOT EXISTS $CHUNK_TABLE(chunk_key TEXT PRIMARY KEY, received_at INTEGER NOT NULL)")
         db = opened
         return opened
     }
@@ -112,6 +125,53 @@ object VitalsStore {
             pruneIfDue(database)
         } catch (e: Exception) {
             Log.w(TAG, "insert failed (${rows.size} rows)", e)
+        }
+    }
+
+    /** [ChunkIntake]가 쓰는 청크 저장소. */
+    fun chunkStore(context: Context): ChunkStore = object : ChunkStore {
+        override fun has(key: String): Boolean = try {
+            DatabaseUtils.longForQuery(database(context), "SELECT COUNT(*) FROM $CHUNK_TABLE WHERE chunk_key = ?", arrayOf(key)) > 0
+        } catch (e: Exception) {
+            Log.w(TAG, "chunk lookup failed", e)
+            false
+        }
+
+        override fun insert(key: String, rows: List<Row>): Boolean = insertChunk(context, key, rows)
+    }
+
+    /**
+     * 청크 번호 [key]와 [rows]를 트랜잭션 하나로 쓴다. 이미 저장한 청크면 값을 다시 쓰지 않고 true를 돌려준다.
+     * 실패하면 아무것도 남기지 않고 false를 돌려준다. 이때 ACK하지 않아야 워치가 다시 보낸다.
+     */
+    fun insertChunk(context: Context, key: String, rows: List<Row>): Boolean {
+        return try {
+            val database = database(context)
+            val receivedAt = System.currentTimeMillis()
+            database.beginTransaction()
+            try {
+                val marked = database.insertWithOnConflict(
+                    CHUNK_TABLE, null,
+                    ContentValues().apply {
+                        put("chunk_key", key)
+                        put("received_at", receivedAt)
+                    },
+                    SQLiteDatabase.CONFLICT_IGNORE,
+                )
+                // -1이면 이미 있는 번호다. 값은 처음 받았을 때 저장됐다.
+                if (marked != -1L) {
+                    rows.forEach { if (database.insert(TABLE, null, values(it, receivedAt)) == -1L) error("row insert failed") }
+                }
+                database.setTransactionSuccessful()
+            } finally {
+                database.endTransaction()
+            }
+            // 저장은 끝났으므로 오래된 행 정리가 실패해도 ACK는 보낸다.
+            runCatching { pruneIfDue(database) }.onFailure { Log.w(TAG, "prune failed", it) }
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "chunk insert failed ($key, ${rows.size} rows)", e)
+            false
         }
     }
 
@@ -152,5 +212,6 @@ object VitalsStore {
         lastPruneAt = now
         val deleted = database.delete(TABLE, "measured_at < ?", arrayOf((now - RETENTION_MS).toString()))
         if (deleted > 0) Log.i(TAG, "pruned $deleted rows")
+        database.delete(CHUNK_TABLE, "received_at < ?", arrayOf((now - CHUNK_RETENTION_MS).toString()))
     }
 }

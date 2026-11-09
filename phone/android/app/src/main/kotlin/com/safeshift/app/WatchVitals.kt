@@ -13,8 +13,8 @@ import org.json.JSONObject
 /**
  * 워치가 보낸 생체 신호를 받아 신호별 최신값을 메모리에 들고 있는 네이티브 담당 객체.
  *
- * - 청크 수신과 ACK: 워치는 청크를 ACK받을 때까지 다시 보내므로 받으면 ACK한다. 값은 ACK보다 먼저
- *   [VitalsStore]에 저장한다(4단계).
+ * - 청크 수신과 ACK: 워치는 청크를 ACK받을 때까지 다시 보낸다. [ChunkIntake]가 값을 청크 번호와 함께
+ *   [VitalsStore]에 저장하고, 저장에 성공한 청크만 ACK한다. 같은 청크는 앱이 다시 켜진 뒤에도 두 번 저장하지 않는다.
  * - 측정 시각 기준: 화면이 꺼져 있으면 묶음이 늦게 오거나 순서가 섞이므로, 수신 시각이 아니라
  *   측정 시각이 가장 늦은 유효 값을 최신값으로 삼는다.
  * - 화면 갱신: 묶음이 몰려도 Flutter로는 [PUBLISH_INTERVAL_MS]에 한 번만 보낸다.
@@ -50,9 +50,6 @@ object WatchVitals {
 
     // 청크를 받은 뒤 이만큼 기다렸다가 ACK를 한 번에 보낸다.
     private const val ACK_DELAY_MS = 300L
-
-    // 재전송을 걸러 내려고 기억하는 청크 수. 워치의 전송 창보다 충분히 크다.
-    private const val MAX_SEEN_CHUNKS = 20_000
 
     // Flutter로 최신값을 보내는 최소 간격.
     private const val PUBLISH_INTERVAL_MS = 1_000L
@@ -108,8 +105,8 @@ object WatchVitals {
     // Flutter 쪽 수신자. 화면이 없으면 null이고, 메인 스레드에서만 쓴다.
     private var sink: EventChannel.EventSink? = null
 
-    // 재전송 판별용으로 받은 청크를 기억한다. 넣은 순서가 유지되어 오래된 것부터 지운다.
-    private val seenChunks = LinkedHashSet<String>()
+    // 청크 저장·재전송 걸러 내기·ACK 판단. 처음 청크를 받을 때 만든다([init] 뒤라 appContext가 있다).
+    private val intake by lazy { ChunkIntake(VitalsStore.chunkStore(appContext)) }
 
     // 워치별로 아직 보내지 않은 ACK 청크 번호.
     private val pendingAcks = mutableMapOf<String, MutableList<Long>>()
@@ -230,19 +227,23 @@ object WatchVitals {
             }
     }
 
-    /** 청크 하나를 처리한다. 재전송이면 값은 건너뛰고 ACK만 다시 보낸다. */
+    /**
+     * 청크 하나를 처리한다. 이미 저장한 청크(재전송)면 값은 건너뛰고 ACK만 다시 보낸다. 저장에 실패하면 ACK하지
+     * 않아 워치가 다시 보내게 한다. 내용이 잘못된 청크는 값 없이 번호만 남기고 ACK한다. 안 그러면 워치가
+     * 영원히 다시 보낸다.
+     */
     private fun onChunk(json: String, nodeId: String) {
         val chunk = JSONObject(json)
         val id = chunk.getLong("id")
         val key = chunk.getString("e") + ":" + id
-        if (seenChunks.add(key)) {
-            if (seenChunks.size > MAX_SEEN_CHUNKS) seenChunks.remove(seenChunks.first())
-            // 내용이 잘못된 청크도 ACK한다. 안 그러면 워치가 영원히 다시 보낸다.
-            try {
-                dispatch(chunk.getString("path"), chunk.get("data").toString())
-            } catch (e: Exception) {
-                Log.w(TAG, "dropping unparseable chunk $key", e)
-            }
+        val stored = intake.receive(
+            key,
+            parse = { rows -> dispatch(chunk.getString("path"), chunk.get("data").toString(), rows) },
+            onParseError = { e -> Log.w(TAG, "dropping unparseable chunk $key", e) },
+        )
+        if (!stored) {
+            VitalsLog.write(appContext, "chunk $key not stored, not acking")
+            return
         }
         pendingAcks.getOrPut(nodeId) { mutableListOf() } += id
         worker.removeCallbacks(flushAcks)
@@ -260,8 +261,12 @@ object WatchVitals {
         }
     }
 
-    /** 경로에 따라 신호별 처리로 나누고 값을 저장한다. 쓰지 않는 경로는 무시한다. */
-    private fun dispatch(path: String, json: String) {
+    /**
+     * 경로에 따라 신호별 처리로 나누고 화면용 최신값을 갱신한다. 저장할 행은 [rows]가 있으면 거기에 모으고
+     * (청크: [ChunkIntake]가 청크 번호와 함께 저장), 없으면 바로 저장한다(배터리·착용처럼 청크가 아닌 메시지).
+     * 쓰지 않는 경로는 무시한다.
+     */
+    private fun dispatch(path: String, json: String, rows: MutableList<VitalsStore.Row>? = null) {
         val now = System.currentTimeMillis()
         lastReceivedAt = now
         when (path) {
@@ -269,7 +274,7 @@ object WatchVitals {
                 val samples = JSONArray(json)
                 collect(hr, samples, "hr") { it.getDouble("bpm") }
                 collectIbi(samples)
-                store(samples) { s ->
+                store(samples, rows) { s ->
                     val t = s.getLong("t")
                     listOf(VitalsStore.Row(t, "hr_device", v1 = s.getDouble("bpm"), status = s.getInt("status"))) + ibiRows(s, t)
                 }
@@ -277,7 +282,7 @@ object WatchVitals {
             PATH_TEMPERATURE -> {
                 val samples = JSONArray(json)
                 collect(temperature, samples, "temperature") { it.getDouble("objectTemp") }
-                store(samples) { s ->
+                store(samples, rows) { s ->
                     listOf(
                         VitalsStore.Row(
                             s.getLong("t"), "temperature",
@@ -290,7 +295,7 @@ object WatchVitals {
             PATH_PPG_RAW -> {
                 val samples = JSONArray(json)
                 countPpg(samples)
-                store(samples) { s ->
+                store(samples, rows) { s ->
                     listOf(
                         VitalsStore.Row(
                             s.getLong("t"), "ppg_green",
@@ -302,7 +307,7 @@ object WatchVitals {
             PATH_ACC -> {
                 val samples = JSONArray(json)
                 logBatch("acc", samples)
-                store(samples) { s ->
+                store(samples, rows) { s ->
                     listOf(VitalsStore.Row(s.getLong("t"), "acc", v1 = s.getDouble("x"), v2 = s.getDouble("y"), v3 = s.getDouble("z")))
                 }
             }
@@ -314,24 +319,29 @@ object WatchVitals {
                     status.optLong("t", now), "battery",
                     v1 = status.getInt("percent").toDouble(), v2 = if (status.optBoolean("charging")) 1.0 else 0.0,
                 )
-                VitalsStore.insert(appContext, listOf(row))
+                save(rows, listOf(row))
             }
             PATH_WEAR -> {
                 val status = JSONObject(json)
                 worn = status.getBoolean("worn")
                 val row = VitalsStore.Row(status.optLong("t", now), "wear", v1 = if (status.getBoolean("worn")) 1.0 else 0.0)
-                VitalsStore.insert(appContext, listOf(row))
+                save(rows, listOf(row))
             }
             PATH_WATCH_INFO -> onWatchInfo(JSONObject(json))
             else -> Log.d(TAG, "ignoring $path")
         }
     }
 
-    /** 표본 묶음 [samples]를 [rows]로 행으로 바꿔 한 번에 저장한다. */
-    private fun store(samples: JSONArray, rows: (JSONObject) -> List<VitalsStore.Row>) {
+    /** 표본 묶음 [samples]를 [toRows]로 행으로 바꿔 [save]한다. */
+    private fun store(samples: JSONArray, rows: MutableList<VitalsStore.Row>?, toRows: (JSONObject) -> List<VitalsStore.Row>) {
         val all = ArrayList<VitalsStore.Row>(samples.length())
-        for (index in 0 until samples.length()) all += rows(samples.getJSONObject(index))
-        VitalsStore.insert(appContext, all)
+        for (index in 0 until samples.length()) all += toRows(samples.getJSONObject(index))
+        save(rows, all)
+    }
+
+    /** [collected]를 [rows]에 모으거나, [rows]가 없으면(청크가 아닌 메시지) 바로 저장한다. */
+    private fun save(rows: MutableList<VitalsStore.Row>?, collected: List<VitalsStore.Row>) {
+        if (rows != null) rows += collected else VitalsStore.insert(appContext, collected)
     }
 
     /** HR 표본 [sample]의 IBI를 박동마다 한 행으로 바꾼다. 상태 코드는 워치가 보낸 값 그대로 둔다. */
