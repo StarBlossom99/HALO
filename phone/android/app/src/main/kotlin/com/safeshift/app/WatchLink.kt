@@ -219,6 +219,9 @@ object WatchLink {
             """"sensors":["ppg","temp_c","acc","hr"]},""" +
             """{"name":"rest","ms":$SCHEDULE_REST_MS,"sensors":[]}]}"""
 
+    /** CSV 첫 줄에 넣을 운영 일정 요약. 예: `measure 105s / rest 15s` */
+    fun scheduleSummary(): String = "measure ${SCHEDULE_MEASURE_MS / 1000}s / rest ${SCHEDULE_REST_MS / 1000}s"
+
     /**
      * 1단계 측정용. 휴식 단계의 왕복 시간을 재려고 워치에 105초 측정 + 15초 휴식 일정을 보낸다.
      * 워치는 지금과 같은 일정이면 무시하므로, 이름에 시각을 넣어 매번 측정 단계부터 다시 시작시킨다.

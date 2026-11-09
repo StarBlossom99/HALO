@@ -50,6 +50,17 @@ class WatchRttSummary {
   final int maxMs;
 }
 
+/// CSV 저장 결과.
+class CsvExportResult {
+  const CsvExportResult({required this.path, required this.lines});
+
+  /// 저장한 위치(예: `Download/galaxy_watch_full_...csv`). 그날 데이터가 없으면 null이다.
+  final String? path;
+
+  /// 헤더를 뺀 데이터 줄 수.
+  final int lines;
+}
+
 /// 워치 통신 MethodChannel 래퍼. 화면은 이 클래스만 부르고, 실제 메시지 처리는 네이티브 `WatchLink`가 맡는다.
 class WatchLink {
   WatchLink._();
@@ -99,6 +110,18 @@ class WatchLink {
   /// 배터리 최적화 제외를 요청한다. 이미 제외돼 있으면 창이 뜨지 않는다.
   Future<void> requestBatteryExemption() async {
     await _channel.invokeMethod<void>('requestBatteryExemption');
+  }
+
+  /// [day] 하루치 측정값을 휴대폰 `Download/` 폴더에 CSV로 저장한다. [participant]는 CSV 첫 줄에 들어간다.
+  /// 저장하지 못하면 [PlatformException]을 던진다.
+  Future<CsvExportResult> exportCsv(DateTime day, String participant) async {
+    String twoDigits(int number) => number.toString().padLeft(2, '0');
+    final dayText = '${day.year}-${twoDigits(day.month)}-${twoDigits(day.day)}';
+    final result = await _channel.invokeMapMethod<String, Object?>(
+      'exportCsv',
+      {'day': dayText, 'participant': participant},
+    );
+    return CsvExportResult(path: result?['path'] as String?, lines: (result?['lines'] as num?)?.toInt() ?? 0);
   }
 
   /// 테스트 메시지를 1회 보내고 받은 쪽별 왕복 시간을 돌려준다.
