@@ -172,7 +172,7 @@ flowchart TD
 
 | 테이블 | 주요 컬럼 | 만드는 단계와 비고 |
 | --- | --- | --- |
-| `users` | id, employee_no(사번), name, phone, login_id, password_hash(bcrypt), role(WORKER/MANAGER) | V1. 단계마다 컬럼을 더한다. 5단계: PK 이름을 `user_id`로 통일, `must_change_password`, 수집 동의(`consent_agreed`, `consent_agreed_at`), 등록 워치(`watch_node_id`). 로그인 잠금·동의서 버전·철회 시각·워치 모델/앱 버전/등록 시각은 두지 않는다(2026-11-06). 8단계: `fcm_token`(로그아웃하면 지움). 13단계: `birth_year`(나이는 저장하지 않고 폰이 계산). 재직 여부·비상 연락처는 정해지지 않음 |
+| `users` | id, employee_no(사번), name, phone, login_id, password_hash(bcrypt), role(WORKER/MANAGER) | V1. 단계마다 컬럼을 더한다. 5단계: `must_change_password`, 수집 동의(`consent_agreed`, `consent_agreed_at`), 등록 워치(`watch_node_id`). PK 이름을 `user_id`로 바꾸는 안은 닫힌 PR #17의 V2에 들어 있지 않아, 5단계 PR을 다시 올릴 때 넣을지 정한다(2026-11-09). 로그인 잠금·동의서 버전·철회 시각·워치 모델/앱 버전/등록 시각은 두지 않는다(2026-11-06). 8단계: `fcm_token`(로그아웃하면 지움). 13단계: `birth_year`(나이는 저장하지 않고 폰이 계산). 재직 여부·비상 연락처는 정해지지 않음 |
 | `worker_status` | user_id(1인 1행, `users.user_id` 참조), status(NORMAL/WARNING), 사유 코드 목록, 폰이 보낸 변경 시각 | 6단계. 근무 단계 `phase`(근무 전/근무 중/휴게/근무 종료)와 `phase_changed_at`, 마지막 하트비트 시각, 워치 연결 여부도 여기에 둔다. 측정값은 두지 않는다 |
 | `alerts` | id, user_id, client_event_id(중복 방지), 사유 코드, 발생 시각(폰 기준), 서버 수신 시각(`received_at`) | 6단계. 위험 수준은 두지 않는다(2026-11-06, 긴급도는 사유 코드로 안다). `received_at`은 통보 지연을 폰→서버와 서버→관리자 폰 구간으로 나누고, 같은 사유 재알림 억제(5분)를 서버 시계로 판정하는 데 쓴다. 처리 상태(OPEN/ACKNOWLEDGED/RESOLVED/AUTO_CLEARED), 확인 시각·확인자, 완료 시각·완료자, 사유 문구. 8단계에 FCM 발송 시각(`sent_at`)과 관리자 폰 최초 수신 시각(`delivered_at`), 9단계에 SOS 위치(`lat`, `lng`)를 더한다. 측정값·기준선 값은 넣지 않는다 |
 | `refresh_tokens` | user_id, token_hash(SHA-256), expires_at | V1. 토큰 회전용. 원문은 저장하지 않고, 한 번 쓰면 행을 지운다 |

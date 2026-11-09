@@ -57,7 +57,7 @@ DB_PASSWORD=비밀번호
 - 공용 DB는 MySQL 8.0이다. SQL은 8.0에서 동작하게 쓴다. 정확한 버전은 공용 DB 8.0.26, 로컬 `mysql:8.0` 이미지는 받을 때의 최신 8.0 패치(2026-11-09 기준 8.0.46)다. 같은 8.0이라 SQL 문법 차이는 거의 없지만, 로컬에서 되고 공용 DB에서 안 되는 일이 생기면 이 차이를 먼저 의심한다.
 - 2026-11-06 DB 단순화 때 한 번만 예외로 공용 DB를 비우고 V1을 다시 썼다. 그 이전 코드(`main` `bdc3f04` 이하)는 지금 DB에서 `Migration checksum mismatch for migration version 1`로 시작되지 않는다.
 
-`gradlew bootRun`은 `local` 프로필로 켜진다. 개발용 JWT 키를 쓰고 시험 계정을 넣는다.
+`gradlew bootRun`은 `local` 프로필로 켜진다. 개발용 JWT 키를 쓰고 시험 계정을 넣는다. `gradlew bootRunShared`도 `local,shared` 프로필로 켜지므로 공용 DB에도 같은 시험 계정이 들어간다. 시드 파일 첫 줄의 "운영 DB에는 들어가지 않는다"는 `local` 프로필 없이 켜는 운영 DB만 뜻한다. 이 주석은 고치지 않았다. 시드 파일은 주석만 바꿔도 Flyway 체크섬이 달라져 모든 DB에서 다시 실행되므로, 시드를 고칠 일이 생길 때 함께 고친다(2026-11-09).
 
 | 계정 | 역할 |
 | --- | --- |
