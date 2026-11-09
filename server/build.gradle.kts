@@ -37,6 +37,62 @@ tasks.withType<Test> {
 }
 
 // gradlew bootRun은 개발 전용이므로 local 프로필(시험 계정, 개발용 JWT 키)을 켠다. 빌드한 jar에는 적용되지 않는다.
+// 로컬 DB(.env)만 쓴다. 공용 DB는 아래 bootRunShared로만 켠다.
 tasks.bootRun {
 	systemProperty("spring.profiles.active", "local")
+	doFirst {
+		// --args나 환경 변수로 shared 프로필을 켜서 안전장치를 건너뛰지 못하게 막는다.
+		val requested = (args.orEmpty() + listOfNotNull(System.getenv("SPRING_PROFILES_ACTIVE"))).joinToString(" ")
+		if (requested.contains("shared")) {
+			throw GradleException("공용 DB는 gradlew bootRunShared로만 켭니다.")
+		}
+	}
+}
+
+// 저장소 폴더. 안전장치의 git 명령을 여기서 실행한다.
+val repoDir: File = rootDir.parentFile
+
+/** [repoDir]에서 git 명령을 실행해 출력(앞뒤 공백 제거)을 돌려준다. 실패하면 null이다. */
+fun git(repoDir: File, vararg command: String): String? {
+	val process = ProcessBuilder(listOf("git") + command).directory(repoDir).redirectErrorStream(true).start()
+	val output = process.inputStream.bufferedReader().readText().trim()
+	return if (process.waitFor() == 0) output else null
+}
+
+// 공용 DB로 서버를 켠다(local + shared 프로필, server/.env.shared). 다른 브랜치의 Flyway 파일과 시드가
+// 공용 DB에 실행되는 사고를 막으려고, 최신 main이고 커밋하지 않은 변경이 없을 때만 실행한다.
+tasks.register<org.springframework.boot.gradle.tasks.run.BootRun>("bootRunShared") {
+	group = "application"
+	description = "최신 main으로 공용 DB(server/.env.shared)에 서버를 켭니다."
+	// bootRun에서 값을 빌려 오면 bootRun이 먼저 실행되므로(로컬 DB로 서버가 켜짐) 직접 지정한다.
+	mainClass.set("com.safeshift.server.ServerApplication")
+	classpath = sourceSets["main"].runtimeClasspath
+	systemProperty("spring.profiles.active", "local,shared")
+	// 서버 쪽 SharedDbGuard가 보는 승인 표시. doFirst 검사가 실패하면 서버가 실행되지 않으므로 함께 넘어가지 않는다.
+	systemProperty("safeshift.shared-db-approved", "true")
+	doFirst {
+		if (!File(repoDir, "server/.env.shared").isFile) {
+			throw GradleException("server/.env.shared가 없습니다. 팀 채널의 공용 DB 값으로 만든 뒤 다시 실행하세요.")
+		}
+		val branch = git(repoDir, "rev-parse", "--abbrev-ref", "HEAD")
+		if (branch != "main") {
+			throw GradleException("공용 DB는 main에서만 켭니다. 지금 브랜치: $branch")
+		}
+		if (git(repoDir, "fetch", "-q", "origin", "main") == null) {
+			throw GradleException("origin/main을 받지 못했습니다. 네트워크를 확인한 뒤 다시 실행하세요.")
+		}
+		if (git(repoDir, "rev-parse", "HEAD") != git(repoDir, "rev-parse", "origin/main")) {
+			throw GradleException("로컬 main이 origin/main과 다릅니다. git pull 후 다시 실행하세요.")
+		}
+		// 새로 만들고 git에 추가하지 않은 파일(예: V3__test.sql)도 classpath에 들어가 공용 DB에 적용되므로 함께 본다.
+		val changes = git(repoDir, "status", "--porcelain", "--untracked-files=all")
+		if (changes == null || changes.isNotEmpty()) {
+			throw GradleException("커밋하지 않은 변경이나 새 파일이 있습니다. 공용 DB는 깨끗한 main으로만 켭니다.\n$changes")
+		}
+		// .gitignore에 걸려 status에 안 보이는 파일도 server/src 안에 있으면 서버에 실려 가므로 막는다.
+		val ignoredInSrc = git(repoDir, "status", "--porcelain", "--ignored", "--untracked-files=all", "--", "server/src")
+		if (ignoredInSrc == null || ignoredInSrc.isNotEmpty()) {
+			throw GradleException("server/src 안에 git이 관리하지 않는 파일이 있습니다.\n$ignoredInSrc")
+		}
+	}
 }

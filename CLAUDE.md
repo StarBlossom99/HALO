@@ -58,13 +58,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | 폰 테스트 | `cd phone; flutter analyze; flutter test` | 같음 |
 | 워치 설치 | `cd watch; ./gradlew :app:installDebug` | `cd watch; .\gradlew.bat :app:installDebug` |
 | 워치 APK | `cd watch; ./gradlew :app:assembleDebug` | `cd watch; .\gradlew.bat :app:assembleDebug` |
-| 로컬 MySQL(선택) | `cd server; docker compose up -d --wait` | 같음 |
-| 서버 실행 | `cd server; ./gradlew bootRun` | `cd server; .\gradlew.bat bootRun` |
+| 로컬 MySQL 8.0 | `cd server; docker compose up -d --wait` | 같음 |
+| 서버 실행(로컬 DB) | `cd server; ./gradlew bootRun` | `cd server; .\gradlew.bat bootRun` |
+| 서버 실행(공용 DB) | `cd server; ./gradlew bootRunShared` | `cd server; .\gradlew.bat bootRunShared` |
 | 서버 테스트 | `cd server; ./gradlew test` | `cd server; .\gradlew.bat test` |
 | 분석 실행 | `cd Analysis; .venv/bin/python analyze.py data/<날짜>` | `cd Analysis; .\.venv\Scripts\python analyze.py data/<날짜>` |
 | 분석 테스트 | `cd Analysis; .venv/bin/python -m pytest -q` | `cd Analysis; .\.venv\Scripts\python -m pytest -q` |
 
-- 서버 확인: `curl http://localhost:8080/api/health` → DB 연결 시 200 `{"success":true,"message":"OK","data":{"db":"UP"}}`, 끊기면 503. 팀은 공용 MySQL 8.0을 쓴다(2026-11-05). 접속 값은 `server/.env`(git 제외)에 `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`로 적고 팀 채널로만 공유한다. 8080이 이미 쓰이는 PC는 `SERVER_PORT`도 적는다. 값이 없으면 `compose.yaml`의 로컬 MySQL 기본값으로 붙는다.
+- 서버 확인: `curl http://localhost:8080/api/health` → DB 연결 시 200 `{"success":true,"message":"OK","data":{"db":"UP"}}`, 끊기면 503. 평소 개발은 로컬 MySQL 8.0(`compose.yaml`)으로 하고, 팀 공용 MySQL 8.0은 통합 시험에만 쓴다(2026-11-09). 로컬 값은 `server/.env`, 공용 DB 값은 `server/.env.shared`에 `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`로 적는다(둘 다 git 제외, 공용 값은 팀 채널로만 공유). 8080이 이미 쓰이는 PC는 `.env`에 `SERVER_PORT`도 적는다. `bootRunShared`는 최신 `main`(origin/main과 같고 커밋하지 않은 변경과 git에 추가하지 않은 새 파일이 없음)에서만 실행되고, `bootRun`에 `shared` 프로필을 넘기면 거부한다. 서버도 시작할 때 DB 주소를 검사해, 로컬이 아닌 주소는 `bootRunShared`로 켰을 때만 붙는다(`SharedDbGuard`, 환경 변수·IDE 실행도 막음).
 - 서버 스키마는 Flyway(`server/src/main/resources/db/migration/`)로 관리한다. 공용 DB에 적용된 파일을 고치면 모든 팀원의 서버가 멈추므로 새 번호로 추가한다. `gradlew bootRun`은 `local` 프로필로 켜져 시험 계정(`worker01`~`05`, `manager01`~`05`)을 넣는다. 공용 DB 규칙은 [server/README.md](server/README.md)에 있다.
 - 워치는 `watch/local.properties`에 `sdk.dir`(Android SDK 경로)이 있어야 한다. Android Studio로 열면 자동으로 생기고, 명령줄로만 빌드하면 직접 만든다. 폰은 `flutter` 명령이 만든다.
 - 워치 Kotlin 소스의 패키지(`com.lifecare.p_safety_solution`)와 `namespace`는 기존 그대로이고 `applicationId`만 `com.safeshift.app`이다. 폰은 `namespace`와 `applicationId` 모두 `com.safeshift.app`이다.
@@ -78,6 +79,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## 진행 상황
 
 - 현재 단계: **4단계 진행 중(2026-11-09, 담당: 허재석, 브랜치 `step/04-phone-db`).** 묶음 B(3~5단계) 진행 중이다.
+- 공용 DB 보호(2026-11-09, PR #18): DB 문제의 원인이 모두 최신 `main`이 아닌 코드로 공용 DB에 서버를 켜는 것이어서, 로컬 MySQL을 공용 DB와 같은 8.0으로 맞추고 평소 개발은 로컬 DB로 한다. 공용 DB 값은 `server/.env.shared`로 옮기고 `gradlew bootRunShared`로만 켠다([server/README.md](server/README.md)). 5단계 PR #17은 닫아 두었고, 이 PR 뒤 새 `main` 위에서 로컬 DB로 다시 시험해 올린다.
 - EDA 제외(2026-11-09): 분석 범위에서 EDA를 뺀 결정([분석설계_결정사항](docs/분석관련문서/분석설계_결정사항.md))에 맞춰 운영 일정에서 `eda`를 빼고, 작업자 '내 상태'의 EDA 카드를 IBI 카드(마지막 유효 박동 간격, ms)로 바꿨다. IBI 유효 기준은 분석 파트와 같이 status 0, 300~2000ms다. 워치 앱은 바꾸지 않았다(`watch_info`의 `eda`는 계속 오지만 폰이 쓰지 않는다).
 - 4단계 저장·CSV(2026-11-09): 폰이 받은 값을 ACK 전에 `vitals.db`의 `raw_samples`에 저장하고(`VitalsStore.kt`), 작업자 계정 메뉴 'CSV 내보내기'에서 날짜를 골라 `Download/`에 기존 Galaxy 형식 CSV로 저장한다(`CsvExport.kt`). SM-S926N에서 8분치 약 2만 줄 저장을 확인했다. 보관 기간은 임시 7일이고, DB 암호화·수집 기록 화면·'내 기록' 그래프·8시간 시험이 남았다. 로그아웃·미동의 상태에서도 리스너가 받은 값을 저장하므로 5단계 동의 처리 때 막아야 한다.
 - DB 단순화(2026-11-06, PR #9): 공용 DB를 비우고 V1을 `users`, `refresh_tokens`만 만들도록 다시 썼다(이번 한 번만 적용된 V1을 고친 예외). `/api/me`에서 구역을, 작업자 화면에서 '건강 체크' 탭을 뺐다. 공용 DB 초기화와 새 V1 적용을 마쳤다(2026-11-06 11:15). 팀원은 `main`을 받은 뒤 서버를 켜고, 로컬 MySQL을 쓰던 팀원은 [troubleshooting.md](docs/troubleshooting.md) "DB 단순화"대로 로컬 DB를 지운다. 새 APK 설치 후 다시 로그인해야 한다. 재시험을 마쳤다(2026-11-06, 폰 SM-S926N, 워치 SM-R935N 0.1.13): 2단계 완료 기준 5개와 3단계 HR·피부 온도·배터리·착용 표시를 실기기에서 확인했다.

@@ -181,7 +181,7 @@ flowchart TD
 - **잃는 것:** 동의는 여부와 마지막 동의 시각만 남고(버전·철회 시각 없음), 워치는 node id만 남는다. 워치 교체 이력과 관리자별 수신 기록은 남지 않는다. 로그인 실패 잠금과 요청 횟수 제한은 없다(2026-11-06). 통보 지연 3초는 첫 관리자 폰 수신(`delivered_at`)으로 재고, 서버 수신 시각(`received_at`)으로 구간을 나눈다. 근무·휴게 시각의 이력은 작업자 폰 `work_events`에만 있다.
 - **측정 주기:** 측정 105초 + 휴식 15초는 테이블 없이 서버 설정값으로 두고 API로 내려준다(14단계). 모든 작업자에게 같은 값이다.
 
-스키마는 Flyway로 관리한다. 파일은 `server/src/main/resources/db/migration/V번호__설명.sql`이고, 서버가 켜질 때 적용되지 않은 파일만 실행한다. 이미 적용한 파일은 고치지 말고 다음 번호의 새 파일을 추가한다. 시험 계정은 `db/seed-local/`에 있고 `gradlew bootRun`(local 프로필)에서만 들어간다.
+스키마는 Flyway로 관리한다. 파일은 `server/src/main/resources/db/migration/V번호__설명.sql`이고, 서버가 켜질 때 적용되지 않은 파일만 실행한다. 이미 적용한 파일은 고치지 말고 다음 번호의 새 파일을 추가한다. 시험 계정은 `db/seed-local/`에 있고 `gradlew bootRun`(local 프로필)에서만 들어간다. 평소에는 로컬 MySQL 8.0에 켜고, 공용 DB에는 최신 `main`에서 `gradlew bootRunShared`로만 켠다([server/README.md](../server/README.md)). 새 마이그레이션은 로컬에서 "옛 코드 → 새 스키마 → 옛 코드 → 새 코드" 순서로 시험한 뒤 합친다.
 
 ### 서버 API
 

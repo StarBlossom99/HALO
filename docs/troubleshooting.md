@@ -17,7 +17,7 @@ SAFE SHIFT를 개발하면서 겪은 문제와 해결 방법을 단계별로 모
 
 ## 요약
 
-0~3단계, DB 단순화, 4단계 1차에서 문제 31건을 기록했고, 모두 해결하거나 우회했다. 원인을 끝까지 확인하지 못한 항목은 표에 그렇게 적었다.
+0~3단계, DB 단순화, 4단계 1차, 공용 DB 보호에서 문제 35건을 기록했고, 모두 해결하거나 우회했다. 원인을 끝까지 확인하지 못한 항목은 표에 그렇게 적었다.
 
 | 단계 | 건수 | 가장 영향이 컸던 문제 |
 | --- | --- | --- |
@@ -27,6 +27,7 @@ SAFE SHIFT를 개발하면서 겪은 문제와 해결 방법을 단계별로 모
 | 3단계: 신호 수신·표시 | 4 | 착용 중에도 HR 유효·무효가 섞여 들어와 카드가 깜빡임 |
 | DB 단순화(2026-11-06) | 3 | (V2 방식) 최신 코드를 받지 않은 서버 하나가 공용 DB에 실패 기록을 남겨 모든 서버가 켜지지 않음. V1 재작성으로 바꿈 |
 | 4단계: 폰 DB(1차) | 3 | 앱을 다시 설치한 뒤 워치 데이터가 몇 분 동안 들어오지 않음. 워치 연결을 확인하자 들어옴 |
+| 공용 DB 보호(2026-11-09) | 4 | 로컬 `main`이 7커밋 뒤처져, 그 상태로 서버를 켜면 옛 시드가 공용 DB에 실행될 수 있었음 |
 
 다음 규칙을 지키면 같은 문제를 피할 수 있다.
 
@@ -36,7 +37,7 @@ SAFE SHIFT를 개발하면서 겪은 문제와 해결 방법을 단계별로 모
 - 워치 연결 판정은 `connectedNodes` 목록만 믿지 않고 `isNearby`를 함께 본다.
 - 공용 DB에 적용된 Flyway 파일은 고치지 않는다.
 - 스키마를 바꾼 PR이 합쳐지면 `main`을 받은 뒤에 서버를 켠다.
-- 마이그레이션은 `.env`의 공용 DB가 아니라 로컬 MySQL 8.0 컨테이너에서 먼저 시험한다.
+- 평소 개발과 마이그레이션 시험은 로컬 MySQL 8.0(`server/.env`)으로 하고, 공용 DB는 최신 `main`에서 `gradlew bootRunShared`로만 켠다.
 
 ## 0단계: 개발 환경
 
@@ -130,6 +131,17 @@ SHOW TABLES;  -- 아무것도 나오지 않아야 한다
 | EDA 미지원 워치가 1분에 두 번쯤 EDA 트래커를 열다 실패함 | 운영 일정 센서 목록에 `eda`가 있었음 | EDA를 범위에서 빼고 일정에서 `eda`와 `edaDuty`를 지움. 새 일정 적용 뒤 워치가 `acc+hr+ppg+temp_c`만 여는 것을 확인 | 워치가 지원하지 않는 센서는 일정에 넣지 않는다 |
 | Git Bash에서 `adb pull /sdcard/Download/...`로 CSV를 꺼낼 때 경로 오류 | Git Bash가 `/sdcard/...`를 Windows 경로로 바꿈. `MSYS_NO_PATHCONV=1`을 주면 이번에는 PC 쪽 `/c/...` 경로가 안 바뀜 | 기기 경로는 그대로 두고 PC 경로는 `C:\...` 형식으로 줌 | 기기 경로가 들어간 adb 명령은 PowerShell을 쓰거나 PC 경로를 Windows 형식으로 쓴다 |
 
+## 공용 DB 보호(2026-11-09)
+
+DB 문제를 다시 살펴보니 원인이 모두 "최신 `main`이 아닌 코드로 공용 DB에 서버를 켜는 것"이었다. 혼자 브랜치를 오가며 시험해도 같은 일이 생긴다. 그래서 평소 개발은 로컬 MySQL 8.0으로 하고, 공용 DB 값은 `server/.env.shared`로 나눠 `gradlew bootRunShared`로만 켜게 했다(PR #18, [server/README.md](../server/README.md)).
+
+| 증상 | 원인 | 해결 | 재발 방지 |
+| --- | --- | --- | --- |
+| 로컬 `main`이 origin보다 7커밋 뒤처져 있었음. 그 상태로 서버를 켜면 옛 시드가 공용 DB에 다시 실행됨 | PR을 합친 뒤 `main`을 받지 않음. 저장소 바깥 폴더(`lastdance`)에서 `git` 명령을 쳐 `not a git repository`로 실패함 | 저장소 폴더에서 `main`을 받음 | 공용 DB는 `bootRunShared`로만 켜고, 이 작업이 `origin/main`과 다르면 멈춤. `git` 명령은 `safe_shift` 폴더에서 친다 |
+| 처음 만든 `bootRunShared`가 안전장치 검사 전에 `bootRun`을 먼저 실행해 서버가 켜짐(로컬 DB로만 연결됨을 확인) | `bootRun` 작업에서 `classpath`와 `mainClass`를 빌려 와 Gradle이 `bootRun`을 의존 작업으로 실행함 | `bootRunShared`에 `classpath`와 `mainClass`를 직접 지정. `--dry-run`으로 `bootRun`이 빠진 것을 확인 | 실행 작업을 새로 만들면 `--dry-run`으로 실행될 작업 목록을 먼저 본다 |
+| `bootRun`이어도 환경 변수(`DB_HOST`, `SPRING_DATASOURCE_URL`)나 IDE 직접 실행으로 공용 DB에 붙을 수 있음 | Spring은 OS 환경 변수를 `.env`보다 먼저 보고, Gradle 검사는 `shared` 프로필 이름만 봄. IDE 실행은 Gradle을 거치지 않음 | 서버 시작 맨 앞에서 최종 DB 주소를 검사하는 `SharedDbGuard` 추가. 로컬이 아닌 주소는 `bootRunShared`가 넘기는 승인 표시가 있을 때만 붙음. 로컬 컨테이너를 PC 사설 IP로 가리켜 환경 변수·`SPRING_DATASOURCE_URL`·jar 직접 실행 거부와 승인 시 통과를 확인 | 안전장치는 실행 도구가 아니라 서버 코드 안에 둔다 |
+| 커밋하지 않은 새 마이그레이션(예: `V3__test.sql`)이 있어도 `bootRunShared` 검사를 통과함(PR 리뷰에서 발견) | 작업 트리 검사가 `git status --porcelain --untracked-files=no`라 git에 추가하지 않은 파일을 보지 않음. 그 파일은 classpath에 들어가 공용 DB에 적용됨 | 새 파일까지 보도록 `--untracked-files=all`로 바꾸고, `server/src` 안의 `.gitignore`에 걸린 파일도 거부. `main`과 `origin/main`을 이 커밋으로 둔 임시 복제본에서 새 V 파일, 무시된 파일, 추적 파일 수정, 앞선 커밋은 거부되고 깨끗할 때만 켜지는 것을 확인. 다른 브랜치에서 빌드한 V 파일은 브랜치를 바꾸면 Gradle이 `build/`에서 지움을 확인 | 안전장치는 "classpath에 실릴 수 있는 모든 파일" 기준으로 검사한다 |
+
 ## 남은 한계
 
 아래 항목은 고치지 않고 알고 넘어갔다.
@@ -141,7 +153,7 @@ SHOW TABLES;  -- 아무것도 나오지 않아야 한다
 | 인증 | access 토큰 만료 후 로그아웃하면 서버의 refresh 토큰이 남음 | 정해지지 않음 |
 | 서버 실행 | 시드가 적용된 DB에 local 프로필 없이 서버를 띄우면 Flyway 검증에서 멈춤 | 배포 준비 때 |
 | 폰 빌드 | release 빌드는 https 서버가 없어 접속할 수 없음 | https 서버 준비 후 |
-| DB | 공용 DB는 MySQL 8.0, compose는 8.4로 버전이 다름 | 정해지지 않음 |
+| DB | 공용 DB는 MySQL 8.0, compose는 8.4로 버전이 다름 | 해결(2026-11-09 compose를 8.0으로 바꾸고 평소 개발은 로컬 DB로 함) |
 | DB | 이전 APK는 `/api/me`의 `zones`가 없어 계정 메뉴에 '서버에 연결할 수 없습니다'를 표시함 | 팀원이 새 APK를 설치하면 해결 |
 | 워치 통신 | 워치가 잠드는 휴식 조건의 왕복 시간은 재지 않음 | `sleep`을 켜기로 하면 |
 | 워치 통신 | ACK한 청크의 값은 최신값으로만 남고 저장되지 않음(이전의 20초 재전송은 3단계에서 해결) | 4단계에서 해결(2026-11-09 ACK 전에 `vitals.db`에 저장) |
