@@ -13,5 +13,6 @@
 - 아이콘: SAFE SHIFT 로고로 교체했다(워치 앱과 같은 이미지).
 - 서명: 디버그·릴리스 모두 저장소 옆 `signing/`의 팀 키를 쓴다(`android/app/build.gradle.kts`).
 - 워치 통신: `play-services-wearable:19.0.0`을 쓴다. 네이티브는 `WatchLink.kt`, Dart는 `lib/common/watch/watch_link.dart`이고 채널은 `com.safeshift.app/watch` 하나다.
-- 생체 신호: `WatchVitals.kt`가 청크 수신·ACK·신호별 최신값을 맡고, `WatchService.kt`(포그라운드 서비스)가 화면이 꺼져도 수신을 이어 간다. 작업자로 로그인하면 켜고 로그인 화면에서 끈다. 값은 저장하지 않으며 Dart는 `lib/worker/worker_vitals_controller.dart`로 받는다.
+- 생체 신호: `WatchVitals.kt`가 청크 수신·ACK·신호별 최신값을 맡고, `WatchService.kt`(포그라운드 서비스)가 화면이 꺼져도 수신을 이어 간다. 작업자로 로그인하면 켜고 로그인 화면에서 끈다. 재부팅·앱 업데이트 뒤에는 네이티브 작업자 세션이 남아 있을 때만 다시 켠다. Dart는 `lib/worker/worker_vitals_controller.dart`로 최신값을 받는다.
+- 저장(4단계): 받은 값은 `VitalsStore.kt`가 `vitals.db`의 `raw_samples`에 저장하고, 작업자 계정 메뉴 'CSV 내보내기'로 날짜별 CSV를 `Download/`에 만든다(`CsvExport.kt`). 청크는 번호를 `received_chunks`에 함께 남겨 재전송을 두 번 저장하지 않고, 저장에 성공한 청크만 ACK한다(`ChunkIntake.kt`). 시험 폰은 한 사람이 자기 작업자 계정으로만 쓴다(계정 구분이 없어 바꿔 쓰면 데이터가 섞인다).
 - 수신 기록: 생체 값 없이 표본 수와 측정 시각만 남긴다. 꺼내는 방법은 `adb exec-out run-as com.safeshift.app cat files/vitals_log.txt`다.
