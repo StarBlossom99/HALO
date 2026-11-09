@@ -36,6 +36,7 @@ DB 접속 값은 두 파일로 나눈다. 둘 다 git에서 제외된다.
 
 - **평소 개발과 브랜치 시험:** `docker compose up -d --wait`로 로컬 MySQL(공용 DB와 같은 8.0)을 켜고 `gradlew bootRun`. 어느 브랜치든 공용 DB에 영향이 없다.
 - **공용 DB 통합 시험:** `gradlew bootRunShared`. 최신 `main`(origin/main과 같고 커밋하지 않은 변경 없음)에서만 실행되고, 아니면 이유를 알리고 멈춘다. 다른 브랜치의 Flyway 파일과 시드가 공용 DB에 실행되는 사고를 막기 위해서다. `bootRun`에 `shared` 프로필을 넘기면 거부한다.
+- **서버 쪽 검사:** 서버는 시작할 때 최종 DB 주소를 확인해, `localhost`가 아닌 주소는 `bootRunShared`로 켰을 때만 붙는다(`SharedDbGuard`). 환경 변수(`DB_HOST`, `SPRING_DATASOURCE_URL`)나 IDE에서 `ServerApplication`을 바로 실행해 공용 DB 주소가 들어가도 시작을 멈춘다. 운영 배포 때는 운영 프로필에서 이 검사를 끄는 예외가 필요하다.
 
 `gradlew bootRun`은 `local` 프로필로 켜진다. 개발용 JWT 키를 쓰고 시험 계정을 넣는다.
 

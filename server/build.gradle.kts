@@ -68,6 +68,8 @@ tasks.register<org.springframework.boot.gradle.tasks.run.BootRun>("bootRunShared
 	mainClass.set("com.safeshift.server.ServerApplication")
 	classpath = sourceSets["main"].runtimeClasspath
 	systemProperty("spring.profiles.active", "local,shared")
+	// 서버 쪽 SharedDbGuard가 보는 승인 표시. doFirst 검사가 실패하면 서버가 실행되지 않으므로 함께 넘어가지 않는다.
+	systemProperty("safeshift.shared-db-approved", "true")
 	doFirst {
 		if (!File(repoDir, "server/.env.shared").isFile) {
 			throw GradleException("server/.env.shared가 없습니다. 팀 채널의 공용 DB 값으로 만든 뒤 다시 실행하세요.")
