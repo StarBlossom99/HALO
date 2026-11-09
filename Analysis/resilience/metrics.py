@@ -109,11 +109,19 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
     m["start_time"] = s.start.strftime("%H:%M:%S")
     m["end_time"] = s.end.strftime("%H:%M:%S")
     m["labels_complete"] = "Y" if s.complete else "N"
+    # 배터리는 값이 바뀔 때만 기록된다. 세트 시작 전 마지막 값과 세트 시작 사이에 데이터 공백이 있으면
+    # (앱 재연결·다른 세션) 그 값은 오래된 값이므로 세트 안의 첫 값을 쓴다. (11-06 리허설: 오전 90% 가 들어감)
     bat = rows[rows["battery"].notna()]
     before = bat[bat["t"] <= s.start]
     inside = _between(bat, s.start, s.end)
-    m["battery_start"] = (before["battery"].iat[-1] if len(before)
-                          else inside["battery"].iat[0] if len(inside) else np.nan)
+    stale = False
+    if len(before):
+        span = rows[(rows["t"] >= before["t"].iat[-1]) & (rows["t"] <= s.start)]["t"]
+        stale = span.diff().dt.total_seconds().max() > cfg.quality["battery_gap_s"] if len(span) > 1 else False
+    if len(before) and not (stale and len(inside)):
+        m["battery_start"] = before["battery"].iat[-1]
+    else:
+        m["battery_start"] = inside["battery"].iat[0] if len(inside) else np.nan
     upto = bat[bat["t"] <= s.end]
     m["battery_end"] = upto["battery"].iat[-1] if len(upto) else np.nan
 
@@ -137,15 +145,28 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
         m["baseline_rmssd_pairs"] = 0
         m["baseline_acc10s_std_median"] = np.nan
 
-    # 부하 최고 HR: 부하 블록 안 유효 HR 의 이동 중앙값 최고치 (튀는 한 점 방지)
+    # 부하 최고 HR: 부하 블록 + 휴식 시작 후 peak_rest_s 초 안 유효 HR 의 이동 중앙값 최고치 (튀는 한 점 방지)
+    # 계단을 오르는 동안은 워치 HR 이 대부분 무효(status −10)이고, 실제 최고점은 멈춘 직후에 오는 경우가 있다
+    # (11-06 리허설 3세트: 부하 블록 안 최고 154, 휴식 직후 156~160)
     la, lb = s.load_win
+    if s.recovery_win:
+        lb = max(lb, s.recovery_win[0] + pd.Timedelta(seconds=W["peak_rest_s"]))
     lw = _between(hr, la, lb)
     sm = _smooth(lw, W["hr_smooth_samples"])
     m["load_peak_hr"] = sm.max() if len(sm) else np.nan
-    m["load_peak_time"] = sm.idxmax().strftime("%H:%M:%S") if len(sm) else ""
+    peak_t = sm.idxmax() if len(sm) else None
+    m["load_peak_time"] = peak_t.strftime("%H:%M:%S") if peak_t is not None else ""
+
+    # 부하 시간: 블록 길이(버튼 기준)와, 그 안에서 실제로 움직인 시간(가속도 2초 SD > movement_std 인
+    # 첫 칸 ~ 마지막 칸). 버튼 누른 시각 차이(10~20초)를 빼고 세트끼리 오르내린 속도를 비교하려는 값
+    la0, lb0 = s.load_win
+    m["load_block_s"] = (lb0 - la0).total_seconds()
+    mv = acc_std_bins(_between(rows, la0, lb0), 2, 5)
+    mv = mv[(mv.index >= la0) & (mv.index < lb0) & (mv > cfg.accel["movement_std"])]
+    m["load_move_s"] = (mv.index[-1] - mv.index[0]).total_seconds() + 2 if len(mv) else np.nan
 
     # 회복
-    m["recovery_1min_hr"] = m["recovery_rmssd"] = m["recovery_time_s"] = np.nan
+    m["recovery_1min_hr"] = m["recovery_rmssd"] = m["recovery_time_s"] = m["recovery_target_hr"] = np.nan
     m["recovery_ibi_ratio"] = m["recovery_ibi_ratio_valid"] = np.nan
     m["recovery_rmssd_pairs"] = 0
     m["recovery_acc10s_std_median"] = np.nan
@@ -170,14 +191,22 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
         rr = _between(bb, ra + pd.Timedelta(seconds=W["recovery_rmssd_start_s"]), rb)
         m["recovery_rmssd"], m["recovery_rmssd_pairs"] = rmssd(rr, cfg.ibi["min_pairs"])
 
-        if not np.isnan(m["baseline_hr"]):
-            target = m["baseline_hr"] + W["recovered_margin_bpm"]
+        # 회복 소요: 다듬은 HR 이 최고 − (최고 − 기준선) × recovered_fraction 이하가 된 첫 시점 (기본 = 절반 회복)
+        if not np.isnan(m["baseline_hr"]) and not np.isnan(m["load_peak_hr"]):
+            frac = W["recovered_fraction"]
+            target = m["load_peak_hr"] - (m["load_peak_hr"] - m["baseline_hr"]) * frac
+            m["recovery_target_hr"] = target
             sm = _smooth(hw, W["hr_smooth_samples"])
+            # 최고점이 휴식 시작 뒤(첫 30초)에 오면 그 전 값은 보지 않는다. 내려오는 동안 워치 HR 이 걸음 박자에
+            # 잠겨 낮게 찍히다가 멈춘 뒤에야 뛰어오르는 경우, 휴식 시작 순간이 목표 이하로 잡혀 0초가 됐다 (11-09 P2·P3).
+            # 시간은 그대로 휴식 시작부터 잰다
+            if peak_t is not None and peak_t > ra:
+                sm = sm[sm.index >= peak_t]
             hit = sm[sm <= target]
             if len(hit):
                 m["recovery_time_s"] = (hit.index[0] - ra).total_seconds()
             else:
-                notes.append(f"회복 {int((rb - ra).total_seconds())}초 안에 기준선+{W['recovered_margin_bpm']}bpm 미도달")
+                notes.append(f"회복 {int((rb - ra).total_seconds())}초 안에 {frac:.0%} 회복({target:.0f}bpm) 미도달")
 
         accw = acc[(acc.index >= ra) & (acc.index < rb)]
         if len(accw):

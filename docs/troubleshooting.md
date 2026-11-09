@@ -2,6 +2,8 @@
 
 SAFE SHIFT를 개발하면서 겪은 문제와 해결 방법을 단계별로 모은 문서다. 같은 문제가 나면 먼저 이 문서를 찾아본다.
 
+회복탄력성 데이터 수집·분석(`Analysis/`)에서 겪은 문제는 [Analysis/troubleshooting/](../Analysis/troubleshooting/README.md)에 따로 모은다.
+
 ## 기록 규칙
 
 단계의 완료 기준을 모두 통과하면 `main`으로 PR을 올리기 전에 이 문서에 그 단계를 추가하고, 같은 PR에 넣는다. Claude는 따로 요청받지 않아도 이 작업을 한다.

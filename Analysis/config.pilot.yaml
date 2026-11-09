@@ -1,0 +1,13 @@
+# 11-06 저녁 수집 리허설 CSV(data/pilot/) 점검용 설정. 본 수집 config.yaml·현황판은 건드리지 않는다.
+# 실행: python analyze.py data/pilot --config config.pilot.yaml
+# 엑셀: templates/ 빈 양식을 reports/pilot/ 에 복사한 임시 사본에만 쓴다.
+# labels·windows·ibi 등은 지정하지 않아 본 수집 기본값(config.py DEFAULTS = config.yaml 과 같은 값)을 쓴다.
+
+workbook: reports/pilot/회복탄력성_수집현황판_pilot.xlsx
+reports_dir: reports/pilot
+
+days:
+  "2026-11-06": D1
+
+participants:
+  P1: ["4ad4965f"]   # Galaxy Watch8 (RETT) — 리허설용 임시 매핑
