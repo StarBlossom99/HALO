@@ -56,15 +56,6 @@ VitalCardText readingCard(VitalReading? reading, {required String unit, required
   );
 }
 
-/// EDA 카드 내용을 정한다. 미지원 기기는 측정할 수 없으므로 연결 상태와 상관없이 '-'만 보여 준다.
-VitalCardText edaCard(WorkerVitals vitals, String? problem) {
-  if (vitals.edaSupported == false) return const VitalCardText(value: noValueText);
-  if (vitals.edaSupported == null && vitals.eda == null && problem == null) {
-    return const VitalCardText(value: noValueText, detail: '확인 중');
-  }
-  return readingCard(vitals.eda, unit: 'µS', decimals: 2, problem: problem);
-}
-
 /// 작업자 '내 상태' 탭. 3단계에서는 '내 몸의 신호' 카드와 워치 상태만 있다.
 class WorkerStatusTab extends StatefulWidget {
   const WorkerStatusTab({super.key});
@@ -154,7 +145,11 @@ class _WorkerStatusTabState extends State<WorkerStatusTab> {
                   title: '피부 온도',
                   text: readingCard(vitals.temperature, unit: '°C', decimals: 1, problem: problem),
                 ),
-                _VitalCard(title: 'EDA 피부전도도', text: edaCard(vitals, problem)),
+                // EDA 카드 자리(2026-11-09 EDA 제외). 박동마다 바뀌는 마지막 유효 간격을 그대로 보여 준다.
+                _VitalCard(
+                  title: 'IBI 박동 간격',
+                  text: readingCard(vitals.ibi, unit: 'ms', decimals: 0, problem: problem),
+                ),
                 // SpO2는 10단계에서 측정을 넣기 전까지 표시만 해 둔다.
                 const _VitalCard(
                   title: 'SpO₂ 산소포화도',

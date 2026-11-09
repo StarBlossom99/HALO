@@ -77,7 +77,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 진행 상황
 
-- 현재 단계: **3단계까지 완료, 4단계 시작 전(2026-11-06).** 묶음 B(3~5단계) 진행 중이다.
+- 현재 단계: **4단계 진행 중(2026-11-09, 담당: 허재석, 브랜치 `step/04-phone-db`).** 묶음 B(3~5단계) 진행 중이다.
+- EDA 제외(2026-11-09): 분석 범위에서 EDA를 뺀 결정([분석설계_결정사항](docs/분석관련문서/분석설계_결정사항.md))에 맞춰 운영 일정에서 `eda`를 빼고, 작업자 '내 상태'의 EDA 카드를 IBI 카드(마지막 유효 박동 간격, ms)로 바꿨다. IBI 유효 기준은 분석 파트와 같이 status 0, 300~2000ms다. 워치 앱은 바꾸지 않았다(`watch_info`의 `eda`는 계속 오지만 폰이 쓰지 않는다).
 - DB 단순화(2026-11-06, PR #9): 공용 DB를 비우고 V1을 `users`, `refresh_tokens`만 만들도록 다시 썼다(이번 한 번만 적용된 V1을 고친 예외). `/api/me`에서 구역을, 작업자 화면에서 '건강 체크' 탭을 뺐다. 공용 DB 초기화와 새 V1 적용을 마쳤다(2026-11-06 11:15). 팀원은 `main`을 받은 뒤 서버를 켜고, 로컬 MySQL을 쓰던 팀원은 [troubleshooting.md](docs/troubleshooting.md) "DB 단순화"대로 로컬 DB를 지운다. 새 APK 설치 후 다시 로그인해야 한다. 재시험을 마쳤다(2026-11-06, 폰 SM-S926N, 워치 SM-R935N 0.1.13): 2단계 완료 기준 5개와 3단계 HR·피부 온도·배터리·착용 표시를 실기기에서 확인했다.
 - 상태 2단계와 컬럼 정리(2026-11-06, 문서만 변경): 작업자 상태를 정상·경고 2단계로 바꾸고, 새 사유가 열릴 때마다 알림을 만든다. 설계안 컬럼 중 `users`의 로그인 잠금·동의서 버전·철회 시각·워치 모델/앱 버전/등록 시각, `alerts`의 `level`, 폰 `active_reasons.level`을 뺐고 `users.consent_agreed`를 더했다. `alerts.received_at`은 통보 지연을 구간별로 나눠 보려고 남긴다. 로그인 실패 잠금 대신 요청 횟수 제한도 두지 않는다. 같은 사유는 5분 안에 다시 알리지 않는다(SOS·낙상 제외). 모두 아직 만들지 않은 단계(5·6단계 이후)의 컬럼이라 코드와 공용 DB는 바뀌지 않았고 1~3단계 재시험은 필요 없다. PK·FK 이름 통일(`users.id` → `user_id`)은 5단계 마이그레이션 때 적용하며, 그때 서버 테스트와 2단계 로그인 완료 기준을 다시 확인한다.
 - 3단계 완료(2026-11-06, PR #7, 태그 `step-03`, 담당: 허재석): 워치 청크 수신·ACK, 포그라운드 서비스·부팅 리시버, 작업자 '내 상태' 카드 4개(HR, 피부 온도, EDA, SpO2)와 워치 배터리·착용 표시를 만들었다. 값은 메모리에만 둔다. 폰 SM-S926N과 워치 SM-R935N(워치 앱 0.1.13)에서 완료 기준 6개를 확인했다. EDA 지원 여부를 알리려고 워치 앱을 고쳤다(`watch_info`의 `eda`). 로그아웃 뒤에도 리스너가 워치 청크를 받아 ACK하므로 4단계에서 정리한다.
@@ -91,7 +92,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 2026-11-04에 `bio_data/`의 Watch6·Watch7 CSV와 기술 검토로 남긴 항목이다. 확인되면 체크하고 결과를 아래 "Sensor SDK 참고 사항"이나 `docs/`에 반영한다.
 
 - [ ] **Watch8에서도 `green_status` -1 문제가 사라졌는지:** -1 문제는 Watch8(SM-L325N)에서 났는데, 이번 CSV에는 Watch8 기록이 없다. Watch8로 수집해 `ppg_green_status` 분포를 확인한다.
-- [x] **EDA가 수집되지 않는 이유(SM-R935N은 해결):** 2026-11-06 SM-R935N의 지원 트래커 목록에 `EDA_CONTINUOUS`가 없었고 SDK가 `not Supported on this device`로 거절했다. 이 기종은 EDA를 측정할 수 없고 앱은 카드에 `-`를 표시한다. 다른 기종은 아래 내용으로 확인한다. Watch6·Watch7 CSV 세 개 모두 `eda[uS]` 값이 한 건도 없다. 기종이 EDA를 지원하지 않는지, 워치 앱 설정이나 스케줄 문제인지 확인한다. 기존 워치 코드 주석에는 2026-09-18 실기기에서 `EDA_CONTINUOUS`가 지원 목록에 있었다고 적혀 있지만 기종이 없다. EDA가 Watch8 이후만 지원된다면 "Watch8은 EDA는 되지만 PPG가 안 되고, Watch6·7은 반대"일 수 있어, Watch8 재확인 때 함께 본다. EDA는 앱에 보여 줄 신호 4종 중 하나라 결과에 따라 요구사항을 조정해야 할 수 있다.
+- [x] **EDA가 수집되지 않는 이유(SM-R935N은 해결):** 2026-11-06 SM-R935N의 지원 트래커 목록에 `EDA_CONTINUOUS`가 없었고 SDK가 `not Supported on this device`로 거절했다. 이 기종은 EDA를 측정할 수 없다. 2026-11-09 EDA를 범위에서 빼서 더 확인하지 않는다. 다른 기종은 아래 내용으로 확인한다. Watch6·Watch7 CSV 세 개 모두 `eda[uS]` 값이 한 건도 없다. 기종이 EDA를 지원하지 않는지, 워치 앱 설정이나 스케줄 문제인지 확인한다. 기존 워치 코드 주석에는 2026-09-18 실기기에서 `EDA_CONTINUOUS`가 지원 목록에 있었다고 적혀 있지만 기종이 없다. EDA가 Watch8 이후만 지원된다면 "Watch8은 EDA는 되지만 PPG가 안 되고, Watch6·7은 반대"일 수 있어, Watch8 재확인 때 함께 본다. EDA는 앱에 보여 줄 신호 4종 중 하나라 결과에 따라 요구사항을 조정해야 할 수 있다.
 - [ ] **폰 계산 HR1(`hr_raw`)이 드물게 나오는 이유:** 전송 주기 8초마다 나와야 하는데 간격 중앙값이 8~40초였고, 11-03 Watch6 파일은 PPG 약 7만 행에 HR1이 59건뿐이다. 13단계에서 HR1을 쓸지 정하기 전에 원인(추정기 조건, 전송 묶음 등)을 확인한다.
 - [ ] **워치 배터리가 8시간을 버티는지:** Watch6(11-03) 측정 중 73분 동안 84%→70%(시간당 약 11.5%, 완충 시 약 8.7시간)였다. SpO2·알림 화면·진동을 넣기 전 수치라 여유가 거의 없다. 4단계 8시간 수집에서 잰다.
 - [x] **워치에서 매니페스트 등록 `WearableListenerService`가 동작하는지:** 동작한다(2026-11-05, SM-R935N). 결과는 아래 "워치·폰 통신 규칙"에 있다.
@@ -140,9 +141,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | PPG Green | `ppg_green[raw]`, `ppg_green_status[code]` | `PPG_CONTINUOUS` | 25Hz | status 0 |
 | 3축 가속도 | `acc_x[raw]`, `acc_y[raw]`, `acc_z[raw]` | `ACCELEROMETER_CONTINUOUS` | 25Hz | 상태 코드 없음 |
 | 심박(삼성 HR, HR2) | `hr_device[bpm]`, `hr_device_status[code]` | `HEART_RATE_CONTINUOUS` | 약 1Hz | status 1 |
-| 박동 간격(IBI) | `ibi_list[ms]`, `ibi_status_list[code]` | `HEART_RATE_CONTINUOUS` | HR과 함께 | `;`로 구분된 목록, status 의미는 SDK 문서 확인 필요 |
+| 박동 간격(IBI) | `ibi_list[ms]`, `ibi_status_list[code]` | `HEART_RATE_CONTINUOUS` | HR과 함께. SM-R935N(2026-11-09) 측정 중 1분에 51~73개 | `;`로 구분된 목록. status 0만 쓴다(분석 파트 기준, 300~2000ms). SM-R935N에서 0이 약 65~77%, 나머지는 대부분 -1이었다 |
 | 피부·주변 온도 | `temp_object[degC]`, `temp_ambient[degC]`, `temp_status[code]` | `SKIN_TEMPERATURE_CONTINUOUS`(기본), `SKIN_TEMPERATURE_ON_DEMAND` | 약 120초(측정 주기당 1회, Watch6 실측, SM-R935N 2026-11-06 120초) | status 0 |
-| 피부 전도도(EDA) | `eda[uS]`, `eda_status[code]` | `EDA_CONTINUOUS` | 기본 60초 중 30초만 켬. Watch6·Watch7 수집에서는 값 없음 | status 의미 미문서화 |
+| 피부 전도도(EDA) | `eda[uS]`, `eda_status[code]` | `EDA_CONTINUOUS` | 기본 60초 중 30초만 켬. Watch6·Watch7 수집에서는 값 없음. 새 앱은 2026-11-09부터 측정하지 않음 | status 의미 미문서화 |
 | 혈중 산소(SpO2) | `spo2[%]`, `spo2_hr[bpm]`, `spo2_status[code]` | `SPO2_ON_DEMAND` | 현재 미측정 | 스케줄에 없어 대부분 빈칸. 들어와도 값 0·status -4인 경우가 있었음 |
 | 폰 계산 심박(HR1) | `hr_raw[bpm]` | 폰이 PPG Green으로 계산 | 2초 또는 전송 주기(기본 8초) | 0.5~4Hz 필터, 최근 8초 구간 |
 | 폰 계산 HRV | `hrv_rmssd[ms]` | 폰이 HR1의 RR 간격으로 계산 | HR1과 함께 | 최근 RR 60개의 RMSSD, 삼성 IBI는 쓰지 않음 |
@@ -158,7 +159,7 @@ CSV를 읽을 때 주의할 점:
 - 측정 주기 변경 시점은 `ppg_send_interval`, `set_temp`, `set_rest`, `set_ppg` 열에 남는다. `set_ppg`는 측정 시간을 뜻하고, 앱 0.1.67부터 `set_temp`는 항상 0이다.
 - 수집 화면의 라벨은 `label_block`, `label_posture`, `memo`, `wrist` 열에 들어간다. `label_*`는 블록 안의 모든 행에 들어가고, `memo`와 `wrist`는 기록 시각 이후 첫 행에만 들어간다.
 - 수집 파일마다 `ppg_green_status` 분포를 먼저 확인한다. -1이 섞이면 `hr_raw`와 `hrv_rmssd`가 나오지 않을 수 있다.
-- 피부 온도 주기는 Watch6 실측(약 120초)이다. EDA는 지원 기종에서 첫 수집 때 주기를 재서 표를 갱신한다.
+- 피부 온도 주기는 Watch6 실측(약 120초)이다. EDA는 2026-11-09 범위에서 뺐다.
 - 실측 CSV는 저장소의 `bio_data/`에 두며, 생체 데이터라 `.gitignore`로 제외되어 있다.
 
 ## 신호 처리 기준(원 기획서)

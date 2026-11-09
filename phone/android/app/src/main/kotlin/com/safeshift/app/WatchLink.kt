@@ -46,10 +46,6 @@ object WatchLink {
     private const val SCHEDULE_MEASURE_MS = 105_000L
     private const val SCHEDULE_REST_MS = 15_000L
 
-    // EDA는 기존 기본값대로 60초 중 30초만 켠다.
-    private const val EDA_ON_MS = 30_000L
-    private const val EDA_PERIOD_MS = 60_000L
-
     // PONG을 기다리는 최대 시간. 넘기면 NOT_RESPONDING이다.
     private const val PING_TIMEOUT_MS = 5_000L
 
@@ -213,13 +209,15 @@ object WatchLink {
         if (round.roundTripMs.size == 2) finishTest() else handler.postDelayed(testTimeout, SECOND_REPLY_GRACE_MS)
     }
 
-    /** 측정 단계 이름이 [measureName]인 운영 일정(측정 105초 + 휴식 15초) JSON을 만든다. */
+    /**
+     * 측정 단계 이름이 [measureName]인 운영 일정(측정 105초 + 휴식 15초) JSON을 만든다.
+     * EDA는 범위에서 뺐으므로(2026-11-09) 센서 목록에 넣지 않는다. 워치는 목록에 없는 트래커를 열지 않는다.
+     */
     private fun scheduleJson(measureName: String): String =
         """{"steps":[""" +
             """{"name":"$measureName","ms":$SCHEDULE_MEASURE_MS,""" +
-            """"sensors":["ppg","temp_c","acc","hr","eda"]},""" +
-            """{"name":"rest","ms":$SCHEDULE_REST_MS,"sensors":[]}],""" +
-            """"edaDuty":{"onMs":$EDA_ON_MS,"periodMs":$EDA_PERIOD_MS}}"""
+            """"sensors":["ppg","temp_c","acc","hr"]},""" +
+            """{"name":"rest","ms":$SCHEDULE_REST_MS,"sensors":[]}]}"""
 
     /**
      * 1단계 측정용. 휴식 단계의 왕복 시간을 재려고 워치에 105초 측정 + 15초 휴식 일정을 보낸다.

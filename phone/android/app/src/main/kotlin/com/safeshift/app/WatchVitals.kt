@@ -32,16 +32,21 @@ object WatchVitals {
     private const val PATH_ACC = "/psafety/samsung/acc"
     private const val PATH_HR_DEVICE = "/psafety/samsung/hr_device"
     private const val PATH_TEMPERATURE = "/psafety/samsung/temperature"
-    private const val PATH_EDA = "/psafety/samsung/eda"
     private const val PATH_BATTERY = "/psafety/samsung/battery"
     private const val PATH_WEAR = "/psafety/samsung/wear"
     private const val PATH_WATCH_INFO = "/psafety/samsung/watch_info"
 
-    // 유효한 값의 상태 코드. CLAUDE.md "수집 생체 신호" 표를 따른다. EDA는 의미가 문서화되지 않아
-    // 다른 센서와 같은 0으로 두었다.
+    // 유효한 값의 상태 코드. CLAUDE.md "수집 생체 신호" 표를 따른다. IBI는 분석 파트 기준(status 0)이다.
     private const val HR_STATUS_VALID = 1
     private const val TEMP_STATUS_VALID = 0
-    private const val EDA_STATUS_VALID = 0
+    private const val IBI_STATUS_VALID = 0
+
+    // 이 범위 밖의 IBI(ms)는 상태 코드가 유효해도 버린다. Analysis/config.yaml의 `ibi`와 같은 값이다.
+    private const val IBI_MIN_MS = 300.0
+    private const val IBI_MAX_MS = 2_000.0
+
+    // 범위를 벗어난 IBI에 붙이는 상태 코드. SDK가 쓰지 않는 값이며 상태 코드 분포에서 따로 보인다.
+    private const val IBI_STATUS_OUT_OF_RANGE = -100
 
     // 청크를 받은 뒤 이만큼 기다렸다가 ACK를 한 번에 보낸다.
     private const val ACK_DELAY_MS = 300L
@@ -112,11 +117,10 @@ object WatchVitals {
     // 신호별 최신값.
     private val hr = Signal(HR_STATUS_VALID)
     private val temperature = Signal(TEMP_STATUS_VALID)
-    private val eda = Signal(EDA_STATUS_VALID)
+    private val ibi = Signal(IBI_STATUS_VALID)
     private var batteryPercent: Int? = null
     private var charging: Boolean? = null
     private var worn: Boolean? = null
-    private var edaSupported: Boolean? = null
     private var watchVersion: String? = null
     private var lastReceivedAt: Long? = null
 
@@ -160,11 +164,10 @@ object WatchVitals {
         worker.post {
             hr.clear()
             temperature.clear()
-            eda.clear()
+            ibi.clear()
             batteryPercent = null
             charging = null
             worn = null
-            edaSupported = null
             watchVersion = null
             lastReceivedAt = null
             scheduleSent = false
@@ -191,7 +194,7 @@ object WatchVitals {
             VitalsLog.write(
                 appContext,
                 "summary samples=$counts status=$statusCounts battery=$batteryPercent worn=$worn " +
-                    "edaSupported=$edaSupported lastReceivedAt=$lastReceivedAt",
+                    "lastReceivedAt=$lastReceivedAt",
             )
             counts.clear()
             statusCounts.clear()
@@ -232,9 +235,12 @@ object WatchVitals {
     private fun dispatch(path: String, json: String) {
         lastReceivedAt = System.currentTimeMillis()
         when (path) {
-            PATH_HR_DEVICE -> collect(hr, JSONArray(json), "hr") { it.getDouble("bpm") }
+            PATH_HR_DEVICE -> {
+                val samples = JSONArray(json)
+                collect(hr, samples, "hr") { it.getDouble("bpm") }
+                collectIbi(samples)
+            }
             PATH_TEMPERATURE -> collect(temperature, JSONArray(json), "temperature") { it.getDouble("objectTemp") }
-            PATH_EDA -> collect(eda, JSONArray(json), "eda") { it.getDouble("skinConductance") }
             PATH_PPG_RAW -> countPpg(JSONArray(json))
             PATH_ACC -> logBatch("acc", JSONArray(json))
             PATH_BATTERY -> {
@@ -257,6 +263,33 @@ object WatchVitals {
             countStatus(name, status)
         }
         logBatch(name, samples)
+    }
+
+    /**
+     * HR 묶음 [samples]에 담긴 박동 간격(IBI)을 [ibi]에 반영한다. 표본마다 `ibi`와 `ibiStatus`가 같은
+     * 순서의 목록이고, 화면이 꺼져 있으면 묶음 전체의 목록이 첫 표본에만 담긴다. 같은 표본의 간격은
+     * 측정 시각이 같으므로 목록의 마지막 유효 간격이 최신값이 된다.
+     */
+    private fun collectIbi(samples: JSONArray) {
+        for (index in 0 until samples.length()) {
+            val sample = samples.getJSONObject(index)
+            val intervals = sample.optJSONArray("ibi") ?: continue
+            val statuses = sample.optJSONArray("ibiStatus")
+            val measuredAt = sample.getLong("t")
+            for (beat in 0 until intervals.length()) {
+                val intervalMs = intervals.getDouble(beat)
+                // 상태 코드 목록이 짧으면 그 간격은 유효한지 알 수 없으므로 범위 밖과 같이 버린다.
+                val sdkStatus = statuses?.optInt(beat, IBI_STATUS_OUT_OF_RANGE) ?: IBI_STATUS_OUT_OF_RANGE
+                val status = if (sdkStatus == IBI_STATUS_VALID && intervalMs !in IBI_MIN_MS..IBI_MAX_MS) {
+                    IBI_STATUS_OUT_OF_RANGE
+                } else {
+                    sdkStatus
+                }
+                ibi.add(intervalMs, measuredAt, status)
+                countStatus("ibi", status)
+            }
+            counts["ibi"] = (counts["ibi"] ?: 0) + intervals.length()
+        }
     }
 
     /** 신호 [name]의 상태 코드 [status] 표본을 하나 센다. */
@@ -286,8 +319,7 @@ object WatchVitals {
     /** 워치 앱 정보를 기억한다. 이 메시지는 측정 서비스가 돌 때만 오므로 이때 운영 일정을 보낸다. */
     private fun onWatchInfo(info: JSONObject) {
         watchVersion = info.optString("version")
-        edaSupported = if (info.has("eda")) info.getBoolean("eda") else edaSupported
-        VitalsLog.write(appContext, "watchInfo version=$watchVersion edaSupported=$edaSupported")
+        VitalsLog.write(appContext, "watchInfo version=$watchVersion")
         if (scheduleSent) return
         scheduleSent = true
         WatchLink.sendOperatingSchedule(appContext) { sent ->
@@ -311,10 +343,9 @@ object WatchVitals {
         "temperature" to temperature.value,
         "temperatureAt" to temperature.shownAt,
         "temperatureValid" to temperature.valid,
-        "eda" to eda.value,
-        "edaAt" to eda.shownAt,
-        "edaValid" to eda.valid,
-        "edaSupported" to edaSupported,
+        "ibi" to ibi.value,
+        "ibiAt" to ibi.shownAt,
+        "ibiValid" to ibi.valid,
         "battery" to batteryPercent,
         "charging" to charging,
         "worn" to worn,
