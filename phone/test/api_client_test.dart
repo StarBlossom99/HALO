@@ -17,9 +17,12 @@ void main() {
   // 토큰이 만료된 API 응답.
   final expiredResponse = jsonResponse(401, {'success': false, 'message': '로그인이 필요합니다'});
 
+  late FakeNativeAuth native;
+
   setUp(() async {
     FlutterSecureStorage.setMockInitialValues({});
-    await logIn();
+    native = FakeNativeAuth()..install();
+    await logIn(native);
   });
   tearDown(clearSession);
 
@@ -35,10 +38,8 @@ void main() {
   });
 
   test('401이면 토큰을 갱신하고 새 토큰으로 다시 보낸다', () async {
+    // 갱신은 네이티브가 하고 access-2를 돌려준다.
     final result = await withServer((request) {
-      if (request.url.path == '/api/auth/refresh') {
-        return tokenResponse(access: 'access-2', refresh: 'refresh-2');
-      }
       return request.headers['Authorization'] == 'Bearer access-2' ? meResponse : expiredResponse;
     }, () => client.get('/api/me', (data) => data as String));
 
@@ -50,6 +51,7 @@ void main() {
     var expired = 0;
     final subscription = client.onSessionExpired.listen((_) => expired++);
     addTearDown(subscription.cancel);
+    native.refreshAnswer = 'REJECTED';
 
     final call = withServer(
       (_) => expiredResponse,
@@ -63,10 +65,8 @@ void main() {
   });
 
   test('갱신 중 서버에 닿지 못하면 세션을 유지한다', () async {
-    final call = withServer((request) {
-      if (request.url.path == '/api/auth/refresh') return jsonResponse(503, {});
-      return expiredResponse;
-    }, () => client.get('/api/me', (data) => data as String));
+    native.refreshAnswer = 'UNREACHABLE';
+    final call = withServer((_) => expiredResponse, () => client.get('/api/me', (data) => data as String));
 
     await expectLater(call, throwsA(isA<ApiException>().having((e) => e.statusCode, 'statusCode', 0)));
     expect(auth.isLoggedIn, isTrue);

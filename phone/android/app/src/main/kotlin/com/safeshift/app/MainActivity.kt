@@ -22,6 +22,8 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         WatchLink.ensureListening(applicationContext)
+        // 로그인 세션 채널. 토큰은 네이티브가 저장하고 갱신한다(AuthChannel.kt).
+        AuthChannel.register(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         // Dart의 호출 이름을 WatchLink의 기능으로 연결한다.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, WATCH_CHANNEL)
             .setMethodCallHandler { call, result ->
