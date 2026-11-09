@@ -2,8 +2,8 @@
 
 작업자·관리자 공용 Flutter 폰 앱(`com.safeshift.app`). 스플래시 → 로그인 → 역할별 탭 순서로 이동한다. 탭 내용은 이후 단계에서 채운다. 워치 디버그 화면(`lib/common/debug/`)은 작업자 계정 메뉴의 "워치 디버그"로 들어간다.
 
-- 실행: `flutter run --dart-define=API_BASE_URL=http://서버주소:8080` / APK: `flutter build apk --debug --dart-define=API_BASE_URL=http://서버주소:8080`
-- 서버 주소: 빌드할 때 넣는다. USB로 연결한 폰은 `adb reverse tcp:8081 tcp:8081`을 하고 `http://localhost:8081`을 쓰면 PC 방화벽 설정이 필요 없다(포트는 서버 포트에 맞춘다).
+- 실행: `flutter run` / APK: `flutter build apk --debug`. 서버 주소 기본값은 `http://localhost:8081`이다.
+- 서버 주소: 개발 중에는 `http://localhost:8081`로 통일한다(2026-11-09). 폰에서 `adb reverse tcp:8081 tcp:8081`을 하면 PC의 서버로 이어져, 누가 빌드한 APK든 쓸 수 있고 Wi-Fi·방화벽 설정이 필요 없다. 다시 꽂거나 재부팅하면 풀리므로 다시 한다. 다른 서버에 붙일 때만 `--dart-define=API_BASE_URL=http://주소:포트`를 넘긴다. 자세한 방법은 [docs/setup.md](../docs/setup.md) "폰에서 PC 서버에 붙기".
 - `http://`는 debug 빌드에서만 허용한다(`android/app/src/debug/AndroidManifest.xml`). release 빌드는 https 서버가 필요하다.
 - 로그인: 세션은 `lib/common/auth/auth_service.dart`, 로그인이 필요한 API 호출은 `lib/common/api/api_client.dart`가 맡는다. 서버가 토큰을 거절했을 때만 세션을 지우고, 서버에 닿지 못하면 유지한다.
 - 아이콘: SAFE SHIFT 로고로 교체했다(워치 앱과 같은 이미지).
