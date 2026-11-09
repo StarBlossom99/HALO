@@ -373,3 +373,39 @@ def test_label_fix_restores_missed_load_block(tmp_path):
     assert float(df.loc["P2_D1_1", "baseline_hr"]) == pytest.approx(70, abs=0.5)
     assert float(df.loc["P2_D1_1", "load_peak_hr"]) == pytest.approx(130, abs=0.5)
     assert "라벨 보정" in df.loc["P2_D1_1", "notes"]
+
+
+def test_label_fix_applies_to_its_own_participant_only(tmp_path):
+    # 참가자가 여럿일 때 보정이 다른 참가자 데이터에 붙지 않아야 함 (11-09: 직전 묶음 참가자 보정이 적용되던 문제)
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    ok = make_csv(tmp_path / "a" / "ok.csv", starts=("09:00:00",), device="Galaxy Watch8 (TEST) (aaaa1111)")
+    missed = make_csv(tmp_path / "b" / "missed.csv", starts=("09:00:00",))
+    missed.write_text(missed.read_text(encoding="utf-8-sig").replace(",기타,", ",안정 앉음,"), encoding="utf-8-sig")
+    cfg_path = write_config(tmp_path, 'label_fixes:\n  - "P2 2026-11-10 09:03:00 09:05:30 선 채 팔 작업"\n')
+    cfg_path.write_text(cfg_path.read_text(encoding="utf-8").replace(
+        'participants:\n  P2: ["abcd1234"]\n', 'participants:\n  P1: ["aaaa1111"]\n  P2: ["abcd1234"]\n'), encoding="utf-8")
+    assert analyze.main([str(ok), str(missed), "--config", str(cfg_path), "--no-plots", "--no-excel"]) == 0
+    df = _summary(tmp_path).set_index("set_id")
+    assert sorted(df.index) == ["P1_D1_1", "P2_D1_1"]
+    assert (df["labels_complete"] == "Y").all()
+    assert "라벨 보정" in df.loc["P2_D1_1", "notes"]
+    assert "라벨 보정" not in str(df.loc["P1_D1_1", "notes"])
+
+
+def test_recovery_time_counts_from_after_late_peak(synth, tmp_path):
+    # 내려오는 동안 워치 HR 이 낮게(95) 잠겨 있다가 멈추고 8초 뒤에 실제 값으로 뛰어오르는 경우 (11-09 P2·P3).
+    # 휴식 시작 순간 95 가 목표 이하라도 0초가 아니라, 최고점 뒤에 목표 이하가 된 시점이어야 한다.
+    cfg = load_config(write_config(tmp_path))
+    rows = load_csv(synth).rows.copy()
+    hr = rows["hr_device"].notna()
+    t = rows["t"]
+    locked = hr & (((t >= pd.Timestamp("2026-11-10 09:04:00")) & (t < pd.Timestamp("2026-11-10 09:05:30"))) |
+                   ((t >= pd.Timestamp("2026-11-10 09:05:30")) & (t < pd.Timestamp("2026-11-10 09:05:38"))))
+    rows.loc[locked, "hr_device"] = 95
+    beats = apply_filters(extract_beats(rows), **cfg.ibi)
+    sets, _ = find_sets(find_blocks(rows), cfg.labels, cfg.windows)
+    m = set_metrics(rows, beats, sets[0], cfg)
+    # 최고 = 휴식 9초 무렵 121 (5개 이동 중앙값), 목표 = 121 − (121 − 70)/2 = 95.5 → 72 + 58·e^(−t/60) ≤ 95.5 → t ≈ 54초
+    assert m["load_peak_hr"] == pytest.approx(121, abs=1.5)
+    assert m["recovery_time_s"] == pytest.approx(54, abs=4)

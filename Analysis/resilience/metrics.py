@@ -154,7 +154,8 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
     lw = _between(hr, la, lb)
     sm = _smooth(lw, W["hr_smooth_samples"])
     m["load_peak_hr"] = sm.max() if len(sm) else np.nan
-    m["load_peak_time"] = sm.idxmax().strftime("%H:%M:%S") if len(sm) else ""
+    peak_t = sm.idxmax() if len(sm) else None
+    m["load_peak_time"] = peak_t.strftime("%H:%M:%S") if peak_t is not None else ""
 
     # 부하 시간: 블록 길이(버튼 기준)와, 그 안에서 실제로 움직인 시간(가속도 2초 SD > movement_std 인
     # 첫 칸 ~ 마지막 칸). 버튼 누른 시각 차이(10~20초)를 빼고 세트끼리 오르내린 속도를 비교하려는 값
@@ -196,6 +197,11 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
             target = m["load_peak_hr"] - (m["load_peak_hr"] - m["baseline_hr"]) * frac
             m["recovery_target_hr"] = target
             sm = _smooth(hw, W["hr_smooth_samples"])
+            # 최고점이 휴식 시작 뒤(첫 30초)에 오면 그 전 값은 보지 않는다. 내려오는 동안 워치 HR 이 걸음 박자에
+            # 잠겨 낮게 찍히다가 멈춘 뒤에야 뛰어오르는 경우, 휴식 시작 순간이 목표 이하로 잡혀 0초가 됐다 (11-09 P2·P3).
+            # 시간은 그대로 휴식 시작부터 잰다
+            if peak_t is not None and peak_t > ra:
+                sm = sm[sm.index >= peak_t]
             hit = sm[sm <= target]
             if len(hit):
                 m["recovery_time_s"] = (hit.index[0] - ra).total_seconds()

@@ -115,6 +115,13 @@ def main(argv=None) -> int:
     for (who, date), recs in sorted(groups.items()):
         rec = merge_recordings(recs)
         rows = rec.rows
+        pid = who_mapped[who]  # 보정 고르기 전에 이 묶음의 참가자로 (전에는 직전 묶음 참가자 보정이 적용됐음)
+        day = cfg.day_for(pid, date)
+        seen_groups.add((pid or "", date))
+        tag = f"{pid or 'P?'}_{day or date}"
+        print(f"\n=== {who} · {date} ({tag}) · {len(rows):,}줄 ===")
+        if day is None:
+            print(f"  [경고] 날짜 {date} 의 일차 매핑 없음 → config days 확인")
         fixes = [f for f in cfg.label_fixes if pid and f.pid == pid and f.date == date]
         if fixes:
             rows = rows.copy()
@@ -122,13 +129,6 @@ def main(argv=None) -> int:
                 sel = (rows["t"] >= f.start) & (rows["t"] < f.end)
                 rows.loc[sel, "label_block"] = f.label
                 print(f"  [라벨 보정] {f.start:%H:%M:%S}–{f.end:%H:%M:%S} → '{f.label}' ({int(sel.sum()):,}줄, config label_fixes)")
-        pid = who_mapped[who]
-        day = cfg.day_for(pid, date)
-        seen_groups.add((pid or "", date))
-        tag = f"{pid or 'P?'}_{day or date}"
-        print(f"\n=== {who} · {date} ({tag}) · {len(rows):,}줄 ===")
-        if day is None:
-            print(f"  [경고] 날짜 {date} 의 일차 매핑 없음 → config days 확인")
 
         beats = apply_filters(extract_beats(rows), **cfg.ibi)
         hr = hr_series(rows)
