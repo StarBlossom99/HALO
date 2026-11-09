@@ -23,4 +23,13 @@ plugins {
     id("org.jetbrains.kotlin.android") version "2.4.0" apply false
 }
 
+// 팀 빌드는 JDK 21로만 한다(docs/setup.md "JDK 21 맞추기"). 다른 JDK로 켜지면 알아보기 어려운 오류 대신 여기서 멈춘다.
+if (JavaVersion.current().majorVersion != "21") {
+    throw GradleException(
+        "폰은 JDK 21로 빌드해야 합니다. 지금 Gradle은 JDK ${JavaVersion.current().majorVersion}" +
+            "(${System.getProperty("java.home")})로 실행 중입니다. flutter config --jdk-dir <JDK 21 경로>, " +
+            "JAVA_HOME, Android Studio의 Gradle JDK를 21로 바꾸세요."
+    )
+}
+
 include(":app")

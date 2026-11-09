@@ -55,6 +55,8 @@ flutter --version
 
 빌드는 **JDK 21에서만** 한다. 워치 빌드의 Gradle 8.12는 JDK 25에서 돌지 않고, 폰·서버도 같은 JDK로 빌드해야 결과가 같다. Android Studio에 들어 있는 JDK(JBR)는 버전이 25일 수 있으므로, 그렇다면 JDK 21을 따로 설치해 쓰고 `JAVA_HOME`과 Android Studio의 **Gradle JDK**를 21로 맞춘다. `Unsupported class file major version 69` 같은 오류가 나면 JDK 25로 빌드하고 있다는 뜻이다.
 
+폰(`phone/android/settings.gradle.kts`)과 워치(`watch/settings.gradle.kts`) 빌드는 시작할 때 Gradle이 실행 중인 JDK를 검사해, 21이 아니면 지금 JDK 버전과 경로를 알리고 멈춘다(2026-11-09). 워치는 JDK 25에서 이 검사 전에 위 오류로 먼저 멈출 수 있다. 서버는 `build.gradle.kts`의 toolchain이 JDK 21로 컴파일·실행하므로 따로 검사하지 않는다. Flutter가 쓰는 JDK는 `flutter doctor -v`의 `Java binary at`으로 확인하고, 21이 아니면 `flutter config --jdk-dir <JDK 21 경로>`로 바꾼다.
+
 #### Windows: JDK 21 설정
 
 1. 설치되어 있는지 찾는다.
