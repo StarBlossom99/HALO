@@ -6,8 +6,17 @@ enum class RefreshOutcome { REFRESHED, REJECTED, UNREACHABLE }
 /** 로그인 결과. 실패하면 [message]를 화면에 보여 준다. */
 data class LoginResult(val session: Session?, val message: String?)
 
-/** 세션 저장소. 실제로는 [AuthStore], 테스트에서는 메모리 구현을 쓴다. */
+/** 저장된 세션을 지금은 읽을 수 없지만 지우면 안 되는 경우(Keystore 일시 오류 등). */
+class SessionUnavailableException(cause: Throwable) : Exception(cause)
+
+/**
+ * 세션 저장소. 실제로는 [AuthStore], 테스트에서는 메모리 구현을 쓴다. 여러 스레드에서 동시에 읽어도 된다.
+ */
 interface SessionStore {
+    /**
+     * 저장된 세션. 없거나 다시는 풀 수 없으면(백업 복원, 키 분실, 손상) null이다. 지금만 읽을 수 없으면
+     * [SessionUnavailableException]을 던지고 저장값은 남긴다.
+     */
     fun load(): Session?
     fun save(session: Session)
 
@@ -25,21 +34,27 @@ interface SessionStore {
  * 로그인 세션의 주인. 토큰을 읽고 바꾸는 곳은 앱 전체에서 여기 하나다(2026-11-09).
  *
  * refresh 토큰은 한 번 쓰면 서버에서 지워진다. Flutter 화면과 네이티브 서비스(6단계 상태 전송·하트비트)가
- * 각자 갱신하면 늦은 쪽이 거절되어 멀쩡한 세션이 끝난다. 그래서 모든 갱신이 이 객체를 거치고, 함수마다
- * 잠금을 걸어 한 번에 하나씩 처리한다. 메인 스레드에서 부르지 않는다(서버 응답을 최대 10초 기다린다).
+ * 각자 갱신하면 늦은 쪽이 거절되어 멀쩡한 세션이 끝난다. 그래서 모든 갱신이 이 객체를 거치고, 세션을
+ * 바꾸는 함수(로그인·갱신·로그아웃·이전)는 잠금을 걸어 한 번에 하나씩 처리한다. 메인 스레드에서 부르지
+ * 않는다(서버 응답을 최대 10초 기다린다).
+ *
+ * 읽기([current], [lastLoginId])와 [configure]는 잠금을 걸지 않는다. 갱신이 서버를 기다리는 동안 앱 시작이
+ * 막히지 않게 하기 위해서다(PR #23 리뷰). 갱신 중에 읽으면 옛 토큰이 나올 수 있지만, 그 토큰으로 401을 받아
+ * [refresh]를 부르면 이미 바뀐 것을 보고 서버에 다시 보내지 않는다.
  */
 class AuthCore(private val store: SessionStore, private val server: AuthServer) {
 
-    /** 저장된 세션. 없으면 null이다. */
-    @Synchronized
-    fun current(): Session? = store.load()
+    /** 저장된 세션. 없거나 지금 읽을 수 없으면 null이다. 읽을 수 없을 때도 저장값은 지우지 않는다. */
+    fun current(): Session? = try {
+        store.load()
+    } catch (e: SessionUnavailableException) {
+        null
+    }
 
     /** 마지막으로 로그인한 아이디. */
-    @Synchronized
     fun lastLoginId(): String? = store.lastLoginId
 
     /** 서버 주소를 기억한다. */
-    @Synchronized
     fun configure(baseUrl: String) {
         store.baseUrl = baseUrl
     }
@@ -64,11 +79,16 @@ class AuthCore(private val store: SessionStore, private val server: AuthServer) 
      *
      * 저장된 토큰이 이미 그것과 다르면 다른 쪽이 먼저 갱신한 것이므로 서버에 보내지 않고 REFRESHED를
      * 돌려준다. 부른 쪽은 [current]로 새 토큰을 읽는다. 서버가 거절하면 세션을 지운다. 그 refresh 토큰은
-     * 다시 쓸 수 없기 때문이다. 서버에 닿지 못하면 세션을 그대로 둔다.
+     * 다시 쓸 수 없기 때문이다. 서버에 닿지 못하거나 저장값을 지금 읽을 수 없으면 세션을 그대로 둔다.
      */
     @Synchronized
     fun refresh(staleAccessToken: String?): RefreshOutcome {
-        val session = store.load() ?: return RefreshOutcome.REJECTED
+        val session = try {
+            store.load()
+        } catch (e: SessionUnavailableException) {
+            // REJECTED로 답하면 부른 쪽이 로그아웃하며 저장값을 지운다.
+            return RefreshOutcome.UNREACHABLE
+        } ?: return RefreshOutcome.REJECTED
         if (staleAccessToken != null && session.accessToken != staleAccessToken) return RefreshOutcome.REFRESHED
         val baseUrl = store.baseUrl ?: return RefreshOutcome.UNREACHABLE
         return when (val response = server.refresh(baseUrl, session.refreshToken)) {
@@ -87,7 +107,8 @@ class AuthCore(private val store: SessionStore, private val server: AuthServer) 
     /** 서버의 refresh 토큰을 지우고 폰 세션도 지운다. 서버 호출이 실패해도 폰 세션은 지운다. */
     @Synchronized
     fun logout() {
-        val session = store.load()
+        // 로그아웃은 사용자가 고른 것이므로 저장값을 읽지 못해도 지운다. 서버 호출만 건너뛴다.
+        val session = current()
         val baseUrl = store.baseUrl
         if (session != null && baseUrl != null) server.logout(baseUrl, session.accessToken)
         store.clear()
@@ -99,6 +120,8 @@ class AuthCore(private val store: SessionStore, private val server: AuthServer) 
      */
     @Synchronized
     fun importLegacy(session: Session?, loginId: String?) {
+        // 지금 세션을 읽을 수 없으면 load()가 던진 예외로 멈추고 덮어쓰지 않는다. Flutter는 예전 값을 지우지
+        // 않으므로 다음 시작 때 다시 시도한다.
         if (session != null && store.load() == null) store.save(session)
         if (store.lastLoginId == null) store.lastLoginId = session?.loginId ?: loginId
     }

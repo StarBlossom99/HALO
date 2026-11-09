@@ -25,19 +25,25 @@ object AuthSession {
 }
 
 /**
- * Flutter의 `AuthService`가 부르는 채널. 서버 호출은 작업 스레드 하나에서 차례로 처리하고 결과는 메인
- * 스레드에서 돌려준다. 채널 이름은 lib/common/auth/auth_service.dart와 같아야 한다.
+ * Flutter의 `AuthService`가 부르는 채널. 결과는 메인 스레드에서 돌려준다. 채널 이름은
+ * lib/common/auth/auth_service.dart와 같아야 한다.
+ *
+ * 서버를 부르는 호출(로그인·갱신·로그아웃)은 작업 스레드 하나에서 차례로 처리한다. 앱 시작의 `restore`는
+ * 저장값만 읽으므로 따로 처리한다. 네이티브 서비스가 갱신으로 서버를 기다리는 중(최대 10초)에 앱을 켜도
+ * 시작이 그 뒤에서 기다려 5초 제한에 걸리지 않게 하기 위해서다(PR #23 리뷰).
  */
 object AuthChannel {
     const val NAME = "com.safeshift.app/auth"
 
     private val worker = Executors.newSingleThreadExecutor()
+    private val reader = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
     fun register(context: Context, messenger: BinaryMessenger) {
         val appContext = context.applicationContext
         MethodChannel(messenger, NAME).setMethodCallHandler { call, result ->
-            worker.execute {
+            val executor = if (call.method == "restore") reader else worker
+            executor.execute {
                 val reply = try {
                     Result.success(handle(AuthSession.get(appContext), call))
                 } catch (e: Exception) {

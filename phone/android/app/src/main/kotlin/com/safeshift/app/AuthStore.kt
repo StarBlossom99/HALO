@@ -5,8 +5,11 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import org.json.JSONException
 import org.json.JSONObject
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -16,7 +19,8 @@ import javax.crypto.spec.GCMParameterSpec
  * 세션을 SharedPreferences에 저장한다. 토큰이 든 세션은 Android Keystore의 AES 키로 암호화한다.
  *
  * 키는 기기 밖으로 나가지 않으므로, 백업으로 다른 기기에 복원된 값이나 키가 사라진 뒤의 값은 풀 수 없다.
- * 그때는 세션이 없는 것으로 보고 다시 로그인하게 한다. 저장은 [commit]으로 바로 디스크에 쓴다. 서버가
+ * 그때는 저장값을 지우고 다시 로그인하게 한다. Keystore가 잠깐 오류를 내는 것처럼 다시 시도하면 풀릴 수 있는
+ * 경우에는 지우지 않는다(PR #23 리뷰). 여러 스레드에서 동시에 불러도 된다. 저장은 [commit]으로 바로 디스크에 쓴다. 서버가
  * 토큰을 바꾼 뒤 저장 전에 프로세스가 죽으면 옛 토큰만 남아 다시 로그인해야 하기 때문이다.
  */
 class AuthStore(context: Context) : SessionStore {
@@ -27,11 +31,30 @@ class AuthStore(context: Context) : SessionStore {
         return try {
             Session.fromJson(JSONObject(decrypt(stored)))
         } catch (e: Exception) {
-            // 토큰 값은 남기지 않는다.
+            // 로그에 토큰 값은 남기지 않는다.
+            if (!isPermanent(e)) {
+                Log.w(TAG, "stored session temporarily unreadable, keeping it: ${e.javaClass.simpleName}")
+                throw SessionUnavailableException(e)
+            }
             Log.w(TAG, "stored session unreadable, clearing: ${e.javaClass.simpleName}")
             prefs.edit().remove(KEY_SESSION).commit()
             null
         }
+    }
+
+    /**
+     * 다시 시도해도 풀 수 없는 오류인지. 키가 바뀌었거나(백업 복원·키 분실이면 [key]가 새 키를 만들어 태그 검사가
+     * 실패한다) 저장값 형식이 깨진 경우다. 그 밖의 Keystore 오류는 일시적인 것으로 본다.
+     */
+    private fun isPermanent(e: Exception): Boolean = when (e) {
+        is AEADBadTagException,
+        is UnrecoverableKeyException,
+        is android.security.keystore.KeyPermanentlyInvalidatedException,
+        is JSONException,
+        is IllegalArgumentException,
+        is IndexOutOfBoundsException,
+        -> true
+        else -> false
     }
 
     override fun save(session: Session) {
@@ -69,10 +92,13 @@ class AuthStore(context: Context) : SessionStore {
         return cipher.doFinal(encrypted).toString(Charsets.UTF_8)
     }
 
-    /** Keystore의 세션 키. 없으면 만든다. */
-    private fun key(): SecretKey {
+    /**
+     * Keystore의 세션 키. 없으면 만든다. 두 스레드가 처음에 동시에 만들면 늦게 만든 키가 앞의 키를 덮어써
+     * 먼저 저장한 세션을 풀 수 없게 되므로 한 번에 하나만 들어온다.
+     */
+    private fun key(): SecretKey = synchronized(KEY_LOCK) {
         val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return@synchronized it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
         generator.init(
             KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
@@ -81,10 +107,11 @@ class AuthStore(context: Context) : SessionStore {
                 .setKeySize(256)
                 .build(),
         )
-        return generator.generateKey()
+        generator.generateKey()
     }
 
     private companion object {
+        val KEY_LOCK = Any()
         const val TAG = "AuthStore"
         const val PREFS = "auth_session"
         const val KEY_SESSION = "session"

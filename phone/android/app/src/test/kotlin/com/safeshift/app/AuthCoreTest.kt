@@ -2,6 +2,8 @@ package com.safeshift.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -15,7 +17,13 @@ import java.util.concurrent.atomic.AtomicInteger
 class AuthCoreTest {
     private class MemoryStore : SessionStore {
         var session: Session? = null
-        override fun load() = session
+
+        // true면 Keystore 일시 오류처럼 읽기만 실패한다. 저장값은 그대로다.
+        var unavailable = false
+        override fun load(): Session? {
+            if (unavailable) throw SessionUnavailableException(RuntimeException("keystore busy"))
+            return session
+        }
         override fun save(session: Session) {
             this.session = session
         }
@@ -32,9 +40,15 @@ class AuthCoreTest {
         var refreshAnswer: (String) -> AuthResponse = { token -> AuthResponse.Tokens(session("$token+")) }
         var loginAnswer: AuthResponse = AuthResponse.Tokens(session("a1"))
 
+        // 설정하면 갱신 요청이 이 신호를 받을 때까지 서버 응답을 기다린다.
+        var refreshGate: CountDownLatch? = null
+        val refreshStarted = CountDownLatch(1)
+
         override fun login(baseUrl: String, loginId: String, password: String) = loginAnswer
         override fun refresh(baseUrl: String, refreshToken: String): AuthResponse {
             refreshes.incrementAndGet()
+            refreshStarted.countDown()
+            refreshGate?.await(5, TimeUnit.SECONDS)
             // 실제 서버처럼 시간이 걸려야 동시 호출이 겹친다.
             Thread.sleep(50)
             return refreshAnswer(refreshToken.removePrefix("r-"))
@@ -157,6 +171,57 @@ class AuthCoreTest {
 
         assertNull(store.session)
         assertEquals("worker01", store.lastLoginId)
+    }
+
+    @Test
+    fun readsDoNotWaitForARefreshThatIsWaitingOnTheServer() {
+        store.session = session("a1")
+        store.lastLoginId = "tester"
+        val gate = CountDownLatch(1)
+        server.refreshGate = gate
+        val pool = Executors.newFixedThreadPool(2)
+        // 네이티브 서비스가 갱신하며 서버를 기다리는 중.
+        val refreshing = pool.submit<RefreshOutcome> { core.refresh("a1") }
+        assertTrue(server.refreshStarted.await(5, TimeUnit.SECONDS))
+
+        // 그사이 앱을 켜 저장값을 읽는다. 갱신이 끝나기 전에 답해야 한다.
+        val read = pool.submit<Pair<Session?, String?>> { core.current() to core.lastLoginId() }
+        val (current, loginId) = read.get(1, TimeUnit.SECONDS)
+        gate.countDown()
+
+        assertEquals("a1", current?.accessToken)
+        assertEquals("tester", loginId)
+        assertEquals(RefreshOutcome.REFRESHED, refreshing.get(5, TimeUnit.SECONDS))
+        pool.shutdown()
+    }
+
+    @Test
+    fun temporarilyUnreadableStoreKeepsTheSession() {
+        store.session = session("a1")
+        store.unavailable = true
+
+        // REJECTED로 답하면 Flutter가 로그아웃해 저장값을 지우므로 UNREACHABLE이어야 한다.
+        assertEquals(RefreshOutcome.UNREACHABLE, core.refresh("a1"))
+        assertNull(core.current())
+        assertEquals(0, server.refreshes.get())
+        assertThrows(SessionUnavailableException::class.java) { core.importLegacy(session("old"), "old") }
+
+        store.unavailable = false
+        assertEquals("a1", store.session?.accessToken)
+        assertEquals("a1", core.current()?.accessToken)
+    }
+
+    @Test
+    fun logoutClearsEvenWhenTheStoreIsTemporarilyUnreadable() {
+        store.session = session("a1")
+        store.unavailable = true
+
+        core.logout()
+
+        // 서버에 보낼 토큰을 읽지 못했으므로 서버 호출은 건너뛴다.
+        assertEquals(0, server.logouts.get())
+        store.unavailable = false
+        assertNull(store.session)
     }
 
     private companion object {
