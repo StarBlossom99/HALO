@@ -175,7 +175,7 @@ flowchart TD
 | `users` | id, employee_no(사번), name, phone, login_id, password_hash(bcrypt), role(WORKER/MANAGER) | V1. 단계마다 컬럼을 더한다. 5단계: `must_change_password`, 수집 동의(`consent_agreed`, `consent_agreed_at`), 등록 워치(`watch_node_id`). PK 이름을 `user_id`로 바꾸는 안은 닫힌 PR #17의 V2에 들어 있지 않아, 5단계 PR을 다시 올릴 때 넣을지 정한다(2026-11-09). 로그인 잠금·동의서 버전·철회 시각·워치 모델/앱 버전/등록 시각은 두지 않는다(2026-11-06). 8단계: `fcm_token`(로그아웃하면 지움). 13단계: `birth_year`(나이는 저장하지 않고 폰이 계산). 재직 여부·비상 연락처는 정해지지 않음 |
 | `worker_status` | user_id(1인 1행, `users.user_id` 참조), status(NORMAL/WARNING), 사유 코드 목록, 폰이 보낸 변경 시각 | 6단계. 근무 단계 `phase`(근무 전/근무 중/휴게/근무 종료)와 `phase_changed_at`, 마지막 하트비트 시각, 워치 연결 여부도 여기에 둔다. 측정값은 두지 않는다 |
 | `alerts` | id, user_id, client_event_id(중복 방지), 사유 코드, 발생 시각(폰 기준), 서버 수신 시각(`received_at`) | 6단계. 위험 수준은 두지 않는다(2026-11-06, 긴급도는 사유 코드로 안다). `received_at`은 통보 지연을 폰→서버와 서버→관리자 폰 구간으로 나누고, 같은 사유 재알림 억제(5분)를 서버 시계로 판정하는 데 쓴다. 처리 상태(OPEN/ACKNOWLEDGED/RESOLVED/AUTO_CLEARED), 확인 시각·확인자, 완료 시각·완료자, 사유 문구. 8단계에 FCM 발송 시각(`sent_at`)과 관리자 폰 최초 수신 시각(`delivered_at`), 9단계에 SOS 위치(`lat`, `lng`)를 더한다. 측정값·기준선 값은 넣지 않는다 |
-| `refresh_tokens` | user_id, token_hash(SHA-256), expires_at | V1. 토큰 회전용. 원문은 저장하지 않고, 한 번 쓰면 행을 지운다 |
+| `refresh_tokens` | user_id, token_hash(SHA-256), expires_at | V1. 토큰 회전용. 원문은 저장하지 않는다. 갱신에 쓴 토큰은 행을 지우지 않고 `expires_at`을 유예 시간(30분) 뒤로 앞당긴다(2026-11-09, 컬럼 변경 없음). V1 파일의 "한 번 쓰면 행을 지운다" 주석은 적용된 V 파일이라 고치지 않는다. 만료된 행은 그 계정이 다음에 로그인·갱신할 때 지운다 |
 
 - **두지 않는 것:** 처음 V1에 있던 `sites`, `zones`, `manager_zones`, `work_shifts`, `app_installs`는 2026-11-06에 공용 DB를 비우고 V1을 `users`, `refresh_tokens`만 만들도록 다시 써서 없앴다. 계획만 있던 `user_consents`, `devices`, `notification_deliveries`, `measurement_configs`는 만들지 않는다.
 - **잃는 것:** 동의는 여부와 마지막 동의 시각만 남고(버전·철회 시각 없음), 워치는 node id만 남는다. 워치 교체 이력과 관리자별 수신 기록은 남지 않는다. 로그인 실패 잠금과 요청 횟수 제한은 없다(2026-11-06). 통보 지연 3초는 첫 관리자 폰 수신(`delivered_at`)으로 재고, 서버 수신 시각(`received_at`)으로 구간을 나눈다. 근무·휴게 시각의 이력은 작업자 폰 `work_events`에만 있다.
@@ -190,16 +190,16 @@ flowchart TD
 | API | 권한 | 요청 | `data` |
 | --- | --- | --- | --- |
 | `POST /api/auth/login` | 없음 | `loginId`, `password` | `accessToken`, `refreshToken`, `userId`, `loginId`, `name`, `role`. 아이디·비밀번호가 틀리면 401 |
-| `POST /api/auth/refresh` | 없음 | `refreshToken` | 로그인과 같다. 쓴 토큰은 바로 무효가 되고, 없거나 만료되거나 이미 쓴 토큰이면 401 |
+| `POST /api/auth/refresh` | 없음 | `refreshToken` | 로그인과 같다. 쓴 토큰은 유예 시간(`JWT_REFRESH_GRACE`, 기본 30분) 뒤에 무효가 되고, 그 안에 다시 오면 새 토큰을 한 번 더 준다. 없거나 만료되거나 유예가 지난 토큰이면 401 |
 | `POST /api/auth/logout` | 로그인 | 없음 | 없음. 그 계정의 refresh 토큰을 모두 지운다 |
 | `GET /api/me` | 로그인 | 없음 | `name`, `employeeNo`. 구역(`zones`)은 2026-11-06에 뺐다 |
 | `GET /api/health` | 없음 | 없음 | `db`. DB가 끊기면 503 |
 | `/api/worker/**` | WORKER | | 3단계부터 추가 |
 | `/api/manager/**` | MANAGER | | 7단계부터 추가 |
 
-access 토큰은 30분(`JWT_ACCESS_TTL`), refresh 토큰은 14일(`JWT_REFRESH_TTL`) 유효하다. 갱신 응답이 폰에 도착하지 못하면 폰에 남은 옛 토큰은 이미 무효라 다시 로그인해야 한다.
+access 토큰은 30분(`JWT_ACCESS_TTL`), refresh 토큰은 14일(`JWT_REFRESH_TTL`) 유효하다. 갱신 응답이 폰에 도착하지 못해도 폰에 남은 옛 토큰을 유예 시간(30분) 안에 다시 쓰면 갱신된다(2026-11-09). 그 전에는 옛 토큰이 바로 무효라 다시 로그인해야 했고, 6단계부터는 그 작업자 상태가 서버에 올라오지 않게 된다. 폰은 실패한 갱신을 바로 다시 보내지 않고 다음 API 호출 때 보내므로, 통신이 끊긴 시간을 덮도록 access 토큰 수명과 같은 30분으로 두었다. 옛 토큰이 살아 있는 시간은 access 토큰 수명을 넘지 않는다. 같은 토큰을 여러 번 써도 유예는 처음 쓴 때 기준이라 늘어나지 않는다.
 
-폰에서 토큰을 저장하고 이 세 API를 부르는 곳은 네이티브 `AuthCore`(`phone/android/.../AuthCore.kt`) 하나다(2026-11-09). refresh 토큰은 한 번 쓰면 무효가 되므로, 화면 없이 도는 네이티브 서비스(6단계)와 Flutter 화면이 각자 갱신하면 늦은 쪽이 거절되어 로그아웃된다. 서버 API를 부르는 네이티브 코드는 `AuthSession.get(context)`에서 access 토큰을 읽고, 401을 받으면 `refresh(받은 토큰)`을 부른 뒤 다시 읽는다. 자세한 규칙은 [phone/README.md](../phone/README.md) "로그인".
+폰에서 토큰을 저장하고 이 세 API를 부르는 곳은 네이티브 `AuthCore`(`phone/android/.../AuthCore.kt`) 하나다(2026-11-09). refresh 토큰은 갱신에 쓰면 유예 시간 뒤 무효가 되므로, 화면 없이 도는 네이티브 서비스(6단계)와 Flutter 화면이 토큰을 각자 들고 갱신하면 한쪽이 옛 토큰을 들고 있다가 거절되어 로그아웃된다. 서버 API를 부르는 네이티브 코드는 `AuthSession.get(context)`에서 access 토큰을 읽고, 401을 받으면 `refresh(받은 토큰)`을 부른 뒤 다시 읽는다. 자세한 규칙은 [phone/README.md](../phone/README.md) "로그인".
 
 ### 상태 사유
 

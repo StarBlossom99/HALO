@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import com.safeshift.server.auth.AuthDtos.TokenResponse;
@@ -37,7 +38,8 @@ class AuthServiceTest {
     @BeforeEach
     void setUp() {
         JwtProperties properties = new JwtProperties(
-                "test-secret-key-0123456789-0123456789", Duration.ofMinutes(30), Duration.ofDays(14));
+                "test-secret-key-0123456789-0123456789", Duration.ofMinutes(30), Duration.ofDays(14),
+                Duration.ofMinutes(30));
         authService = new AuthService(users, tokens, accessTokens, passwordEncoder, properties);
         User user = new User(7L, "E7", "시험", "tester", passwordEncoder.encode("right"), Role.WORKER);
         given(accessTokens.issue(user)).willReturn("access");
@@ -71,16 +73,33 @@ class AuthServiceTest {
     }
 
     @Test
-    void refreshConsumesTheOldTokenAndIssuesNewOne() {
+    void refreshIssuesNewTokenAndEndsTheOldOneAfterTheGrace() {
         given(tokens.findByTokenHash(anyString()))
-                .willReturn(Optional.of(new RefreshToken(7L, "hash", Instant.now().plusSeconds(60))));
-        given(tokens.consume(anyString())).willReturn(1);
+                .willReturn(Optional.of(new RefreshToken(7L, "hash", Instant.now().plus(Duration.ofDays(14)))));
+        Instant before = Instant.now();
 
         TokenResponse response = authService.refresh("old");
 
         assertThat(response.refreshToken()).isNotEqualTo("old");
-        verify(tokens).consume(anyString());
+        // 옛 토큰은 지우지 않고 30분 뒤에 만료되게 앞당긴다.
+        ArgumentCaptor<Instant> latest = ArgumentCaptor.forClass(Instant.class);
+        verify(tokens).expireNoLaterThan(anyString(), latest.capture());
+        assertThat(latest.getValue()).isBetween(before.plus(Duration.ofMinutes(30)), Instant.now().plus(Duration.ofMinutes(30)));
+        verify(tokens, never()).deleteAllOfUser(any());
         verify(tokens).save(any());
+    }
+
+    // 갱신 응답이 폰에 못 가서 폰이 같은 토큰을 다시 보낸 경우. 유예 시간 안이면 새 토큰을 한 번 더 준다.
+    @Test
+    void sameTokenWithinTheGraceStillWorks() {
+        given(tokens.findByTokenHash(anyString()))
+                .willReturn(Optional.of(new RefreshToken(7L, "hash", Instant.now().plus(Duration.ofMinutes(20)))));
+
+        TokenResponse first = authService.refresh("old");
+        TokenResponse second = authService.refresh("old");
+
+        assertThat(second.refreshToken()).isNotEqualTo(first.refreshToken());
+        verify(tokens, times(2)).save(any());
     }
 
     @Test
@@ -99,14 +118,13 @@ class AuthServiceTest {
         verify(tokens, never()).save(any());
     }
 
-    // 동시에 들어온 두 요청 중 늦은 쪽은 찾기에는 성공해도 지우기에서 0이 나온다.
     @Test
-    void refreshTokenAlreadyConsumedByAnotherRequestIsRejected() {
-        given(tokens.findByTokenHash(anyString()))
-                .willReturn(Optional.of(new RefreshToken(7L, "hash", Instant.now().plusSeconds(60))));
-        given(tokens.consume(anyString())).willReturn(0);
-
-        assertUnauthorized(() -> authService.refresh("old"));
-        verify(tokens, never()).save(any());
+    void graceMustBeShorterThanTheRefreshLifetime() {
+        assertThatThrownBy(() -> new JwtProperties(
+                "test-secret-key-0123456789-0123456789", Duration.ofMinutes(30), Duration.ofDays(14), Duration.ofDays(14)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new JwtProperties(
+                "test-secret-key-0123456789-0123456789", Duration.ofMinutes(30), Duration.ofDays(14), Duration.ofSeconds(-1)))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }
