@@ -19,6 +19,8 @@ DB_PASSWORD=safeshift
 SERVER_PORT=8081
 ```
 
+- **주석은 줄 맨 앞에만 쓴다.** 서버는 `.env`와 `.env.shared`를 `.properties` 형식으로 읽어 줄 맨 앞의 `#`만 주석으로 본다. `DB_PORT=3306  # 설명`처럼 값 뒤에 쓰면 `#` 뒤까지 값이 되어 서버가 DB에 붙지 못한다. `docker compose`는 값 뒤 주석을 지원해 컨테이너는 정상으로 뜨므로 원인을 찾기 어렵다(2026-11-09).
+
 공용 DB 값은 `server/.env`가 아니라 `server/.env.shared`(git 제외)에 적고, 값은 팀 채널에서 받는다. 공용 DB로는 `./gradlew bootRunShared`로만 켠다.
 
 ```properties
@@ -50,7 +52,7 @@ DB_PASSWORD=비밀번호
 - 적용된 `V` 파일(`db/migration/`)은 고치지 않는다. 구조를 바꿀 때는 다음 번호의 `V` 파일을 추가한다. 시험 데이터(`db/seed-local/R__local_seed.sql`)는 반복 실행 파일이라 스키마가 바뀌면 함께 고친다. 고치면 다음 서버 시작 때 다시 실행된다.
 - `V` 파일이나 시험 데이터를 바꾼 PR을 합친 뒤에는 모든 팀원이 `main`을 받고 나서 서버를 켠다. 받지 않은 코드로 켜면 서버가 시작되지 않는다. 시험 데이터가 바뀐 경우에는 공용 DB에 실패 기록까지 남아 최신 코드의 서버도 켜지지 않는다(2026-11-06 확인, 복구 방법은 [troubleshooting.md](../docs/troubleshooting.md) "DB 단순화").
 - 테이블과 `flyway_schema_history`를 직접 바꾸지 않는다. 공용 DB에서 쓴 `DELETE`, `UPDATE`는 모든 팀원에게 바로 적용된다. 예외로 위의 실패 기록을 지울 때는 팀 채널에 알린 뒤 한 사람만 한다.
-- 공용 DB는 MySQL 8.0이다. SQL은 8.0에서 동작하게 쓴다.
+- 공용 DB는 MySQL 8.0이다. SQL은 8.0에서 동작하게 쓴다. 정확한 버전은 공용 DB 8.0.26, 로컬 `mysql:8.0` 이미지는 받을 때의 최신 8.0 패치(2026-11-09 기준 8.0.46)다. 같은 8.0이라 SQL 문법 차이는 거의 없지만, 로컬에서 되고 공용 DB에서 안 되는 일이 생기면 이 차이를 먼저 의심한다.
 - 2026-11-06 DB 단순화 때 한 번만 예외로 공용 DB를 비우고 V1을 다시 썼다. 그 이전 코드(`main` `bdc3f04` 이하)는 지금 DB에서 `Migration checksum mismatch for migration version 1`로 시작되지 않는다.
 
 `gradlew bootRun`은 `local` 프로필로 켜진다. 개발용 JWT 키를 쓰고 시험 계정을 넣는다.
