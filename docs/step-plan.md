@@ -164,7 +164,7 @@ Project_3/
 
 - 테이블: `users`, `sites`, `zones`, `manager_zones`, `work_shifts`, `app_installs`. 2026-11-06 DB 단순화 때 공용 DB를 비우고 V1을 다시 써서 `users`, `refresh_tokens`만 남겼다.
 - 계정 만들기: 회원가입 API는 없다. 시드 SQL이나 서버 명령(예: `create-user --role WORKER`)으로 만들고, 비밀번호는 bcrypt로 저장한다.
-- API: `POST /api/auth/login`(loginId, password → accessToken, refreshToken, userId, loginId, name, role), `POST /api/auth/refresh`(refresh 토큰 회전), `POST /api/auth/logout`, `GET /api/me`(이름, 사번, 구역). 응답은 기존과 같은 `{success, message, data}` 형식으로 맞춘다.
+- API: `POST /api/auth/login`(loginId, password → accessToken, refreshToken, userId, loginId, name, role), `POST /api/auth/refresh`(refresh 토큰 회전), `POST /api/auth/logout`, `GET /api/me`(이름, 사번. 구역은 2026-11-06 DB 단순화 때 뺐다). 응답은 기존과 같은 `{success, message, data}` 형식으로 맞춘다.
 - Spring Security + JWT. `/api/worker/**`는 WORKER, `/api/manager/**`는 MANAGER만 호출할 수 있다.
 
 **만들 것: 폰**
@@ -227,7 +227,7 @@ Project_3/
 - 디버그용 CSV 내보내기: 기존 `CsvExporter.kt`를 가져와 기존 분석 툴 형식(`galaxy_watch_full_...csv`)을 유지한다. `ibi_list[ms]`, `ibi_status_list[code]` 열도 유지한다. 서버 업로드가 아니라 팀원이 직접 파일로 주고받는 것이며, 13단계 분석기 설계에 쓴다.
 - DB 암호화 방식(예: SQLCipher)을 여기서 정한다. 나중에 바꾸면 기존 데이터를 옮겨야 한다.
 - 디버그 메뉴의 '수집 기록' 화면(2026-11-05 추가): 기존 앱의 블록 라벨 화면을 가져와, 실험 중 활동 블록의 시작·끝을 초 단위로 남긴다. 수기 기록보다 정확해 13단계 데이터 라벨링에 쓴다. 블록 목록은 실험 활동(보행, 계단, 중량물 운반, 계단+중량물, 휴식 등)으로 바꾼다. 라벨은 기존처럼 `raw_samples`와 따로 저장하고, CSV를 내보낼 때 `label_block`, `label_posture`, `memo`, `wrist` 열로 합친다. 가져올 파일: `collect_screen.dart`, `collect_label_service.dart`, `CollectLabelStore.kt`, `CsvExporter.kt`의 라벨 병합 부분.
-- 시험 계정 추가(2026-11-06): 지금은 `worker01`, `manager01` 두 계정뿐이다. 같은 계정을 두 사람이 쓰면 한 사람이 로그아웃할 때 다른 사람도 최대 30분 뒤 로그인이 풀리고, 5단계부터는 워치 등록(`watch_node_id`)·작업자 상태(`worker_status` 1행)·FCM 토큰이 계정당 하나라 서로 덮어쓴다. `server/src/main/resources/db/seed-local/R__local_seed.sql`에 팀원 수만큼 작업자 계정(`worker02`~)과 관리자 계정(`manager02`~)을 더한다. 비밀번호는 기존 계정과 같게 두고, 원문은 저장소에 적지 않는다.
+- 시험 계정 추가(2026-11-06 계획, 2026-11-09 PR #14로 반영해 지금은 10개): 처음에는 `worker01`, `manager01` 두 계정뿐이었다. 같은 계정을 두 사람이 쓰면 한 사람이 로그아웃할 때 다른 사람도 최대 30분 뒤 로그인이 풀리고, 5단계부터는 워치 등록(`watch_node_id`)·작업자 상태(`worker_status` 1행)·FCM 토큰이 계정당 하나라 서로 덮어쓴다. 그래서 `server/src/main/resources/db/seed-local/R__local_seed.sql`에 작업자 계정 `worker02`~`worker05`와 관리자 계정 `manager02`~`manager05`를 더했다. 비밀번호는 기존 계정과 같고, 원문은 저장소에 적지 않는다.
 
 **완료 기준**
 
