@@ -1,10 +1,71 @@
 """config.yaml 읽기. 경로는 config 파일이 있는 폴더 기준으로 푼다."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import pandas as pd
 import yaml
+
+EXCLUDE = "제외"
+
+
+@dataclass
+class SetOverride:
+    """config set_overrides 한 줄: '참가자 날짜 시각 동작'. 동작 = '제외' 또는 세트 ID(예: P2_D1_1)."""
+    text: str
+    pid: str
+    date: str  # "2026-11-09"
+    at: pd.Timestamp  # 이 시각(분)이 세트 시작 ~ 끝 안에 있으면 그 세트
+    action: str  # EXCLUDE 또는 세트 ID
+
+    @property
+    def exclude(self) -> bool:
+        return self.action == EXCLUDE
+
+
+_OVR = re.compile(r"^(\S+)\s+(\d{4}-\d{2}-\d{2})\s+(\d{1,2}:\d{2})\s+(\S+)$")
+_SET_ID = re.compile(r"^(\S+)_(D\d+)_(\d+)$")
+
+
+def parse_set_override(text: str) -> SetOverride:
+    m = _OVR.match(str(text).strip())
+    if not m:
+        raise ValueError(f"set_overrides '{text}': '참가자 날짜 시각 동작' 형식이어야 함 (예: 'P2 2026-11-09 10:05 제외')")
+    pid, date, hm, action = m.groups()
+    at = pd.Timestamp(f"{date} {hm}")
+    if action != EXCLUDE:
+        idm = _SET_ID.match(action)
+        if not idm or idm.group(1) != pid:
+            raise ValueError(f"set_overrides '{text}': 동작은 '{EXCLUDE}' 또는 '{pid}_D1_1' 같은 세트 ID")
+    return SetOverride(str(text).strip(), pid, date, at, action)
+
+
+@dataclass
+class LabelFix:
+    """config label_fixes 한 줄: '참가자 날짜 시작 끝 라벨'. [시작, 끝) 줄의 label_block 을 라벨로 바꾼다.
+    현장에서 블록 버튼을 못 누른 경우 (예: 안정 앉음을 켜 둔 채 계단을 탐) 가속도로 찾은 시각으로 보정."""
+    text: str
+    pid: str
+    date: str
+    start: pd.Timestamp
+    end: pd.Timestamp
+    label: str
+
+
+_FIX = re.compile(r"^(\S+)\s+(\d{4}-\d{2}-\d{2})\s+(\d{1,2}:\d{2}(?::\d{2})?)\s+(\d{1,2}:\d{2}(?::\d{2})?)\s+(.+)$")
+
+
+def parse_label_fix(text: str) -> LabelFix:
+    m = _FIX.match(str(text).strip())
+    if not m:
+        raise ValueError(f"label_fixes '{text}': '참가자 날짜 시작 끝 라벨' 형식이어야 함 (예: 'P3 2026-11-09 10:12:05 10:16:10 선 채 팔 작업')")
+    pid, date, a, b, label = m.groups()
+    start, end = pd.Timestamp(f"{date} {a}"), pd.Timestamp(f"{date} {b}")
+    if end <= start:
+        raise ValueError(f"label_fixes '{text}': 끝이 시작보다 늦어야 함")
+    return LabelFix(str(text).strip(), pid, date, start, end, label.strip())
 
 
 @dataclass
@@ -14,6 +75,9 @@ class Config:
     reports_dir: Path
     days: dict[str, str] = field(default_factory=dict)  # "2026-11-10" -> "D1"
     participants: dict[str, list[str]] = field(default_factory=dict)  # "P1" -> ["4ad4965f"]
+    day_overrides: dict[str, dict[str, str]] = field(default_factory=dict)  # "P2" -> {"2026-11-10": "D1"}
+    set_overrides: list[SetOverride] = field(default_factory=list)
+    label_fixes: list[LabelFix] = field(default_factory=list)
     labels: dict = field(default_factory=dict)
     windows: dict = field(default_factory=dict)
     ibi: dict = field(default_factory=dict)
@@ -21,20 +85,33 @@ class Config:
     accel: dict = field(default_factory=dict)
     excel: dict = field(default_factory=dict)
 
+    def day_for(self, pid: str | None, date: str) -> str | None:
+        """참가자별 예외(day_overrides)가 있으면 그것, 없으면 공통 days."""
+        if pid and date in self.day_overrides.get(pid, {}):
+            return self.day_overrides[pid][date]
+        return self.days.get(date)
+
 
 DEFAULTS = {
-    "labels": {"baseline": "안정 앉음", "load": "기타", "rest": "휴식", "load_memo": "중량계단"},
+    # 부하 = '선 채 팔 작업'(11-09부터) 또는 '기타'(리허설). 메모는 필수 아님 (빈 문자열 = 확인 안 함)
+    "labels": {"baseline": "안정 앉음", "load": ["선 채 팔 작업", "기타"], "rest": "휴식", "load_memo": ""},
     "windows": {
         "baseline_s": 180,
         "recovery_s": 300,
         "recovery_rmssd_start_s": 120,
         "hr_1min_s": 60,
         "hr_1min_halfwidth_s": 5,
-        "recovered_margin_bpm": 10,
+        "recovered_fraction": 0.5,  # 회복 소요 = 최고 HR 에서 (최고 − 기준선)의 이 비율만큼 내려온 시점
         "hr_smooth_samples": 5,
+        "peak_rest_s": 30,  # 부하 최고 HR 을 휴식 시작 후 이 초까지 포함해 찾음
+        "chain_max_gap_s": 900,  # 연속 세트: 앞 휴식 끝 ~ 다음 부하 시작이 이 안이면 앞 세트 기준선을 이어받음
     },
     "ibi": {"min_ms": 300, "max_ms": 2000, "max_change": 0.20, "max_chunk_gap_s": 5, "min_pairs": 10},
-    "quality": {"segment_gap_s": 30},
+    "quality": {
+        "segment_gap_s": 30,
+        "label_break_s": 60,  # 라벨 빈 줄이 이만큼 이어지면 같은 라벨이라도 블록을 나눔
+        "battery_gap_s": 60,  # 마지막 배터리 값 ~ 세트 시작 사이에 이보다 긴 데이터 공백이 있으면 그 값은 버림
+    },
     "accel": {"bin_s": 10, "min_samples": 25, "movement_std": 60},
     "excel": {"sheet": "세트기록", "header_row": 4, "first_row": 5},
 }
@@ -57,12 +134,26 @@ def load_config(path: str | Path) -> Config:
             continue
         participants[str(pid)] = [str(k) for k in (keys if isinstance(keys, list) else [keys])]
 
+    day_overrides = {str(pid): {str(k): str(v) for k, v in (d or {}).items()}
+                     for pid, d in (raw.get("day_overrides") or {}).items()}
+    set_overrides = [parse_set_override(t) for t in (raw.get("set_overrides") or [])]
+    label_fixes = [parse_label_fix(t) for t in (raw.get("label_fixes") or [])]
+    for o in label_fixes:
+        if participants and o.pid not in participants:
+            raise ValueError(f"label_fixes '{o.text}': 참가자 {o.pid} 가 participants 에 없음")
+    for o in set_overrides:
+        if participants and o.pid not in participants:
+            raise ValueError(f"set_overrides '{o.text}': 참가자 {o.pid} 가 participants 에 없음")
+
     return Config(
         base_dir=base,
         workbook=base / raw.get("workbook", "회복탄력성_수집현황판.xlsx"),
         reports_dir=base / raw.get("reports_dir", "reports"),
         days={str(k): str(v) for k, v in (raw.get("days") or {}).items()},
         participants=participants,
+        day_overrides=day_overrides,
+        set_overrides=set_overrides,
+        label_fixes=label_fixes,
         labels=_merge(DEFAULTS["labels"], raw.get("labels")),
         windows=_merge(DEFAULTS["windows"], raw.get("windows")),
         ibi=_merge(DEFAULTS["ibi"], raw.get("ibi")),

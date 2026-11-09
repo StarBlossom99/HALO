@@ -136,7 +136,7 @@ def plot_set(path: Path, title: str, rows, beats, hr, acc, blocks, s, m: dict, m
     fig, axes = _panels(rows, beats, hr, acc, a, b, movement_std)
     ax_hr = axes[0]
 
-    if s.baseline_win:
+    if s.baseline_win and s.baseline_from is None:  # 이어받은 기준선은 앞 세트 그래프에 있음
         for ax in axes:
             ax.axvspan(*s.baseline_win, color=WIN_BASE, zorder=0, lw=0)
     if s.recovery_win:
@@ -151,10 +151,16 @@ def plot_set(path: Path, title: str, rows, beats, hr, acc, blocks, s, m: dict, m
 
     bh = m.get("baseline_hr")
     if bh is not None and not np.isnan(bh):
+        src = f" ({m['baseline_from']})" if m.get("baseline_from") else ""
         ax_hr.axhline(bh, color=INK2, lw=0.8, ls="--")
-        ax_hr.axhline(bh + 10, color=INK2, lw=0.8, ls=":")
-        ax_hr.text(1.0, bh, f" 기준선 {bh:.0f}", transform=ax_hr.get_yaxis_transform(), va="center", fontsize=8, color=INK2)
-        ax_hr.text(1.0, bh + 10, " +10", transform=ax_hr.get_yaxis_transform(), va="center", fontsize=8, color=INK2)
+        ax_hr.text(1.0, bh, f" 기준선 {bh:.0f}{src}", transform=ax_hr.get_yaxis_transform(), va="center", fontsize=8, color=INK2)
+    th = m.get("recovery_target_hr", np.nan)
+    if not np.isnan(th):
+        ax_hr.axhline(th, color=INK2, lw=0.8, ls=":")
+        ax_hr.text(1.0, th, f" 절반 회복 {th:.0f}", transform=ax_hr.get_yaxis_transform(), va="center", fontsize=8, color=INK2)
+        if s.recovery_win and not np.isnan(m.get("recovery_time_s", np.nan)):
+            tu = s.recovery_win[0] + pd.Timedelta(seconds=m["recovery_time_s"])
+            ax_hr.plot([tu], [th], "D", ms=6, mfc=SURFACE, mec=INK, mew=1.5)
     if m.get("load_peak_time"):
         pt = pd.Timestamp(f"{m['date']} {m['load_peak_time']}")
         ax_hr.plot([pt], [m["load_peak_hr"]], "o", ms=8, mfc=SURFACE, mec=INK, mew=1.5)

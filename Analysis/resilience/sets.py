@@ -2,7 +2,11 @@
 
 블록 = label_block 값이 같은 연속 줄 묶음 (라벨이 빈 줄은 건너뜀).
 세트 = [안정 앉음] → [기타 + 메모 '중량계단'] → [휴식]. 부하 블록(기타)을 세트의 기준으로 삼는다.
-  - 기타 블록에 '중량계단' 메모가 있거나, 앞이 안정 앉음·뒤가 휴식이면 세트로 센다.
+  - 기타 블록에 '중량계단' 메모가 있거나, 앞이 안정 앉음이거나, 뒤가 휴식이면 세트로 센다.
+    (메모 철자가 틀려도 세트 번호가 밀리지 않게. 메모가 없으면 경고만 남긴다)
+  - 연속 세트(3일차): [안정 앉음] → [기타] → [휴식] → [기타] → [휴식] → [기타] → [휴식].
+    앞이 바로 앞 세트의 휴식 블록이면 그 세트의 기준선을 이어받는다 (연속 세트 모두 첫 세트 기준선).
+    앞 휴식이 끝난 뒤 chain_max_gap_s 안에 부하가 시작해야 연속으로 본다.
   - 앞뒤 블록이 빠지면 '라벨 불완전' 세트로 남긴다 (번호가 밀리지 않게).
 세트 번호는 하루 안에서 부하 블록 순서대로 1, 2, 3, 4.
 """
@@ -36,6 +40,7 @@ class SetWindow:
     load_win: tuple[pd.Timestamp, pd.Timestamp]
     recovery_win: tuple[pd.Timestamp, pd.Timestamp] | None
     warnings: list[str] = field(default_factory=list)
+    baseline_from: int | None = None  # 연속 세트가 기준선을 이어받은 세트 번호 (자기 기준선이면 None)
 
     @property
     def complete(self) -> bool:
@@ -43,18 +48,31 @@ class SetWindow:
 
     @property
     def start(self) -> pd.Timestamp:
-        return self.baseline_win[0] if self.baseline_win else self.load_win[0]
+        """세트 시작 = 자기 기준선 시작. 기준선을 이어받은 연속 세트·기준선 없는 세트는 부하 시작."""
+        if self.baseline_win and self.baseline_from is None:
+            return self.baseline_win[0]
+        return self.load_win[0]
 
     @property
     def end(self) -> pd.Timestamp:
         return self.recovery_win[1] if self.recovery_win else self.load_win[1]
 
 
-def find_blocks(rows: pd.DataFrame) -> list[Block]:
-    lab = rows[rows["label_block"] != ""]
+def find_blocks(rows: pd.DataFrame, break_s: float = 60) -> list[Block]:
+    """라벨이 빈 줄은 건너뛰되, 빈 줄이 break_s 초 이상 이어지면(라벨을 끈 것) 같은 라벨이라도 블록을 나눈다.
+    (11-06 리허설: 오전 '안정 앉음'과 9시간 뒤 저녁 '안정 앉음'이 한 블록으로 합쳐지던 문제)"""
+    if rows.empty:
+        return []
+    empty = rows["label_block"] == ""
+    # 각 줄 앞에 있던 빈 줄 구간 길이: 빈 구간 첫 줄 시각 ~ 이 줄 시각
+    run = (empty != empty.shift()).cumsum()
+    empty_start = rows["t"].where(empty).groupby(run).transform("first")
+    gap_before = (rows["t"] - empty_start.shift()).dt.total_seconds().where(empty.shift(fill_value=False), 0)
+    lab = rows[~empty]
     if lab.empty:
         return []
-    run_id = (lab["label_block"] != lab["label_block"].shift()).cumsum()
+    brk = gap_before[~empty] >= break_s
+    run_id = ((lab["label_block"] != lab["label_block"].shift()) | brk).cumsum()
     blocks = []
     for _, g in lab.groupby(run_id, sort=True):
         memos = [m for m in g["memo"] if m]
@@ -66,33 +84,54 @@ def find_blocks(rows: pd.DataFrame) -> list[Block]:
 
 
 def find_sets(blocks: list[Block], labels: dict, windows: dict) -> tuple[list[SetWindow], list[str]]:
-    base_l, load_l, rest_l, memo_kw = labels["baseline"], labels["load"], labels["rest"], labels["load_memo"]
+    base_l, rest_l = labels["baseline"], labels["rest"]
+    # 부하 라벨은 여러 개 허용 (11-09: '선 채 팔 작업' 블록으로 바꿈, 예전 '기타'도 받음). 메모는 비우면 확인 안 함
+    load_ls = [labels["load"]] if isinstance(labels["load"], str) else list(labels["load"])
+    load_l = "·".join(load_ls)
+    memo_kw = labels.get("load_memo") or ""
     sets: list[SetWindow] = []
     notes: list[str] = []
     used: set[int] = set()
 
+    rest_owner: dict[int, SetWindow] = {}  # 휴식 블록 번호 → 그 휴식을 회복으로 쓴 세트
+    chain_gap = pd.Timedelta(seconds=windows.get("chain_max_gap_s", 900))
+
     for i, blk in enumerate(blocks):
-        if blk.label != load_l:
+        if blk.label not in load_ls:
             continue
         prev = blocks[i - 1] if i > 0 and blocks[i - 1].label == base_l else None
         nxt = blocks[i + 1] if i + 1 < len(blocks) and blocks[i + 1].label == rest_l else None
-        has_memo = any(memo_kw in m for m in blk.memos)
-        if not has_memo and not (prev and nxt):
+        # 연속 세트: 바로 앞 블록이 앞 세트의 휴식이고, 그 세트에 기준선이 있으면 이어받는다
+        chain_src = rest_owner.get(i - 1) if prev is None else None
+        if chain_src is not None and (chain_src.baseline is None or blk.start - blocks[i - 1].last_row > chain_gap):
+            chain_src = None
+        # 메모 확인을 끄면(load_memo 빈칸) 앞이 기준선이거나 뒤가 휴식인 부하 블록만 세트 (잠깐 잘못 누른 블록 제외)
+        has_memo = bool(memo_kw) and any(memo_kw in m for m in blk.memos)
+        if not (has_memo or prev or nxt):
             notes.append(f"{blk.start:%H:%M:%S} '{load_l}' 블록: '{memo_kw}' 메모도 없고 앞뒤가 기준선·휴식도 아님 → 세트 아님")
             continue
 
         w: list[str] = []
-        if not has_memo:
-            w.append(f"부하 블록에 '{memo_kw}' 메모 없음 (앞뒤 블록으로 세트 판단)")
+        if memo_kw and not has_memo:
+            got = f" (메모: {', '.join(blk.memos)})" if blk.memos else ""
+            w.append(f"부하 블록에 '{memo_kw}' 메모 없음{got} → 앞뒤 블록으로 세트 판단")
 
         bw = None
+        base_blk = None
+        baseline_from = None
         if prev:
             used.add(i - 1)
+            base_blk = prev
             b_end = blk.start
             b_start = max(prev.start, b_end - pd.Timedelta(seconds=windows["baseline_s"]))
             bw = (b_start, b_end)
             if (b_end - b_start).total_seconds() < windows["baseline_s"] - 30:
                 w.append(f"기준선 {int((b_end - b_start).total_seconds())}초 (권장 {windows['baseline_s']}초)")
+        elif chain_src is not None:
+            base_blk = chain_src.baseline
+            bw = chain_src.baseline_win
+            baseline_from = chain_src.baseline_from or chain_src.number
+            w.append(f"연속 세트: 세트 {baseline_from}의 기준선 사용")
         else:
             w.append(f"부하 앞에 '{base_l}' 블록 없음")
 
@@ -107,7 +146,10 @@ def find_sets(blocks: list[Block], labels: dict, windows: dict) -> tuple[list[Se
             w.append(f"부하 뒤에 '{rest_l}' 블록 없음")
 
         used.add(i)
-        sets.append(SetWindow(len(sets) + 1, prev, blk, nxt, bw, (blk.start, blk.end), rw, w))
+        s = SetWindow(len(sets) + 1, base_blk, blk, nxt, bw, (blk.start, blk.end), rw, w, baseline_from)
+        sets.append(s)
+        if nxt:
+            rest_owner[i + 1] = s
 
     for i, blk in enumerate(blocks):
         if i not in used and blk.label in (base_l, rest_l) and blk.duration_s >= 60:

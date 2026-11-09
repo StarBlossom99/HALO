@@ -2,9 +2,12 @@
 
 세트 1개 = 기준선 3분(HR 70) → 부하 150초(HR 70→130) → 휴식 330초 (HR = 72 + 58·e^(−t/60))
   - 회복 1분 HR ≈ 72 + 58·e^(−1) ≈ 93.3
-  - 기준선+10(=80) 도달 ≈ 60·ln(58/8) ≈ 118.9초
+  - 절반 회복: 최고 130·기준선 70 → 목표 100, 도달 ≈ 60·ln(58/28) ≈ 43.7초
   - IBI 는 ±jitter 를 번갈아 더해 RMSSD ≈ 2·jitter (기준선 20 → 40ms, 회복 10 → 20ms)
   - 휴식 블록은 10번째 박동마다 status −1 → 회복 구간 유효 IBI ≈ 90%
+
+연속 세트(no_baseline 에 넣은 세트 번호, 0부터)는 기준선 없이 t0 에 바로 부하를 시작한다.
+memos 로 세트별 메모 문구를 바꿀 수 있다 (철자 오류 확인용).
 """
 from __future__ import annotations
 
@@ -32,7 +35,8 @@ def hr_at(phase: str, t: float) -> float:
 
 
 def make_csv(path: Path, day: str = "2026-11-10", starts: tuple[str, ...] = ("09:00:00", "16:00:00"),
-             device: str = "Galaxy Watch8 (TEST) (abcd1234)") -> Path:
+             device: str = "Galaxy Watch8 (TEST) (abcd1234)", no_baseline: tuple[int, ...] = (),
+             memos: dict[int, str] | None = None, load_label: str = "기타") -> Path:
     rows: list[dict] = []
 
     def add(t: datetime, **vals):
@@ -44,8 +48,10 @@ def make_csv(path: Path, day: str = "2026-11-10", starts: tuple[str, ...] = ("09
 
     for k, st in enumerate(starts):
         t0 = datetime.fromisoformat(f"{day}T{st}")
-        phases = [("base", "안정 앉음", BASE_S, 20.0), ("load", "기타", LOAD_S, 15.0), ("rest", "휴식", REST_S, 10.0)]
-        add(t0, **{"battery[%]": str(90 - 10 * k), "label_block": "안정 앉음", "label_posture": "sitting"})
+        phases = [("base", "안정 앉음", BASE_S, 20.0), ("load", load_label, LOAD_S, 15.0), ("rest", "휴식", REST_S, 10.0)]
+        if k in no_baseline:
+            phases = phases[1:]
+        add(t0, **{"battery[%]": str(90 - 10 * k), "label_block": phases[0][1], "label_posture": "sitting"})
         off = 0.0
         for phase, label, dur, jitter in phases:
             p0 = t0 + timedelta(seconds=off)
@@ -55,8 +61,8 @@ def make_csv(path: Path, day: str = "2026-11-10", starts: tuple[str, ...] = ("09
                 tt = p0 + timedelta(seconds=i / 5)
                 z = 4000 + amp * math.sin(i * 1.3)
                 vals = {"acc_x[raw]": "10", "acc_y[raw]": "20", "acc_z[raw]": f"{z:.0f}", "label_block": label, "label_posture": "sitting"}
-                if phase == "load" and i == 0:
-                    vals["memo"] = "중량계단"
+                if phase == "load" and i == 0 and (memos or {}).get(k, "중량계단"):
+                    vals["memo"] = (memos or {}).get(k, "중량계단")
                 add(tt, **vals)
             # HR 1Hz
             for s in range(dur):

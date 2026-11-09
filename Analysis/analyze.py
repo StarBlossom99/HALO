@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from resilience.config import find_participant, load_config
+from resilience.config import SetOverride, find_participant, load_config
 from resilience.excel import write_sets
 from resilience.ibi import apply_filters, extract_beats
 from resilience.loader import Recording, load_csv, merge_recordings
@@ -29,8 +29,8 @@ SUMMARY_COLS = [
     "set_id", "participant", "day", "set_no", "date", "start_time", "end_time", "labels_complete",
     "battery_start", "battery_end",
     "wear_connected_ratio", "usable_hr_ratio", "recovery_ibi_ratio", "recovery_ibi_ratio_valid",
-    "baseline_hr", "load_peak_hr", "load_peak_time", "recovery_1min_hr", "hrr60",
-    "baseline_rmssd", "recovery_rmssd", "rmssd_recovery_ratio", "recovery_time_s",
+    "baseline_hr", "load_block_s", "load_move_s", "load_peak_hr", "load_peak_time", "recovery_1min_hr", "hrr60",
+    "baseline_rmssd", "recovery_rmssd", "rmssd_recovery_ratio", "recovery_target_hr", "recovery_time_s", "baseline_from",
     "baseline_rmssd_pairs", "recovery_rmssd_pairs", "baseline_ibi_ratio_valid",
     "baseline_acc10s_std_median", "recovery_acc10s_std_median", "recovery_acc10s_moving_bins",
     "notes", "source",
@@ -54,6 +54,25 @@ def split_by_day(rec: Recording) -> dict[str, Recording]:
     for d, g in rec.rows.groupby(rec.rows["t"].dt.date):
         out[d.isoformat()] = Recording(rec.paths, rec.meta, g.reset_index(drop=True))
     return out
+
+
+def assign_ids(sets, pid, day, tag, overrides: list[SetOverride], used: set[str]):
+    """세트 → 세트 ID. set_overrides 로 '제외'한 세트는 None, ID 를 지정한 세트는 그 ID.
+    나머지는 제외·지정 세트를 빼고 순서대로 1, 2, 3 … (중단·재수집이 있어도 뒤 세트 번호가 맞게)."""
+    ids: dict[int, str | None] = {}
+    n = 0
+    for s in sets:
+        lo, hi = s.start.floor("min"), s.end
+        hits = [o for o in overrides if lo <= o.at <= hi]
+        if len(hits) > 1:
+            raise ValueError(f"set_overrides 여러 줄이 같은 세트({s.start:%H:%M})에 걸림: {[o.text for o in hits]}")
+        if hits:
+            used.add(hits[0].text)
+            ids[s.number] = None if hits[0].exclude else hits[0].action
+            continue
+        n += 1
+        ids[s.number] = f"{pid}_{day}_{n}" if pid and day else f"{tag}_{n}"
+    return ids
 
 
 def fmt_pct(v):
@@ -90,12 +109,22 @@ def main(argv=None) -> int:
 
     cfg.reports_dir.mkdir(parents=True, exist_ok=True)
     all_results = []
+    used_overrides: set[str] = set()
+    seen_groups: set[tuple[str, str]] = set()
 
     for (who, date), recs in sorted(groups.items()):
         rec = merge_recordings(recs)
         rows = rec.rows
+        fixes = [f for f in cfg.label_fixes if pid and f.pid == pid and f.date == date]
+        if fixes:
+            rows = rows.copy()
+            for f in fixes:
+                sel = (rows["t"] >= f.start) & (rows["t"] < f.end)
+                rows.loc[sel, "label_block"] = f.label
+                print(f"  [라벨 보정] {f.start:%H:%M:%S}–{f.end:%H:%M:%S} → '{f.label}' ({int(sel.sum()):,}줄, config label_fixes)")
         pid = who_mapped[who]
-        day = cfg.days.get(date)
+        day = cfg.day_for(pid, date)
+        seen_groups.add((pid or "", date))
         tag = f"{pid or 'P?'}_{day or date}"
         print(f"\n=== {who} · {date} ({tag}) · {len(rows):,}줄 ===")
         if day is None:
@@ -104,7 +133,7 @@ def main(argv=None) -> int:
         beats = apply_filters(extract_beats(rows), **cfg.ibi)
         hr = hr_series(rows)
         acc = acc_std_bins(rows, cfg.accel["bin_s"], cfg.accel["min_samples"])
-        blocks = find_blocks(rows)
+        blocks = find_blocks(rows, cfg.quality["label_break_s"])
         out_dir = cfg.reports_dir / date
 
         print("  블록:")
@@ -133,28 +162,51 @@ def main(argv=None) -> int:
                           rows, beats, hr, acc, blocks, cfg.accel["movement_std"])
 
         if not sets:
-            print("  세트 없음 (안정 앉음 → 기타[중량계단] → 휴식 순서의 블록이 없음)")
+            print(f"  세트 없음 (부하 블록 {cfg.labels['load']} 이 없음)")
             continue
 
+        ovr = [o for o in cfg.set_overrides if pid and o.pid == pid and o.date == date]
+        ids = assign_ids(sets, pid, day, tag, ovr, used_overrides)
+        by_no = {s.number: s for s in sets}
         for s in sets:
+            set_id = ids[s.number]
+            if set_id is None:
+                print(f"  [제외] {s.start:%H:%M:%S}–{s.end:%H:%M:%S} 세트 (config set_overrides) → 요약·현황판에 쓰지 않음")
+                continue
             m = set_metrics(rows, beats, s, cfg)
-            set_id = f"{pid}_{day}_{s.number}" if pid and day else f"{tag}_{s.number}"
+            touched = [f for f in fixes if f.start < s.end and f.end > s.start]
+            if touched:
+                fx = ", ".join(f"{f.start:%H:%M:%S}–{f.end:%H:%M:%S} {f.label}" for f in touched)
+                m["notes"] = " / ".join(x for x in [m["notes"], f"라벨 보정: {fx}"] if x)
+            if s.baseline_from:
+                src = ids.get(s.baseline_from)
+                m["baseline_from"] = src or f"제외한 세트({by_no[s.baseline_from].start:%H:%M})"
+            else:
+                m["baseline_from"] = ""
+            _, set_day, set_no = set_id.rsplit("_", 2)
             hrr60 = m["load_peak_hr"] - m["recovery_1min_hr"]
             ratio = m["recovery_rmssd"] / m["baseline_rmssd"] if m["baseline_rmssd"] else np.nan
-            res = {"set_id": set_id, "participant": pid or who, "day": day or "", "set_no": s.number,
-                   "hrr60": hrr60, "rmssd_recovery_ratio": ratio,
-                   "source": "; ".join(p.name for p in rec.paths), "_mapped": bool(pid and day), **m}
+            res = {"set_id": set_id, "participant": pid or who, "day": set_day if pid else (day or ""),
+                   "set_no": int(set_no), "hrr60": hrr60, "rmssd_recovery_ratio": ratio,
+                   "source": "; ".join(p.name for p in rec.paths),
+                   # 현황판에 쓰는 세트: 참가자·일차가 정해졌거나, set_overrides 로 ID 를 직접 지정한 세트
+                   "_mapped": bool(pid) and (day is not None or not set_id.startswith(f"{tag}_")), **m}
             all_results.append(res)
             print(f"  세트 {set_id}: {m['start_time']}–{m['end_time']} 라벨완전 {m['labels_complete']}"
                   f" | 착용·연결 {fmt_pct(m['wear_connected_ratio'])} HR {fmt_pct(m['usable_hr_ratio'])}"
                   f" 회복IBI {fmt_pct(m['recovery_ibi_ratio'])}"
+                  f" | 부하 {m['load_move_s']:.0f}초 (블록 {m['load_block_s']:.0f}초)"
                   f" | HR 기준선 {m['baseline_hr']:.1f} 최고 {m['load_peak_hr']:.1f} 1분 {m['recovery_1min_hr']:.1f}"
-                  f" | RMSSD {m['baseline_rmssd']:.1f}→{m['recovery_rmssd']:.1f} | 회복 {m['recovery_time_s']}초")
+                  f" | RMSSD {m['baseline_rmssd']:.1f}→{m['recovery_rmssd']:.1f} | 회복 소요 {'–' if np.isnan(m['recovery_time_s']) else f"{m['recovery_time_s']:.0f}"}초")
             if m["notes"]:
                 print(f"    참고: {m['notes']}")
             if not args.no_plots:
                 plot_set(out_dir / f"{set_id}.png", f"{set_id} · {date} {m['start_time']}",
                          rows, beats, hr, acc, blocks, s, m, cfg.accel["movement_std"])
+
+    for o in cfg.set_overrides:
+        if (o.pid, o.date) in seen_groups and o.text not in used_overrides:
+            print(f"[경고] set_overrides '{o.text}': 그 시각에 걸리는 세트가 없음 (시각·날짜 확인)")
 
     if all_results:
         summary_path = cfg.reports_dir / "세트요약.csv"
