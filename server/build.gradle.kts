@@ -84,8 +84,15 @@ tasks.register<org.springframework.boot.gradle.tasks.run.BootRun>("bootRunShared
 		if (git(repoDir, "rev-parse", "HEAD") != git(repoDir, "rev-parse", "origin/main")) {
 			throw GradleException("로컬 main이 origin/main과 다릅니다. git pull 후 다시 실행하세요.")
 		}
-		if (!git(repoDir, "status", "--porcelain", "--untracked-files=no").isNullOrEmpty()) {
-			throw GradleException("커밋하지 않은 변경이 있습니다. 공용 DB는 깨끗한 main으로만 켭니다.")
+		// 새로 만들고 git에 추가하지 않은 파일(예: V3__test.sql)도 classpath에 들어가 공용 DB에 적용되므로 함께 본다.
+		val changes = git(repoDir, "status", "--porcelain", "--untracked-files=all")
+		if (changes == null || changes.isNotEmpty()) {
+			throw GradleException("커밋하지 않은 변경이나 새 파일이 있습니다. 공용 DB는 깨끗한 main으로만 켭니다.\n$changes")
+		}
+		// .gitignore에 걸려 status에 안 보이는 파일도 server/src 안에 있으면 서버에 실려 가므로 막는다.
+		val ignoredInSrc = git(repoDir, "status", "--porcelain", "--ignored", "--untracked-files=all", "--", "server/src")
+		if (ignoredInSrc == null || ignoredInSrc.isNotEmpty()) {
+			throw GradleException("server/src 안에 git이 관리하지 않는 파일이 있습니다.\n$ignoredInSrc")
 		}
 	}
 }
