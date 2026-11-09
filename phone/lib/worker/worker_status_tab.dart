@@ -4,13 +4,22 @@ import 'package:flutter/material.dart';
 
 import '../common/theme/app_colors.dart';
 import '../common/theme/app_text_styles.dart';
+import '../common/watch/watch_link.dart';
+import 'setup/watch_register_screen.dart';
 import 'worker_vitals_controller.dart';
+
+/// '워치 다시 등록' 화면을 열고, 마치면 연결된 워치를 다시 확인해 경고를 고친다. 계정 메뉴와 경고 버튼에서 쓴다.
+Future<void> openWatchReRegister(BuildContext context) async {
+  await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const WatchRegisterScreen(reRegister: true)));
+  await WorkerVitalsController.instance.checkWatch();
+}
 
 /// 측정값이 없을 때 카드에 보여 주는 표시.
 const String noValueText = '-';
 
-/// 워치에서 이 시간 동안 아무것도 받지 못하면 끊긴 것으로 표시한다. 측정 휴식 15초와 겹치지 않게 잡았다.
-const Duration disconnectedAfter = Duration(seconds: 60);
+/// 워치에서 이 시간 동안 아무것도 받지 못하면 끊긴 것으로 표시한다. 5단계 계획대로 20초다(2026-11-09 결정).
+/// 측정 휴식 15초에 화면 꺼짐 묶음 지연이 겹치면 잠깐 끊김이 뜰 수 있다. 알림용 60초 유예는 6단계에서 따로 둔다.
+const Duration disconnectedAfter = Duration(seconds: 20);
 
 /// 카드 하나에 보여 줄 내용.
 class VitalCardText {
@@ -89,8 +98,12 @@ class _WorkerStatusTabState extends State<WorkerStatusTab> {
     return '${elapsed.inSeconds}초 전 수신';
   }
 
-  /// 워치 배터리와 착용 상태 한 줄.
-  String _watchText(WorkerVitals vitals) {
+  /// 워치 연결, 배터리, 착용 상태 한 줄.
+  String _watchText(WorkerVitals vitals, DateTime now) {
+    final received = vitals.lastReceivedAt;
+    final connection = received == null
+        ? '연결 확인 중'
+        : (now.difference(received) > disconnectedAfter ? '연결 끊김' : '연결됨');
     final battery = vitals.batteryPercent == null ? '확인 중' : '${vitals.batteryPercent}%';
     final charging = vitals.charging == true ? ' 충전 중' : '';
     final worn = switch (vitals.worn) {
@@ -98,7 +111,27 @@ class _WorkerStatusTabState extends State<WorkerStatusTab> {
       false => '미착용',
       null => '확인 중',
     };
-    return '워치 배터리 $battery$charging · $worn';
+    return '워치 $connection · 배터리 $battery$charging · $worn';
+  }
+
+  /// 등록하지 않은 워치가 연결돼 있을 때 보여 주는 경고와 '워치 다시 등록' 버튼.
+  Widget _unregisteredWarning(ConnectedWatch watch) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(color: AppColors.errorContainer, borderRadius: BorderRadius.circular(12)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '등록되지 않은 워치(${watch.name})가 연결되어 있습니다. 이 워치의 데이터는 받지 않습니다.',
+            style: AppTextStyles.bodyMd.copyWith(color: AppColors.onErrorContainer),
+          ),
+          const SizedBox(height: 8),
+          TextButton(onPressed: () => openWatchReRegister(context), child: const Text('이 워치로 다시 등록')),
+        ],
+      ),
+    );
   }
 
   @override
@@ -113,6 +146,7 @@ class _WorkerStatusTabState extends State<WorkerStatusTab> {
         return ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            if (controller.unregisteredWatch case final watch?) _unregisteredWarning(watch),
             if (controller.permissionMissing)
               Padding(
                 padding: const EdgeInsets.only(bottom: 16),
@@ -158,7 +192,7 @@ class _WorkerStatusTabState extends State<WorkerStatusTab> {
               ],
             ),
             const SizedBox(height: 12),
-            Text(_watchText(vitals), style: AppTextStyles.bodyMd),
+            Text(_watchText(vitals, now), style: AppTextStyles.bodyMd),
           ],
         );
       },

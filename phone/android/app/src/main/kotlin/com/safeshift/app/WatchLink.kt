@@ -158,6 +158,22 @@ object WatchLink {
             }
     }
 
+    /**
+     * 블루투스로 직접 연결된 워치의 노드 id와 이름을 [callback]으로 알려 준다. 없으면 null이다.
+     * 워치 등록과 '등록되지 않은 워치' 경고에 쓴다(5단계). 1인 1워치라 여러 대면 첫 번째를 쓴다.
+     */
+    fun connectedWatch(context: Context, callback: (Map<String, String>?) -> Unit) {
+        Wearable.getNodeClient(context.applicationContext).connectedNodes
+            .addOnSuccessListener { nodes ->
+                val node = nodes.firstOrNull { it.isNearby }
+                callback(node?.let { mapOf("nodeId" to it.id, "name" to it.displayName) })
+            }
+            .addOnFailureListener { e ->
+                Log.w(TAG, "getConnectedNodes failed", e)
+                callback(null)
+            }
+    }
+
     /** 진행 중인 연결 확인을 [result]로 끝내고 타임아웃을 지운다. 진행 중이 아니면 아무 일도 없다. */
     private fun finishCheck(result: Reachability) {
         handler.removeCallbacks(pongTimeout)

@@ -17,6 +17,10 @@ final class AuthDtos {
     record RefreshRequest(@NotBlank String refreshToken) {
     }
 
+    /** POST /api/auth/password 요청. 새 비밀번호 규칙은 {@link PasswordPolicy}가 검사한다. */
+    record ChangePasswordRequest(@NotBlank String currentPassword, @NotBlank String newPassword) {
+    }
+
     /** 로그인과 토큰 갱신의 공통 응답. */
     record TokenResponse(String accessToken, String refreshToken, Long userId, String loginId, String name, Role role) {
     }

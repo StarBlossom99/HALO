@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../api/api_client.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text_styles.dart';
+import 'account_setup.dart';
 import 'auth_service.dart';
 import 'login_screen.dart';
 import 'role_home.dart';
@@ -21,20 +23,27 @@ class _SplashScreenState extends State<SplashScreen> {
     _navigateNext();
   }
 
-  /// 저장된 세션을 확인한다. 들어갈 수 있으면 역할별 화면을, 아니면 null을 돌려준다.
+  /// 저장된 세션을 확인한다. 들어갈 수 있으면 첫 로그인 흐름의 다음 화면이나 역할별 화면을, 아니면 null을 돌려준다.
   ///
-  /// 서버가 토큰을 거절했을 때만 세션을 지운다. 서버가 꺼져 있거나 통신이 안 되면 세션을 유지하고 들어가며,
-  /// 토큰은 다음 API 호출의 401 처리에서 다시 갱신한다.
+  /// 서버가 토큰을 거절했을 때만 세션을 지운다. 서버가 꺼져 있거나 통신이 안 되면 세션을 유지하고, 첫 로그인
+  /// 상태는 폰에 저장된 값으로 정한다. 토큰은 다음 API 호출의 401 처리에서 다시 갱신한다.
   Future<Widget?> _restoredHome() async {
     final auth = AuthService.instance;
     if (!auth.isLoggedIn) return null;
     final outcome = await auth.refreshSession();
-    final home = homeForRole(auth.role);
-    if (outcome == RefreshOutcome.rejected || home == null) {
+    if (outcome == RefreshOutcome.rejected || homeForRole(auth.role) == null) {
       await auth.logout();
       return null;
     }
-    return home;
+    final setup = AccountSetup.instance;
+    await setup.load();
+    try {
+      await setup.refresh();
+    } on ApiException {
+      // 401은 세션이 끝났다는 뜻이다. ApiClient가 이미 세션을 지웠다.
+      return null;
+    }
+    return screenForNextStep();
   }
 
   /// 다음 화면으로 넘어간다. 확인이 실패하거나 멈춰도 시작 화면에 갇히지 않게 로그인 화면으로 보낸다.

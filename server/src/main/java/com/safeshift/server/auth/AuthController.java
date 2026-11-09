@@ -1,5 +1,6 @@
 package com.safeshift.server.auth;
 
+import com.safeshift.server.auth.AuthDtos.ChangePasswordRequest;
 import com.safeshift.server.auth.AuthDtos.LoginRequest;
 import com.safeshift.server.auth.AuthDtos.RefreshRequest;
 import com.safeshift.server.auth.AuthDtos.TokenResponse;
@@ -33,6 +34,14 @@ public class AuthController {
     @PostMapping("/refresh")
     public ApiResponse<TokenResponse> refresh(@Valid @RequestBody RefreshRequest request) {
         return ApiResponse.ok(authService.refresh(request.refreshToken()));
+    }
+
+    /** 비밀번호를 바꾼다. 첫 로그인의 임시 비밀번호 변경도 이 API로 한다. 역할과 상관없이 쓸 수 있다. */
+    @PostMapping("/password")
+    public ApiResponse<Void> changePassword(@AuthenticationPrincipal Jwt jwt,
+            @Valid @RequestBody ChangePasswordRequest request) {
+        authService.changePassword(Long.parseLong(jwt.getSubject()), request.currentPassword(), request.newPassword());
+        return ApiResponse.ok(null);
     }
 
     /** access 토큰의 계정을 로그아웃한다. */

@@ -11,6 +11,8 @@ import com.safeshift.server.user.MeController;
 import com.safeshift.server.user.MeService;
 import com.safeshift.server.user.Role;
 import com.safeshift.server.user.User;
+import com.safeshift.server.user.WorkerAccountController;
+import com.safeshift.server.user.WorkerAccountService;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,7 +28,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 /** 실제 서명한 토큰으로 경로별 권한 규칙과 오류 응답 형식을 확인한다. */
-@WebMvcTest(value = {AuthController.class, MeController.class},
+@WebMvcTest(value = {AuthController.class, MeController.class, WorkerAccountController.class},
         properties = "safeshift.jwt.secret=test-secret-key-0123456789-0123456789")
 @Import({SecurityConfig.class, ApiSecurityErrorHandler.class, AccessTokenService.class})
 class SecurityRulesTest {
@@ -45,6 +47,9 @@ class SecurityRulesTest {
 
     @MockitoBean
     MeService meService;
+
+    @MockitoBean
+    WorkerAccountService workerAccountService;
 
     /** [role] 역할의 유효한 Authorization 헤더 값. */
     private String bearer(Role role) {
@@ -80,6 +85,32 @@ class SecurityRulesTest {
                 .andExpect(status().isNotFound());
         mockMvc.perform(get("/api/manager/anything").header("Authorization", bearer(Role.MANAGER)))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void passwordChangeNeedsLoginButAnyRole() throws Exception {
+        String body = "{\"currentPassword\":\"old\",\"newPassword\":\"newpass12\"}";
+        mockMvc.perform(post("/api/auth/password").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/auth/password").header("Authorization", bearer(Role.MANAGER))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void consentAndWatchRegistrationAreWorkerOnly() throws Exception {
+        mockMvc.perform(post("/api/worker/consent").header("Authorization", bearer(Role.MANAGER)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/worker/consent").header("Authorization", bearer(Role.WORKER)))
+                .andExpect(status().isOk());
+        given(workerAccountService.registerWatch(1L, "node-1")).willReturn("node-1");
+        mockMvc.perform(post("/api/worker/devices").header("Authorization", bearer(Role.WORKER))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"nodeId\":\"node-1\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.nodeId").value("node-1"));
+        mockMvc.perform(post("/api/worker/devices").header("Authorization", bearer(Role.WORKER))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"nodeId\":\"\"}"))
+                .andExpect(status().isBadRequest());
     }
 
     @Test
