@@ -65,7 +65,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | 분석 테스트 | `cd Analysis; .venv/bin/python -m pytest -q` | `cd Analysis; .\.venv\Scripts\python -m pytest -q` |
 
 - 서버 확인: `curl http://localhost:8080/api/health` → DB 연결 시 200 `{"success":true,"message":"OK","data":{"db":"UP"}}`, 끊기면 503. 팀은 공용 MySQL 8.0을 쓴다(2026-11-05). 접속 값은 `server/.env`(git 제외)에 `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`로 적고 팀 채널로만 공유한다. 8080이 이미 쓰이는 PC는 `SERVER_PORT`도 적는다. 값이 없으면 `compose.yaml`의 로컬 MySQL 기본값으로 붙는다.
-- 서버 스키마는 Flyway(`server/src/main/resources/db/migration/`)로 관리한다. 공용 DB에 적용된 파일을 고치면 모든 팀원의 서버가 멈추므로 새 번호로 추가한다. `gradlew bootRun`은 `local` 프로필로 켜져 시험 계정(`worker01`, `manager01`)을 넣는다. 공용 DB 규칙은 [server/README.md](server/README.md)에 있다.
+- 서버 스키마는 Flyway(`server/src/main/resources/db/migration/`)로 관리한다. 공용 DB에 적용된 파일을 고치면 모든 팀원의 서버가 멈추므로 새 번호로 추가한다. `gradlew bootRun`은 `local` 프로필로 켜져 시험 계정(`worker01`~`05`, `manager01`~`05`)을 넣는다. 공용 DB 규칙은 [server/README.md](server/README.md)에 있다.
 - 워치는 `watch/local.properties`에 `sdk.dir`(Android SDK 경로)이 있어야 한다. Android Studio로 열면 자동으로 생기고, 명령줄로만 빌드하면 직접 만든다. 폰은 `flutter` 명령이 만든다.
 - 워치 Kotlin 소스의 패키지(`com.lifecare.p_safety_solution`)와 `namespace`는 기존 그대로이고 `applicationId`만 `com.safeshift.app`이다. 폰은 `namespace`와 `applicationId` 모두 `com.safeshift.app`이다.
 
