@@ -56,18 +56,23 @@ public class AuthService {
         return issueTokens(user.get());
     }
 
-    /** refresh 토큰을 새것으로 바꾼다(회전). 쓴 토큰은 지워져서 다시 쓸 수 없다. */
+    /**
+     * refresh 토큰을 새것으로 바꾼다(회전). 쓴 토큰은 바로 지우지 않고 유예 시간(`JWT_REFRESH_GRACE`, 기본 30분)
+     * 뒤에 만료되게 앞당긴다(2026-11-09).
+     *
+     * 갱신 응답이 폰에 도착하지 못하면 폰에는 방금 쓴 옛 토큰만 남는다. 바로 지우면 다음 갱신이 거절되어
+     * 작업자가 로그아웃되고, 6단계부터는 그 작업자 상태가 서버에 올라오지 않는다. 유예 시간 안에 옛 토큰이 다시
+     * 오면 새 토큰을 한 번 더 준다. 여러 번 써도 만료 시각은 처음 쓴 때 기준이라 늘어나지 않는다.
+     */
     @Transactional
     public TokenResponse refresh(String rawToken) {
         String hash = sha256(rawToken);
         RefreshToken token = refreshTokenRepository.findByTokenHash(hash).orElseThrow(this::invalidRefreshToken);
-        if (!token.getExpiresAt().isAfter(Instant.now())) {
+        Instant now = Instant.now();
+        if (!token.getExpiresAt().isAfter(now)) {
             throw invalidRefreshToken();
         }
-        // 같은 토큰으로 동시에 들어온 요청은 여기서 0이 나와 거절된다.
-        if (refreshTokenRepository.consume(hash) == 0) {
-            throw invalidRefreshToken();
-        }
+        refreshTokenRepository.expireNoLaterThan(hash, now.plus(properties.refreshGrace()));
         User user = userRepository.findById(token.getUserId()).orElseThrow(this::invalidRefreshToken);
         return issueTokens(user);
     }

@@ -14,11 +14,12 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long
     Optional<RefreshToken> findByTokenHash(String tokenHash);
 
     /**
-     * 토큰을 지우고 지운 행 수를 돌려준다. 같은 토큰으로 동시에 갱신해도 1이 나오는 요청은 하나뿐이다.
+     * 토큰의 만료 시각을 [latest]로 앞당긴다. 이미 그보다 이르면 그대로 둔다. 갱신에 쓴 토큰을 유예 시간 뒤에
+     * 끝내는 데 쓰며, 같은 토큰을 여러 번 써도 만료 시각이 늦춰지지 않는다.
      */
     @Modifying
-    @Query("delete from RefreshToken t where t.tokenHash = :tokenHash")
-    int consume(@Param("tokenHash") String tokenHash);
+    @Query("update RefreshToken t set t.expiresAt = :latest where t.tokenHash = :tokenHash and t.expiresAt > :latest")
+    void expireNoLaterThan(@Param("tokenHash") String tokenHash, @Param("latest") Instant latest);
 
     /** 계정의 토큰을 모두 지운다. 로그아웃에 쓴다. */
     @Modifying
