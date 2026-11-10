@@ -259,6 +259,19 @@ object WatchLink {
     }
 
     /**
+     * 근무 종료 뒤 일정. 센서를 하나도 켜지 않는 1분 단계 하나다(2026-11-05 결정, 워치에 측정을 끄는 메시지가 없음).
+     * 측정 서비스는 살아 있어 연결 확인·착용 감지·메시지 수신은 이어진다. `sleep`은 근무 시작 일정이 바로 도착하는지
+     * 실기기로 재 보기 전까지 켜지 않는다. 전송 성공 여부를 [callback]으로 알려 준다.
+     */
+    fun sendIdleSchedule(context: Context, callback: (Boolean) -> Unit) {
+        sendToNearbyWatch(context, PATH_SET_SCHEDULE, IDLE_SCHEDULE_JSON, callback)
+    }
+
+    // 근무 종료 뒤 일정의 JSON과 CSV 첫 줄 요약.
+    private const val IDLE_SCHEDULE_JSON = """{"steps":[{"name":"idle","ms":60000,"sensors":[]}]}"""
+    const val IDLE_SCHEDULE_SUMMARY = "idle (no sensors, off work)"
+
+    /**
      * 워치에 지금 상태(배터리, 착용, 앱 정보)를 다시 보내 달라고 요청한다. 내용은 워치가 쓰지 않는다.
      * 워치는 이 값들을 바뀔 때만 보내므로, 폰이 켜지거나 다시 연결되면 먼저 물어봐야 한다.
      */

@@ -6,6 +6,7 @@ import '../common/theme/app_colors.dart';
 import '../common/theme/app_text_styles.dart';
 import '../common/watch/watch_link.dart';
 import 'setup/watch_register_screen.dart';
+import 'work_card.dart';
 import 'worker_vitals_controller.dart';
 
 /// '워치 다시 등록' 화면을 열고, 마치면 연결된 워치를 다시 확인해 경고를 고친다. 계정 메뉴와 경고 버튼에서 쓴다.
@@ -65,7 +66,7 @@ VitalCardText readingCard(VitalReading? reading, {required String unit, required
   );
 }
 
-/// 작업자 '내 상태' 탭. 3단계에서는 '내 몸의 신호' 카드와 워치 상태만 있다.
+/// 작업자 '내 상태' 탭. 근무 카드(6단계), '내 몸의 신호' 카드, 워치 상태가 있다.
 class WorkerStatusTab extends StatefulWidget {
   const WorkerStatusTab({super.key});
 
@@ -147,6 +148,8 @@ class _WorkerStatusTabState extends State<WorkerStatusTab> {
           padding: const EdgeInsets.all(16),
           children: [
             if (controller.unregisteredWatch case final watch?) _unregisteredWarning(watch),
+            // 근무 단계·상태와 근무·휴게 버튼(6단계).
+            const WorkCard(),
             if (controller.permissionMissing)
               Padding(
                 padding: const EdgeInsets.only(bottom: 16),

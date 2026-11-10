@@ -1,0 +1,136 @@
+package com.safeshift.app
+
+/**
+ * 근무 단계. 서버 `WorkPhase`와 이름이 같아야 한다(`PUT /api/worker/phase`).
+ *
+ * 근무 시작부터 근무 종료까지는 휴게를 포함해 모두 근무 중([onDuty])이다(2026-11-05 결정).
+ */
+enum class WorkPhase {
+    BEFORE_WORK,
+    WORKING,
+    BREAK,
+    OFF_WORK;
+
+    /** 사유를 여는 때(근무 중·휴게)인지. */
+    val onDuty: Boolean get() = this == WORKING || this == BREAK
+
+    /**
+     * 워치가 센서를 켜야 하는지. 근무 종료 뒤에만 센서 없는 일정을 보낸다. 처음 설치한 뒤 근무를 한 번도 시작하지
+     * 않은 때(BEFORE_WORK)는 지금까지처럼 수집한다.
+     */
+    val collecting: Boolean get() = this != OFF_WORK
+}
+
+/** 폰 내부 DB `work_events`에 남기는 버튼 기록. 분석기가 휴게 시작을 회복 측정 시작점(t=0)으로 쓴다. */
+enum class WorkEventType(val phaseAfter: WorkPhase) {
+    WORK_START(WorkPhase.WORKING),
+    BREAK_START(WorkPhase.BREAK),
+    BREAK_END(WorkPhase.WORKING),
+    WORK_END(WorkPhase.OFF_WORK),
+}
+
+/** 근무 버튼 동작. Flutter가 보내는 이름과 같다. */
+enum class WorkAction { START_WORK, START_BREAK, END_BREAK, END_WORK }
+
+/** 상태 사유 코드. 서버 `ReasonCode`와 docs/guide.md "상태 사유" 표와 이름이 같아야 한다. */
+object Reasons {
+    const val LOW_BATTERY = "LOW_BATTERY"
+    const val OFF_WRIST = "OFF_WRIST"
+    const val WATCH_DISCONNECTED = "WATCH_DISCONNECTED"
+    const val VITAL_ANOMALY = "VITAL_ANOMALY"
+
+    /** 이 단계의 규칙이 열고 닫는 사유. */
+    val RULED = setOf(LOW_BATTERY, OFF_WRIST, WATCH_DISCONNECTED)
+
+    /** 디버그 메뉴에서 강제로 열고 닫을 수 있는 사유. VITAL_ANOMALY는 13단계 분석기 전까지 디버그로만 연다. */
+    val DEBUG = listOf(LOW_BATTERY, OFF_WRIST, WATCH_DISCONNECTED, VITAL_ANOMALY)
+
+    /** 근무 종료를 누르면 닫는 사유(step-plan 6단계). */
+    val CLOSED_AT_WORK_END = setOf(OFF_WRIST, WATCH_DISCONNECTED)
+}
+
+/** 규칙 판단에 쓰는 지금 값. 워치에서 아직 받지 못한 값은 null이다. */
+data class StatusInputs(
+    val phase: WorkPhase,
+    val batteryPercent: Int?,
+    val charging: Boolean?,
+    val worn: Boolean?,
+    // 워치 데이터를 마지막으로 받은 폰 시각(ms).
+    val lastReceivedAt: Long?,
+    // 끊김을 재기 시작한 시각(ms). 근무 시작이나 엔진 시작 중 늦은 쪽이다. 그 전의 끊김은 세지 않는다.
+    val watchSince: Long,
+    val now: Long,
+)
+
+/**
+ * 규칙만으로 정하는 사유 3개(배터리, 미착용, 연결 끊김)의 판단. Android API를 쓰지 않아 JVM 단위 테스트로 검사한다.
+ */
+object StatusRules {
+    // 배터리 사유를 여는 값과 닫는 값. 사이 값에서는 지금 상태를 유지해 10~15%에서 열고 닫기를 반복하지 않는다.
+    const val BATTERY_OPEN_AT_OR_BELOW = 10
+    const val BATTERY_CLOSE_AT_OR_ABOVE = 15
+
+    // 워치 데이터가 이 시간 이상 없으면 연결 끊김 사유를 연다. 화면 표시(20초)와 따로 둔다(guide.md, 측정 휴식 15초).
+    const val DISCONNECTED_AFTER_MS = 60_000L
+
+    /**
+     * 지금 열린 규칙 사유 [open]과 [inputs]로 다음에 열려 있어야 할 규칙 사유를 정한다.
+     *
+     * - LOW_BATTERY: 근무 중에 10% 이하이고 충전 중이 아니면 연다. 충전을 시작하거나 15% 이상이면 닫는다.
+     *   근무 밖에서는 새로 열지 않는다. 근무 전 충전 중인 워치로 관리자에게 알림이 가지 않게 하기 위해서다.
+     * - OFF_WRIST: 근무 중에 미착용이면 연다(워치가 벗음 15초를 확정한 뒤 보낸다). 다시 차거나 근무 밖이면 닫는다.
+     * - WATCH_DISCONNECTED: 근무 중에 워치 데이터가 60초 이상 없으면 연다. 데이터가 다시 들어오거나 근무 밖이면 닫는다.
+     *
+     * 아직 모르는 값(null)이면 그 사유는 지금 상태를 유지한다.
+     */
+    fun evaluate(open: Set<String>, inputs: StatusInputs): Set<String> {
+        val next = mutableSetOf<String>()
+        val duty = inputs.phase.onDuty
+
+        val battery = inputs.batteryPercent
+        val batteryOpen = when {
+            battery == null || inputs.charging == null -> Reasons.LOW_BATTERY in open
+            inputs.charging || battery >= BATTERY_CLOSE_AT_OR_ABOVE -> false
+            battery <= BATTERY_OPEN_AT_OR_BELOW -> duty || Reasons.LOW_BATTERY in open
+            else -> Reasons.LOW_BATTERY in open
+        }
+        if (batteryOpen) next += Reasons.LOW_BATTERY
+
+        val offWrist = when {
+            !duty -> false
+            inputs.worn == null -> Reasons.OFF_WRIST in open
+            else -> !inputs.worn
+        }
+        if (offWrist) next += Reasons.OFF_WRIST
+
+        if (duty) {
+            val lastData = maxOf(inputs.lastReceivedAt ?: Long.MIN_VALUE, inputs.watchSince)
+            if (inputs.now - lastData >= DISCONNECTED_AFTER_MS) next += Reasons.WATCH_DISCONNECTED
+        }
+        return next
+    }
+
+    /**
+     * 지금 단계 [phase]에서 [action]을 했을 때 남길 기록. 할 수 없는 동작이면 null이다.
+     * 휴게 중에 근무를 끝내면 휴게 끝을 같은 시각에 먼저 남긴다(분석기가 휴게 구간의 끝을 알 수 있게).
+     */
+    fun eventsFor(phase: WorkPhase, action: WorkAction): List<WorkEventType>? = when (action) {
+        WorkAction.START_WORK -> if (phase.onDuty) null else listOf(WorkEventType.WORK_START)
+        WorkAction.START_BREAK -> if (phase == WorkPhase.WORKING) listOf(WorkEventType.BREAK_START) else null
+        WorkAction.END_BREAK -> if (phase == WorkPhase.BREAK) listOf(WorkEventType.BREAK_END) else null
+        WorkAction.END_WORK -> when (phase) {
+            WorkPhase.WORKING -> listOf(WorkEventType.WORK_END)
+            WorkPhase.BREAK -> listOf(WorkEventType.BREAK_END, WorkEventType.WORK_END)
+            else -> null
+        }
+    }
+
+    /** 마지막 기록 [last]로 지금 근무 단계를 정한다. 기록이 없으면 근무 전이다. */
+    fun phaseOf(last: WorkEventType?): WorkPhase = last?.phaseAfter ?: WorkPhase.BEFORE_WORK
+
+    /** outbox 재시도 간격. 5초에서 두 배씩 늘려 5분에서 멈춘다. [attempts]는 지금까지 실패한 횟수다. */
+    fun retryDelayMs(attempts: Int): Long {
+        val shift = (attempts - 1).coerceIn(0, 6)
+        return minOf(5_000L shl shift, 300_000L)
+    }
+}

@@ -143,6 +143,28 @@ class MainActivity : FlutterActivity() {
                         val since = call.argument<Number>("since")?.toLong() ?: 0L
                         onDatabase(result) { CollectLabelStore.list(applicationContext, since) }
                     }
+                    // 아래는 6단계 상태 엔진(StatusEngine). 결과는 엔진 스레드에서 오므로 메인 스레드로 넘겨 돌려준다.
+                    // 근무 단계, 열린 사유, 남은 outbox 수 등 화면에 보여 줄 지금 상태를 Map으로 돌려준다.
+                    "workState" -> StatusEngine.state(applicationContext) { runOnUiThread { result.success(it) } }
+                    // 근무 버튼(START_WORK, START_BREAK, END_BREAK, END_WORK). 할 수 없으면 오류 문구를, 되면 null을 돌려준다.
+                    "workAction" -> {
+                        val action = call.argument<String>("action")?.let { name -> WorkAction.entries.firstOrNull { it.name == name } }
+                        if (action == null) {
+                            result.error("bad_args", "action이 없거나 알 수 없습니다", null)
+                        } else {
+                            StatusEngine.workAction(applicationContext, action) { runOnUiThread { result.success(it) } }
+                        }
+                    }
+                    // 디버그 메뉴: 사유 강제 열기·닫기. 실패하면 오류 문구를, 되면 null을 돌려준다.
+                    "forceReason" -> {
+                        val reason = call.argument<String>("reason")
+                        val open = call.argument<Boolean>("open")
+                        if (reason == null || reason !in Reasons.DEBUG || open == null) {
+                            result.error("bad_args", "reason이나 open이 올바르지 않습니다", null)
+                        } else {
+                            StatusEngine.forceReason(applicationContext, reason, open) { runOnUiThread { result.success(it) } }
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }
