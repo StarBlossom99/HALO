@@ -174,6 +174,19 @@ DB 문제를 다시 살펴보니 원인이 모두 "최신 `main`이 아닌 코�
 
 V2 적용 뒤 옛 코드로 서버를 켜면 옛 시드가 다시 실행되며 바꾼 비밀번호가 처음 값으로 돌아간다(첫 로그인 완료 상태는 유지). 합친 뒤 모두 `main`을 받으면 생기지 않는다.
 
+## 열 이름 변경(V3, 2026-11-10)
+
+`users.id` → `user_id`, `users.employee_no` → `emp_no`, `refresh_tokens.id` → `token_id`로 바꾼 V3를 시험용 MySQL 8.0 컨테이너에서 확인했다. V2까지 적용하고 바꾼 비밀번호·워치·동의·refresh 토큰을 넣은 DB에 새 코드를 켜면 V3가 적용되고 값과 FK(`refresh_tokens.user_id` → `users.user_id`)가 그대로 남는다. 새 코드로 로그인·`/api/me`·갱신·로그아웃이 동작한다.
+
+| 증상 | 원인 | 해결 | 재발 방지 |
+| --- | --- | --- | --- |
+| (예상한 실패) V3가 적용된 DB에 V3 이전 코드로 서버를 켜면 `Unknown column 'id' in 'field list'`로 멈추고, 그 뒤에는 최신 코드도 `Validate failed`로 켜지지 않음 | 옛 시드(`R__local_seed.sql`)가 체크섬이 달라 다시 실행되며 없는 `id` 열에 INSERT함. 실패가 `flyway_schema_history`에 `success = 0`으로 남음 | 로컬 DB: `docker compose down -v` 뒤 다시 켜거나, 아래 SQL로 실패 기록만 지우고 최신 코드로 켬. 공용 DB: 팀에 알리고 아래 SQL을 실행한 뒤 최신 `main`에서 `bootRunShared`. 실패 기록을 지운 뒤 최신 코드가 켜지고 바꾼 비밀번호도 남는 것을 확인 | V3를 합친 뒤에는 모두 `main`을 받고, 옛 브랜치로 서버를 켜지 않는다. 옛 브랜치를 시험해야 하면 빈 로컬 DB에서 켠다 |
+
+```sql
+-- 실패한 시드 기록만 지운다. 스키마는 V3 그대로라 다른 행은 건드리지 않는다.
+DELETE FROM flyway_schema_history WHERE success = 0;
+```
+
 ## 남은 한계
 
 아래 항목은 고치지 않고 알고 넘어갔다.
