@@ -181,7 +181,7 @@ flowchart TD
 
 - **두지 않는 것:** 처음 V1에 있던 `sites`, `zones`, `manager_zones`, `work_shifts`, `app_installs`는 2026-11-06에 공용 DB를 비우고 V1을 `users`, `refresh_tokens`만 만들도록 다시 써서 없앴다. 그중 `zones`, `work_shifts`는 2026-11-10 V5로 새 설계로 다시 만들었다(현장 `sites`와 관리자 담당 구역 `manager_zones`는 두지 않는다). 계획만 있던 `user_consents`, `devices`, `notification_deliveries`, `measurement_configs`는 만들지 않는다.
 - **잃는 것:** 동의는 여부와 마지막 동의 시각만 남고(버전·철회 시각 없음), 워치는 node id만 남는다. 워치 교체 이력과 관리자별 수신 기록은 남지 않는다. 로그인 실패 잠금과 요청 횟수 제한은 없다(2026-11-06). 통보 지연 3초는 첫 관리자 폰 수신(`delivered_at`)으로 재고, 서버 수신 시각(`received_at`)으로 구간을 나눈다. 서버 근무 이력은 근무마다 시작·종료 시각, 구역, 휴게 합계만 남고, 휴게 하나하나의 시각은 작업자 폰 `work_events`에만 있다. 근무 시작 설문 응답(수면·피로·스트레스·증상)은 서버에 없다.
-- **보관 기간(2026-11-10, 동의서와 같음):** `users`는 계정을 삭제하거나 과제가 끝나면(최종 시연 뒤) 지운다. `worker_status`·`alerts`(SOS 위치 포함)·`work_shifts`도 과제가 끝나면 모두 지우고, 그 전에는 자동으로 지우지 않는다(15단계 평가 지표 계산에 쓴다). 상태·사유·알림 기록은 측정값이 아니어도 건강 상태를 드러내므로 민감정보로 보고 동의서의 민감정보 항목에 넣었다. 근무 이력(구역·근무 시각)은 아직 동의서에 없다(아래 "팀이 결정해야 할 사항").
+- **보관 기간(2026-11-10, 동의서와 같음):** `users`는 계정을 삭제하거나 과제가 끝나면(최종 시연 뒤) 지운다. `worker_status`·`alerts`(SOS 위치 포함)·`work_shifts`도 과제가 끝나면 모두 지우고, 그 전에는 자동으로 지우지 않는다(15단계 평가 지표 계산에 쓴다). `worker_status.shift_id`가 `work_shifts`를 가리키므로, 지울 때는 `worker_status`를 먼저 지우거나 `shift_id`를 NULL로 비운 뒤 `work_shifts`, 그다음 `zones`를 지운다(PR #39 리뷰). 상태·사유·알림 기록은 측정값이 아니어도 건강 상태를 드러내므로 민감정보로 보고 동의서의 민감정보 항목에 넣었다. 근무 이력(구역·근무 시각)은 아직 동의서에 없다(아래 "팀이 결정해야 할 사항").
 - **측정 주기:** 측정 105초 + 휴식 15초는 테이블 없이 서버 설정값으로 두고 API로 내려준다(14단계). 모든 작업자에게 같은 값이다.
 
 스키마는 Flyway로 관리한다. 파일은 `server/src/main/resources/db/migration/V번호__설명.sql`이고, 서버가 켜질 때 적용되지 않은 파일만 실행한다. 이미 적용한 파일은 고치지 말고 다음 번호의 새 파일을 추가한다. 시험 계정은 `db/seed-local/`에 있고 `gradlew bootRun`(local 프로필)에서만 들어간다. 평소에는 로컬 MySQL 8.0에 켜고, 공용 DB에는 최신 `main`에서 `gradlew bootRunShared`로만 켠다([server/README.md](../server/README.md)). 새 마이그레이션은 로컬에서 "옛 코드 → 새 스키마 → 옛 코드 → 새 코드" 순서로 시험한 뒤 합친다.
@@ -201,7 +201,7 @@ flowchart TD
 | `POST /api/worker/devices` | WORKER | `nodeId`(1~64자) | `nodeId`. 계정의 워치를 등록하거나 바꾼다(5단계) |
 | `GET /api/worker/devices/me` | WORKER | 없음 | `nodeId`. 등록 전이면 null(5단계) |
 | `PUT /api/worker/status` | WORKER | `status`(NORMAL/WARNING), `reasons`(사유 코드 목록, 10개까지), `changedAt`(폰 시각, ISO-8601), `clientEventId`(UUID) | `applied`, `alerted`(이번에 알림 기록을 만든 사유). 저장된 `changedAt`보다 오래되었거나 마지막으로 받은 `clientEventId`와 같으면 버리고 `applied`가 거짓이다. 상태와 사유 목록이 맞지 않거나(사유가 있는데 NORMAL 등), 모르는 사유, `PHONE_OFFLINE`이면 400(6단계) |
-| `PUT /api/worker/phase` | WORKER | `phase`(BEFORE_WORK/WORKING/BREAK/OFF_WORK), `changedAt`, `clientEventId`. 7단계부터 근무 시작(WORKING)에 `zoneId`(생략 가능)를 더한다 | `applied`. 버리는 규칙은 상태와 같다. 수집 동의 전에 WORKING을 보내면 403(6단계). 7단계부터 반영한 보고로 `work_shifts`를 만들고 닫는다(아래 "근무 이력 규칙"). 모르는 `zoneId`는 400으로 거절하지 않는다(폰 outbox가 400 보고를 버려 근무 단계까지 잃기 때문) |
+| `PUT /api/worker/phase` | WORKER | `phase`(BEFORE_WORK/WORKING/BREAK/OFF_WORK), `changedAt`, `clientEventId`. 7단계부터 누른 버튼 `workEvent`(WORK_START/BREAK_START/BREAK_END/WORK_END)와, 근무 시작에 `zoneId`(생략 가능)를 더한다 | `applied`. 버리는 규칙은 상태와 같다. 수집 동의 전에 WORKING을 보내면 403(6단계). 7단계부터 반영한 보고로 `work_shifts`를 만들고 닫는다(아래 "근무 이력 규칙"). 모르는 `zoneId`는 400으로 거절하지 않는다(폰 outbox가 400 보고를 버려 근무 단계까지 잃기 때문) |
 | `GET /api/zones` | 로그인 | 없음 | 사용 중인(`active`) 구역 목록, `sort_order` 순. 근무 시작 설문 블록용. 폰은 받아 둔 목록을 캐시해 오프라인에서도 보여 준다(7단계 예정) |
 | `POST /api/manager/zones`, `PATCH /api/manager/zones/{zoneId}` | MANAGER | `zoneName`, `sortOrder`, `active` | 구역 추가, 이름·순서 수정, 사용 끄기. 지우는 API는 두지 않는다(7단계 예정) |
 | `GET /api/manager/shifts` | MANAGER | `userId`, `zoneId`, `from`, `to`(모두 생략 가능), 페이지 | 근무 기록 탭 목록: 작업자, 구역 이름, 시작·종료, 휴게 합계. 최신 시작순(7단계 예정) |
@@ -241,14 +241,17 @@ access 토큰은 30분(`JWT_ACCESS_TTL`), refresh 토큰은 14일(`JWT_REFRESH_T
 
 2026-11-10 결정(V5). 서버 코드는 7단계에 만든다. `PUT /api/worker/phase`를 처리할 때 이미 잡고 있는 `worker_status` 행 잠금 안에서, 기존 버리는 규칙(`acceptsPhase`)을 통과한 보고만 아래처럼 반영한다.
 
-| 이전 phase → 새 phase | 처리 |
-| --- | --- |
-| `BEFORE_WORK`·`OFF_WORK` → `WORKING`(근무 시작) | ① 같은 `start_event_id`가 이미 있으면 넘어간다(먼저 조회한다. UNIQUE 위반 예외에 기대면 보고 트랜잭션 전체가 롤백되고 폰이 계속 다시 보낸다) ② `worker_status.shift_id`가 남아 있으면 앞 근무의 종료 보고를 잃은 것으로 보고 이번 시각으로 닫는다 ③ 새 `work_shifts` 행을 만들고 `shift_id`에 잇는다 |
-| `WORKING` → `BREAK` | 이력은 바꾸지 않는다(휴게 시작 시각은 `phase_changed_at`에 남는다) |
-| `BREAK` → `WORKING`(휴게 끝) | `break_seconds`에 (이번 시각 − `phase_changed_at`)을 더한다 |
-| `BREAK` → `OFF_WORK` | 휴게 길이를 더한 뒤 아래 근무 종료처럼 닫는다 |
-| `WORKING` → `OFF_WORK` | `ended_at`을 남기고 `shift_id`를 NULL로 비운다 |
+근무 단계 값만으로는 근무 시작과 휴게 끝(둘 다 `WORKING`)을 가릴 수 없고, 근무 종료 보고를 잃으면(outbox가 400·403 보고를 버림) 서버의 이전 단계가 `WORKING`에 머물러 다음 근무 시작을 휴게 끝과 구별하지 못한다(PR #39 리뷰). 그래서 7단계부터 폰은 보고에 누른 버튼 `workEvent`(`WORK_START`/`BREAK_START`/`BREAK_END`/`WORK_END`, `work_events.type`과 같은 값)를 함께 보내고, 서버는 이 값으로 처리한다. 휴게 중 근무를 끝내면 `WORK_END` 하나만 보낸다.
 
+| 보고의 `workEvent` | 처리 |
+| --- | --- |
+| `WORK_START` | ① 같은 `start_event_id`가 이미 있으면 넘어간다(먼저 조회한다. UNIQUE 위반 예외에 기대면 보고 트랜잭션 전체가 롤백되고 폰이 계속 다시 보낸다) ② `worker_status.shift_id`가 남아 있으면 앞 근무의 종료 보고를 잃은 것으로 보고 이번 시각으로 닫는다(이전 단계가 `BREAK`면 휴게 길이도 더한다) ③ 새 `work_shifts` 행을 만들고 `shift_id`에 잇는다 |
+| `BREAK_START` | 이력은 바꾸지 않는다(휴게 시작 시각은 `phase_changed_at`에 남는다) |
+| `BREAK_END` | 이전 단계가 `BREAK`면 `break_seconds`에 (이번 시각 − `phase_changed_at`)을 더한다. 아니면(휴게 시작 보고를 잃음) 더하지 않는다 |
+| `WORK_END` | 이전 단계가 `BREAK`면 휴게 길이를 더한다. `ended_at`을 남기고 `shift_id`를 NULL로 비운다 |
+| 없음(7단계 이전 앱) | 단계 전환으로 짐작한다: `BEFORE_WORK`·`OFF_WORK` → `WORKING`은 `WORK_START`, `BREAK` → `WORKING`은 `BREAK_END`, `WORKING` → `BREAK`는 `BREAK_START`, → `OFF_WORK`는 `WORK_END`. 근무 종료 보고를 잃으면 다음 근무가 앞 근무에 합쳐지는 한계가 남는다 |
+
+- `workEvent`와 `phase`가 맞지 않으면(예: `WORK_START`인데 `BREAK`) 폰 버그이므로 400이다.
 - **끝나지 않은 근무는 한 사람에 하나**다. MySQL UNIQUE로 나타낼 수 없어 `worker_status.shift_id`와 행 잠금으로 지킨다.
 - **같은 근무가 두 번 생기지 않는다.** outbox는 보고 본문(`changedAt`, `clientEventId`)을 넣을 때 한 번 정하고 다시 보낼 때도 그대로 보낸다. 버리는 규칙이 대부분 막고, 폰 시계가 뒤로 가는 경우처럼 빠져나온 재전송은 `start_event_id` 고유키가 막는다.
 - `shift_id`가 비어 있는데 휴게·종료 보고가 오면 이력만 건너뛴다(V5 배포 때 이미 근무 중이던 작업자).

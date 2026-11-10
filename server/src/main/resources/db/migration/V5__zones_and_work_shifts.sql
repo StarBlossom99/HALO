@@ -20,7 +20,7 @@ CREATE TABLE zones (
 );
 
 -- 근무 1회 = 1행. 폰이 보낸 근무 단계 보고(PUT /api/worker/phase)로 서버가 만들고 닫는다.
--- 이전 단계가 BEFORE_WORK·OFF_WORK인데 WORKING이 오면 새 근무다(BREAK → WORKING은 휴게 끝).
+-- 7단계부터 폰이 보고에 누른 버튼(workEvent)을 넣고, WORK_START면 새 근무다(docs/guide.md "근무 이력 규칙").
 CREATE TABLE work_shifts (
     shift_id       BIGINT      NOT NULL AUTO_INCREMENT PRIMARY KEY,
     user_id        BIGINT      NOT NULL,
@@ -46,7 +46,8 @@ CREATE TABLE work_shifts (
 
 -- 지금 진행 중인 근무. 근무가 끝나면 NULL로 비운다. 현재 구역은 따로 두지 않고 work_shifts.zone_id로 읽는다.
 -- "끝나지 않은 근무는 한 사람에 하나"는 UNIQUE로 나타낼 수 없어, worker_status 행을 잠근 채 이 열로 지킨다.
--- 이 열이 차 있는데 새 근무 시작이 오면 앞 근무의 종료 보고를 잃은 것으로 보고 새 시작 시각으로 닫는다.
+-- 이 열이 차 있는데 WORK_START가 오면 앞 근무의 종료 보고를 잃은 것으로 보고 새 시작 시각으로 닫는다.
+-- 과제 종료 때 지울 때는 이 열을 먼저 비우거나 worker_status를 먼저 지운 뒤 work_shifts를 지운다.
 ALTER TABLE worker_status ADD COLUMN shift_id BIGINT NULL;
 
 ALTER TABLE worker_status
