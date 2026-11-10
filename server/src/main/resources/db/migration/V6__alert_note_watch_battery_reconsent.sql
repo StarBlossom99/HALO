@@ -5,8 +5,16 @@
 -- 2) worker_status 워치 배터리: 관리자 작업자 상세에 배터리 %와 충전 여부를 보이려고 폰 하트비트로 받는다.
 --    배터리는 생체 신호가 아닌 기기 상태라 "생체 신호는 서버에 저장하지 않는다"와 부딪치지 않는다.
 --    watch_battery_at은 폰이 워치에게서 그 값을 받은 시각(폰 기준)이다. 워치가 끊겨도 마지막 값이 언제 것인지 보인다.
--- 3) 다시 동의: 동의서(phone/assets/consent/collection_consent.txt)에 근무 기록(구역·근무 시각·휴게 합계),
---    근무 시작 설문, 워치 배터리, 관리자 처리 메모를 넣어 문구가 바뀌었다(같은 PR).
+-- 3) alerts.resolution_result: 관리자가 대응 완료 때 고르는 처리 결과(2026-11-10, safe-shift-v5 시안).
+--    REST_CHECKED(휴식 후 상태 확인), HANDED_OVER(추가 지원 인계), FALSE_ALARM(오작동·잘못된 요청).
+--    15단계 오알람률을 관리자 기록으로 나눠 보는 데 쓴다. 메모(resolution_note)와 따로 둔다.
+-- 4) users.managed_zone_id: 관리자의 담당 구역(2026-11-10). 관리자 화면은 처음에 이 구역의 작업자를 보여 주고,
+--    다른 구역·전체로 바꿔 볼 수 있다. 알림은 지금처럼 모든 관리자가 받는다(구역별 알림 분배는 하지 않는다).
+--    한 관리자에 구역 하나라 테이블 대신 열로 둔다. 작업자 계정은 NULL이다.
+-- 5) users.birth_year: 작업자 '내 정보'의 나이 표시와 13단계 최소 안전선(180 − 나이)에 쓴다(13단계 계획에서 앞당김).
+--    나이는 저장하지 않고 폰이 계산한다.
+-- 6) 다시 동의: 동의서(phone/assets/consent/collection_consent.txt)에 근무 기록(구역·근무 시각·휴게 합계),
+--    근무 시작 설문·반응 검사(PVT-B), 워치 배터리, 출생연도, 관리자 처리 기록·CSV 저장을 넣어 문구가 바뀌었다(같은 PR).
 --    동의서 버전을 두지 않으므로(2026-11-06) 작업자 계정의 consent_agreed를 거짓으로 돌려 다시 받는다.
 --    consent_agreed_at은 "마지막 동의 시각"이라 그대로 둔다. 다시 동의하면 새 시각으로 바뀐다.
 --    관리자 계정은 수집 동의를 받지 않으므로 바꾸지 않는다.
@@ -16,6 +24,23 @@
 -- 다시 동의 UPDATE는 DDL이 모두 끝난 뒤 맨 마지막에 둔다.
 
 ALTER TABLE alerts ADD COLUMN resolution_note VARCHAR(255) NULL;
+
+ALTER TABLE alerts ADD COLUMN resolution_result VARCHAR(20) NULL;
+
+ALTER TABLE alerts
+    ADD CONSTRAINT ck_alerts_resolution_result
+        CHECK (resolution_result IS NULL OR resolution_result IN ('REST_CHECKED', 'HANDED_OVER', 'FALSE_ALARM'));
+
+ALTER TABLE users ADD COLUMN managed_zone_id BIGINT NULL;
+
+ALTER TABLE users
+    ADD CONSTRAINT fk_users_managed_zone FOREIGN KEY (managed_zone_id) REFERENCES zones (zone_id);
+
+-- 담당 구역은 관리자만 갖는다.
+ALTER TABLE users
+    ADD CONSTRAINT ck_users_managed_zone CHECK (managed_zone_id IS NULL OR role = 'MANAGER');
+
+ALTER TABLE users ADD COLUMN birth_year SMALLINT NULL;
 
 -- 워치 배터리 %(0~100). 하트비트에 값이 없으면(옛 앱, 워치 값 아직 없음) 앞 값을 그대로 둔다.
 ALTER TABLE worker_status ADD COLUMN watch_battery TINYINT NULL;
