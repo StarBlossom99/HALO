@@ -39,6 +39,8 @@ object CsvExport {
         "ibi_list" to "ms", "ibi_status_list" to "code",
         "temp_object" to "degC", "temp_ambient" to "degC", "temp_status" to "code",
         "battery" to "%", "charging" to "flag", "wear" to "flag",
+        // '수집 기록' 화면의 라벨(CollectLabelStore). 기존 앱과 같은 이름이라 `Analysis/` 스크립트가 그대로 읽는다.
+        "label_block" to "", "label_posture" to "", "memo" to "", "wrist" to "",
     )
     private val columns = columnUnits.keys.toList()
 
@@ -75,8 +77,9 @@ object CsvExport {
             val lines = BufferedWriter(OutputStreamWriter(stream, Charsets.UTF_8), 1 shl 16).use { out ->
                 // 엑셀이 한글을 UTF-8로 읽도록 BOM을 넣는다.
                 out.write(0xFEFF)
-                writeHeader(out, db, participant, first, last, end)
-                writeRows(out, db, start, end)
+                val labels = CollectLabelStore.snapshot(context, start, end)
+                writeHeader(out, db, participant, first, last, end, labels)
+                writeRows(out, db, start, end, labels)
             }
             return Result("${Environment.DIRECTORY_DOWNLOADS}/$fileName", lines)
         } catch (e: Exception) {
@@ -86,8 +89,16 @@ object CsvExport {
         }
     }
 
-    /** `#` 식별 줄과 열 이름 줄을 쓴다. */
-    private fun writeHeader(out: BufferedWriter, db: SQLiteDatabase, participant: String, first: Long, last: Long, end: Long) {
+    /** `#` 식별 줄과 열 이름 줄을 쓴다. 착용 손목은 그날 적용된 값을 `wrist=`로 함께 적는다. */
+    private fun writeHeader(
+        out: BufferedWriter,
+        db: SQLiteDatabase,
+        participant: String,
+        first: Long,
+        last: Long,
+        end: Long,
+        labels: CollectLabelStore.Snapshot,
+    ) {
         val zone = TimeZone.getDefault()
         val offsetMin = zone.getOffset(first) / 60_000
         val absMin = kotlin.math.abs(offsetMin)
@@ -101,7 +112,8 @@ object CsvExport {
                 " | watch_app_version=${meta(db, VitalsStore.KEY_WATCH_APP_VERSION, end)}" +
                 " | session_start=${session.format(first)} | session_end=${session.format(last)}" +
                 " | timezone=${zone.id} ($offsetText)" +
-                " | schedule=${meta(db, VitalsStore.KEY_SCHEDULE, end)}\n",
+                " | schedule=${meta(db, VitalsStore.KEY_SCHEDULE, end)}" +
+                " | wrist=${labels.wrists.joinToString(" / ") { clean(it) }.ifEmpty { "unknown" }}\n",
         )
         out.write("time[$zoneLabel],")
         out.write(
@@ -109,6 +121,8 @@ object CsvExport {
                 val unit = columnUnits[column]
                 when {
                     column == "phone_received_time" -> "$column[$zoneLabel]"
+                    // 손목은 측정 시각이 아니라 폰에서 바꾼 시각 기준이다. 기존 앱 헤더와 같게 적는다.
+                    column == "wrist" -> "$column(phone_time)"
                     unit.isNullOrEmpty() -> column
                     else -> "$column[$unit]"
                 }
@@ -117,8 +131,13 @@ object CsvExport {
         out.write("\n")
     }
 
-    /** 측정 시각 순으로 읽어 같은 시각의 행을 한 줄로 모아 쓴다. 쓴 줄 수를 돌려준다. */
-    private fun writeRows(out: BufferedWriter, db: SQLiteDatabase, start: Long, end: Long): Int {
+    /**
+     * 측정 시각 순으로 읽어 같은 시각의 행을 한 줄로 모아 쓴다. 쓴 줄 수를 돌려준다.
+     *
+     * 라벨은 기존 앱과 같은 규칙으로 넣는다. `label_block`·`label_posture`는 블록 안의 모든 줄에(상태이므로),
+     * `memo`·`wrist`는 기록한 시각 이후 첫 줄에만 넣는다.
+     */
+    private fun writeRows(out: BufferedWriter, db: SQLiteDatabase, start: Long, end: Long, labels: CollectLabelStore.Snapshot): Int {
         val rowTime = TimeText()
         val receivedTime = TimeText()
         // 한 줄의 열별 값. 값이 없는 칸(null)은 빈칸으로 쓴다.
@@ -126,10 +145,33 @@ object CsvExport {
         var currentAt = Long.MIN_VALUE
         var latestReceived = Long.MIN_VALUE
         var lines = 0
+        // 줄이 시각 순으로 나오므로 라벨 목록도 앞에서부터 한 번만 훑는다.
+        var blockIndex = 0
+        var memoIndex = 0
+        var wristIndex = 0
+
+        // [at] 시각 줄에 해당하는 라벨을 넣는다.
+        fun addLabels(at: Long) {
+            val blocks = labels.blocks
+            while (blockIndex < blocks.size && blocks[blockIndex].end.let { it != null && it <= at }) blockIndex++
+            blocks.getOrNull(blockIndex)?.takeIf { it.start <= at }?.let {
+                line["label_block"] = csvText(it.kind)
+                line["label_posture"] = it.posture?.let(::csvText)
+            }
+            val notes = ArrayList<String>()
+            while (memoIndex < labels.memos.size && labels.memos[memoIndex].at <= at) notes += labels.memos[memoIndex++].note
+            if (notes.isNotEmpty()) line["memo"] = csvText(notes.joinToString(" / "))
+            var wrist: String? = null
+            while (wristIndex < labels.wristChanges.size && labels.wristChanges[wristIndex].first <= at) {
+                wrist = labels.wristChanges[wristIndex++].second
+            }
+            if (wrist != null) line["wrist"] = csvText(wrist)
+        }
 
         // 모은 한 줄을 쓰고 비운다.
         fun flush() {
             if (currentAt == Long.MIN_VALUE) return
+            addLabels(currentAt)
             line["phone_received_time"] = receivedTime.format(latestReceived)
             out.write(rowTime.format(currentAt))
             for (column in columns) {
@@ -185,6 +227,10 @@ object CsvExport {
             "SELECT value FROM ${VitalsStore.META_TABLE} WHERE key = ? AND at < ? ORDER BY at DESC LIMIT 1",
             arrayOf(key, end.toString()),
         ).use { if (it.moveToFirst()) clean(it.getString(0)) else "unknown" }
+
+    /** 라벨·메모 같은 자유 글을 CSV 칸 하나로 쓴다. 쉼표·따옴표·줄바꿈이 있으면 따옴표로 감싼다. */
+    private fun csvText(text: String): String =
+        if (text.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) "\"${text.replace("\"", "\"\"")}\"" else text
 
     /** `#` 줄의 구분자와 겹치지 않게 `|`, 쉼표, 줄바꿈을 지운다. */
     private fun clean(text: String): String = text.replace(Regex("[|,\\r\\n]"), " ").trim().ifEmpty { "unknown" }

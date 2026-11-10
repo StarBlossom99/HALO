@@ -72,6 +72,71 @@ class CsvExportResult {
   final int lines;
 }
 
+/// 시각별 값 하나. '내 기록' 그래프의 점이다.
+class TrendPoint {
+  const TrendPoint(this.at, this.value);
+
+  /// 평균을 낸 1분 구간의 시작 시각.
+  final DateTime at;
+
+  /// 그 구간의 유효한 값 평균.
+  final double value;
+}
+
+/// '내 기록' 그래프에 쓸 신호별 1분 평균. 유효한 값(HR status 1, 온도 status 0)만 평균 냈다.
+class VitalsTrend {
+  const VitalsTrend({required this.hr, required this.temperature});
+
+  /// 삼성 HR(bpm) 1분 평균.
+  final List<TrendPoint> hr;
+
+  /// 피부 온도(°C) 1분 평균.
+  final List<TrendPoint> temperature;
+}
+
+/// '수집 기록' 화면의 블록이나 메모 하나. 네이티브 `CollectLabelStore.kt`의 한 행이다.
+class CollectLabel {
+  const CollectLabel({required this.id, required this.type, required this.start, this.kind, this.posture, this.note, this.end});
+
+  /// 네이티브 DB의 행 번호. 지울 때 쓴다.
+  final int id;
+
+  /// 'block'(활동 블록) 또는 'memo'(메모).
+  final String type;
+
+  /// 블록 이름. 메모면 null이다.
+  final String? kind;
+
+  /// 블록의 자세(sitting, walking, standing). 없으면 null이다.
+  final String? posture;
+
+  /// 메모 내용. 블록이면 null이다.
+  final String? note;
+
+  /// 블록 시작 시각 또는 메모를 남긴 시각.
+  final DateTime start;
+
+  /// 블록 끝 시각. 진행 중인 블록이나 메모면 null이다.
+  final DateTime? end;
+
+  /// 활동 블록이면 true다.
+  bool get isBlock => type == 'block';
+
+  /// 끝나지 않은 블록이면 true다.
+  bool get isRunning => isBlock && end == null;
+
+  /// 네이티브가 돌려준 Map 한 개를 읽는다.
+  factory CollectLabel.fromMap(Map<Object?, Object?> map) => CollectLabel(
+        id: (map['id'] as num).toInt(),
+        type: map['type'] as String,
+        kind: map['kind'] as String?,
+        posture: map['posture'] as String?,
+        note: map['note'] as String?,
+        start: DateTime.fromMillisecondsSinceEpoch((map['start'] as num).toInt()),
+        end: map['end'] == null ? null : DateTime.fromMillisecondsSinceEpoch((map['end'] as num).toInt()),
+      );
+}
+
 /// 워치 통신 MethodChannel 래퍼. 화면은 이 클래스만 부르고, 실제 메시지 처리는 네이티브 `WatchLink`가 맡는다.
 class WatchLink {
   WatchLink._();
@@ -149,6 +214,57 @@ class WatchLink {
       {'day': dayText, 'participant': participant},
     );
     return CsvExportResult(path: result?['path'] as String?, lines: (result?['lines'] as num?)?.toInt() ?? 0);
+  }
+
+  /// [start]부터 [end] 전까지 폰 DB에 저장된 HR·피부 온도의 1분 평균을 읽는다('내 기록' 그래프).
+  Future<VitalsTrend> vitalsTrend(DateTime start, DateTime end) async {
+    final result = await _channel.invokeMapMethod<String, Object?>(
+      'vitalsTrend',
+      {'start': start.millisecondsSinceEpoch, 'end': end.millisecondsSinceEpoch},
+    );
+    // 네이티브는 점마다 [시각(ms), 평균] 두 칸 목록을 돌려준다.
+    List<TrendPoint> points(Object? raw) => [
+          for (final point in (raw as List<Object?>? ?? const []).cast<List<Object?>>())
+            TrendPoint(
+              DateTime.fromMillisecondsSinceEpoch((point[0] as num).toInt()),
+              (point[1] as num).toDouble(),
+            ),
+        ];
+    return VitalsTrend(hr: points(result?['hr']), temperature: points(result?['temperature']));
+  }
+
+  /// '수집 기록': [kind] 블록을 지금 시작한다. 진행 중이던 블록은 같은 시각에 끝난다.
+  Future<void> startLabelBlock(String kind, String? posture) async {
+    await _channel.invokeMethod<Object?>('labelStartBlock', {'kind': kind, 'posture': posture});
+  }
+
+  /// '수집 기록': 진행 중인 블록을 지금 끝낸다.
+  Future<void> endLabelBlock() async {
+    await _channel.invokeMethod<Object?>('labelEndBlock');
+  }
+
+  /// '수집 기록': 지금 시각으로 메모를 남긴다.
+  Future<void> addLabelMemo(String note) async {
+    await _channel.invokeMethod<void>('labelAddMemo', {'note': note});
+  }
+
+  /// '수집 기록': 착용 손목('왼쪽'/'오른쪽')을 바꾼다.
+  Future<void> setLabelWrist(String wrist) async {
+    await _channel.invokeMethod<void>('labelSetWrist', {'wrist': wrist});
+  }
+
+  /// '수집 기록': 마지막으로 고른 착용 손목. 없으면 null이다.
+  Future<String?> labelWrist() => _channel.invokeMethod<String>('labelWrist');
+
+  /// '수집 기록': 블록이나 메모 하나를 지운다.
+  Future<void> deleteLabel(int id) async {
+    await _channel.invokeMethod<void>('labelDelete', {'id': id});
+  }
+
+  /// '수집 기록': [since] 이후의 블록과 메모. 최근 것부터 돌려준다.
+  Future<List<CollectLabel>> labels(DateTime since) async {
+    final raw = await _channel.invokeListMethod<Map<Object?, Object?>>('labelList', {'since': since.millisecondsSinceEpoch});
+    return (raw ?? const []).map(CollectLabel.fromMap).toList();
   }
 
   /// 테스트 메시지를 1회 보내고 받은 쪽별 왕복 시간을 돌려준다.

@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../common/auth/role_shell.dart';
 import '../common/debug/watch_debug_screen.dart';
+import 'collect_screen.dart';
 import 'vitals_export.dart';
+import 'worker_records_tab.dart';
 import 'worker_status_tab.dart';
 import 'worker_vitals_controller.dart';
 
@@ -27,7 +29,7 @@ class _WorkerShellState extends State<WorkerShell> {
     return RoleShell(
       tabs: const [
         RoleTab('내 상태', Icons.favorite_outline, child: WorkerStatusTab()),
-        RoleTab('내 기록', Icons.history),
+        RoleTab('내 기록', Icons.history, child: WorkerRecordsTab()),
       ],
       accountItems: [
         // 워치를 바꾸거나 초기화해 노드 id가 바뀌었을 때 쓴다(5단계).
@@ -46,6 +48,15 @@ class _WorkerShellState extends State<WorkerShell> {
           onTap: () {
             Navigator.of(context).pop();
             exportVitalsCsv(context);
+          },
+        ),
+        // 4단계 디버그용 '수집 기록'. 실험 중 활동 블록의 시작·끝을 남겨 CSV의 label_block 열로 합친다.
+        ListTile(
+          leading: const Icon(Icons.label_outline),
+          title: const Text('수집 기록'),
+          onTap: () {
+            Navigator.of(context).pop();
+            Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CollectScreen()));
           },
         ),
         // 1단계 워치 통신 확인 화면으로 들어가는 디버그 메뉴.

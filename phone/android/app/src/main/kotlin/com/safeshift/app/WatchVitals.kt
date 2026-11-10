@@ -37,8 +37,9 @@ object WatchVitals {
     private const val PATH_WATCH_INFO = "/psafety/samsung/watch_info"
 
     // 유효한 값의 상태 코드. CLAUDE.md "수집 생체 신호" 표를 따른다. IBI는 분석 파트 기준(status 0)이다.
-    private const val HR_STATUS_VALID = 1
-    private const val TEMP_STATUS_VALID = 0
+    // HR·온도는 '내 기록' 그래프(MainActivity)도 같은 기준으로 거르므로 앱 안에서 공개한다.
+    internal const val HR_STATUS_VALID = 1
+    internal const val TEMP_STATUS_VALID = 0
     private const val IBI_STATUS_VALID = 0
 
     // 이 범위 밖의 IBI(ms)는 상태 코드가 유효해도 버린다. Analysis/config.yaml의 `ibi`와 같은 값이다.

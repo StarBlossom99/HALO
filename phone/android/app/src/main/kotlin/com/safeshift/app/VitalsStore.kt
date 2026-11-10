@@ -13,7 +13,7 @@ import android.util.Log
  *   유효하지 않은 상태 코드의 값도 그대로 남긴다. 분석에서 공백과 나쁜 값을 구분해야 하기 때문이다.
  * - 쓰기: [WatchVitals]의 전용 스레드에서 청크마다 트랜잭션 하나로, 청크 번호와 함께 쓴다([insertChunk]). 저장에 성공한
  *   청크만 ACK하므로 ACK한 청크는 저장돼 있고, 같은 청크는 두 번 저장되지 않는다.
- * - 읽기: [CsvExport]가 다른 스레드에서 같은 연결을 쓴다. WAL을 켜서 쓰는 중에도 읽을 수 있다.
+ * - 읽기: [CsvExport]와 '내 기록' 그래프([bucketAverages])가 다른 스레드에서 같은 연결을 쓴다. WAL을 켜서 쓰는 중에도 읽을 수 있다.
  * - 암호화(SQLCipher 등)는 팀 결정 뒤 [database]만 바꿔 붙인다. 지금 데이터는 시험용이라 바꿀 때 지워도 된다.
  */
 object VitalsStore {
@@ -193,6 +193,23 @@ object VitalsStore {
             Log.w(TAG, "meta insert failed ($key)", e)
         }
     }
+
+    /**
+     * '내 기록' 그래프용. [type] 신호 중 상태 코드가 [validStatus]인 값만 [startMs]부터 [endMs] 전까지
+     * [bucketMs] 간격으로 평균 내어 `[구간 시작 시각, 평균]` 목록으로 돌려준다. 하루 HR은 수만 행이라 화면에
+     * 그대로 넘기지 않고 DB에서 줄인다. (신호 종류, 측정 시각) 인덱스를 탄다.
+     */
+    fun bucketAverages(context: Context, type: String, validStatus: Int, startMs: Long, endMs: Long, bucketMs: Long): List<List<Number>> =
+        database(context).rawQuery(
+            "SELECT (measured_at / ?) * ? AS bucket, AVG(v1) FROM $TABLE " +
+                "WHERE type = ? AND status = ? AND v1 IS NOT NULL AND measured_at >= ? AND measured_at < ? " +
+                "GROUP BY bucket ORDER BY bucket",
+            arrayOf(bucketMs.toString(), bucketMs.toString(), type, validStatus.toString(), startMs.toString(), endMs.toString()),
+        ).use { c ->
+            val out = ArrayList<List<Number>>()
+            while (c.moveToNext()) out += listOf(c.getLong(0), c.getDouble(1))
+            out
+        }
 
     /** [row]를 DB 한 행의 값으로 바꾼다. */
     private fun values(row: Row, receivedAt: Long) = ContentValues().apply {
