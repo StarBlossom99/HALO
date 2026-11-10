@@ -5,6 +5,8 @@
 -- 2) worker_status 워치 배터리: 관리자 작업자 상세에 배터리 %와 충전 여부를 보이려고 폰 하트비트로 받는다.
 --    배터리는 생체 신호가 아닌 기기 상태라 "생체 신호는 서버에 저장하지 않는다"와 부딪치지 않는다.
 --    watch_battery_at은 폰이 워치에게서 그 값을 받은 시각(폰 기준)이다. 워치가 끊겨도 마지막 값이 언제 것인지 보인다.
+--    watch_last_received_at은 폰이 워치 데이터를 마지막으로 받은 시각(폰 기준)이다. 관리자 화면에 "12:26부터 수신 없음"처럼
+--    얼마나 오래 끊겼는지 보인다. 측정값이 아니라 시각 하나다. 하트비트가 1분마다라 최대 1분 늦다.
 -- 3) alerts.resolution_result: 관리자가 대응 완료 때 고르는 처리 결과(2026-11-10, safe-shift-v5 시안).
 --    REST_CHECKED(휴식 후 상태 확인), HANDED_OVER(추가 지원 인계), FALSE_ALARM(오작동·잘못된 요청).
 --    15단계 오알람률을 관리자 기록으로 나눠 보는 데 쓴다. 메모(resolution_note)와 따로 둔다.
@@ -48,6 +50,8 @@ ALTER TABLE worker_status ADD COLUMN watch_battery TINYINT NULL;
 ALTER TABLE worker_status ADD COLUMN watch_charging BOOLEAN NULL;
 
 ALTER TABLE worker_status ADD COLUMN watch_battery_at DATETIME(3) NULL;
+
+ALTER TABLE worker_status ADD COLUMN watch_last_received_at DATETIME(3) NULL;
 
 -- 범위를 벗어난 값은 API가 먼저 걸러야 한다. 여기서 막히면 하트비트 트랜잭션이 실패한다.
 ALTER TABLE worker_status
