@@ -10,7 +10,7 @@
 
 - **재사용:** 워치 데이터 수신(네이티브 `SamsungManager`, 포그라운드 서비스 `SamsungConnectionService`), 로그인 세션 관리(`AuthService`, `ApiClient`. 2026-11-09 토큰 저장·갱신은 네이티브 `AuthCore`로 옮김), 로컬 측정 저장(`MeasurementDb`), SOS 길게 누르기 버튼, 진동 유틸(`haptics.dart`)
 - **버림:** Corsano·Polar 워치 지원, Stroop 게임, S3 원시 PPG 업로드, 연구용 수집 라벨 화면
-- **새로 만듦:** 역할별 화면(`docs/산출문서/safe-shift-v3-2.html` 기준), 개인 기준선 분석기, 10초 취소 알림 흐름, 관리자 대시보드·알림 목록, 관리자 푸시 수신
+- **새로 만듦:** 역할별 화면(`docs/산출문서/safe-shift-v5.html` 기준, 2026-11-10), 개인 기준선 분석기, 10초 취소 알림 흐름, 관리자 대시보드·알림 목록, 관리자 푸시 수신
 - **워치 앱 수정:** 진동 + 취소 화면, 관리자용 알림 수신 모드, 측정 서비스 자동 재시작
 
 ## 기존 앱 대비 새로 만들어야 하는 기능
@@ -22,7 +22,7 @@
 | 작업자/관리자 구분 로그인 | `AuthService`가 서버 응답의 `role`을 저장만 하고 어디서도 쓰지 않음 | 로그인 후 `role`로 화면 분기(`WorkerShell` / `ManagerShell`). 서버도 역할별 API 권한 검사 |
 | 자동 로그인 | 있음(`restoreSession` + 리프레시 토큰 회전) | 그대로 사용. 숨은 로컬 테스트 모드는 배포 빌드에서 제거. 2026-11-09에 토큰 저장과 갱신을 네이티브 `AuthCore`로 옮겼다(6단계 네이티브 서비스와 갱신이 겹치지 않게, 아래 "서버 API") |
 | 워치 연동·자동 재연동 | OS(Galaxy Wearable) 페어링에 기대고, 앱은 워치 노드를 기억하고 핑/퐁으로 확인 | 1인 1워치. 계정과 워치(Data Layer node id)를 서버에 등록해 "연동"을 정의. 다른 워치가 붙으면 경고. 시리얼 번호는 일반 앱이 읽을 수 없다 |
-| 근무 시작 설문 | 연구용 설문 75문항(F0 7, F1 30, F2 17, F3 21)을 CSV로 읽음 | 기존 설문은 쓰지 않는다. 근무 시작마다 짧은 설문(근무 구역, 지난밤 수면 시간, 피로도, 스트레스, 불편한 증상)을 블록으로 고르게 한다(2026-11-10, 2026-11-06 "설문 없음"을 바꿈). 응답은 폰 `daily_surveys`에만 두고 서버에는 구역만 보낸다. 작업 후 설문과 PVT-B는 만들지 않는다 |
+| 근무 시작 설문 | 연구용 설문 75문항(F0 7, F1 30, F2 17, F3 21)을 CSV로 읽음 | 기존 설문은 쓰지 않는다. 근무 시작마다 짧은 설문(근무 구역, 지난밤 수면 시간, 피로도, 스트레스, 불편한 증상)을 블록으로 고르게 한다(2026-11-10, 2026-11-06 "설문 없음"을 바꿈). 응답은 폰 `daily_surveys`에만 두고 서버에는 구역만 보낸다. 작업 후 설문은 만들지 않는다. 근무 시작 화면에 선택 검사로 반응 검사(PVT-B)를 둔다(2026-11-10, 2026-11-06 "PVT-B 없음"을 바꿈). 결과는 폰 `pvt_results`에만 두고 판정·분석에 쓰지 않는다 |
 | 생체 신호 4종 표시 | HR·온도·IBI는 수신. EDA는 Watch6·Watch7에서 값이 없고 2026-11-09 범위에서 뺌. **SpO2는 현재 워치 스케줄에 없어 측정 안 됨**(워치 0.1.5 이하만 측정) | SpO2는 연속 측정이 없어 휴식 중 온디맨드 측정으로 마지막 값만 표시. EDA 카드 자리는 IBI(마지막 유효 박동 간격)로 바꿈. 카드에 마지막 측정 시각 표시 |
 | SOS 요청 | 길게 누르기 버튼 + 위치 + `POST /api/events` 있음 | 새 백엔드에 맞게 연결. 위치 첨부 |
 | 관리자 폰·워치 진동 알림 | 없음. 푸시(FCM) 라이브러리 없음, 워치 앱에 `VIBRATE` 권한·알림 화면 없음 | FCM 도입, 폰→워치 알림 메시지 경로 추가, 워치 알림 화면 구현 |
@@ -31,7 +31,7 @@
 | 배터리 10% 이하 알림 | 배터리·충전 여부는 값이 바뀔 때 수신됨 | 임계치 판단과 1회 발송 로직 추가 |
 | 미착용·연동 해제 알림 | 착용 여부(벗음 15초 확정)와 연결 상태(10초 점검, 20초 데이터 없으면 끊김) 있음 | 유예 시간을 둔 이벤트 발생 로직, 서버 측 폰 오프라인 감지 |
 | 작업자 상태(정상/경고) | 없음. 기존 이벤트는 레벨 4단계(LOW~CRITICAL)와 처리 상태 3단계만 있음 | 폰이 열린 사유로 상태를 정하고, 사유가 바뀔 때마다 서버에 반영 |
-| 관리자 대시보드·알림 목록 | 없음. 기존 이력은 작업자 본인 것(`GET /api/events/user/{id}`)만 | 전체 작업자 집계, 작업자 목록·상세, 알림 최신순 목록 + 확인·대응 기록, 지난 근무 기록(구역·시작·종료·휴게, 2026-11-10)과 근무 구역 관리 |
+| 관리자 대시보드·알림 목록 | 없음. 기존 이력은 작업자 본인 것(`GET /api/events/user/{id}`)만 | 전체 작업자 집계, 작업자 목록·상세, 알림 최신순 목록 + 확인·대응 기록, 지난 근무 기록(구역·시작·종료·휴게, 2026-11-10)과 근무 구역 관리, 관리자 담당 구역 필터, 근무 기록·알림 처리 기록 CSV 저장(2026-11-10) |
 | 수집 주기 105초/15초 변경 | 있음. 기본값이 105초 측정 + 15초 휴식이고 `set_schedule`로 바꿀 수 있음 | 서버 설정으로 내려받아 워치에 전달하도록 변경 |
 
 ## 구현상 문제가 생길 수 있는 부분
@@ -172,16 +172,16 @@ flowchart TD
 
 | 테이블 | 주요 컬럼 | 만드는 단계와 비고 |
 | --- | --- | --- |
-| `users` | user_id, emp_no(사번), name, phone, login_id, password_hash(bcrypt), role(WORKER/MANAGER) | V1. 단계마다 컬럼을 더한다. 5단계(V2): `must_change_password`(기본 참), 수집 동의(`consent_agreed`, `consent_agreed_at`), 등록 워치(`watch_node_id`). V3(2026-11-10): `id` → `user_id`, `employee_no` → `emp_no`로 이름을 바꿨다(고유키 이름도 `uq_users_emp_no`). 11-09에는 같은 이유로 `id`를 두기로 했다가 팀 결정으로 바꿨다. V3가 적용된 DB에 V3 이전 코드로 서버를 켜면 옛 시드가 없는 `id` 열에 INSERT하다 실패하고, 그 실패 기록 때문에 최신 코드도 켜지지 않는다(복구는 [troubleshooting.md](troubleshooting.md) "열 이름 변경(V3)"). 다른 테이블의 `user_id`는 `users.user_id`를 가리킨다. API 응답 이름(`userId`, `employeeNo`)은 바꾸지 않았다. 로그인 잠금·동의서 버전·철회 시각·워치 모델/앱 버전/등록 시각은 두지 않는다(2026-11-06). 8단계: `fcm_token`(로그아웃하면 지움). 13단계: `birth_year`(나이는 저장하지 않고 폰이 계산). 재직 여부·비상 연락처는 정해지지 않음 |
-| `worker_status` | user_id(1인 1행, `users.user_id` 참조), worker_status(NORMAL/WARNING, 2026-11-10 `status`에서 이름 변경), reasons(열린 사유 코드를 쉼표로 이음), status_changed_at·status_event_id(마지막으로 반영한 상태 보고) | V4(6단계). 근무 단계 `phase`(BEFORE_WORK/WORKING/BREAK/OFF_WORK)와 `phase_changed_at`·`phase_event_id`, 마지막 하트비트 시각(`last_heartbeat_at`, 서버 시각), 워치 연결 여부(`watch_connected`)도 여기에 둔다. V5(2026-11-10): 진행 중인 근무 `shift_id`(`work_shifts` 참조, 근무가 끝나면 NULL). 현재 구역은 따로 두지 않고 `shift_id`로 읽는다. 측정값은 두지 않는다 |
-| `zones` | zone_id, zone_name(고유), active, sort_order, created_at | V5(2026-11-10). 관리자가 추가·이름 수정·사용 끄기를 한다. 과거 근무가 가리키므로 지우지 않고 `active`를 끈다. 꺼진 구역은 근무 시작 설문 블록에서만 숨긴다 |
+| `users` | user_id, emp_no(사번), name, phone, login_id, password_hash(bcrypt), role(WORKER/MANAGER) | V1. 단계마다 컬럼을 더한다. 5단계(V2): `must_change_password`(기본 참), 수집 동의(`consent_agreed`, `consent_agreed_at`), 등록 워치(`watch_node_id`). V3(2026-11-10): `id` → `user_id`, `employee_no` → `emp_no`로 이름을 바꿨다(고유키 이름도 `uq_users_emp_no`). 11-09에는 같은 이유로 `id`를 두기로 했다가 팀 결정으로 바꿨다. V3가 적용된 DB에 V3 이전 코드로 서버를 켜면 옛 시드가 없는 `id` 열에 INSERT하다 실패하고, 그 실패 기록 때문에 최신 코드도 켜지지 않는다(복구는 [troubleshooting.md](troubleshooting.md) "열 이름 변경(V3)"). 다른 테이블의 `user_id`는 `users.user_id`를 가리킨다. API 응답 이름(`userId`, `employeeNo`)은 바꾸지 않았다. 로그인 잠금·동의서 버전·철회 시각·워치 모델/앱 버전/등록 시각은 두지 않는다(2026-11-06). V6(2026-11-10): 관리자 담당 구역 `managed_zone_id`(`zones` 참조, 관리자만, 작업자는 NULL), `birth_year`(나이는 저장하지 않고 폰이 계산. 13단계 계획에서 앞당겨 작업자 '내 정보'에 나이를 보임). 8단계: `fcm_token`(로그아웃하면 지움). 재직 여부·비상 연락처는 정해지지 않음 |
+| `worker_status` | user_id(1인 1행, `users.user_id` 참조), worker_status(NORMAL/WARNING, 2026-11-10 `status`에서 이름 변경), reasons(열린 사유 코드를 쉼표로 이음), status_changed_at·status_event_id(마지막으로 반영한 상태 보고) | V4(6단계). 근무 단계 `phase`(BEFORE_WORK/WORKING/BREAK/OFF_WORK)와 `phase_changed_at`·`phase_event_id`, 마지막 하트비트 시각(`last_heartbeat_at`, 서버 시각), 워치 연결 여부(`watch_connected`)도 여기에 둔다. V5(2026-11-10): 진행 중인 근무 `shift_id`(`work_shifts` 참조, 근무가 끝나면 NULL). 현재 구역은 따로 두지 않고 `shift_id`로 읽는다. V6(2026-11-10): 워치 배터리 `watch_battery`(0~100%), `watch_charging`, 그 값을 폰이 받은 시각 `watch_battery_at`(폰 기준), 폰이 워치 데이터를 마지막으로 받은 시각 `watch_last_received_at`(폰 기준, 관리자 화면의 "N시 N분부터 수신 없음"). 관리자 작업자 상세에 보이려고 하트비트로 받는다(서버 코드는 7단계). 배터리는 생체 신호가 아닌 기기 상태다. 측정값은 두지 않는다 |
+| `zones` | zone_id, zone_name(고유), active, sort_order, created_at | V5(2026-11-10). 관리자가 추가·이름 수정·사용 끄기를 한다. 과거 근무가 가리키므로 지우지 않고 `active`를 끈다. 꺼진 구역은 근무 시작 설문 블록에서만 숨긴다. 구역은 한 단계이고 근무 한 번에 구역 하나다(2026-11-10, 시안의 동·도크 2단계와 근무 중 구역 변경은 하지 않음). 관리자 담당 구역은 `users.managed_zone_id`(V6) |
 | `work_shifts` | shift_id, user_id, zone_id(NULL 허용), start_event_id(근무 시작 보고의 `clientEventId`, 고유), started_at, ended_at, break_seconds | V5(2026-11-10). 근무 1회 = 1행. 근무 단계 보고로 서버가 만들고 닫는다(아래 "근무 이력 규칙", 서버 코드는 7단계). 시각은 폰 기준이다 |
-| `alerts` | alert_id(2026-11-10 `id`에서 이름 변경), user_id, client_event_id(중복 방지), 사유 코드, 발생 시각(폰 기준), 서버 수신 시각(`received_at`) | 6단계. 위험 수준은 두지 않는다(2026-11-06, 긴급도는 사유 코드로 안다). `received_at`은 통보 지연을 폰→서버와 서버→관리자 폰 구간으로 나누고, 같은 사유 재알림 억제(5분)를 서버 시계로 판정하는 데 쓴다. 처리 상태 `alert_status`(OPEN/ACKNOWLEDGED/RESOLVED/AUTO_CLEARED, 2026-11-10 `status`에서 이름 변경), 확인 시각·확인자, 완료 시각·완료자, 사유 문구. 8단계에 FCM 발송 시각(`sent_at`)과 관리자 폰 최초 수신 시각(`delivered_at`), 9단계에 SOS 위치(`lat`, `lng`)를 더한다. 측정값·기준선 값은 넣지 않는다 |
+| `alerts` | alert_id(2026-11-10 `id`에서 이름 변경), user_id, client_event_id(중복 방지), 사유 코드, 발생 시각(폰 기준), 서버 수신 시각(`received_at`) | 6단계. 위험 수준은 두지 않는다(2026-11-06, 긴급도는 사유 코드로 안다). `received_at`은 통보 지연을 폰→서버와 서버→관리자 폰 구간으로 나누고, 같은 사유 재알림 억제(5분)를 서버 시계로 판정하는 데 쓴다. 처리 상태 `alert_status`(OPEN/ACKNOWLEDGED/RESOLVED/AUTO_CLEARED, 2026-11-10 `status`에서 이름 변경), 확인 시각·확인자, 완료 시각·완료자, 사유 문구(`message`, 사유 코드로 서버가 정함). V6(2026-11-10): 관리자 처리 메모 `resolution_note`(확인·대응 완료 때 관리자가 적음, 작업자가 쓰는 글이 아님)와 처리 결과 `resolution_result`(`REST_CHECKED` 휴식 후 상태 확인, `HANDED_OVER` 추가 지원 인계, `FALSE_ALARM` 오작동·잘못된 요청. 15단계 오알람률에 씀). 서버 코드는 7단계. 8단계에 FCM 발송 시각(`sent_at`)과 관리자 폰 최초 수신 시각(`delivered_at`), 9단계에 SOS 위치(`lat`, `lng`)를 더한다. 측정값·기준선 값은 넣지 않는다 |
 | `refresh_tokens` | token_id, user_id, token_hash(SHA-256), expires_at | V1. V3(2026-11-10)에서 PK `id`를 `token_id`로 바꿨다. 토큰 회전용. 원문은 저장하지 않는다. 갱신에 쓴 토큰은 행을 지우지 않고 `expires_at`을 유예 시간(30분) 뒤로 앞당긴다(2026-11-09, 컬럼 변경 없음). V1 파일의 "한 번 쓰면 행을 지운다" 주석은 적용된 V 파일이라 고치지 않는다. 만료된 행은 그 계정이 다음에 로그인·갱신할 때 지운다 |
 
-- **두지 않는 것:** 처음 V1에 있던 `sites`, `zones`, `manager_zones`, `work_shifts`, `app_installs`는 2026-11-06에 공용 DB를 비우고 V1을 `users`, `refresh_tokens`만 만들도록 다시 써서 없앴다. 그중 `zones`, `work_shifts`는 2026-11-10 V5로 새 설계로 다시 만들었다(현장 `sites`와 관리자 담당 구역 `manager_zones`는 두지 않는다). 계획만 있던 `user_consents`, `devices`, `notification_deliveries`, `measurement_configs`는 만들지 않는다.
+- **두지 않는 것:** 처음 V1에 있던 `sites`, `zones`, `manager_zones`, `work_shifts`, `app_installs`는 2026-11-06에 공용 DB를 비우고 V1을 `users`, `refresh_tokens`만 만들도록 다시 써서 없앴다. 그중 `zones`, `work_shifts`는 2026-11-10 V5로 새 설계로 다시 만들었다(현장 `sites`와 `manager_zones` 테이블은 두지 않는다. 관리자 담당 구역은 2026-11-10에 한 관리자 한 구역으로 정해 `users.managed_zone_id` 열로 둔다(V6). 소속(현장)·근무조는 두지 않는다). 계획만 있던 `user_consents`, `devices`, `notification_deliveries`, `measurement_configs`는 만들지 않는다.
 - **잃는 것:** 동의는 여부와 마지막 동의 시각만 남고(버전·철회 시각 없음), 워치는 node id만 남는다. 워치 교체 이력과 관리자별 수신 기록은 남지 않는다. 로그인 실패 잠금과 요청 횟수 제한은 없다(2026-11-06). 통보 지연 3초는 첫 관리자 폰 수신(`delivered_at`)으로 재고, 서버 수신 시각(`received_at`)으로 구간을 나눈다. 서버 근무 이력은 근무마다 시작·종료 시각, 구역, 휴게 합계만 남고, 휴게 하나하나의 시각은 작업자 폰 `work_events`에만 있다. 근무 시작 설문 응답(수면·피로·스트레스·증상)은 서버에 없다.
-- **보관 기간(2026-11-10, 동의서와 같음):** `users`는 계정을 삭제하거나 과제가 끝나면(최종 시연 뒤) 지운다. `worker_status`·`alerts`(SOS 위치 포함)·`work_shifts`도 과제가 끝나면 모두 지우고, 그 전에는 자동으로 지우지 않는다(15단계 평가 지표 계산에 쓴다). `worker_status.shift_id`가 `work_shifts`를 가리키므로, 지울 때는 `worker_status`를 먼저 지우거나 `shift_id`를 NULL로 비운 뒤 `work_shifts`, 그다음 `zones`를 지운다(PR #39 리뷰). 상태·사유·알림 기록은 측정값이 아니어도 건강 상태를 드러내므로 민감정보로 보고 동의서의 민감정보 항목에 넣었다. 근무 이력(구역·근무 시각)은 아직 동의서에 없다(아래 "팀이 결정해야 할 사항").
+- **보관 기간(2026-11-10, 동의서와 같음):** `users`는 계정을 삭제하거나 과제가 끝나면(최종 시연 뒤) 지운다. `worker_status`·`alerts`(SOS 위치 포함)·`work_shifts`도 과제가 끝나면 모두 지우고, 그 전에는 자동으로 지우지 않는다(15단계 평가 지표 계산에 쓴다). `worker_status.shift_id`가 `work_shifts`를 가리키므로, 지울 때는 `worker_status`를 먼저 지우거나 `shift_id`를 NULL로 비운 뒤 `work_shifts`를 지우고(PR #39 리뷰), `users.managed_zone_id`도 `zones`를 가리키므로(V6) 관리자 계정을 남긴다면 `managed_zone_id`를 NULL로 비우거나 `users`를 먼저 지운 뒤 `zones`를 지운다(PR #41 리뷰). 관리자가 CSV로 저장한 사본(관리자 폰 `Download/`)은 서버 삭제와 따로 남으므로, 과제가 끝나면 관리자가 직접 지우는 것을 7단계 운영 규칙으로 둔다(PR #41 리뷰). 상태·사유·알림 기록은 측정값이 아니어도 건강 상태를 드러내므로 민감정보로 보고 동의서의 민감정보 항목에 넣었다. 근무 이력(구역·근무 시각)은 아직 동의서에 없다(아래 "팀이 결정해야 할 사항").
 - **측정 주기:** 측정 105초 + 휴식 15초는 테이블 없이 서버 설정값으로 두고 API로 내려준다(14단계). 모든 작업자에게 같은 값이다.
 
 스키마는 Flyway로 관리한다. 파일은 `server/src/main/resources/db/migration/V번호__설명.sql`이고, 서버가 켜질 때 적용되지 않은 파일만 실행한다. 이미 적용한 파일은 고치지 말고 다음 번호의 새 파일을 추가한다. 시험 계정은 `db/seed-local/`에 있고 `gradlew bootRun`(local 프로필)에서만 들어간다. 평소에는 로컬 MySQL 8.0에 켜고, 공용 DB에는 최신 `main`에서 `gradlew bootRunShared`로만 켠다([server/README.md](../server/README.md)). 새 마이그레이션은 로컬에서 "옛 코드 → 새 스키마 → 옛 코드 → 새 코드" 순서로 시험한 뒤 합친다.
@@ -196,7 +196,7 @@ flowchart TD
 | `POST /api/auth/refresh` | 없음 | `refreshToken` | 로그인과 같다. 쓴 토큰은 유예 시간(`JWT_REFRESH_GRACE`, 기본 30분) 뒤에 무효가 되고, 그 안에 다시 오면 새 토큰을 한 번 더 준다. 없거나 만료되거나 유예가 지난 토큰이면 401 |
 | `POST /api/auth/logout` | 로그인 | 없음 | 없음. 그 계정의 refresh 토큰을 모두 지운다 |
 | `POST /api/auth/password` | 로그인 | `currentPassword`, `newPassword` | 없음. 새 비밀번호는 8~64자, 영문과 숫자를 각각 1개 이상, 현재와 달라야 한다. 현재 비밀번호가 틀리거나 규칙을 어기면 400. 성공하면 `mustChangePassword`가 거짓이 되고 지금 로그인은 유지된다(5단계) |
-| `GET /api/me` | 로그인 | 없음 | `name`, `employeeNo`, `mustChangePassword`, `consentAgreed`, `watchNodeId`(등록 전 null). 폰은 이 값으로 첫 로그인 흐름 중 어디부터 보여 줄지 정한다(5단계). 구역(`zones`)은 2026-11-06에 뺐다 |
+| `GET /api/me` | 로그인 | 없음 | `name`, `employeeNo`, `mustChangePassword`, `consentAgreed`, `watchNodeId`(등록 전 null). 폰은 이 값으로 첫 로그인 흐름 중 어디부터 보여 줄지 정한다(5단계). 구역(`zones`)은 2026-11-06에 뺐다. 7단계부터 `birthYear`, 관리자는 `managedZoneId`·`managedZoneName`을 더한다(V6) |
 | `POST /api/worker/consent` | WORKER | 없음 | 없음. 수집 동의와 시각을 남긴다. 거절은 폰이 로그아웃하므로 기록하지 않는다(5단계) |
 | `POST /api/worker/devices` | WORKER | `nodeId`(1~64자) | `nodeId`. 계정의 워치를 등록하거나 바꾼다(5단계) |
 | `GET /api/worker/devices/me` | WORKER | 없음 | `nodeId`. 등록 전이면 null(5단계) |
@@ -205,7 +205,9 @@ flowchart TD
 | `GET /api/zones` | 로그인 | 없음 | 사용 중인(`active`) 구역 목록, `sort_order` 순. 근무 시작 설문 블록용. 폰은 받아 둔 목록을 캐시해 오프라인에서도 보여 준다(7단계 예정) |
 | `POST /api/manager/zones`, `PATCH /api/manager/zones/{zoneId}` | MANAGER | `zoneName`, `sortOrder`, `active` | 구역 추가, 이름·순서 수정, 사용 끄기. 지우는 API는 두지 않는다(7단계 예정) |
 | `GET /api/manager/shifts` | MANAGER | `userId`, `zoneId`, `from`, `to`(모두 생략 가능), 페이지 | 근무 기록 탭 목록: 작업자, 구역 이름, 시작·종료, 휴게 합계. 최신 시작순(7단계 예정) |
-| `POST /api/worker/heartbeat` | WORKER | `watchConnected`(생략 가능) | 없음. 서버 시각으로 마지막 하트비트만 남긴다. 끊김 판정은 14단계(6단계) |
+| CSV 저장(관리자) | MANAGER | 기간 | 서버 API를 따로 두지 않는다. 관리자 폰이 `GET /api/manager/shifts`와 알림 목록을 기간으로 받아 근무 기록·알림 처리 기록 CSV를 만들어 `Download/`에 저장한다(2026-11-10, 7단계). 생체 수치는 서버에 없으므로 들어가지 않는다. 저장한 사본은 앱 밖 파일이라 서버 삭제로 지워지지 않으므로, 과제가 끝나면 관리자가 지운다(운영 규칙, PR #41 리뷰) |
+| 관리자 담당 구역 필터 | MANAGER | `zoneId`(생략하면 전체) | 작업자 목록·현황·근무 기록 API에 `zoneId` 필터를 둔다. 관리자 화면은 처음에 `managedZoneId`로 거르고, 지금 보고 있는 구역을 화면에 표시한다. 작업자의 구역은 진행 중인 근무(`worker_status.shift_id` → `work_shifts.zone_id`)로 정하므로 근무 중이 아닌 작업자는 '전체'에서만 보인다. 알림과 FCM은 구역과 상관없이 모든 관리자에게 간다(2026-11-10, 7단계) |
+| `POST /api/worker/heartbeat` | WORKER | `watchConnected`(생략 가능). 7단계부터 `watchBattery`(0~100), `watchCharging`, `watchBatteryAt`(폰이 워치 값을 받은 시각), `watchLastReceivedAt`(폰이 워치 데이터를 마지막으로 받은 시각)을 더한다(모두 생략 가능, V6) | 없음. 서버 시각으로 마지막 하트비트만 남긴다. 끊김 판정은 14단계(6단계). 배터리 값과 마지막 워치 수신 시각이 없으면 앞 값을 그대로 둔다. 마지막 워치 수신 시각은 하트비트 주기(1분)만큼 늦고 폰 시계 기준이라, 화면에는 서버가 하트비트를 받은 시각(`last_heartbeat_at`)과 함께 보인다. `watchBattery`가 0~100을 벗어나면 400으로 거절한다(DB CHECK에 막혀 트랜잭션이 실패하지 않게 API에서 먼저 거름) |
 | `GET /api/health` | 없음 | 없음 | `db`. DB가 끊기면 503 |
 | `/api/worker/**` | WORKER | | 3단계부터 추가 |
 | `/api/manager/**` | MANAGER | | 7단계부터 추가 |
@@ -271,18 +273,21 @@ access 토큰은 30분(`JWT_ACCESS_TTL`), refresh 토큰은 14일(`JWT_REFRESH_T
 | `work_events` | 근무·휴게 시작과 종료(ms로 저장, 분석기는 초 단위로 씀). 분석기의 회복 측정 시작점(t=0)이다(2026-11-06 추가). `status.db`(6단계) | 동의 철회·앱 삭제·과제 종료 때 삭제(2026-11-10) |
 | `outbox` | 서버로 아직 보내지 못한 상태 변경·근무 단계·SOS. 계정별로 넣은 순서대로 보내고, 실패하면 5초에서 최대 5분까지 늘려 다시 보내며 통신이 돌아오면 바로 보낸다. `status.db`(6단계) | 전송 성공 시 삭제. 400·403·404처럼 다시 보내도 받지 않을 요청은 버림 |
 | `daily_surveys` | 근무 시작 설문 응답 1건 = 근무 시작 1건(2026-11-10). `user_id`, `work_event_id`(`work_events`의 `WORK_START` 행, 고유), `answered_at`, 고른 구역(`zone_id`, 그때 이름 `zone_name`), `sleep_minutes`, `fatigue_level`, `stress_level`, `symptoms`(증상 코드 JSON 배열, 없으면 `[]`), `symptom_note`(기타 내용). `status.db`(7단계) | 동의 철회·앱 삭제·과제 종료 때 삭제 |
+| `pvt_results` | 반응 검사(PVT-B) 1회 결과(2026-11-10). `user_id`, `taken_at`, 회차별 반응 시간(JSON), 평균(ms), `work_event_id`(근무 시작과 이었으면, NULL 허용). 서버로 보내지 않고 판정·분석에 쓰지 않는다. `status.db`(7단계) | 동의 철회·앱 삭제·과제 종료 때 삭제 |
 
-상태 엔진 테이블 3개(`active_reasons`, `work_events`, `outbox`)와 설문 `daily_surveys`는 측정값과 따로 `status.db` 파일에 둔다(6단계, `StatusStore.kt`). 행마다 계정 번호(`user_id`)를 두어, 한 폰을 다른 계정으로 다시 로그인해도 앞 계정의 근무 단계를 이어 쓰거나 앞 계정의 보고를 새 계정 토큰으로 보내지 않는다. 앞 계정의 보내지 못한 보고는 그 계정이 다시 로그인하면 이어서 보낸다(PR #37 리뷰).
+상태 엔진 테이블 3개(`active_reasons`, `work_events`, `outbox`)와 설문 `daily_surveys`, 반응 검사 `pvt_results`는 측정값과 따로 `status.db` 파일에 둔다(6단계, `StatusStore.kt`). 행마다 계정 번호(`user_id`)를 두어, 한 폰을 다른 계정으로 다시 로그인해도 앞 계정의 근무 단계를 이어 쓰거나 앞 계정의 보고를 새 계정 토큰으로 보내지 않는다. 앞 계정의 보내지 못한 보고는 그 계정이 다시 로그인하면 이어서 보낸다(PR #37 리뷰).
 
-**근무 시작 설문(2026-11-10, 7단계):** '근무 시작'을 누르면 설문을 띄우고, 제출하면 한 트랜잭션에서 `work_events`에 `WORK_START`를 먼저 넣고, 받은 `id`로 `daily_surveys`를 넣고, outbox에 근무 시작 보고(`zoneId` 포함)를 넣는다. 설문만 남거나 근무만 시작되는 일이 없게 하기 위해서다. 설문 쪽에 `work_event_id`를 두므로 `work_events`는 바꾸지 않고, 새 테이블이라 `CREATE TABLE IF NOT EXISTS`만으로 기존 설치 폰에도 생긴다(DB 버전 올림 없음). 관리자는 설문 값을 보지 않는다. 문항은 다음 초안을 7단계 화면과 함께 확정한다.
+**근무 시작 설문(2026-11-10, 7단계):** '근무 시작'을 누르면 설문을 띄우고, 제출하면 한 트랜잭션에서 `work_events`에 `WORK_START`를 먼저 넣고, 받은 `id`로 `daily_surveys`를 넣고, outbox에 근무 시작 보고(`zoneId` 포함)를 넣는다. 설문만 남거나 근무만 시작되는 일이 없게 하기 위해서다. 설문 쪽에 `work_event_id`를 두므로 `work_events`는 바꾸지 않고, 새 테이블이라 `CREATE TABLE IF NOT EXISTS`만으로 기존 설치 폰에도 생긴다(DB 버전 올림 없음). 관리자는 설문 값을 보지 않는다. 문항은 safe-shift-v5 시안대로 정했다(2026-11-10).
 
 | 문항 | 저장 | 초안 |
 | --- | --- | --- |
 | 근무 구역 | `zone_id`, `zone_name` | `GET /api/zones` 블록 중 하나 |
-| 지난밤 수면 시간 | `sleep_minutes` | 블록(예: 4시간 이하, 5, 6, 7, 8시간 이상)을 고르면 대표값(분)을 저장 |
-| 지금 피로도 | `fatigue_level` | 1~5 |
-| 지금 스트레스 | `stress_level` | 1~5 |
-| 불편한 증상(여러 개) | `symptoms`, `symptom_note` | `NONE`(없음), `HEADACHE`(두통), `DIZZINESS`(어지러움), `MUSCLE_PAIN`(근육·관절 통증), `CHEST_DISCOMFORT`(가슴 답답함), `NAUSEA`(메스꺼움), `OTHER`(기타, 내용은 `symptom_note`) |
+| 지난밤 수면 시간 | `sleep_minutes` | 블록 4개(4시간 미만, 4–6시간, 6–8시간, 8시간 이상)를 고르면 대표값(분, 예: 180·300·420·540)을 저장 |
+| 지금 피로도 | `fatigue_level` | 1(낮음), 2(보통), 3(높음) |
+| 지금 스트레스 | `stress_level` | 1(낮음), 2(보통), 3(높음) |
+| 불편한 증상(여러 개) | `symptoms`, `symptom_note` | `NONE`(없음), `DIZZINESS`(어지러움), `SHORT_OF_BREATH`(숨이 참), `PAIN`(통증), `OTHER`(기타, 내용은 `symptom_note`) |
+
+**반응 검사(PVT-B, 2026-11-10, 7단계):** 근무 시작 화면의 선택 검사다. 안전한 곳에서 멈춘 상태로 '터치!' 신호에 반응한 시간을 잰다. 시안은 3회 체험이고, 표준 PVT-B(3분)로 할지는 7단계 화면과 함께 정한다. 결과는 폰 `status.db`의 `pvt_results`(`user_id`, `taken_at`, 회차별 반응 시간 JSON, 평균 ms, 연결된 `work_event_id`(NULL 허용))에만 두고, 서버로 보내지 않으며 판정·분석에 쓰지 않는다. 동의 철회·앱 삭제·과제 종료 때 지운다.
 
 기존 앱의 `MeasurementDb`와 네이티브 전체 데이터 DB(`SamsungFullNativeWriter`)를 출발점으로 쓸 수 있다. 원시 테이블은 크므로 네이티브 쪽에서 묶어 쓰고, 오래된 행은 매일 지운다.
 
@@ -304,13 +309,14 @@ access 토큰은 30분(`JWT_ACCESS_TTL`), refresh 토큰은 14일(`JWT_REFRESH_T
 - [x] 수집 동의(2026-11-05 결정, 2026-11-06 저장 위치 변경): 동의 기록은 서버 `users`의 동의 컬럼(최신 1건)에 두고, 동의 화면은 5단계 첫 로그인 흐름, 데이터·개인정보 화면과 동의 철회는 14단계에 만든다. 철회하면 폰의 생체 데이터를 지우고 근무할 수 없다
 - [ ] 알림 수신 범위: 모든 관리자가 모든 작업자의 알림을 받는다(2026-11-06 결정). 남은 것은 몇 분 동안 아무도 확인하지 않으면 다시 알릴지
 - [ ] 정상 복귀 조건: 생체 이상이 풀렸다고 볼 기준(기준선 범위로 몇 분 유지), SOS를 관리자 대응 완료로만 닫을지
-- [x] 작업 전·후 설문과 PVT-B: 만들지 않는다(2026-11-06 DB 단순화). 판정에 쓰지 않고 서버에도 가지 않으며, 작업자 '건강 체크' 탭도 뺐다. 2026-11-10에 근무 시작 설문(구역·수면·피로·스트레스·증상)만 다시 넣었다. 응답은 폰에만 두고 서버에는 구역만 보내며, 작업 후 설문과 PVT-B는 여전히 만들지 않는다
-- [ ] 근무 이력·설문 동의(2026-11-10): 서버 근무 이력(구역·근무 시각)과 폰 설문 응답은 지금 동의서(`phone/assets/consent/collection_consent.txt`)에 없다. 동의서 문구를 바꾸면 모든 작업자의 `consent_agreed`를 거짓으로 돌려 다시 받으므로, 7단계에서 설문 화면과 함께 고친다
+- [x] 작업 전·후 설문과 PVT-B: 만들지 않는다(2026-11-06 DB 단순화). 2026-11-10에 근무 시작 설문(구역·수면·피로·스트레스·증상)과 선택 검사인 반응 검사(PVT-B)를 다시 넣었다. 응답·결과는 폰에만 두고 서버에는 구역만 보내며, 작업 후 설문은 여전히 만들지 않는다
+- [x] 근무 이력·설문 동의(2026-11-10): 동의서(`phone/assets/consent/collection_consent.txt`)에 서버 근무 기록(구역·근무 시각·휴게 합계), 워치 배터리, 관리자 처리 메모, 폰에만 두는 근무 시작 설문 응답을 넣었다. V6가 작업자 계정의 `consent_agreed`를 거짓으로 돌려 다시 받는다(동의서 버전은 두지 않음). 폰은 앱을 켜거나 로그인할 때 `/api/me`를 읽어 동의 화면으로 보내므로, 새 동의서가 든 APK를 깐 뒤 앱을 열어야 한다. 설문 목적 문구("이상 판정 결과를 해석하는 데 참고")는 팀 확인이 필요하다
+- [ ] 다시 동의 전의 틈(2026-11-10, V6): 폰 네이티브는 앱을 다시 열기 전까지 앞 동의 값을 들고 있어, 그사이 화면 없이 수집·저장이 이어지고 근무 시작 버튼도 막히지 않는다. 서버는 근무 시작을 403으로 거절하고 폰 outbox는 403 보고를 버리므로, 폰은 근무 중인데 서버는 근무 전으로 남을 수 있다. 7단계에서 403(동의 없음)을 받으면 `/api/me`를 다시 읽어 네이티브 동의 값을 고칠지 정한다
 - [ ] 기준선: 학습 기간(며칠), 이상 판정 편차와 지속 시간. 학습 기간 중에는 13-A를 쓰기로 했다(2026-11-05). 13-A는 문헌 규칙이 아니라 직업군 기준선이다(2026-11-09). 기준선 단위(직업/직무/작업 유형), 위험으로 볼 하위 비율, 개인 기준선으로 넘어가는 방식, 최소 안전선의 '5분 이상' 세는 방법은 13단계에서 정한다. 최소 안전선(180 − 나이)은 유지한다(2026-11-09). 나이는 `users.birth_year`로 계산한다(2026-11-05)
 - [ ] 낙상(2026-11-05, 13단계에 넣기로 결정): 충격·무동작 기준값, 사유 코드 이름, 카운트다운 응답 방식
 - [x] 워치 배정: **1인 1워치**(2026-11-04 결정). Galaxy 워치는 폰 한 대와만 페어링되고 다른 폰에 붙이려면 초기화해야 하므로, 교대조가 공용 워치를 각자의 폰에 붙여 쓰는 방식은 쓸 수 없다
 - [ ] 통신 불가 시 SOS: 문자(SMS) 대체 발송을 넣을지
-- [ ] 관리자 화면에 보여 줄 범위: 서버에 측정값이 없으므로 safe-shift 관리자 상세의 HR·SpO2·EDA 수치는 표시할 수 없다. 사유 문구(예: "심박이 개인 기준보다 높음")만 보낼지, 위치를 보여 줄지. 근무 시작 설문 값은 관리자에게 보여 주지 않는다(2026-11-10)
+- [ ] 관리자 화면에 보여 줄 범위: 서버에 측정값이 없으므로 관리자 화면에 HR·SpO2 수치는 표시하지 않는다. 작업자 정보는 워치 상태(연결) 외에 작업 구역, 워치 배터리, 근무 중 여부만 보이고, 소속·근무조는 두지 않는다(2026-11-10). 근무 시작 설문·반응 검사 값은 관리자에게 보여 주지 않는다. 마지막 워치 수신 시각은 하트비트에 실어 보인다(2026-11-10, V6). 신호 품질("측정 신호 양호/약함")은 생체 신호에서 나온 판정값이라 서버로 보내지 않는다(2026-11-10). 사유 문구(예: "심박이 개인 기준보다 높음")만 보낼지는 정하지 않았다
 - [ ] SpO2 측정 주기: 다른 광학 센서를 멈추고 약 30초 동안 움직이지 않아야 하므로, 휴식 단계 중 몇 번에 한 번 잴지
 - [x] 폰 로그인 세션의 주인: **네이티브 `AuthCore`**(2026-11-09, PR #23). 6단계 네이티브 서비스와 Flutter가 refresh 토큰을 따로 갱신하면 로그아웃되므로 토큰 저장·갱신은 한 곳에서만 한다
 - [x] 갱신 응답 유실: 서버가 쓴 refresh 토큰을 **30분** 더 받아 준다(2026-11-09, PR #24, `JWT_REFRESH_GRACE`). 업계에서 흔한 값(수십 초~1분)보다 길다. 폰이 실패한 갱신을 바로 다시 보내지 않기 때문이다. 줄이려면 폰의 즉시 재시도를 먼저 넣는다. 유예가 지난 토큰의 재사용 감지(도난 대응)는 넣지 않았다
