@@ -88,6 +88,8 @@ class MainActivity : FlutterActivity() {
                                     ),
                                     "temperature" to VitalsStore.bucketAverages(
                                         applicationContext, "temperature", WatchVitals.TEMP_STATUS_VALID, start, end, TREND_BUCKET_MS,
+                                        // 미착용 중 온도는 주변 온도라 뺀다. HR은 미착용이면 상태 코드가 -3이라 따로 거르지 않는다.
+                                        wornOnly = true,
                                     ),
                                 )
                             }

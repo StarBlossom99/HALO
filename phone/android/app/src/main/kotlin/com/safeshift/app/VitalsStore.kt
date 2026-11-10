@@ -198,18 +198,39 @@ object VitalsStore {
      * '내 기록' 그래프용. [type] 신호 중 상태 코드가 [validStatus]인 값만 [startMs]부터 [endMs] 전까지
      * [bucketMs] 간격으로 평균 내어 `[구간 시작 시각, 평균]` 목록으로 돌려준다. 하루 HR은 수만 행이라 화면에
      * 그대로 넘기지 않고 DB에서 줄인다. (신호 종류, 측정 시각) 인덱스를 탄다.
+     *
+     * [wornOnly]가 true면 측정 시각 직전의 마지막 `wear` 행이 미착용(0)인 값을 뺀다. 피부 온도는 워치를 벗어도
+     * 상태 코드 0으로 주변 온도를 보내기 때문이다(2026-11-10 실기기, 밤새 15~21°C). 워치는 착용 상태가 바뀔 때와
+     * 착용 중 약 1분마다 `wear`를 보낸다. `wear` 기록이 아직 없으면 착용으로 본다. 원시값은 지우지 않으므로 CSV에는 그대로 나온다.
      */
-    fun bucketAverages(context: Context, type: String, validStatus: Int, startMs: Long, endMs: Long, bucketMs: Long): List<List<Number>> =
-        database(context).rawQuery(
-            "SELECT (measured_at / ?) * ? AS bucket, AVG(v1) FROM $TABLE " +
-                "WHERE type = ? AND status = ? AND v1 IS NOT NULL AND measured_at >= ? AND measured_at < ? " +
-                "GROUP BY bucket ORDER BY bucket",
+    fun bucketAverages(
+        context: Context,
+        type: String,
+        validStatus: Int,
+        startMs: Long,
+        endMs: Long,
+        bucketMs: Long,
+        wornOnly: Boolean = false,
+    ): List<List<Number>> {
+        // 측정 시각 이전 마지막 착용 상태가 0이 아닌 행만 남긴다. 온도처럼 하루 수백 행인 신호에만 쓴다.
+        val wornFilter = if (wornOnly) {
+            " AND COALESCE((SELECT w.v1 FROM $TABLE w WHERE w.type = 'wear' AND w.measured_at <= r.measured_at " +
+                "ORDER BY w.measured_at DESC LIMIT 1), 1) != 0"
+        } else {
+            ""
+        }
+        return database(context).rawQuery(
+            "SELECT (r.measured_at / ?) * ? AS bucket, AVG(r.v1) FROM $TABLE r " +
+                "WHERE r.type = ? AND r.status = ? AND r.v1 IS NOT NULL AND r.measured_at >= ? AND r.measured_at < ?" +
+                wornFilter +
+                " GROUP BY bucket ORDER BY bucket",
             arrayOf(bucketMs.toString(), bucketMs.toString(), type, validStatus.toString(), startMs.toString(), endMs.toString()),
         ).use { c ->
             val out = ArrayList<List<Number>>()
             while (c.moveToNext()) out += listOf(c.getLong(0), c.getDouble(1))
             out
         }
+    }
 
     /** [row]를 DB 한 행의 값으로 바꾼다. */
     private fun values(row: Row, receivedAt: Long) = ContentValues().apply {
