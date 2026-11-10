@@ -45,6 +45,15 @@ class StatusRulesTest {
         assertEquals(emptySet<String>(), eval(normal.copy(phase = WorkPhase.BEFORE_WORK, batteryPercent = 5)))
     }
 
+    // PR #37 리뷰: 낮은 배터리로 퇴근해도 퇴근한 작업자가 경고로 남지 않게 근무 밖이면 닫는다.
+    @Test
+    fun lowBatteryIsClosedOffDutyEvenIfStillLow() {
+        val open = setOf(Reasons.LOW_BATTERY)
+        assertEquals(emptySet<String>(), eval(normal.copy(phase = WorkPhase.OFF_WORK, batteryPercent = 5), open))
+        assertEquals(emptySet<String>(), eval(normal.copy(phase = WorkPhase.OFF_WORK, batteryPercent = null, charging = null), open))
+        assertEquals(true, Reasons.LOW_BATTERY in Reasons.CLOSED_AT_WORK_END)
+    }
+
     @Test
     fun offWristOpensOnDutyIncludingBreakOnly() {
         assertEquals(setOf(Reasons.OFF_WRIST), eval(normal.copy(worn = false)))

@@ -194,7 +194,7 @@ object StatusEngine {
                         "reasons" to StatusStore.reasons(appContext, userId).map {
                             mapOf("reason" to it.reason, "openedAt" to it.openedAt, "forced" to it.forced)
                         },
-                        "outboxPending" to StatusStore.outboxCount(appContext),
+                        "outboxPending" to StatusStore.outboxCount(appContext, userId),
                         "lastSend" to lastSend,
                         "workEvents" to StatusStore.workEvents(appContext, userId, dayStart),
                     )
@@ -228,7 +228,7 @@ object StatusEngine {
         if (action == WorkAction.START_WORK) dutySince = now
         VitalsLog.write(appContext, "work $action -> $nextPhase")
 
-        // 근무 종료면 미착용·연결 끊김 사유를 닫는다. 디버그로 강제로 연 것도 닫는다. 나머지는 규칙대로 다시 정한다.
+        // 근무 종료면 배터리·미착용·연결 끊김 사유를 닫는다. 디버그로 강제로 연 것도 닫는다. 나머지는 규칙대로 다시 정한다.
         val current = StatusStore.reasons(appContext, userId)
         val kept = if (action == WorkAction.END_WORK) current.filter { it.reason !in Reasons.CLOSED_AT_WORK_END } else current
         commitIfChanged(userId, current, applyRules(kept, now), now)
@@ -311,16 +311,17 @@ object StatusEngine {
     }
 
     /**
-     * 전송 스레드에서 outbox를 넣은 순서대로 보낸다. 맨 앞 행이 실패하면 뒤 행을 보내지 않고 기다린다(순서 보장).
-     * 이미 예약돼 있으면 다시 예약하지 않는다.
+     * 전송 스레드에서 지금 로그인한 계정의 outbox를 넣은 순서대로 보낸다. 맨 앞 행이 실패하면 뒤 행을 보내지 않고
+     * 기다린다(순서 보장). 다른 계정의 행은 그 계정이 다시 로그인하면 보낸다. 이미 예약돼 있으면 다시 예약하지 않는다.
      */
     private fun flushOutbox() {
         if (!this::appContext.isInitialized || !flushQueued.compareAndSet(false, true)) return
         network.execute {
             flushQueued.set(false)
             guarded("flush") {
+                val userId = currentUserId() ?: return@guarded
                 while (true) {
-                    val row = StatusStore.firstOutbox(appContext) ?: break
+                    val row = StatusStore.firstOutbox(appContext, userId) ?: break
                     val now = System.currentTimeMillis()
                     if (row.nextAttemptAt > now) break
                     val result = guardedSend { sender.send(row.userId, row.method, row.path, row.body) }
@@ -332,7 +333,7 @@ object StatusEngine {
                             StatusStore.deleteOutbox(appContext, row.id)
                         }
                         SendResult.DROPPED -> {
-                            // 서버가 받지 않을 요청이거나 다른 계정의 보고다. 기록만 남기고 버려 뒤 보고가 막히지 않게 한다.
+                            // 서버가 받지 않을 요청(400·403·404 등)이다. 기록만 남기고 버려 뒤 보고가 막히지 않게 한다.
                             VitalsLog.write(appContext, "outbox dropped ${row.path} id=${row.id}")
                             StatusStore.deleteOutbox(appContext, row.id)
                         }
@@ -341,6 +342,7 @@ object StatusEngine {
                             StatusStore.deferOutbox(appContext, row.id, attempts, now + StatusRules.retryDelayMs(attempts))
                             break
                         }
+                        // 세션이 없거나 그사이 다른 계정으로 바뀌었다. 행은 남겨 둔다.
                         SendResult.NO_SESSION -> break
                     }
                 }

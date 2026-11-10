@@ -91,8 +91,8 @@ class ApiSenderTest {
     fun noSessionOrAnotherAccountIsNotSent() {
         val transport = FakeTransport()
         assertEquals(SendResult.NO_SESSION, sender(transport, session = null).send(7, "PUT", "/x", "{}"))
-        // 앞 계정의 보고를 새 계정 토큰으로 보내지 않는다.
-        assertEquals(SendResult.DROPPED, sender(transport).send(8, "PUT", "/x", "{}"))
+        // 앞 계정의 보고를 새 계정 토큰으로 보내지 않고, 지우지도 않는다(PR #37 리뷰). 그 계정이 다시 로그인하면 보낸다.
+        assertEquals(SendResult.NO_SESSION, sender(transport).send(8, "PUT", "/x", "{}"))
         assertEquals(emptyList<String>(), transport.tokens)
     }
 }

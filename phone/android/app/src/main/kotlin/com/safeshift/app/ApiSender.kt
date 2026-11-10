@@ -9,13 +9,16 @@ enum class SendResult {
     /** 서버가 받았다(2xx). 서버가 오래된 보고라 버렸어도 여기에 든다. */
     SENT,
 
-    /** 다시 보내도 받지 않을 요청(400·403·404 등)이거나 다른 계정의 보고다. 지운다. */
+    /** 다시 보내도 받지 않을 요청(400·403·404 등)이다. 지운다. */
     DROPPED,
 
     /** 통신 실패, 서버 오류, 갱신 실패. 간격을 늘려 다시 보낸다. */
     RETRY,
 
-    /** 로그인 세션이 없다(서버가 refresh 토큰을 거절해 지워짐). 다시 로그인할 때까지 보내지 않는다. */
+    /**
+     * 로그인 세션이 없거나(서버가 refresh 토큰을 거절해 지워짐) 지금 세션이 보고한 계정이 아니다. 행을 지우지 않고
+     * 그 계정이 다시 로그인할 때까지 보내지 않는다.
+     */
     NO_SESSION,
 }
 
@@ -31,10 +34,10 @@ fun interface HttpTransport {
  */
 class ApiSender(private val auth: AuthCore, private val transport: HttpTransport = UrlConnectionTransport()) {
 
-    /** [userId] 계정의 보고를 보낸다. 지금 로그인한 계정이 다르면 보내지 않고 버린다. */
+    /** [userId] 계정의 보고를 보낸다. 지금 로그인한 계정이 다르면 그 계정 토큰으로 보내지 않고 [SendResult.NO_SESSION]이다. */
     fun send(userId: Long, method: String, path: String, body: String?): SendResult {
         val session = auth.current() ?: return SendResult.NO_SESSION
-        if (session.userId != userId) return SendResult.DROPPED
+        if (session.userId != userId) return SendResult.NO_SESSION
         val baseUrl = auth.baseUrl() ?: return SendResult.RETRY
         var token = session.accessToken
         for (attempt in 0..1) {

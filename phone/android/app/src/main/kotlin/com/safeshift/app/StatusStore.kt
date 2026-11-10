@@ -159,11 +159,14 @@ object StatusStore {
             }
         }
 
-    /** 가장 먼저 넣은 outbox 행. 비어 있으면 null이다. */
-    fun firstOutbox(context: Context): OutboxRow? =
+    /**
+     * [userId] 계정의 outbox 행 중 가장 먼저 넣은 것. 없으면 null이다. 다른 계정의 행은 지우지 않고 그 계정이 다시
+     * 로그인할 때까지 남겨 둔다(PR #37 리뷰). 계정마다 넣은 순서는 지킨다.
+     */
+    fun firstOutbox(context: Context, userId: Long): OutboxRow? =
         database(context).rawQuery(
-            "SELECT id, user_id, method, path, body, attempts, next_attempt_at FROM outbox ORDER BY id LIMIT 1",
-            null,
+            "SELECT id, user_id, method, path, body, attempts, next_attempt_at FROM outbox WHERE user_id = ? ORDER BY id LIMIT 1",
+            arrayOf(userId.toString()),
         ).use { cursor ->
             if (!cursor.moveToFirst()) return null
             OutboxRow(
@@ -194,9 +197,9 @@ object StatusStore {
         database(context).execSQL("UPDATE outbox SET next_attempt_at = 0")
     }
 
-    /** outbox에 남은 행 수. */
-    fun outboxCount(context: Context): Int =
-        database(context).rawQuery("SELECT COUNT(*) FROM outbox", null).use { cursor ->
+    /** [userId] 계정의 outbox에 남은 행 수. */
+    fun outboxCount(context: Context, userId: Long): Int =
+        database(context).rawQuery("SELECT COUNT(*) FROM outbox WHERE user_id = ?", arrayOf(userId.toString())).use { cursor ->
             if (cursor.moveToFirst()) cursor.getInt(0) else 0
         }
 

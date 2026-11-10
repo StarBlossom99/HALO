@@ -45,8 +45,11 @@ object Reasons {
     /** 디버그 메뉴에서 강제로 열고 닫을 수 있는 사유. VITAL_ANOMALY는 13단계 분석기 전까지 디버그로만 연다. */
     val DEBUG = listOf(LOW_BATTERY, OFF_WRIST, WATCH_DISCONNECTED, VITAL_ANOMALY)
 
-    /** 근무 종료를 누르면 닫는 사유(step-plan 6단계). */
-    val CLOSED_AT_WORK_END = setOf(OFF_WRIST, WATCH_DISCONNECTED)
+    /**
+     * 근무 종료를 누르면 닫는 사유. 디버그로 강제로 연 것도 닫는다. 배터리도 넣었다(PR #37 리뷰): 낮은 배터리로 퇴근하면
+     * 퇴근한 작업자가 관리자 화면에 계속 경고로 남기 때문이다.
+     */
+    val CLOSED_AT_WORK_END = setOf(LOW_BATTERY, OFF_WRIST, WATCH_DISCONNECTED)
 }
 
 /** 규칙 판단에 쓰는 지금 값. 워치에서 아직 받지 못한 값은 null이다. */
@@ -76,8 +79,9 @@ object StatusRules {
     /**
      * 지금 열린 규칙 사유 [open]과 [inputs]로 다음에 열려 있어야 할 규칙 사유를 정한다.
      *
-     * - LOW_BATTERY: 근무 중에 10% 이하이고 충전 중이 아니면 연다. 충전을 시작하거나 15% 이상이면 닫는다.
-     *   근무 밖에서는 새로 열지 않는다. 근무 전 충전 중인 워치로 관리자에게 알림이 가지 않게 하기 위해서다.
+     * - LOW_BATTERY: 근무 중에 10% 이하이고 충전 중이 아니면 연다. 충전을 시작하거나 15% 이상이거나 근무 밖이면 닫는다.
+     *   근무 밖에서 열지 않는 것은 근무 전 충전 중인 워치로 관리자에게 알림이 가지 않게, 닫는 것은 퇴근한 작업자가
+     *   경고로 남지 않게 하기 위해서다(PR #37 리뷰). 다음 근무 시작 때도 낮으면 다시 연다.
      * - OFF_WRIST: 근무 중에 미착용이면 연다(워치가 벗음 15초를 확정한 뒤 보낸다). 다시 차거나 근무 밖이면 닫는다.
      * - WATCH_DISCONNECTED: 근무 중에 워치 데이터가 60초 이상 없으면 연다. 데이터가 다시 들어오거나 근무 밖이면 닫는다.
      *
@@ -89,9 +93,10 @@ object StatusRules {
 
         val battery = inputs.batteryPercent
         val batteryOpen = when {
+            !duty -> false
             battery == null || inputs.charging == null -> Reasons.LOW_BATTERY in open
             inputs.charging || battery >= BATTERY_CLOSE_AT_OR_ABOVE -> false
-            battery <= BATTERY_OPEN_AT_OR_BELOW -> duty || Reasons.LOW_BATTERY in open
+            battery <= BATTERY_OPEN_AT_OR_BELOW -> true
             else -> Reasons.LOW_BATTERY in open
         }
         if (batteryOpen) next += Reasons.LOW_BATTERY
