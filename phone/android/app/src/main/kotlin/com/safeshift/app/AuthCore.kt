@@ -55,6 +55,9 @@ class AuthCore(private val store: SessionStore, private val server: AuthServer) 
     /** 마지막으로 로그인한 아이디. */
     fun lastLoginId(): String? = store.lastLoginId
 
+    /** 기억한 서버 주소. 화면 없이 도는 서비스(6단계 상태 전송)가 서버를 부를 때 쓴다. 없으면 null이다. */
+    fun baseUrl(): String? = store.baseUrl
+
     /** 서버 주소를 기억한다. */
     fun configure(baseUrl: String) {
         store.baseUrl = baseUrl

@@ -53,6 +53,8 @@ class WatchService : Service() {
                 acquire()
             }
         WatchLink.ensureListening(applicationContext)
+        // 상태 엔진(6단계)도 화면과 상관없이 이 서비스가 도는 동안 판정하고 서버에 보낸다.
+        StatusEngine.start(applicationContext)
         VitalsLog.write(applicationContext, "service created")
         heartbeat.run()
     }
@@ -66,6 +68,7 @@ class WatchService : Service() {
     /** 주기 작업을 멈추고 CPU 잠금을 푼다. */
     override fun onDestroy() {
         handler.removeCallbacks(heartbeat)
+        StatusEngine.stop()
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
         VitalsLog.write(applicationContext, "service destroyed")

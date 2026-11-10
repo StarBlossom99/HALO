@@ -137,6 +137,143 @@ class CollectLabel {
       );
 }
 
+/// 근무 단계. 네이티브 `WorkPhase`와 서버 `WorkPhase`와 이름이 같다(6단계).
+enum WorkPhase {
+  /// 근무를 한 번도 시작하지 않았다.
+  beforeWork('BEFORE_WORK', '근무 전'),
+
+  /// 근무 중.
+  working('WORKING', '근무 중'),
+
+  /// 휴게 중. 근무 중으로 보고 사유를 연다.
+  onBreak('BREAK', '휴게 중'),
+
+  /// 근무 종료. 워치 센서를 끄고 사유를 열지 않는다.
+  offWork('OFF_WORK', '근무 종료');
+
+  const WorkPhase(this.code, this.label);
+
+  /// 네이티브·서버에서 쓰는 이름.
+  final String code;
+
+  /// 화면에 보여 줄 이름.
+  final String label;
+
+  /// 네이티브 이름을 읽는다. 모르는 값이면 근무 전으로 본다.
+  static WorkPhase fromCode(String? code) => values.firstWhere((p) => p.code == code, orElse: () => beforeWork);
+}
+
+/// 근무 버튼 동작. 네이티브 `WorkAction`과 이름이 같다.
+enum WorkAction {
+  startWork('START_WORK'),
+  startBreak('START_BREAK'),
+  endBreak('END_BREAK'),
+  endWork('END_WORK');
+
+  const WorkAction(this.code);
+
+  /// 네이티브로 보내는 이름.
+  final String code;
+}
+
+/// 상태 사유 코드의 화면 이름. 코드는 서버 `ReasonCode`, 네이티브 `Reasons`와 같다.
+const Map<String, String> reasonLabels = {
+  'LOW_BATTERY': '워치 배터리 부족',
+  'OFF_WRIST': '워치 미착용',
+  'WATCH_DISCONNECTED': '워치 연결 끊김',
+  'VITAL_ANOMALY': '생체 이상',
+};
+
+/// 열린 사유 하나.
+class ActiveReason {
+  const ActiveReason({required this.code, required this.openedAt, required this.forced});
+
+  /// 사유 코드(예: OFF_WRIST).
+  final String code;
+
+  /// 사유를 연 시각.
+  final DateTime openedAt;
+
+  /// 디버그 메뉴에서 강제로 연 사유인지. 규칙이 닫지 않는다.
+  final bool forced;
+
+  /// 화면에 보여 줄 이름.
+  String get label => reasonLabels[code] ?? code;
+}
+
+/// 근무 버튼 기록 하나(폰 내부 DB `work_events`).
+class WorkEvent {
+  const WorkEvent({required this.type, required this.at});
+
+  /// WORK_START, BREAK_START, BREAK_END, WORK_END 중 하나.
+  final String type;
+
+  /// 버튼을 누른 시각.
+  final DateTime at;
+}
+
+/// 상태 엔진의 지금 상태. 네이티브 `StatusEngine.state`의 Map을 읽는다.
+class WorkState {
+  const WorkState({
+    this.loggedIn = false,
+    this.phase = WorkPhase.beforeWork,
+    this.phaseSince,
+    this.consent = false,
+    this.reasons = const [],
+    this.outboxPending = 0,
+    this.lastSend,
+    this.workEvents = const [],
+  });
+
+  /// 작업자로 로그인돼 있는지.
+  final bool loggedIn;
+
+  /// 지금 근무 단계와 그 단계로 바뀐 시각.
+  final WorkPhase phase;
+  final DateTime? phaseSince;
+
+  /// 수집에 동의했는지. 동의하지 않았으면 근무 시작 버튼을 막는다.
+  final bool consent;
+
+  /// 열린 사유. 하나라도 있으면 경고 상태다.
+  final List<ActiveReason> reasons;
+
+  /// 서버로 아직 보내지 못한 보고 수.
+  final int outboxPending;
+
+  /// 마지막 서버 전송 결과(디버그용, 예: `/api/worker/status SENT`).
+  final String? lastSend;
+
+  /// 최근 24시간의 근무 버튼 기록.
+  final List<WorkEvent> workEvents;
+
+  /// 경고 상태인지.
+  bool get warning => reasons.isNotEmpty;
+
+  /// 네이티브가 돌려준 Map을 읽는다.
+  factory WorkState.fromMap(Map<Object?, Object?> map) {
+    DateTime? time(Object? value) => value == null ? null : DateTime.fromMillisecondsSinceEpoch((value as num).toInt());
+    final reasons = (map['reasons'] as List<Object?>? ?? const [])
+        .cast<Map<Object?, Object?>>()
+        .map((r) => ActiveReason(code: r['reason'] as String, openedAt: time(r['openedAt'])!, forced: r['forced'] == true))
+        .toList();
+    final events = (map['workEvents'] as List<Object?>? ?? const [])
+        .cast<Map<Object?, Object?>>()
+        .map((e) => WorkEvent(type: e['type'] as String, at: time(e['at'])!))
+        .toList();
+    return WorkState(
+      loggedIn: map['loggedIn'] == true,
+      phase: WorkPhase.fromCode(map['phase'] as String?),
+      phaseSince: time(map['phaseSince']),
+      consent: map['consent'] == true,
+      reasons: reasons,
+      outboxPending: (map['outboxPending'] as num?)?.toInt() ?? 0,
+      lastSend: map['lastSend'] as String?,
+      workEvents: events,
+    );
+  }
+}
+
 /// 워치 통신 MethodChannel 래퍼. 화면은 이 클래스만 부르고, 실제 메시지 처리는 네이티브 `WatchLink`가 맡는다.
 class WatchLink {
   WatchLink._();
@@ -269,6 +406,20 @@ class WatchLink {
     final raw = await _channel.invokeListMethod<Map<Object?, Object?>>('labelList', {'since': since.millisecondsSinceEpoch});
     return (raw ?? const []).map(CollectLabel.fromMap).toList();
   }
+
+  /// 상태 엔진의 지금 상태(근무 단계, 열린 사유, 남은 보고 수).
+  Future<WorkState> workState() async {
+    final result = await _channel.invokeMapMethod<Object?, Object?>('workState');
+    return result == null ? const WorkState() : WorkState.fromMap(result);
+  }
+
+  /// 근무 버튼을 처리한다. 할 수 없으면 그 이유를, 되면 null을 돌려준다.
+  Future<String?> workAction(WorkAction action) =>
+      _channel.invokeMethod<String>('workAction', {'action': action.code});
+
+  /// 디버그: 사유 [code]를 강제로 열거나 닫는다. 실패하면 이유를, 되면 null을 돌려준다.
+  Future<String?> forceReason(String code, {required bool open}) =>
+      _channel.invokeMethod<String>('forceReason', {'reason': code, 'open': open});
 
   /// 테스트 메시지를 1회 보내고 받은 쪽별 왕복 시간을 돌려준다.
   Future<WatchTestResult> sendTest() async {
