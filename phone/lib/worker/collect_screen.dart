@@ -97,18 +97,19 @@ class _CollectScreenState extends State<CollectScreen> {
 
   /// [kind] 블록을 지금 시작한다.
   ///
-  /// '기타'는 그것만으로 뜻을 알 수 없으므로 메모를 먼저 받고, 메모가 있을 때만 시작한다. 분석이 '기타'를 부하
-  /// 블록으로 세므로 메모 없는 '기타'가 남지 않게 하기 위해서다. 시작 시각은 메모를 입력한 때가 아니라 버튼을 누른 때다.
+  /// '기타'는 그것만으로 뜻을 알 수 없으므로 메모를 먼저 받는다. 취소하면 시작하지 않아 잘못 누른 '기타'가 남지 않고,
+  /// 비워 두고 저장하면 메모를 '기타'로 남기고 시작한다(급할 때 입력 없이 기록). 분석은 '기타'를 메모가 아니라 앞뒤
+  /// 블록(안정 앉음·휴식)으로 세트인지 판단하므로 메모 내용은 결과에 영향을 주지 않는다. 시작 시각은 버튼을 누른 때다.
   Future<void> _startBlock(String kind, String? posture) async {
     if (kind != '기타') {
       await _save(() => WatchLink.instance.startLabelBlock(kind, posture), () => '$kind 시작 ${_hms(DateTime.now())}');
       return;
     }
     final pressedAt = DateTime.now();
-    final note = await _askMemo(title: "'기타'에서 무엇을 하나요?");
+    final note = await _askMemo(title: "'기타'에서 무엇을 하나요?", emptyAs: '기타', hintText: "비워 두고 저장하면 '기타'로 남습니다");
     if (!mounted) return;
     if (note == null) {
-      _toast("메모가 없어 '기타'를 시작하지 않았습니다");
+      _toast("취소해서 '기타'를 시작하지 않았습니다");
       return;
     }
     await _save(() async {
@@ -124,10 +125,11 @@ class _CollectScreenState extends State<CollectScreen> {
     await _save(WatchLink.instance.endLabelBlock, () => '${running.kind} 끝 ${_hms(DateTime.now())}');
   }
 
-  /// 메모 입력 창을 띄운다. 입력한 글을, 취소하거나 빈칸이면 null을 돌려준다.
-  Future<String?> _askMemo({String title = '메모·이상'}) async {
-    final note = await showDialog<String>(context: context, builder: (_) => _MemoDialog(title: title));
-    return note == null || note.isEmpty ? null : note;
+  /// 메모 입력 창을 띄운다. 입력한 글을, 취소하면 null을 돌려준다. 빈칸으로 저장하면 [emptyAs]를(없으면 null을) 돌려준다.
+  Future<String?> _askMemo({String title = '메모·이상', String? emptyAs, String? hintText}) async {
+    final note = await showDialog<String>(context: context, builder: (_) => _MemoDialog(title: title, hintText: hintText));
+    if (note == null) return null;
+    return note.isEmpty ? emptyAs : note;
   }
 
   /// 메모를 입력받아 지금 시각으로 남긴다.
@@ -343,10 +345,13 @@ class _CollectScreenState extends State<CollectScreen> {
 /// 입력칸 컨트롤러를 이 위젯이 들고 창이 화면에서 완전히 사라질 때 정리한다. 창을 닫자마자 부른 쪽에서 정리하면
 /// 닫히는 애니메이션 동안 입력칸이 정리된 컨트롤러를 써서 `_dependents.isEmpty` 오류 화면이 뜬다(2026-11-10 실기기).
 class _MemoDialog extends StatefulWidget {
-  const _MemoDialog({required this.title});
+  const _MemoDialog({required this.title, this.hintText});
 
   /// 창 제목.
   final String title;
+
+  /// 입력칸의 안내 글. 없으면 메모 예시를 보여 준다.
+  final String? hintText;
 
   @override
   State<_MemoDialog> createState() => _MemoDialogState();
@@ -369,7 +374,10 @@ class _MemoDialogState extends State<_MemoDialog> {
       content: TextField(
         controller: _controller,
         autofocus: true,
-        decoration: const InputDecoration(hintText: '예: 앱 꺼짐, 밴드 다시 조임', helperText: '이름·전화번호를 쓰지 마세요'),
+        decoration: InputDecoration(
+          hintText: widget.hintText ?? '예: 앱 꺼짐, 밴드 다시 조임',
+          helperText: '이름·전화번호를 쓰지 마세요',
+        ),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('취소')),
