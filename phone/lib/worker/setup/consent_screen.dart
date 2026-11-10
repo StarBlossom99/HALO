@@ -54,7 +54,7 @@ class _ConsentScreenState extends State<ConsentScreen> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('동의하지 않음'),
-        content: const Text('동의하지 않으면 앱을 쓸 수 없어 로그아웃합니다.'),
+        content: const Text('동의하지 않으면 생체정보 기반 안전 모니터링을 이용할 수 없어 로그아웃합니다.'),
         actions: [
           TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('취소')),
           TextButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('로그아웃')),
@@ -91,7 +91,7 @@ class _ConsentScreenState extends State<ConsentScreen> {
           CheckboxListTile(
             value: _sensitive,
             onChanged: (value) => setState(() => _sensitive = value ?? false),
-            title: const Text('[필수] 민감정보(생체정보) 수집·이용에 동의합니다'),
+            title: const Text('[필수] 민감정보(생체·건강 정보) 수집·이용에 동의합니다'),
             controlAffinity: ListTileControlAffinity.leading,
           ),
           if (_error != null) ...[
