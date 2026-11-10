@@ -17,9 +17,10 @@ public class User {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "user_id")
     private Long id;
 
-    @Column(name = "employee_no", nullable = false)
+    @Column(name = "emp_no", nullable = false)
     private String employeeNo;
 
     @Column(nullable = false)
