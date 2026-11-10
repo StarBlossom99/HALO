@@ -1,0 +1,79 @@
+package com.safeshift.server.status;
+
+import com.safeshift.server.common.ApiResponse;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+import java.time.Instant;
+import java.util.List;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/** 작업자 폰의 상태 엔진이 부르는 API(6단계). 폰 네이티브 서비스가 outbox 순서대로 보낸다. */
+@RestController
+@RequestMapping("/api/worker")
+public class WorkerStatusController {
+
+    // client_event_id는 폰이 만든 UUID 문자열이다.
+    private static final String UUID_PATTERN = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
+
+    private final WorkerStatusService service;
+
+    public WorkerStatusController(WorkerStatusService service) {
+        this.service = service;
+    }
+
+    /** PUT /api/worker/status 요청. changedAt은 폰 시각(ISO-8601)이다. */
+    record StatusRequest(@NotNull WorkerStatus.Status status, @NotNull @Size(max = 10) List<String> reasons,
+            @NotNull Instant changedAt, @NotNull @Pattern(regexp = UUID_PATTERN) String clientEventId) {
+    }
+
+    /** 상태 보고 응답. applied가 거짓이면 오래되었거나 이미 받은 보고라 버린 것이다. */
+    record StatusResponse(boolean applied, List<ReasonCode> alerted) {
+    }
+
+    /** PUT /api/worker/phase 요청. */
+    record PhaseRequest(@NotNull WorkPhase phase, @NotNull Instant changedAt,
+            @NotNull @Pattern(regexp = UUID_PATTERN) String clientEventId) {
+    }
+
+    /** 근무 단계 응답. */
+    record PhaseResponse(boolean applied) {
+    }
+
+    /** POST /api/worker/heartbeat 요청. 본문이 없어도 된다. */
+    record HeartbeatRequest(Boolean watchConnected) {
+    }
+
+    /** 사유가 열리거나 닫힐 때마다 폰이 보내는 상태. */
+    @PutMapping("/status")
+    public ApiResponse<StatusResponse> reportStatus(@AuthenticationPrincipal Jwt jwt,
+            @Valid @RequestBody StatusRequest request) {
+        WorkerStatusService.StatusResult result = service.reportStatus(Long.parseLong(jwt.getSubject()),
+                request.status(), request.reasons(), request.changedAt(), request.clientEventId());
+        return ApiResponse.ok(new StatusResponse(result.applied(), result.alerted()));
+    }
+
+    /** 근무 시작·종료, 휴게 시작·종료. 근무 시작은 수집 동의가 없으면 403이다. */
+    @PutMapping("/phase")
+    public ApiResponse<PhaseResponse> reportPhase(@AuthenticationPrincipal Jwt jwt,
+            @Valid @RequestBody PhaseRequest request) {
+        boolean applied = service.reportPhase(Long.parseLong(jwt.getSubject()), request.phase(),
+                request.changedAt(), request.clientEventId());
+        return ApiResponse.ok(new PhaseResponse(applied));
+    }
+
+    /** 1분마다 오는 하트비트. 마지막 시각만 남긴다. */
+    @PostMapping("/heartbeat")
+    public ApiResponse<Void> heartbeat(@AuthenticationPrincipal Jwt jwt,
+            @RequestBody(required = false) HeartbeatRequest request) {
+        service.heartbeat(Long.parseLong(jwt.getSubject()), request == null ? null : request.watchConnected());
+        return ApiResponse.ok(null);
+    }
+}

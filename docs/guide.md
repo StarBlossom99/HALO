@@ -198,6 +198,9 @@ flowchart TD
 | `POST /api/worker/consent` | WORKER | 없음 | 없음. 수집 동의와 시각을 남긴다. 거절은 폰이 로그아웃하므로 기록하지 않는다(5단계) |
 | `POST /api/worker/devices` | WORKER | `nodeId`(1~64자) | `nodeId`. 계정의 워치를 등록하거나 바꾼다(5단계) |
 | `GET /api/worker/devices/me` | WORKER | 없음 | `nodeId`. 등록 전이면 null(5단계) |
+| `PUT /api/worker/status` | WORKER | `status`(NORMAL/WARNING), `reasons`(사유 코드 목록, 10개까지), `changedAt`(폰 시각, ISO-8601), `clientEventId`(UUID) | `applied`, `alerted`(이번에 알림 기록을 만든 사유). 저장된 `changedAt`보다 오래되었거나 마지막으로 받은 `clientEventId`와 같으면 버리고 `applied`가 거짓이다. 상태와 사유 목록이 맞지 않거나(사유가 있는데 NORMAL 등), 모르는 사유, `PHONE_OFFLINE`이면 400(6단계) |
+| `PUT /api/worker/phase` | WORKER | `phase`(BEFORE_WORK/WORKING/BREAK/OFF_WORK), `changedAt`, `clientEventId` | `applied`. 버리는 규칙은 상태와 같다. 수집 동의 전에 WORKING을 보내면 403(6단계) |
+| `POST /api/worker/heartbeat` | WORKER | `watchConnected`(생략 가능) | 없음. 서버 시각으로 마지막 하트비트만 남긴다. 끊김 판정은 14단계(6단계) |
 | `GET /api/health` | 없음 | 없음 | `db`. DB가 끊기면 503 |
 | `/api/worker/**` | WORKER | | 3단계부터 추가 |
 | `/api/manager/**` | MANAGER | | 7단계부터 추가 |
