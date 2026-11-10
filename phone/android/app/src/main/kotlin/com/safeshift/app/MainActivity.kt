@@ -74,6 +74,73 @@ class MainActivity : FlutterActivity() {
                     }
                     // 하루치 CSV를 Download 폴더에 저장. {path, lines}를 돌려주고, 데이터가 없으면 path가 null이다.
                     "exportCsv" -> exportCsv(call.argument<String>("day"), call.argument<String>("participant"), result)
+                    // '내 기록' 그래프. [start, end) 구간의 HR·피부 온도 1분 평균을 {hr, temperature}로 돌려준다.
+                    "vitalsTrend" -> {
+                        val start = call.argument<Number>("start")?.toLong()
+                        val end = call.argument<Number>("end")?.toLong()
+                        if (start == null || end == null) {
+                            result.error("bad_args", "start, end가 없습니다", null)
+                        } else {
+                            onDatabase(result) {
+                                mapOf(
+                                    "hr" to VitalsStore.bucketAverages(
+                                        applicationContext, "hr_device", WatchVitals.HR_STATUS_VALID, start, end, TREND_BUCKET_MS,
+                                    ),
+                                    "temperature" to VitalsStore.bucketAverages(
+                                        applicationContext, "temperature", WatchVitals.TEMP_STATUS_VALID, start, end, TREND_BUCKET_MS,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    // 아래는 디버그 메뉴 '수집 기록' 화면의 라벨(CollectLabelStore).
+                    // 블록 시작. at(ms)이 없으면 지금 시각이다. 진행 중이던 블록은 같은 시각에 끝난다. 시작 시각(ms)을 돌려준다.
+                    "labelStartBlock" -> {
+                        val kind = call.argument<String>("kind")
+                        val at = call.argument<Number>("at")?.toLong() ?: System.currentTimeMillis()
+                        if (kind == null) {
+                            result.error("bad_args", "kind가 없습니다", null)
+                        } else {
+                            onDatabase(result) { CollectLabelStore.startBlock(applicationContext, kind, call.argument<String>("posture"), at) }
+                        }
+                    }
+                    // 진행 중인 블록 끝내기. 끝낸 시각(ms)을, 진행 중인 블록이 없으면 null을 돌려준다.
+                    "labelEndBlock" -> onDatabase(result) { CollectLabelStore.endBlock(applicationContext) }
+                    // 메모 남기기. at(ms)이 없으면 지금 시각이다.
+                    "labelAddMemo" -> {
+                        val note = call.argument<String>("note")
+                        val at = call.argument<Number>("at")?.toLong() ?: System.currentTimeMillis()
+                        if (note.isNullOrBlank()) {
+                            result.error("bad_args", "note가 없습니다", null)
+                        } else {
+                            onDatabase(result) { CollectLabelStore.addMemo(applicationContext, note, at) }
+                        }
+                    }
+                    // 착용 손목 바꾸기("왼쪽"/"오른쪽").
+                    "labelSetWrist" -> {
+                        val wrist = call.argument<String>("wrist")
+                        if (wrist == null) {
+                            result.error("bad_args", "wrist가 없습니다", null)
+                        } else {
+                            onDatabase(result) { CollectLabelStore.setWrist(applicationContext, wrist) }
+                        }
+                    }
+                    // 마지막으로 고른 착용 손목. 없으면 null이다.
+                    "labelWrist" -> onDatabase(result) { CollectLabelStore.wrist(applicationContext) }
+                    // 블록이나 메모 하나 지우기.
+                    "labelDelete" -> {
+                        val id = call.argument<Number>("id")?.toLong()
+                        if (id == null) {
+                            result.error("bad_args", "id가 없습니다", null)
+                        } else {
+                            onDatabase(result) { CollectLabelStore.delete(applicationContext, id) }
+                        }
+                    }
+                    // since(ms) 이후의 블록과 메모, 그 전에 시작해 아직 진행 중인 블록. 최근 것부터 Map 목록으로 돌려준다.
+                    "labelList" -> {
+                        val since = call.argument<Number>("since")?.toLong() ?: 0L
+                        onDatabase(result) { CollectLabelStore.list(applicationContext, since) }
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -126,6 +193,21 @@ class MainActivity : FlutterActivity() {
         }.start()
     }
 
+    /**
+     * DB 작업 [work]를 메인 스레드 밖에서 하고 결과를 Flutter로 돌려준다. 실패하면 오류로 돌려준다.
+     * 라벨 쓰기가 부른 순서대로 끝나도록 작업자 세션과 같은 단일 스레드를 쓴다.
+     */
+    private fun onDatabase(result: MethodChannel.Result, work: () -> Any?) {
+        background.execute {
+            try {
+                val value = work()
+                runOnUiThread { result.success(if (value == Unit) null else value) }
+            } catch (e: Exception) {
+                runOnUiThread { result.error("db_failed", e.message ?: e.javaClass.simpleName, null) }
+            }
+        }
+    }
+
     /** 배터리 최적화에서 제외되지 않았으면 시스템 요청 창을 띄운다. */
     @SuppressLint("BatteryLife")
     private fun requestBatteryExemption() {
@@ -146,5 +228,8 @@ class MainActivity : FlutterActivity() {
         val background = Executors.newSingleThreadExecutor()
 
         const val PERMISSION_REQUEST_CODE = 3103
+
+        // '내 기록' 그래프의 평균 간격. 8시간이면 신호마다 약 480점이라 화면에 그리기에 충분하다.
+        const val TREND_BUCKET_MS = 60_000L
     }
 }
