@@ -1,6 +1,9 @@
 package com.safeshift.app
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
@@ -65,6 +68,9 @@ object StatusEngine {
     private var dutySince = 0L
     private var lastHeartbeatAt = 0L
 
+    // 네트워크 복구 알림. 앱 프로세스가 사는 동안 한 번만 등록한다(엔진을 멈춰도 running을 보고 무시한다).
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
     // 디버그 화면에 보여 줄 마지막 전송 결과.
     @Volatile
     private var lastSend: String? = null
@@ -90,8 +96,30 @@ object StatusEngine {
             startedAt = System.currentTimeMillis()
             lastHeartbeatAt = 0L
             guarded("start") { StatusStore.retryOutboxNow(appContext) }
+            guarded("network callback") { listenNetwork() }
             tick.run()
         }
+    }
+
+    /**
+     * 인터넷이 되는 네트워크가 생기면(비행기 모드 해제, Wi-Fi 재연결) 미뤄 둔 보고를 바로 보낸다. 재시도 간격이
+     * 5분까지 늘어나 있어도 복구 즉시 관리자에게 가게 하기 위해서다(6단계 비행기 모드 시험에서 42초 늦음). 한 번만 등록한다.
+     */
+    private fun listenNetwork() {
+        if (networkCallback != null) return
+        val connectivity = appContext.getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return
+                handler.post {
+                    if (!running) return@post
+                    guarded("network retry") { StatusStore.retryOutboxNow(appContext) }
+                    flushOutbox()
+                }
+            }
+        }
+        connectivity.registerDefaultNetworkCallback(callback, handler)
+        networkCallback = callback
     }
 
     /** 판정과 전송을 멈춘다(로그아웃). 열린 사유와 outbox는 계정별로 남겨 같은 계정이 다시 로그인하면 이어 쓴다. */
@@ -298,7 +326,11 @@ object StatusEngine {
                     val result = guardedSend { sender.send(row.userId, row.method, row.path, row.body) }
                     lastSend = "${row.path} $result"
                     when (result) {
-                        SendResult.SENT -> StatusStore.deleteOutbox(appContext, row.id)
+                        SendResult.SENT -> {
+                            // 재시도 끝에 보냈으면 남긴다. 통신 복구 뒤 얼마 만에 서버에 닿았는지 이 기록으로 잰다.
+                            if (row.attempts > 0) VitalsLog.write(appContext, "outbox sent ${row.path} after ${row.attempts} retries")
+                            StatusStore.deleteOutbox(appContext, row.id)
+                        }
                         SendResult.DROPPED -> {
                             // 서버가 받지 않을 요청이거나 다른 계정의 보고다. 기록만 남기고 버려 뒤 보고가 막히지 않게 한다.
                             VitalsLog.write(appContext, "outbox dropped ${row.path} id=${row.id}")
