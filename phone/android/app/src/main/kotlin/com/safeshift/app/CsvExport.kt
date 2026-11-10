@@ -136,6 +136,9 @@ object CsvExport {
      *
      * 라벨은 기존 앱과 같은 규칙으로 넣는다. `label_block`·`label_posture`는 블록 안의 모든 줄에(상태이므로),
      * `memo`·`wrist`는 기록한 시각 이후 첫 줄에만 넣는다.
+     *
+     * 기존 앱과 다른 점: 마지막 측정 줄보다 늦게 남긴 메모·손목은 붙을 줄이 없어 기존 앱에서는 빠졌다. 여기서는
+     * 측정값 없이 그 라벨만 있는 줄을 기록 시각으로 덧붙인다. 워치를 벗거나 연결이 끊긴 뒤의 메모가 이 경우다.
      */
     private fun writeRows(out: BufferedWriter, db: SQLiteDatabase, start: Long, end: Long, labels: CollectLabelStore.Snapshot): Int {
         val rowTime = TimeText()
@@ -150,14 +153,18 @@ object CsvExport {
         var memoIndex = 0
         var wristIndex = 0
 
-        // [at] 시각 줄에 해당하는 라벨을 넣는다.
-        fun addLabels(at: Long) {
+        // [at] 시각 줄에 해당하는 블록 라벨을 넣는다.
+        fun addBlock(at: Long) {
             val blocks = labels.blocks
             while (blockIndex < blocks.size && blocks[blockIndex].end.let { it != null && it <= at }) blockIndex++
             blocks.getOrNull(blockIndex)?.takeIf { it.start <= at }?.let {
                 line["label_block"] = csvText(it.kind)
                 line["label_posture"] = it.posture?.let(::csvText)
             }
+        }
+
+        // [at] 시각까지 남았고 아직 쓰지 않은 메모·손목 변경을 넣는다.
+        fun addNotes(at: Long) {
             val notes = ArrayList<String>()
             while (memoIndex < labels.memos.size && labels.memos[memoIndex].at <= at) notes += labels.memos[memoIndex++].note
             if (notes.isNotEmpty()) line["memo"] = csvText(notes.joinToString(" / "))
@@ -168,12 +175,10 @@ object CsvExport {
             if (wrist != null) line["wrist"] = csvText(wrist)
         }
 
-        // 모은 한 줄을 쓰고 비운다.
-        fun flush() {
-            if (currentAt == Long.MIN_VALUE) return
-            addLabels(currentAt)
-            line["phone_received_time"] = receivedTime.format(latestReceived)
-            out.write(rowTime.format(currentAt))
+        // 모은 한 줄을 [at] 시각으로 쓰고 비운다. [received]가 null이면 phone_received_time 칸을 비운다.
+        fun writeLine(at: Long, received: Long?) {
+            line["phone_received_time"] = received?.let(receivedTime::format)
+            out.write(rowTime.format(at))
             for (column in columns) {
                 out.write(",")
                 line[column]?.let { out.write(it) }
@@ -181,6 +186,14 @@ object CsvExport {
             out.write("\n")
             lines++
             line.clear()
+        }
+
+        // 모은 측정 줄에 라벨을 붙여 쓴다.
+        fun flush() {
+            if (currentAt == Long.MIN_VALUE) return
+            addBlock(currentAt)
+            addNotes(currentAt)
+            writeLine(currentAt, latestReceived)
             latestReceived = Long.MIN_VALUE
         }
 
@@ -218,6 +231,16 @@ object CsvExport {
             }
         }
         flush()
+        // 마지막 측정 줄 뒤에 남은 메모·손목은 기록 시각마다 라벨만 있는 줄로 쓴다. 블록 라벨은 넣지 않는다.
+        // 넣으면 분석(`Analysis/resilience/sets.py`)이 측정이 없는 시각까지 블록이 이어진 것으로 본다.
+        while (memoIndex < labels.memos.size || wristIndex < labels.wristChanges.size) {
+            val at = minOf(
+                labels.memos.getOrNull(memoIndex)?.at ?: Long.MAX_VALUE,
+                labels.wristChanges.getOrNull(wristIndex)?.first ?: Long.MAX_VALUE,
+            )
+            addNotes(at)
+            writeLine(at, null)
+        }
         return lines
     }
 

@@ -233,9 +233,12 @@ class WatchLink {
     return VitalsTrend(hr: points(result?['hr']), temperature: points(result?['temperature']));
   }
 
-  /// '수집 기록': [kind] 블록을 지금 시작한다. 진행 중이던 블록은 같은 시각에 끝난다.
-  Future<void> startLabelBlock(String kind, String? posture) async {
-    await _channel.invokeMethod<Object?>('labelStartBlock', {'kind': kind, 'posture': posture});
+  /// '수집 기록': [kind] 블록을 [at] 시각(없으면 지금)에 시작한다. 진행 중이던 블록은 같은 시각에 끝난다.
+  Future<void> startLabelBlock(String kind, String? posture, {DateTime? at}) async {
+    await _channel.invokeMethod<Object?>(
+      'labelStartBlock',
+      {'kind': kind, 'posture': posture, 'at': at?.millisecondsSinceEpoch},
+    );
   }
 
   /// '수집 기록': 진행 중인 블록을 지금 끝낸다.
@@ -243,9 +246,9 @@ class WatchLink {
     await _channel.invokeMethod<Object?>('labelEndBlock');
   }
 
-  /// '수집 기록': 지금 시각으로 메모를 남긴다.
-  Future<void> addLabelMemo(String note) async {
-    await _channel.invokeMethod<void>('labelAddMemo', {'note': note});
+  /// '수집 기록': [at] 시각(없으면 지금)으로 메모를 남긴다.
+  Future<void> addLabelMemo(String note, {DateTime? at}) async {
+    await _channel.invokeMethod<void>('labelAddMemo', {'note': note, 'at': at?.millisecondsSinceEpoch});
   }
 
   /// '수집 기록': 착용 손목('왼쪽'/'오른쪽')을 바꾼다.
@@ -261,7 +264,7 @@ class WatchLink {
     await _channel.invokeMethod<void>('labelDelete', {'id': id});
   }
 
-  /// '수집 기록': [since] 이후의 블록과 메모. 최근 것부터 돌려준다.
+  /// '수집 기록': [since] 이후의 블록과 메모, 그 전에 시작해 아직 진행 중인 블록. 최근 것부터 돌려준다.
   Future<List<CollectLabel>> labels(DateTime since) async {
     final raw = await _channel.invokeListMethod<Map<Object?, Object?>>('labelList', {'since': since.millisecondsSinceEpoch});
     return (raw ?? const []).map(CollectLabel.fromMap).toList();

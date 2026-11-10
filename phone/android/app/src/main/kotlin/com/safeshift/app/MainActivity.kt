@@ -94,24 +94,26 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     // 아래는 디버그 메뉴 '수집 기록' 화면의 라벨(CollectLabelStore).
-                    // 블록 시작. 진행 중이던 블록은 같은 시각에 끝난다. 시작 시각(ms)을 돌려준다.
+                    // 블록 시작. at(ms)이 없으면 지금 시각이다. 진행 중이던 블록은 같은 시각에 끝난다. 시작 시각(ms)을 돌려준다.
                     "labelStartBlock" -> {
                         val kind = call.argument<String>("kind")
+                        val at = call.argument<Number>("at")?.toLong() ?: System.currentTimeMillis()
                         if (kind == null) {
                             result.error("bad_args", "kind가 없습니다", null)
                         } else {
-                            onDatabase(result) { CollectLabelStore.startBlock(applicationContext, kind, call.argument<String>("posture")) }
+                            onDatabase(result) { CollectLabelStore.startBlock(applicationContext, kind, call.argument<String>("posture"), at) }
                         }
                     }
                     // 진행 중인 블록 끝내기. 끝낸 시각(ms)을, 진행 중인 블록이 없으면 null을 돌려준다.
                     "labelEndBlock" -> onDatabase(result) { CollectLabelStore.endBlock(applicationContext) }
-                    // 지금 시각으로 메모 남기기.
+                    // 메모 남기기. at(ms)이 없으면 지금 시각이다.
                     "labelAddMemo" -> {
                         val note = call.argument<String>("note")
+                        val at = call.argument<Number>("at")?.toLong() ?: System.currentTimeMillis()
                         if (note.isNullOrBlank()) {
                             result.error("bad_args", "note가 없습니다", null)
                         } else {
-                            onDatabase(result) { CollectLabelStore.addMemo(applicationContext, note) }
+                            onDatabase(result) { CollectLabelStore.addMemo(applicationContext, note, at) }
                         }
                     }
                     // 착용 손목 바꾸기("왼쪽"/"오른쪽").
@@ -134,7 +136,7 @@ class MainActivity : FlutterActivity() {
                             onDatabase(result) { CollectLabelStore.delete(applicationContext, id) }
                         }
                     }
-                    // since(ms) 이후의 블록과 메모. 최근 것부터 Map 목록으로 돌려준다.
+                    // since(ms) 이후의 블록과 메모, 그 전에 시작해 아직 진행 중인 블록. 최근 것부터 Map 목록으로 돌려준다.
                     "labelList" -> {
                         val since = call.argument<Number>("since")?.toLong() ?: 0L
                         onDatabase(result) { CollectLabelStore.list(applicationContext, since) }

@@ -55,25 +55,28 @@ object CollectLabelStore {
         return opened
     }
 
-    /** [kind] 블록을 지금 시작한다. 진행 중이던 블록은 같은 시각에 끝낸다. 시작 시각을 돌려준다. */
+    /**
+     * [kind] 블록을 [at] 시각(기본은 지금)에 시작한다. 진행 중이던 블록은 같은 시각에 끝낸다. 시작 시각을 돌려준다.
+     *
+     * '기타'는 메모를 받은 뒤에 시작하므로, 화면이 버튼을 누른 시각을 [at]으로 넘긴다.
+     */
     @Synchronized
-    fun startBlock(context: Context, kind: String, posture: String?): Long {
-        val now = System.currentTimeMillis()
+    fun startBlock(context: Context, kind: String, posture: String?, at: Long = System.currentTimeMillis()): Long {
         val database = database(context)
         database.beginTransaction()
         try {
-            endRunning(database, now)
+            endRunning(database, at)
             database.insert(TABLE, null, ContentValues().apply {
                 put("type", TYPE_BLOCK)
                 put("kind", kind)
                 put("posture", posture)
-                put("start_millis", now)
+                put("start_millis", at)
             })
             database.setTransactionSuccessful()
         } finally {
             database.endTransaction()
         }
-        return now
+        return at
     }
 
     /** 진행 중인 블록을 지금 끝낸다. 끝낸 시각을, 진행 중인 블록이 없으면 null을 돌려준다. */
@@ -92,13 +95,13 @@ object CollectLabelStore {
             arrayOf(TYPE_BLOCK),
         )
 
-    /** 지금 시각으로 메모를 남긴다. */
+    /** [at] 시각(기본은 지금)으로 메모를 남긴다. */
     @Synchronized
-    fun addMemo(context: Context, note: String) {
+    fun addMemo(context: Context, note: String, at: Long = System.currentTimeMillis()) {
         database(context).insert(TABLE, null, ContentValues().apply {
             put("type", TYPE_MEMO)
             put("note", note)
-            put("start_millis", System.currentTimeMillis())
+            put("start_millis", at)
         })
     }
 
@@ -126,12 +129,18 @@ object CollectLabelStore {
         database(context).delete(TABLE, "id = ?", arrayOf(id.toString()))
     }
 
-    /** [sinceMillis] 이후에 시작한 블록과 메모. 화면 목록용이라 최근 것부터 돌려준다. */
+    /**
+     * [sinceMillis] 이후에 시작한 블록과 메모, 그리고 그 전에 시작해 아직 진행 중인 블록. 화면 목록용이라 최근 것부터 돌려준다.
+     *
+     * 진행 중인 블록은 시작 시각과 상관없이 넣는다. 자정을 넘긴 블록이 빠지면 화면에서 끝낼 수 없고, CSV가 다음 날
+     * 모든 줄에 그 블록 라벨을 붙인다.
+     */
     @Synchronized
     fun list(context: Context, sinceMillis: Long): List<Map<String, Any?>> = database(context).rawQuery(
         "SELECT id, type, kind, posture, note, start_millis, end_millis FROM $TABLE " +
-            "WHERE type IN (?, ?) AND start_millis >= ? ORDER BY start_millis DESC, id DESC",
-        arrayOf(TYPE_BLOCK, TYPE_MEMO, sinceMillis.toString()),
+            "WHERE type IN (?, ?) AND (start_millis >= ? OR (type = ? AND end_millis IS NULL)) " +
+            "ORDER BY start_millis DESC, id DESC",
+        arrayOf(TYPE_BLOCK, TYPE_MEMO, sinceMillis.toString(), TYPE_BLOCK),
     ).use { c ->
         val out = ArrayList<Map<String, Any?>>()
         while (c.moveToNext()) {

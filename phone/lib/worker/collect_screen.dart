@@ -34,7 +34,7 @@ class CollectScreen extends StatefulWidget {
 }
 
 class _CollectScreenState extends State<CollectScreen> {
-  // 오늘 남긴 블록과 메모. 최근 것부터다.
+  // 오늘 남긴 블록과 메모, 그리고 어제 이전에 시작해 아직 진행 중인 블록. 최근 것부터다.
   List<CollectLabel> _labels = const [];
 
   // 마지막으로 고른 착용 손목. 고르지 않았으면 null이다.
@@ -64,7 +64,7 @@ class _CollectScreenState extends State<CollectScreen> {
     super.dispose();
   }
 
-  /// 오늘 0시 이후의 기록과 착용 손목을 다시 읽는다.
+  /// 오늘 0시 이후의 기록(자정을 넘긴 진행 중 블록 포함)과 착용 손목을 다시 읽는다.
   Future<void> _load() async {
     final now = DateTime.now();
     try {
@@ -95,10 +95,26 @@ class _CollectScreenState extends State<CollectScreen> {
     await _load();
   }
 
-  /// [kind] 블록을 지금 시작한다. '기타'는 그것만으로 뜻을 알 수 없으므로 바로 메모를 묻는다.
+  /// [kind] 블록을 지금 시작한다.
+  ///
+  /// '기타'는 그것만으로 뜻을 알 수 없으므로 메모를 먼저 받고, 메모가 있을 때만 시작한다. 분석이 '기타'를 부하
+  /// 블록으로 세므로 메모 없는 '기타'가 남지 않게 하기 위해서다. 시작 시각은 메모를 입력한 때가 아니라 버튼을 누른 때다.
   Future<void> _startBlock(String kind, String? posture) async {
-    await _save(() => WatchLink.instance.startLabelBlock(kind, posture), () => '$kind 시작 ${_hms(DateTime.now())}');
-    if (kind == '기타' && mounted) await _addMemo();
+    if (kind != '기타') {
+      await _save(() => WatchLink.instance.startLabelBlock(kind, posture), () => '$kind 시작 ${_hms(DateTime.now())}');
+      return;
+    }
+    final pressedAt = DateTime.now();
+    final note = await _askMemo(title: "'기타'에서 무엇을 하나요?");
+    if (!mounted) return;
+    if (note == null) {
+      _toast("메모가 없어 '기타'를 시작하지 않았습니다");
+      return;
+    }
+    await _save(() async {
+      await WatchLink.instance.startLabelBlock(kind, posture, at: pressedAt);
+      await WatchLink.instance.addLabelMemo(note, at: pressedAt);
+    }, () => '$kind 시작 ${_hms(pressedAt)}');
   }
 
   /// 진행 중인 블록을 지금 끝낸다.
@@ -108,26 +124,16 @@ class _CollectScreenState extends State<CollectScreen> {
     await _save(WatchLink.instance.endLabelBlock, () => '${running.kind} 끝 ${_hms(DateTime.now())}');
   }
 
+  /// 메모 입력 창을 띄운다. 입력한 글을, 취소하거나 빈칸이면 null을 돌려준다.
+  Future<String?> _askMemo({String title = '메모·이상'}) async {
+    final note = await showDialog<String>(context: context, builder: (_) => _MemoDialog(title: title));
+    return note == null || note.isEmpty ? null : note;
+  }
+
   /// 메모를 입력받아 지금 시각으로 남긴다.
   Future<void> _addMemo() async {
-    final controller = TextEditingController();
-    final note = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('메모·이상'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(hintText: '예: 앱 꺼짐, 밴드 다시 조임', helperText: '이름·전화번호를 쓰지 마세요'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('취소')),
-          TextButton(onPressed: () => Navigator.of(dialogContext).pop(controller.text.trim()), child: const Text('저장')),
-        ],
-      ),
-    );
-    controller.dispose();
-    if (note == null || note.isEmpty) return;
+    final note = await _askMemo();
+    if (note == null) return;
     await _save(() => WatchLink.instance.addLabelMemo(note), () => '메모를 남겼습니다');
   }
 
@@ -167,9 +173,16 @@ class _CollectScreenState extends State<CollectScreen> {
   /// 시각을 HH:mm:ss로 적는다.
   static String _hms(DateTime time) => '${_two(time.hour)}:${_two(time.minute)}:${_two(time.second)}';
 
+  /// 시각을 HH:mm:ss로 적되, 오늘이 아니면 M/d를 앞에 붙인다. 자정을 넘긴 진행 중 블록의 시작 시각용이다.
+  static String _when(DateTime time) {
+    final now = DateTime.now();
+    final today = time.year == now.year && time.month == now.month && time.day == now.day;
+    return today ? _hms(time) : '${time.month}/${time.day} ${_hms(time)}';
+  }
+
   /// 목록 한 줄의 글. 블록은 시작~끝과 이름, 메모는 시각과 내용이다.
   String _describe(CollectLabel label) => label.isBlock
-      ? '${_hms(label.start)}~${label.end == null ? '진행 중' : _hms(label.end!)} ${label.kind}'
+      ? '${_when(label.start)}~${label.end == null ? '진행 중' : _hms(label.end!)} ${label.kind}'
       : '${_hms(label.start)} 메모: ${label.note}';
 
   @override
@@ -250,7 +263,7 @@ class _CollectScreenState extends State<CollectScreen> {
           Text(
             running == null
                 ? '아래에서 블록을 누르면 시작합니다'
-                : '${_hms(running.start)} 시작 · ${elapsed!.inMinutes}분 ${_two(elapsed.inSeconds % 60)}초 지남',
+                : '${_when(running.start)} 시작 · ${elapsed!.inMinutes}분 ${_two(elapsed.inSeconds % 60)}초 지남',
             style: AppTextStyles.bodyMd,
           ),
           const SizedBox(height: 10),
@@ -323,4 +336,45 @@ class _CollectScreenState extends State<CollectScreen> {
           ],
         ),
       );
+}
+
+/// 메모 입력 창. 입력한 글(앞뒤 공백 제거)을, 취소하면 null을 돌려준다.
+///
+/// 입력칸 컨트롤러를 이 위젯이 들고 창이 화면에서 완전히 사라질 때 정리한다. 창을 닫자마자 부른 쪽에서 정리하면
+/// 닫히는 애니메이션 동안 입력칸이 정리된 컨트롤러를 써서 `_dependents.isEmpty` 오류 화면이 뜬다(2026-11-10 실기기).
+class _MemoDialog extends StatefulWidget {
+  const _MemoDialog({required this.title});
+
+  /// 창 제목.
+  final String title;
+
+  @override
+  State<_MemoDialog> createState() => _MemoDialogState();
+}
+
+class _MemoDialogState extends State<_MemoDialog> {
+  // 메모 입력칸의 글.
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        decoration: const InputDecoration(hintText: '예: 앱 꺼짐, 밴드 다시 조임', helperText: '이름·전화번호를 쓰지 마세요'),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('취소')),
+        TextButton(onPressed: () => Navigator.of(context).pop(_controller.text.trim()), child: const Text('저장')),
+      ],
+    );
+  }
 }
