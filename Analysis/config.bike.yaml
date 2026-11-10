@@ -1,0 +1,23 @@
+# P1 아침 실내 자전거(매일 5km) 회복 지표 — 계단 수집과 따로 본다 (2026-11-10~)
+# 실행 (현황판에 쓰지 않음, --no-excel 필수):
+#   .\.venv\Scripts\python analyze.py data/bike --config config.bike.yaml --no-excel
+# 라벨 순서는 계단 세트와 같음: 안정 앉음 3분 → 기타(메모 '실내자전거') → 휴식 5분
+# 계단 분석(config.yaml)은 skip_memos 로 이 세트를 빼고, 여기서는 only_memos 로 이 세트만 센다.
+
+workbook: reports/bike/쓰지않음.xlsx   # 현황판 보호용 가짜 경로. 자전거 결과는 reports/bike/세트요약.csv 로만 봄
+reports_dir: reports/bike
+
+# 자전거 탄 날 → B1, B2 … (수집한 날만 순서대로). 세트 ID 는 P1_B1_1 처럼 나옴
+days:
+  "2026-11-10": B1
+
+participants:
+  P1: ["4ad4965f"]   # Galaxy Watch8 (RETT)
+
+labels:
+  baseline: 안정 앉음
+  load: [기타, 선 채 팔 작업]
+  rest: 휴식
+  load_memo: ""
+  skip_memos: []
+  only_memos: [자전거]   # 메모에 '자전거'가 있는 부하 블록만 셈 (같은 CSV 의 계단 세트는 뺌)

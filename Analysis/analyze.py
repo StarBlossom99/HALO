@@ -18,7 +18,7 @@ from resilience.config import SetOverride, find_participant, load_config
 from resilience.excel import write_sets
 from resilience.ibi import apply_filters, extract_beats
 from resilience.loader import Recording, load_csv, merge_recordings
-from resilience.metrics import acc_std_bins, hr_series, segment_summary, set_metrics
+from resilience.metrics import acc_std_bins, anchor_recovery, hr_series, segment_summary, set_metrics
 from resilience.plots import plot_overview, plot_set
 from resilience.sets import find_blocks, find_sets
 
@@ -153,6 +153,7 @@ def main(argv=None) -> int:
                   f" / {fmt_pct(r['ibi_ratio_valid'])} ({r['ibi_beats']}박)  가속도SD 중앙 {r['acc10s_std_median']}")
 
         sets, notes = find_sets(blocks, cfg.labels, cfg.windows)
+        sets = [anchor_recovery(rows, s, cfg) for s in sets]  # 회복 시작 = 걷기 멈춘 시각 (C안)
         for n in notes:
             print(f"  [참고] {n}")
 

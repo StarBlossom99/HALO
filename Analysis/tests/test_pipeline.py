@@ -159,6 +159,54 @@ def test_load_peak_includes_first_seconds_of_rest(synth, tmp_path):
     assert "09:05:35" <= m["load_peak_time"] < "09:05:45"
 
 
+REST0 = pd.Timestamp("2026-11-10 09:05:30")  # 합성 세트 1: 기준선 180 + 부하 150 → 휴식 버튼
+
+
+def _late_button_rows(path, late_s=20):
+    """걷기는 REST0 에 멈췄는데 휴식 버튼을 late_s 초 늦게 누른 것처럼 라벨만 바꾼다 (가속도는 이미 정지)."""
+    rows = load_csv(path).rows
+    hit = (rows["t"] >= REST0) & (rows["t"] < REST0 + pd.Timedelta(seconds=late_s)) & (rows["label_block"] == "휴식")
+    rows.loc[hit, "label_block"] = "기타"
+    return rows
+
+
+def _metrics(rows, cfg):
+    from resilience.metrics import anchor_recovery
+    beats = apply_filters(extract_beats(rows), **cfg.ibi)
+    sets, _ = find_sets(find_blocks(rows), cfg.labels, cfg.windows)
+    s = anchor_recovery(rows, sets[0], cfg)
+    return s, set_metrics(rows, beats, s, cfg)
+
+
+def test_recovery_starts_when_walking_stops_not_at_late_button(synth, tmp_path):
+    # C안: 버튼이 20초 늦어도 회복 1분 HR 은 걷기가 멈춘 뒤 60초 값 (버튼 기준이면 80초 값 ≈ 87.3)
+    cfg = load_config(write_config(tmp_path))
+    s, m = _metrics(_late_button_rows(synth), cfg)
+    assert abs((s.recovery_win[0] - REST0).total_seconds()) < 1
+    assert m["rest_anchor_offset_s"] == pytest.approx(-20, abs=1)
+    assert m["recovery_1min_hr"] == pytest.approx(93.3, abs=1.5)
+    assert m["recovery_time_s"] == pytest.approx(43.7, abs=3)
+
+
+def test_button_mode_keeps_old_recovery_start(synth, tmp_path):
+    cfg = load_config(write_config(tmp_path, "windows:\n  rest_anchor: button\n"))
+    s, m = _metrics(_late_button_rows(synth), cfg)
+    assert s.recovery_win[0] >= REST0 + pd.Timedelta(seconds=19)
+    assert m["recovery_1min_hr"] == pytest.approx(72 + 58 * np.exp(-80 / 60), abs=1.5)
+
+
+def test_peak_at_top_of_stairs_is_not_used(synth, tmp_path):
+    # 계단 꼭대기(부하 30~90초)에서 165 → 내려오며 130. 출발 심박은 멈출 때 값 130 (C안). 예전 정의는 165
+    cfg = load_config(write_config(tmp_path))
+    rows = load_csv(synth).rows
+    top = REST0 - pd.Timedelta(seconds=150)
+    hit = rows["hr_device"].notna() & (rows["t"] >= top + pd.Timedelta(seconds=30)) & (rows["t"] < top + pd.Timedelta(seconds=90))
+    rows.loc[hit, "hr_device"] = 165
+    _, m = _metrics(rows, cfg)
+    assert m["load_peak_hr"] == pytest.approx(130, abs=0.5)
+    assert m["recovery_target_hr"] == pytest.approx(100, abs=0.5)
+
+
 def test_blocks_split_when_label_turned_off():
     t0 = pd.Timestamp("2026-11-10 09:00:00")
 
@@ -331,6 +379,48 @@ def test_fixed_id_for_next_day_redo(tmp_path):
     assert (df.loc["P2_D2_1", "start_time"], df.loc["P2_D2_2", "start_time"]) == ("10:00:00", "16:00:00")
 
 
+def _wipe_labels_before(src: Path, dst: Path, until: str) -> Path:
+    """다시 내보낸 파일 흉내: until 이전 줄의 라벨(label_block·label_posture·memo)만 비움 (11-10 '이전 데이터 지우기')."""
+    import csv as _csv
+    lines = src.read_text(encoding="utf-8-sig").splitlines()
+    head, body = lines[:2], list(_csv.reader(lines[2:]))
+    cols = next(_csv.reader([lines[1]]))
+    t_i = cols.index("time[KST]")
+    lab = [cols.index(c) for c in cols if c.split("[")[0] in ("label_block", "label_posture", "memo")]
+    for r in body:
+        if r[t_i][11:19] < until:
+            for i in lab:
+                r[i] = ""
+    with dst.open("w", encoding="utf-8-sig", newline="") as f:
+        f.write("\n".join(head) + "\n")
+        _csv.writer(f, lineterminator="\n").writerows(body)
+    return dst
+
+
+def test_merge_reexport_with_wiped_labels_keeps_one_labeled_copy(tmp_path):
+    # 오전 파일(09:00 세트) + 하루 전체를 다시 내보낸 파일(09:00·16:00, 오전 라벨만 지워짐)
+    full = make_csv(tmp_path / "full_src.csv", starts=("09:00:00", "16:00:00"))
+    morning = make_csv(tmp_path / "am.csv", starts=("09:00:00",))
+    reexport = _wipe_labels_before(full, tmp_path / "pm.csv", "12:00:00")
+    full.unlink()
+    am, pm = load_csv(morning), load_csv(reexport)
+    from resilience.loader import merge_recordings
+    merged = merge_recordings([am, pm])
+    assert len(merged.rows) == len(pm.rows)                       # 오전 줄이 두 번 들어가지 않음
+    am_end = am.rows["t"].max()
+    assert (merged.rows.loc[merged.rows["t"] <= am_end, "label_block"] == am.rows["label_block"].values).all()
+
+    cfg_path = write_config(tmp_path)
+    assert analyze.main([str(morning), str(reexport), "--config", str(cfg_path), "--no-plots", "--no-excel"]) == 0
+    df = _summary(tmp_path).set_index("set_id")
+    assert df.index.tolist() == ["P2_D1_1", "P2_D1_2"]
+    single = set_metrics(am.rows, apply_filters(extract_beats(am.rows), **load_config(cfg_path).ibi),
+                         find_sets(find_blocks(am.rows), load_config(cfg_path).labels, load_config(cfg_path).windows)[0][0],
+                         load_config(cfg_path))
+    assert float(df.loc["P2_D1_1", "recovery_rmssd"]) == pytest.approx(single["recovery_rmssd"], abs=0.01)
+    assert float(df.loc["P2_D1_1", "baseline_rmssd"]) == pytest.approx(single["baseline_rmssd"], abs=0.01)
+
+
 def test_day_override_per_participant(tmp_path):
     # 공통으로 11-11 은 D2 지만 P2 는 하루 밀려 11-11 이 D1
     csv = make_csv(tmp_path / "late.csv", day="2026-11-11")
@@ -428,3 +518,71 @@ def test_recovery_time_counts_from_after_late_peak(synth, tmp_path):
     # 최고 = 휴식 9초 무렵 121 (5개 이동 중앙값), 목표 = 121 − (121 − 70)/2 = 95.5 → 72 + 58·e^(−t/60) ≤ 95.5 → t ≈ 54초
     assert m["load_peak_hr"] == pytest.approx(121, abs=1.5)
     assert m["recovery_time_s"] == pytest.approx(54, abs=4)
+
+
+# ---------- 메모로 세트 고르기 (11-10: P1 아침 실내 자전거) ----------
+
+def _memo_cfg(tmp_path, extra=""):
+    return load_config(write_config(tmp_path, "labels:\n  load: [선 채 팔 작업, 기타]\n  load_memo: \"\"\n" + extra))
+
+
+def test_skip_memos_drops_bike_set_and_keeps_numbering(tmp_path):
+    # 아침 자전거(메모 '실내자전거')와 계단 세트가 한 CSV 에 있을 때 계단 세트가 1번이어야 함
+    csv = make_csv(tmp_path / "s.csv", memos={0: "실내자전거", 1: ""})
+    cfg = _memo_cfg(tmp_path, "  skip_memos: [자전거]\n")
+    sets, notes = find_sets(find_blocks(load_csv(csv).rows), cfg.labels, cfg.windows)
+    assert [s.number for s in sets] == [1] and sets[0].load.start.hour == 16
+    assert any("이 분석에서 뺌" in n for n in notes)
+    assert not any("속하지 않음" in n for n in notes)  # 뺀 세트의 기준선·휴식 블록은 남은 블록으로 안 봄
+
+
+def test_only_memos_keeps_bike_set_only(tmp_path):
+    csv = make_csv(tmp_path / "s.csv", memos={0: "실내 자전거", 1: ""})  # 띄어쓰기가 달라도 같은 말로 봄
+    cfg = _memo_cfg(tmp_path, "  only_memos: [자전거]\n")
+    sets, _ = find_sets(find_blocks(load_csv(csv).rows), cfg.labels, cfg.windows)
+    assert [s.number for s in sets] == [1] and sets[0].load.start.hour == 9 and sets[0].complete
+
+
+def test_skip_memo_written_in_baseline_block_also_counts():
+    # '기타'를 누르기 직전에 메모를 적으면 메모가 안정 앉음 블록 첫 줄에 찍힘
+    t0 = pd.Timestamp("2026-11-10 07:00:00")
+    t = [t0 + pd.Timedelta(seconds=k) for k in range(30)]
+    lab = ["안정 앉음"] * 10 + ["기타"] * 10 + ["휴식"] * 10
+    memo = [""] * 30
+    memo[9] = "실내자전거"
+    rows = pd.DataFrame({"t": t, "label_block": lab, "memo": memo})
+    labels = {"baseline": "안정 앉음", "load": ["선 채 팔 작업", "기타"], "rest": "휴식", "load_memo": "",
+              "skip_memos": ["자전거"], "only_memos": []}
+    sets, notes = find_sets(find_blocks(rows), labels, {"baseline_s": 180, "recovery_s": 300})
+    assert sets == [] and any("뺌" in n for n in notes)
+
+
+def test_main_and_bike_configs_split_by_memo():
+    main = load_config(ROOT / "config.yaml")
+    bike = load_config(ROOT / "config.bike.yaml")
+    assert "자전거" in main.labels["skip_memos"] and not main.labels["only_memos"]
+    assert bike.labels["only_memos"] == ["자전거"] and not bike.labels["skip_memos"]
+    assert bike.workbook != main.workbook and bike.reports_dir != main.reports_dir
+
+
+def test_bike_board_keeps_manual_and_orders_by_date(tmp_path):
+    import bike_board
+    from datetime import timedelta
+    cols = ["set_id", "participant", "date", "start_time", "end_time", "hrr60", "rmssd_recovery_ratio", "notes"]
+    pd.DataFrame([["P1_B10_1", "P1", "2026-11-20", "07:10:00", "07:35:00", "30", "0.7", ""],
+                  ["P1_B1_1", "P1", "2026-11-10", "07:13:06", "07:36:02", "23", "0.633", ""]],
+                 columns=cols).to_csv(tmp_path / "세트요약.csv", index=False, encoding="utf-8-sig")
+    (tmp_path / "m.yaml").write_text('P1_B1_1:\n  time_5km: "14:24"\n  resistance: 1\n', encoding="utf-8")
+    out = tmp_path / "bike.xlsx"
+    assert bike_board.main(["--summary", str(tmp_path / "세트요약.csv"), "--manual", str(tmp_path / "m.yaml"), "--out", str(out)]) == 0
+    ws = load_workbook(out)[bike_board.SHEET]
+    c = bike_board.COL
+    assert ws[f"{c['set_id']}5"].value == "P1_B1_1" and ws[f"{c['set_id']}6"].value == "P1_B10_1"  # 문자열 순서가 아니라 날짜순
+    assert bike_board.parse_mmss(ws[f"{c['time_5km']}5"].value) == timedelta(minutes=14, seconds=24)
+    # 엑셀에 직접 적은 수기 값은 yaml 에 없어도 다시 그릴 때 남아야 함
+    wb = load_workbook(out)
+    wb[bike_board.SHEET][f"{c['kss']}6"] = 3
+    wb.save(out)
+    assert bike_board.main(["--summary", str(tmp_path / "세트요약.csv"), "--manual", str(tmp_path / "m.yaml"), "--out", str(out)]) == 0
+    ws = load_workbook(out)[bike_board.SHEET]
+    assert ws[f"{c['kss']}6"].value == 3 and ws[f"{c['resistance']}5"].value == 1

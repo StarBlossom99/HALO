@@ -55,8 +55,8 @@ def make_csv(path: Path, day: str = "2026-11-10", starts: tuple[str, ...] = ("09
         off = 0.0
         for phase, label, dur, jitter in phases:
             p0 = t0 + timedelta(seconds=off)
-            # 가속도 5Hz (정지: 작은 흔들림, 부하: 큰 흔들림)
-            amp = 400 if phase == "load" else 15
+            # 가속도 5Hz (정지: 작은 흔들림, 부하: 큰 흔들림 = 2초 SD 약 565, 걷기 기준 walk_std 300 넘음)
+            amp = 800 if phase == "load" else 15
             for i in range(int(dur * 5)):
                 tt = p0 + timedelta(seconds=i / 5)
                 z = 4000 + amp * math.sin(i * 1.3)

@@ -94,7 +94,9 @@ class Config:
 
 DEFAULTS = {
     # 부하 = '선 채 팔 작업'(11-09부터) 또는 '기타'(리허설). 메모는 필수 아님 (빈 문자열 = 확인 안 함)
-    "labels": {"baseline": "안정 앉음", "load": ["선 채 팔 작업", "기타"], "rest": "휴식", "load_memo": ""},
+    # skip_memos: 부하 블록 메모에 이 말이 있으면 세트에서 뺌 / only_memos: 이 말이 있는 부하 블록만 셈 (빈 목록 = 안 씀)
+    "labels": {"baseline": "안정 앉음", "load": ["선 채 팔 작업", "기타"], "rest": "휴식", "load_memo": "",
+               "skip_memos": [], "only_memos": []},
     "windows": {
         "baseline_s": 180,
         "recovery_s": 300,
@@ -103,7 +105,13 @@ DEFAULTS = {
         "hr_1min_halfwidth_s": 5,
         "recovered_fraction": 0.5,  # 회복 소요 = 최고 HR 에서 (최고 − 기준선)의 이 비율만큼 내려온 시점
         "hr_smooth_samples": 5,
-        "peak_rest_s": 30,  # 부하 최고 HR 을 휴식 시작 후 이 초까지 포함해 찾음
+        # 회복 시작(C안, 11-10): 휴식 버튼 대신 가속도로 찾은 '걷기가 멈춘 시각'. 버튼은 위치만 알려 줌
+        "rest_anchor": "accel",  # accel = 걷기 멈춘 시각, button = 휴식 버튼 시각 (예전 방식)
+        "walk_std": 300,  # 2초 가속도 SD 가 이보다 크면 걷기 (정지 12~30, 걷기 500~1800, 11-09·11-10)
+        "anchor_after_s": 60,  # 버튼 뒤 이 초까지의 걷기도 봄 (버튼을 먼저 누르고 마저 걸어온 경우)
+        # 출발 심박(현황판 Q '부하 최고 HR'): 멈춘 시각 앞 peak_before_s ~ 뒤 peak_after_s 안 최고 (C안)
+        "peak_before_s": 10,
+        "peak_after_s": 30,
         "chain_max_gap_s": 900,  # 연속 세트: 앞 휴식 끝 ~ 다음 부하 시작이 이 안이면 앞 세트 기준선을 이어받음
     },
     "ibi": {"min_ms": 300, "max_ms": 2000, "max_change": 0.20, "max_chunk_gap_s": 5, "min_pairs": 10},
