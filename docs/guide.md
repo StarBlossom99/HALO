@@ -184,7 +184,15 @@ flowchart TD
 - **보관 기간(2026-11-10, 동의서와 같음):** `users`는 계정을 삭제하거나 과제가 끝나면(최종 시연 뒤) 지운다. `worker_status`·`alerts`(SOS 위치 포함)·`work_shifts`도 과제가 끝나면 모두 지우고, 그 전에는 자동으로 지우지 않는다(15단계 평가 지표 계산에 쓴다). `worker_status.shift_id`가 `work_shifts`를 가리키므로, 지울 때는 `worker_status`를 먼저 지우거나 `shift_id`를 NULL로 비운 뒤 `work_shifts`를 지우고(PR #39 리뷰), `users.managed_zone_id`도 `zones`를 가리키므로(V6) 관리자 계정을 남긴다면 `managed_zone_id`를 NULL로 비우거나 `users`를 먼저 지운 뒤 `zones`를 지운다(PR #41 리뷰). 관리자가 CSV로 저장한 사본(관리자 폰 `Download/`)은 서버 삭제와 따로 남으므로, 과제가 끝나면 관리자가 직접 지우는 것을 7단계 운영 규칙으로 둔다(PR #41 리뷰). 상태·사유·알림 기록은 측정값이 아니어도 건강 상태를 드러내므로 민감정보로 보고 동의서의 민감정보 항목에 넣었다. 근무 이력(구역·근무 시각)은 아직 동의서에 없다(아래 "팀이 결정해야 할 사항").
 - **측정 주기:** 측정 105초 + 휴식 15초는 테이블 없이 서버 설정값으로 두고 API로 내려준다(14단계). 모든 작업자에게 같은 값이다.
 
-스키마는 Flyway로 관리한다. 파일은 `server/src/main/resources/db/migration/V번호__설명.sql`이고, 서버가 켜질 때 적용되지 않은 파일만 실행한다. 이미 적용한 파일은 고치지 말고 다음 번호의 새 파일을 추가한다. 시험 계정은 `db/seed-local/`에 있고 `gradlew bootRun`(local 프로필)에서만 들어간다. 평소에는 로컬 MySQL 8.0에 켜고, 공용 DB에는 최신 `main`에서 `gradlew bootRunShared`로만 켠다([server/README.md](../server/README.md)). 새 마이그레이션은 로컬에서 "옛 코드 → 새 스키마 → 옛 코드 → 새 코드" 순서로 시험한 뒤 합친다.
+스키마는 Flyway로 관리한다. 파일은 `server/src/main/resources/db/migration/V번호__설명.sql`이고, 서버가 켜질 때 적용되지 않은 파일만 실행한다. 이미 적용한 파일은 고치지 말고 다음 번호의 새 파일을 추가한다. 시험 계정은 `db/seed-local/`에 있고 `local` 프로필에서만 들어간다(`bootRun`과 `bootRunShared` 모두 이 프로필을 켜므로 로컬 DB와 공용 DB에 들어간다). 평소에는 로컬 MySQL 8.0에 켜고, 공용 DB에는 최신 `main`에서 `gradlew bootRunShared`로만 켠다([server/README.md](../server/README.md)). 새 마이그레이션은 로컬에서 "옛 코드 → 새 스키마 → 옛 코드 → 새 코드" 순서로 시험한 뒤 합친다.
+
+**DB 시각은 UTC다(2026-11-11 확인).** 서버는 시각을 `Instant`로 다루고, Hibernate는 이것을 MySQL `DATETIME(3)`에 UTC로 쓴다. 반면 SQL의 `NOW()`·`CURRENT_TIMESTAMP`는 DB 세션 시간대(한국 시간)를 쓴다. 로컬 DB에서 로그인 직후 `refresh_tokens.expires_at`(서버가 쓴 지금 + 14일)이 `NOW()`보다 9시간 이르게 찍히는 것으로 확인했다. 앱과 API는 읽을 때 다시 바꾸므로 맞게 보이고, 사람이 DB를 직접 볼 때와 SQL로 집계할 때만 어긋난다. 그래서 다음을 지킨다.
+
+- DB에 시각을 넣는 SQL(시드, `V` 파일의 데이터 변경)은 `NOW()` 대신 `UTC_TIMESTAMP(3)`를 쓴다. 열 기본값에 `CURRENT_TIMESTAMP`를 두지 않는다. 시드의 `zones.created_at`은 2026-11-11에 `UTC_TIMESTAMP(3)`로 바꿨다. 그 전에 시드가 만든 구역 3개는 한국 시간으로 남아 있지만 이 열은 화면·API에서 쓰지 않는다.
+- Workbench 등으로 직접 볼 때는 9시간을 더해 읽는다. 예: `started_at`이 `2026-11-10 23:00`이면 한국 시간 11-11 08:00 근무다.
+- SQL로 날짜별로 묶거나 기간을 자를 때(15단계 평가 지표 등)는 한국 시간으로 바꾼 뒤 쓴다. 예: `DATE(CONVERT_TZ(received_at, '+00:00', '+09:00'))`. "최근 5분"처럼 지금과 비교할 때는 `NOW()`가 아니라 `UTC_TIMESTAMP()`와 비교한다.
+- 서버의 저장 방식을 한국 시간으로 바꾸지 않는다. 공용 DB에 이미 UTC로 쌓인 근무·알림 기록과 섞인다.
+- Flyway가 쓰는 `flyway_schema_history.installed_on`은 DB 기본값이라 한국 시간이다.
 
 ### 서버 API
 
