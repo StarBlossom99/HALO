@@ -96,6 +96,13 @@ class _KpiGrid extends StatelessWidget {
             ),
           ],
         ),
+        // '확인 필요'는 지금 보는 구역의 작업자 수인데, 누르면 열리는 알림 목록은 모든 구역이라 숫자가 달라 보일 수 있다.
+        // 그 차이를 적어 둔다(PR #56 리뷰). 목록을 구역으로 거르려면 알림 API에 구역 조건이 필요하다.
+        const SizedBox(height: 6),
+        Text(
+          '확인 필요: 지금 보는 구역에서 확인 전 알림이 있는 작업자 수 · 알림 목록은 모든 구역 (확인 전 ${summary.openAlerts}건)',
+          style: AppTextStyles.labelSm,
+        ),
       ],
     );
   }

@@ -419,6 +419,10 @@ class WatchLink {
   Future<String?> workAction(WorkAction action, {Map<String, Object?>? survey, Map<String, Object?>? pvt}) =>
       _channel.invokeMethod<String>('workAction', {'action': action.code, 'survey': ?survey, 'pvt': ?pvt});
 
+  /// 근무 시작 전 워치 연결·착용 확인(시안 v6, 2026-11-11). 시작할 수 없으면 작업자에게 보일 문구를, 되면 null을 준다.
+  /// 워치 값이 오래됐으면 네이티브가 워치에 상태를 물어 최대 5초 기다린다(PR #56 리뷰 1).
+  Future<String?> checkWatchForWorkStart() => _channel.invokeMethod<String>('checkWatchForWorkStart');
+
   /// 마지막으로 받은 근무 구역 목록(JSON). 없으면 null이다. 서버에 닿지 못할 때 설문 블록에 쓴다(7단계).
   Future<String?> zoneCache() => _channel.invokeMethod<String>('zoneCache');
 

@@ -179,6 +179,11 @@ class MainActivity : FlutterActivity() {
                             StatusEngine.workAction(applicationContext, action, survey, pvt) { runOnUiThread { result.success(it) } }
                         }
                     }
+                    // 근무 시작 전 워치 연결·착용 확인(시안 v6). 막히면 문구를, 시작할 수 있으면 null을 돌려준다.
+                    // 값이 오래됐으면 워치에 상태를 물어 최대 5초 기다리므로 바로 답하지 않을 수 있다.
+                    "checkWatchForWorkStart" -> StatusEngine.checkWatchForWorkStart(applicationContext) {
+                        runOnUiThread { result.success(it) }
+                    }
                     // 근무 시작 설문의 구역 목록 캐시(7단계). 서버에 닿지 못해도 설문 블록을 보여 주려고 마지막으로 받은 목록(JSON)을 둔다.
                     "zoneCache" -> result.success(
                         getSharedPreferences(ZONE_CACHE_PREFS, MODE_PRIVATE).getString(ZONE_CACHE_KEY, null),

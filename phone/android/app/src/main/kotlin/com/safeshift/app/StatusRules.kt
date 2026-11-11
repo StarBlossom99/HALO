@@ -92,8 +92,8 @@ object StatusRules {
     /**
      * 근무를 시작할 수 없는 워치 상태면 작업자에게 보일 문구를, 시작할 수 있으면 null을 준다(시안 v6, 2026-11-11 팀 결정).
      * 워치에서 [WATCH_READY_WITHIN_MS] 안에 데이터를 받았고([lastReceivedAt]) 착용([worn])이 참이어야 한다.
-     * 착용 값을 아직 받지 못했으면(null) 시작하지 않는다. 워치는 착용 중 약 1분마다 착용 상태를 보내므로 곧 채워진다.
-     * 근무 시작 화면 Dart(`lib/worker/work_card.dart` `workStartWatchProblem`)도 같은 규칙으로 미리 막는다.
+     * 착용 값을 아직 받지 못했으면(null) 시작하지 않는다.
+     * 값이 오래됐을 때 워치에 상태를 다시 물어보고 기다리는 일은 `StatusEngine.awaitWatchReady`가 한다(PR #56 리뷰 1).
      */
     fun watchStartProblem(worn: Boolean?, lastReceivedAt: Long?, now: Long): String? = when {
         lastReceivedAt == null || now - lastReceivedAt > WATCH_READY_WITHIN_MS ->

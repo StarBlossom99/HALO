@@ -5,22 +5,9 @@ import '../common/theme/app_text_styles.dart';
 import '../common/watch/watch_link.dart';
 import 'work_controller.dart';
 import 'work_start_screen.dart';
-import 'worker_status_tab.dart' show disconnectedAfter;
-import 'worker_vitals_controller.dart';
 
-/// 근무를 시작할 수 없는 워치 상태면 그 문구를, 시작할 수 있으면 null을 준다(시안 v6, 2026-11-11 팀 결정).
-/// 네이티브 `StatusRules.watchStartProblem`과 같은 규칙이다. 근무 시작 화면(설문)을 열기 전에 미리 막아,
-/// 설문을 다 쓴 뒤에 막히지 않게 한다. 네이티브도 기록 직전에 다시 본다.
-String? workStartWatchProblem(WorkerVitals vitals, DateTime now) {
-  final received = vitals.lastReceivedAt;
-  if (received == null || now.difference(received) > disconnectedAfter) {
-    return '워치가 연결되어 있지 않습니다. 워치 연결·착용 상태를 먼저 확인해 주세요.';
-  }
-  final worn = vitals.worn;
-  if (worn == null) return '워치 착용 상태를 아직 받지 못했습니다. 잠시 뒤 다시 눌러 주세요.';
-  if (!worn) return '워치를 착용해야 근무를 시작할 수 있습니다. 워치 착용을 확인해 주세요.';
-  return null;
-}
+// 근무 시작 전 워치 확인 중인지. 확인은 최대 5초 걸릴 수 있어 그사이 여러 번 눌러도 한 번만 묻게 한다.
+bool _checkingWatch = false;
 
 /// 시각을 HH:mm으로 적는다.
 String _hourMinute(DateTime time) =>
@@ -39,14 +26,27 @@ class WorkCard extends StatelessWidget {
     }
   }
 
-  /// 근무 시작: 워치가 연결·착용돼 있으면 근무 시작 화면(구역·설문)을 열고, 아니면 이유를 알려 준다.
-  void _openWorkStart(BuildContext context) {
-    final problem = workStartWatchProblem(WorkerVitalsController.instance.vitals, DateTime.now());
+  /// 근무 시작: 워치가 연결·착용돼 있으면 근무 시작 화면(구역·설문)을 열고, 아니면 이유를 알려 준다(시안 v6).
+  /// 판정은 네이티브가 한다(`StatusEngine.checkWatchForWorkStart`). 근무 종료 뒤처럼 워치 값이 오래됐으면 워치에 상태를
+  /// 물어 최대 5초 기다리므로, 그동안 '확인하는 중' 안내를 띄운다(PR #56 리뷰 1). 설문을 다 쓴 뒤에 막히지 않게 미리 본다.
+  Future<void> _openWorkStart(BuildContext context) async {
+    if (_checkingWatch) return;
+    _checkingWatch = true;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(const SnackBar(content: Text('워치 상태를 확인하고 있습니다'), duration: Duration(seconds: 6)));
+    final String? problem;
+    try {
+      problem = await WatchLink.instance.checkWatchForWorkStart();
+    } finally {
+      _checkingWatch = false;
+      messenger.hideCurrentSnackBar();
+    }
+    if (!context.mounted) return;
     if (problem != null) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(problem)));
+      messenger.showSnackBar(SnackBar(content: Text(problem)));
       return;
     }
-    openWorkStart(context);
+    await openWorkStart(context);
   }
 
   /// 근무 종료는 워치 측정을 멈추므로 한 번 더 묻는다.
