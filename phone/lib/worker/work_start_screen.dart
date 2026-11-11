@@ -224,9 +224,13 @@ class _WorkStartScreenState extends State<WorkStartScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          FilledButton(
-            onPressed: _complete && !_submitting ? _submit : null,
-            child: Text(_submitting ? '기록하는 중...' : '제출하고 근무 시작'),
+          // 다른 근무 동작을 처리하는 중(WorkController.busy)에도 막는다(PR #51 리뷰 7).
+          ListenableBuilder(
+            listenable: WorkController.instance,
+            builder: (context, _) => FilledButton(
+              onPressed: _complete && !_submitting && !WorkController.instance.busy ? _submit : null,
+              child: Text(_submitting ? '기록하는 중...' : '제출하고 근무 시작'),
+            ),
           ),
           if (!_complete)
             Padding(

@@ -28,6 +28,10 @@ class _AlertsTabState extends State<AlertsTab> {
   String? _error;
   int _seenRevision = -1;
 
+  // 요청 세대. 새로 읽을 때마다 올리고, 응답이 왔을 때 세대가 바뀌었으면(필터를 바꿨거나 다시 읽음) 그 응답을 버린다
+  // (PR #51 리뷰 3). 예전에는 읽는 중이면 새 요청을 버려 이전 필터의 결과가 새 필터 화면에 보였다.
+  int _generation = 0;
+
   @override
   void initState() {
     super.initState();
@@ -54,23 +58,25 @@ class _AlertsTabState extends State<AlertsTab> {
     await _load(reset: true);
   }
 
-  /// [reset]이면 첫 쪽부터, 아니면 다음 쪽을 읽어 붙인다.
+  /// [reset]이면 첫 쪽부터, 아니면 다음 쪽을 읽어 붙인다. 다시 읽기(reset)는 읽는 중이어도 새로 시작하고 앞 요청의 응답은
+  /// 버린다. 더 보기는 읽는 중이면 하지 않는다.
   Future<void> _load({required bool reset}) async {
-    if (_loading) return;
+    if (_loading && !reset) return;
+    final generation = ++_generation;
     setState(() => _loading = true);
     try {
       final page = await ManagerApi.instance
           .alerts(cursor: reset ? null : _nextCursor, size: _pageSize, state: _filter);
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       setState(() {
         _items = reset ? page.items : [..._items, ...page.items];
         _nextCursor = page.nextCursor;
         _error = null;
       });
     } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (mounted && generation == _generation) setState(() => _error = e.message);
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && generation == _generation) setState(() => _loading = false);
     }
   }
 

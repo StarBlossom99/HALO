@@ -1,5 +1,8 @@
 package com.safeshift.app
 
+import org.json.JSONObject
+import java.time.Instant
+
 /**
  * 근무 단계. 서버 `WorkPhase`와 이름이 같아야 한다(`PUT /api/worker/phase`).
  *
@@ -140,6 +143,32 @@ object StatusRules {
     fun phaseOf(last: WorkEventType?): WorkPhase = last?.phaseAfter ?: WorkPhase.BEFORE_WORK
 
     /** outbox 재시도 간격. 5초에서 두 배씩 늘려 5분에서 멈춘다. [attempts]는 지금까지 실패한 횟수다. */
+    /**
+     * 근무 단계 보고 본문(`PUT /api/worker/phase`)이 근무 시작이면 그 시작 시각(ms, 보고의 changedAt)을, 아니면 null을 준다.
+     * 403 CONSENT_REQUIRED를 받은 보고가 근무 시작일 때만 폰 근무를 되돌리기 위해 쓴다(PR #51 리뷰 1). `workEvent`가 없는
+     * 7단계 이전 보고는 근무 시작으로 보지 않는다.
+     */
+    fun workStartAtOf(body: String): Long? = try {
+        val json = JSONObject(body)
+        if (json.optString("workEvent") == WorkEventType.WORK_START.name) Instant.parse(json.getString("changedAt")).toEpochMilli() else null
+    } catch (e: Exception) {
+        null
+    }
+
+    /** 근무 단계 보고 본문의 `workEvent`. 없거나 읽을 수 없으면 null이다. */
+    fun workEventOf(body: String): String? = try {
+        JSONObject(body).optString("workEvent").ifEmpty { null }
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * 거절된 근무 시작 바로 뒤에 쌓인 근무 단계 보고 [later](id 순서, `id to workEvent`) 중 그 근무에 속한 것(다음 근무 시작 전까지)의
+     * id를 준다(PR #51 리뷰 2). 다음 근무 시작과 그 뒤 보고는 다른 근무라 지우지 않는다.
+     */
+    fun reportsOfRejectedShift(later: List<Pair<Long, String?>>): List<Long> =
+        later.takeWhile { it.second != WorkEventType.WORK_START.name }.map { it.first }
+
     fun retryDelayMs(attempts: Int): Long {
         val shift = (attempts - 1).coerceIn(0, 6)
         return minOf(5_000L shl shift, 300_000L)

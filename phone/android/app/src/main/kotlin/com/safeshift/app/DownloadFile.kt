@@ -14,8 +14,8 @@ import java.io.OutputStreamWriter
  */
 object DownloadFile {
     /**
-     * [text]를 [fileName]으로 `Download/`에 저장하고 `Download/파일명` 경로를 돌려준다. 같은 이름이 있으면
-     * Android가 뒤에 번호를 붙인다. 실패하면 반쯤 쓴 파일을 지우고 예외를 던진다. 메인 스레드에서 부르지 않는다.
+     * [text]를 [fileName]으로 `Download/`에 저장하고 `Download/실제 파일명` 경로를 돌려준다. 같은 이름이 있으면
+     * Android가 뒤에 번호를 붙이므로 그 이름을 돌려준다. 실패하면 반쯤 쓴 파일을 지우고 예외를 던진다. 메인 스레드에서 부르지 않는다.
      */
     fun saveText(context: Context, fileName: String, mimeType: String, text: String): String {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) throw IOException("Android 10 이상에서만 저장할 수 있습니다")
@@ -31,7 +31,10 @@ object DownloadFile {
         try {
             val stream = resolver.openOutputStream(uri) ?: throw IOException("파일을 열지 못했습니다")
             OutputStreamWriter(stream, Charsets.UTF_8).use { it.write(text) }
-            return "${Environment.DIRECTORY_DOWNLOADS}/$fileName"
+            // 같은 이름이 있으면 Android가 "이름 (1).csv"처럼 바꿔 저장하므로 실제 이름을 다시 읽는다(PR #51 리뷰 9).
+            val saved = resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+            return "${Environment.DIRECTORY_DOWNLOADS}/${saved ?: fileName}"
         } catch (e: Exception) {
             runCatching { resolver.delete(uri, null, null) }
             throw e

@@ -224,39 +224,6 @@ object StatusEngine {
         }
     }
 
-    /**
-     * 근무 시작 화면에서 근무를 시작하지 않고 반응 검사만 한 결과를 남긴다(7단계, 근무 시작 기록과 잇지 않음).
-     * 할 수 없으면 오류 문구를, 되면 null을 [callback]으로 준다.
-     */
-    fun savePvt(context: Context, pvt: PvtResult, callback: (String?) -> Unit) {
-        appContext = context.applicationContext
-        handler.post {
-            val error = try {
-                val userId = currentUserId() ?: throw IllegalStateException("작업자로 로그인되어 있지 않습니다")
-                StatusStore.addPvtResult(appContext, userId, pvt.takenAt, pvt.reactionMsJson, pvt.meanMs, null)
-                null
-            } catch (e: Exception) {
-                Log.w(TAG, "save pvt failed", e)
-                "기록하지 못했습니다: ${e.message ?: e.javaClass.simpleName}"
-            }
-            callback(error)
-        }
-    }
-
-    /** 디버그 화면용: 최근 근무 시작 설문 [limit]개를 [callback]으로 준다. 로그인하지 않았으면 빈 목록이다. */
-    fun recentSurveys(context: Context, limit: Int, callback: (List<Map<String, Any?>>) -> Unit) {
-        appContext = context.applicationContext
-        handler.post {
-            val list = try {
-                currentUserId()?.let { StatusStore.recentSurveys(appContext, it, limit) } ?: emptyList()
-            } catch (e: Exception) {
-                Log.w(TAG, "recent surveys failed", e)
-                emptyList()
-            }
-            callback(list)
-        }
-    }
-
     /** 근무 버튼 처리. 이 객체의 스레드에서 부른다. */
     private fun doWorkAction(action: WorkAction, survey: StatusStore.StartSurvey?, pvt: PvtResult?): String? {
         val userId = currentUserId() ?: return "작업자로 로그인되어 있지 않습니다"
@@ -380,6 +347,8 @@ object StatusEngine {
                 .put("watchBatteryAt", iso(batteryAt))
         }
         if (received != null) body.put("watchLastReceivedAt", iso(received))
+        // 서버가 폰 시각을 서버 시계로 고치도록 이 하트비트를 보낸 폰 시각을 함께 보낸다(PR #51 리뷰 8).
+        body.put("sentAt", iso(now))
         network.execute {
             val reply = guardedCall { sender.call(userId, "POST", PATH_HEARTBEAT, body.toString()) }
             if (reply.result != SendResult.SENT) {
@@ -411,15 +380,19 @@ object StatusEngine {
     }
 
     /**
-     * 근무 시작 보고가 동의 없음(403 CONSENT_REQUIRED)으로 거절됐다. 서버는 근무 전이므로 폰도 근무 전으로 되돌린다:
-     * `work_events`에 되돌린 기록을 남기고, 근무 중에만 여는 사유(배터리·미착용·연결 끊김)를 닫고, 동의 값을 거짓으로 바꾼다.
-     * 그사이 근무를 끝냈다면(폰이 근무 중이 아님) 단계는 그대로 둔다. 이 객체의 스레드에서 부른다.
+     * [startedAt]에 시작한 근무 시작 보고가 동의 없음(403 CONSENT_REQUIRED)으로 거절됐다. 서버는 근무 전이므로 폰도 근무 전으로
+     * 되돌린다: `work_events`에 되돌린 기록을 남기고, 근무 중에만 여는 사유(배터리·미착용·연결 끊김)를 닫는다. 동의 값도 거짓으로
+     * 바꾼다. 폰의 지금 근무가 그 근무일 때만 되돌린다(PR #51 리뷰 2): 그사이 근무를 끝냈거나 새 근무를 시작했으면 단계는 그대로
+     * 둔다. 이 객체의 스레드에서 부른다.
      */
-    private fun onConsentRequired(userId: Long) {
+    private fun onWorkStartRejected(userId: Long, startedAt: Long) {
         applyServerConsent(userId, false, "work start 403")
         if (currentUserId() != userId) return
         loadPhase(userId)
-        if (!phase.onDuty) return
+        if (!phase.onDuty || StatusStore.lastWorkStartAt(appContext, userId) != startedAt) {
+            VitalsLog.write(appContext, "rejected work start is not the current shift, phase kept")
+            return
+        }
         val now = System.currentTimeMillis()
         val wasCollecting = phase.collecting
         StatusStore.addWorkEvents(appContext, userId, listOf(WorkEventType.WORK_START_REJECTED), now, report = null)
@@ -459,12 +432,21 @@ object StatusEngine {
                             // 서버가 받지 않을 요청(400·403·404 등)이다. 기록만 남기고 버려 뒤 보고가 막히지 않게 한다.
                             VitalsLog.write(appContext, "outbox dropped ${row.path} id=${row.id} status=${reply.status}")
                             StatusStore.deleteOutbox(appContext, row.id)
-                            // 근무 시작이 동의 없음으로 거절됐다(7단계). 이 근무를 전제로 넣어 둔 휴게·종료 보고는 서버가
-                            // 근무 전과 어긋나게 반영하므로, 다음 행을 보내기 전에 이 스레드에서 바로 지운다.
+                            // 동의 없음으로 거절됐다(7단계). 서버는 근무를 여는 보고만 이렇게 거절한다(PR #51 리뷰 1).
                             if (row.path == PATH_PHASE && reply.status == 403 && reply.code() == CONSENT_REQUIRED) {
-                                val removed = StatusStore.deleteOutboxPath(appContext, row.userId, PATH_PHASE)
-                                VitalsLog.write(appContext, "consent required: dropped $removed pending phase reports")
-                                handler.post { guarded("consent required") { onConsentRequired(row.userId) } }
+                                val startedAt = StatusRules.workStartAtOf(row.body)
+                                if (startedAt != null) {
+                                    // 거절된 근무에 속한 휴게·종료 보고만, 다음 행을 보내기 전에 이 스레드에서 지운다.
+                                    // 그 뒤 새로 시작한 근무의 보고는 남긴다(PR #51 리뷰 2).
+                                    val later = StatusStore.outboxAfter(appContext, row.userId, PATH_PHASE, row.id)
+                                    val ids = StatusRules.reportsOfRejectedShift(later.map { it.first to StatusRules.workEventOf(it.second) })
+                                    StatusStore.deleteOutboxIds(appContext, ids)
+                                    VitalsLog.write(appContext, "consent required: dropped ${ids.size} reports of the rejected shift")
+                                    handler.post { guarded("work start rejected") { onWorkStartRejected(row.userId, startedAt) } }
+                                } else {
+                                    // 근무 시작이 아닌 보고(옛 서버)면 근무는 되돌리지 않고 다시 동의만 안내한다.
+                                    handler.post { guarded("consent required") { applyServerConsent(row.userId, false, "phase 403") } }
+                                }
                             }
                         }
                         SendResult.RETRY -> {

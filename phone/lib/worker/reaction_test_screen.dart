@@ -16,8 +16,9 @@ class ReactionResult {
   /// 평균 반응 시간(ms).
   int get meanMs => reactionMs.isEmpty ? 0 : (reactionMs.reduce((a, b) => a + b) / reactionMs.length).round();
 
-  /// 네이티브로 넘길 값. 키는 MainActivity.kt `parsePvt`와 같다.
-  Map<String, Object?> toMap() => {'takenAt': takenAt.millisecondsSinceEpoch, 'reactionMs': reactionMs};
+  /// 네이티브로 넘길 값. 키는 MainActivity.kt `parsePvt`와 같다. 평균은 화면과 같은 값이 저장되도록 여기서 계산해 넘긴다.
+  Map<String, Object?> toMap() =>
+      {'takenAt': takenAt.millisecondsSinceEpoch, 'reactionMs': reactionMs, 'meanMs': meanMs};
 }
 
 /// 반응 검사 화면(7단계, docs/guide.md "반응 검사"). 근무 시작 화면의 선택 검사로, 안전한 곳에서 멈춘 상태로 '터치!' 신호에

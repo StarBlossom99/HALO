@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../common/api/api_client.dart';
+import '../common/auth/account_setup.dart';
 import '../common/auth/role_shell.dart';
 import '../common/debug/watch_debug_screen.dart';
 import 'collect_screen.dart';
@@ -19,6 +21,9 @@ class WorkerShell extends StatefulWidget {
 }
 
 class _WorkerShellState extends State<WorkerShell> {
+  // 동의 화면으로 보내는 확인을 하고 있는지. 2초마다 오는 상태 갱신이 겹쳐 여러 번 보내지 않게 한다.
+  bool _checkingConsent = false;
+
   @override
   void initState() {
     super.initState();
@@ -26,6 +31,34 @@ class _WorkerShellState extends State<WorkerShell> {
     WorkerVitalsController.instance.start();
     // 근무 단계와 열린 사유를 주기적으로 읽는다. 판정은 네이티브 상태 엔진이 화면과 상관없이 한다(6단계).
     WorkController.instance.start();
+    WorkController.instance.addListener(_onWorkState);
+  }
+
+  @override
+  void dispose() {
+    WorkController.instance.removeListener(_onWorkState);
+    super.dispose();
+  }
+
+  /// 앱이 열려 있는 동안 동의가 풀렸으면 동의 화면으로 보낸다(7단계, docs/guide.md "다시 동의 전의 틈" 3).
+  ///
+  /// 네이티브는 하트비트 응답이나 근무 시작 403으로 동의가 풀린 것을 알고 저장을 멈추지만, 화면은 앱을 켤 때·로그인할 때만
+  /// 동의 화면으로 갔다. 그래서 앱이 열려 있으면 다시 동의 알림을 눌러도 동의 화면이 뜨지 않았다(2026-11-11 실기기).
+  /// 네이티브 동의가 거짓인데 폰에 저장된 첫 로그인 상태는 참이면, 서버(`/api/me`)에 한 번 더 확인하고 정말 거짓일 때만 보낸다.
+  /// 앱을 켤 때 네이티브 값을 잠깐 옛 값으로 읽어도 화면이 깜빡이지 않게 하기 위해서다. 서버에 닿지 못하면 다음 갱신 때 다시 본다.
+  Future<void> _onWorkState() async {
+    final state = WorkController.instance.state;
+    if (_checkingConsent || !state.loggedIn || state.consent || !AccountSetup.instance.consentAgreed) return;
+    _checkingConsent = true;
+    try {
+      await AccountSetup.instance.refresh();
+      if (!mounted || AccountSetup.instance.consentAgreed) return;
+      goToNextSetupScreen(context);
+    } on ApiException {
+      // 세션이 끝났으면(401) RoleShell이 로그인 화면으로 보낸다.
+    } finally {
+      _checkingConsent = false;
+    }
   }
 
   @override

@@ -51,7 +51,9 @@ class WorkController extends ChangeNotifier {
   /// 근무 버튼 [action]을 처리한다. 할 수 없으면 그 이유를, 되면 null을 돌려준다.
   /// 근무 시작은 근무 시작 설문 [survey]와, 했으면 반응 검사 결과 [pvt]를 함께 넘긴다(7단계).
   Future<String?> act(WorkAction action, {Map<String, Object?>? survey, Map<String, Object?>? pvt}) async {
-    if (_busy) return null;
+    // 다른 근무 동작을 처리하는 중이면 아무것도 하지 않았다고 알린다. null(성공)로 돌려주면 근무 시작 화면이 설문을 저장하지
+    // 않은 채 닫힌다(PR #51 리뷰 7).
+    if (_busy) return '이전 동작을 처리하는 중입니다. 잠시 후 다시 눌러 주세요';
     _busy = true;
     notifyListeners();
     try {

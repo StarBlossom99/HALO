@@ -232,31 +232,12 @@ object StatusStore {
             if (workEventId != null) put("work_event_id", workEventId) else putNull("work_event_id")
         })
 
-    /** [userId] 계정의 근무 시작 설문을 최근 것부터 [limit]개 돌려준다. 디버그 화면과 실기기 확인용이다. */
-    fun recentSurveys(context: Context, userId: Long, limit: Int): List<Map<String, Any?>> =
+    /** [userId] 계정의 마지막 근무 시작(WORK_START) 시각. 없으면 null이다. 거절된 근무 시작이 지금 근무인지 볼 때 쓴다. */
+    fun lastWorkStartAt(context: Context, userId: Long): Long? =
         database(context).rawQuery(
-            "SELECT work_event_id, answered_at, zone_id, zone_name, sleep_minutes, fatigue_level, stress_level, symptoms, symptom_note " +
-                "FROM daily_surveys WHERE user_id = ? ORDER BY id DESC LIMIT ?",
-            arrayOf(userId.toString(), limit.toString()),
-        ).use { cursor ->
-            buildList {
-                while (cursor.moveToNext()) {
-                    add(
-                        mapOf(
-                            "workEventId" to cursor.getLong(0),
-                            "answeredAt" to cursor.getLong(1),
-                            "zoneId" to if (cursor.isNull(2)) null else cursor.getLong(2),
-                            "zoneName" to cursor.getString(3),
-                            "sleepMinutes" to cursor.getInt(4),
-                            "fatigue" to cursor.getInt(5),
-                            "stress" to cursor.getInt(6),
-                            "symptoms" to cursor.getString(7),
-                            "symptomNote" to cursor.getString(8),
-                        ),
-                    )
-                }
-            }
-        }
+            "SELECT at_millis FROM work_events WHERE user_id = ? AND type = ? ORDER BY id DESC LIMIT 1",
+            arrayOf(userId.toString(), WorkEventType.WORK_START.name),
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
 
     /** [userId] 계정의 마지막 근무 기록과 시각. 없으면 null이다. */
     fun lastWorkEvent(context: Context, userId: Long): Pair<WorkEventType, Long>? =
@@ -296,12 +277,25 @@ object StatusStore {
             )
         }
 
-    /**
-     * [userId] 계정의 outbox에서 [path]로 가는 행을 모두 지우고 지운 수를 돌려준다. 근무 시작이 동의 없음으로 거절되면
-     * 그 근무를 전제로 넣어 둔 휴게·종료 보고도 버린다(7단계, 서버는 근무 전이므로).
-     */
-    fun deleteOutboxPath(context: Context, userId: Long, path: String): Int =
-        database(context).delete("outbox", "user_id = ? AND path = ?", arrayOf(userId.toString(), path))
+    /** [userId] 계정의 outbox에서 [afterId]보다 뒤에 넣은 [path] 행을 넣은 순서대로 `id to body`로 준다. */
+    fun outboxAfter(context: Context, userId: Long, path: String, afterId: Long): List<Pair<Long, String>> =
+        database(context).rawQuery(
+            "SELECT id, body FROM outbox WHERE user_id = ? AND path = ? AND id > ? ORDER BY id",
+            arrayOf(userId.toString(), path, afterId.toString()),
+        ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getLong(0) to cursor.getString(1)) } }
+
+    /** outbox 행 [ids]를 지운다. 거절된 근무 시작에 속한 휴게·종료 보고를 버릴 때 쓴다(PR #51 리뷰 2). */
+    fun deleteOutboxIds(context: Context, ids: List<Long>) {
+        if (ids.isEmpty()) return
+        val database = database(context)
+        database.beginTransaction()
+        try {
+            ids.forEach { database.delete("outbox", "id = ?", arrayOf(it.toString())) }
+            database.setTransactionSuccessful()
+        } finally {
+            database.endTransaction()
+        }
+    }
 
     /** 보냈거나 버린 outbox 행을 지운다. */
     fun deleteOutbox(context: Context, id: Long) {

@@ -179,19 +179,6 @@ class MainActivity : FlutterActivity() {
                             StatusEngine.workAction(applicationContext, action, survey, pvt) { runOnUiThread { result.success(it) } }
                         }
                     }
-                    // 근무를 시작하지 않고 한 반응 검사 결과 저장(7단계). 할 수 없으면 오류 문구를, 되면 null을 돌려준다.
-                    "savePvt" -> {
-                        val pvt = parsePvt(call.arguments as? Map<String, Any?> ?: emptyMap())
-                        if (pvt == null) {
-                            result.error("bad_args", "반응 검사 값이 올바르지 않습니다", null)
-                        } else {
-                            StatusEngine.savePvt(applicationContext, pvt) { runOnUiThread { result.success(it) } }
-                        }
-                    }
-                    // 최근 근무 시작 설문(디버그 화면·실기기 확인용). 목록을 돌려준다.
-                    "recentSurveys" -> StatusEngine.recentSurveys(applicationContext, call.argument<Number>("limit")?.toInt() ?: 5) {
-                        runOnUiThread { result.success(it) }
-                    }
                     // 근무 시작 설문의 구역 목록 캐시(7단계). 서버에 닿지 못해도 설문 블록을 보여 주려고 마지막으로 받은 목록(JSON)을 둔다.
                     "zoneCache" -> result.success(
                         getSharedPreferences(ZONE_CACHE_PREFS, MODE_PRIVATE).getString(ZONE_CACHE_KEY, null),
@@ -268,13 +255,14 @@ class MainActivity : FlutterActivity() {
         )
     }
 
-    /** Flutter가 보낸 반응 검사 결과를 읽는다(7단계). 회차 기록이 없으면 null이다. */
+    /** Flutter가 보낸 반응 검사 결과를 읽는다(7단계, 근무 시작과 함께 옴). 회차 기록이 없으면 null이다. */
     private fun parsePvt(map: Map<String, Any?>): StatusEngine.PvtResult? {
         val times = (map["reactionMs"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }?.takeIf { it.isNotEmpty() } ?: return null
         return StatusEngine.PvtResult(
             takenAt = (map["takenAt"] as? Number)?.toLong() ?: System.currentTimeMillis(),
             reactionMsJson = org.json.JSONArray(times).toString(),
-            meanMs = times.average().toInt(),
+            // 평균은 화면과 같은 값이 되도록 Dart가 계산해 보낸 것을 쓴다(PR #51 리뷰 10). 없으면 반올림으로 구한다.
+            meanMs = (map["meanMs"] as? Number)?.toInt() ?: Math.round(times.average()).toInt(),
         )
     }
 

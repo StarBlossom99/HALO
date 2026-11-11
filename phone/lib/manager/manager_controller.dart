@@ -37,6 +37,10 @@ class ManagerController extends ChangeNotifier {
   String? _error;
   int _revision = 0;
 
+  // 요청 세대. 새로 읽을 때와 [stop]에서 올리고, 응답이 왔을 때 세대가 바뀌었으면 그 응답을 버린다(PR #51 리뷰 5·6).
+  // 구역을 바꾼 직후의 다시 읽기가 진행 중인 15초 갱신에 막히거나, 로그아웃한 관리자의 응답이 다음 관리자 화면을 채우지 않게 한다.
+  int _generation = 0;
+
   /// 지금 보는 구역 번호. null이면 전체다.
   int? get scopeZoneId => _scopeZoneId;
 
@@ -97,6 +101,9 @@ class ManagerController extends ChangeNotifier {
 
   /// 로그아웃하거나 관리자 화면을 떠날 때 부른다. 다음 계정이 앞 계정의 값을 보지 않게 비운다.
   void stop() {
+    // 진행 중인 갱신의 응답을 버리고, 다음 계정의 start()가 막히지 않게 불러오는 중 표시도 되돌린다.
+    _generation++;
+    _loading = false;
     _stopTimer();
     _lifecycle?.dispose();
     _lifecycle = null;
@@ -121,15 +128,17 @@ class ManagerController extends ChangeNotifier {
     _timer = null;
   }
 
-  /// 서버에서 다시 읽는다. 화면을 열 때, 당겨서 새로고침할 때, 15초마다 부른다. 겹쳐 부르면 한 번만 읽는다.
+  /// 서버에서 다시 읽는다. 화면을 열 때, 당겨서 새로고침할 때, 15초마다 부른다. 겹쳐 부르면 앞 요청의 응답은 버리고
+  /// 마지막 요청의 응답만 쓴다(구역을 바꾼 직후에도 새 구역 값이 바로 들어오게).
   Future<void> refresh() async {
-    if (_loading) return;
+    final generation = ++_generation;
     _loading = true;
     notifyListeners();
     try {
       // 처음 한 번은 담당 구역을 읽어 처음 볼 구역으로 정한다. 그 뒤에는 관리자가 바꾼 구역을 지킨다.
       if (!_scopeChosen) {
         final me = await ApiClient.instance.get('/api/me', Me.fromJson);
+        if (generation != _generation) return;
         _managedZoneId = me.managedZoneId;
         _managedZoneName = me.managedZoneName;
         _scopeZoneId = me.managedZoneId;
@@ -141,17 +150,21 @@ class ManagerController extends ChangeNotifier {
         _api.workers(zoneId: _scopeZoneId),
         _api.alerts(state: AlertState.open, size: _priorityAlertCount),
       ]);
+      if (generation != _generation) return;
       _zones = results[0] as List<Zone>;
       _dashboard = results[1] as DashboardSummary;
       _workers = results[2] as List<WorkerSummary>;
       _priorityAlerts = (results[3] as AlertPage).items;
       _error = null;
     } on ApiException catch (e) {
-      _error = e.message;
+      if (generation == _generation) _error = e.message;
     } finally {
-      _loading = false;
-      _revision++;
-      notifyListeners();
+      // 버린 응답이면(새 요청이 이미 진행 중이거나 stop됨) 상태를 건드리지 않는다.
+      if (generation == _generation) {
+        _loading = false;
+        _revision++;
+        notifyListeners();
+      }
     }
   }
 

@@ -131,4 +131,33 @@ class StatusRulesTest {
         assertEquals(WorkPhase.BEFORE_WORK, StatusRules.phaseOf(WorkEventType.WORK_START_REJECTED))
         assertEquals(listOf(WorkEventType.WORK_START), StatusRules.eventsFor(WorkPhase.BEFORE_WORK, WorkAction.START_WORK))
     }
+
+    @Test
+    fun onlyWorkStartReportCountsAsRejectedWorkStart() {
+        // PR #51 리뷰 1: 403 CONSENT_REQUIRED를 받은 보고가 근무 시작일 때만 폰 근무를 되돌린다.
+        val start = """{"phase":"WORKING","workEvent":"WORK_START","changedAt":"2026-11-11T04:57:45.917Z","clientEventId":"a"}"""
+        val breakEnd = """{"phase":"WORKING","workEvent":"BREAK_END","changedAt":"2026-11-11T05:10:00Z","clientEventId":"b"}"""
+        val oldApp = """{"phase":"WORKING","changedAt":"2026-11-11T05:10:00Z","clientEventId":"c"}"""
+
+        assertEquals(java.time.Instant.parse("2026-11-11T04:57:45.917Z").toEpochMilli(), StatusRules.workStartAtOf(start))
+        assertNull(StatusRules.workStartAtOf(breakEnd))
+        assertNull(StatusRules.workStartAtOf(oldApp))
+        assertNull(StatusRules.workStartAtOf("not json"))
+    }
+
+    @Test
+    fun onlyReportsOfTheRejectedShiftAreDropped() {
+        // PR #51 리뷰 2: 오프라인 근무 A가 늦게 거절돼도, 그 뒤 새로 시작한 근무 B의 보고는 지우지 않는다.
+        val later = listOf(
+            11L to "BREAK_START",
+            12L to "BREAK_END",
+            13L to "WORK_END",
+            14L to "WORK_START",
+            15L to "WORK_END",
+        )
+        assertEquals(listOf(11L, 12L, 13L), StatusRules.reportsOfRejectedShift(later))
+        // 버튼 값이 없는 보고(7단계 이전)도 다음 근무 시작 전까지는 같은 근무로 본다.
+        assertEquals(listOf(21L), StatusRules.reportsOfRejectedShift(listOf(21L to null, 22L to "WORK_START")))
+        assertEquals(emptyList<Long>(), StatusRules.reportsOfRejectedShift(listOf(31L to "WORK_START")))
+    }
 }

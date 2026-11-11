@@ -42,6 +42,9 @@ class _RecordsTabState extends State<RecordsTab> {
   String? _error;
   int? _loadedScope;
 
+  // 요청 세대. 기록 종류·기간·구역을 바꿔 다시 읽으면 올리고, 앞 요청의 응답은 버린다(PR #51 리뷰 4).
+  int _generation = 0;
+
   static DateTime _startOfDay(DateTime time) => DateTime(time.year, time.month, time.day);
 
   @override
@@ -69,14 +72,24 @@ class _RecordsTabState extends State<RecordsTab> {
 
   /// [reset]이면 첫 쪽부터, 아니면 다음 쪽을 읽어 붙인다.
   Future<void> _load({required bool reset}) async {
-    if (_loading) return;
-    setState(() => _loading = true);
+    if (_loading && !reset) return;
+    final generation = ++_generation;
+    // 다시 읽기는 앞 결과를 비우고 시작해, 새 종류·기간 문구 아래 이전 기록이 남지 않게 한다.
+    setState(() {
+      _loading = true;
+      if (reset) {
+        _shifts = const [];
+        _alerts = const [];
+        _shiftHasNext = false;
+        _alertCursor = null;
+      }
+    });
     try {
       if (_kind == _RecordKind.shifts) {
         final page = reset ? 0 : _shiftPage + 1;
         final result = await ManagerApi.instance
             .shifts(from: _from, to: _to, zoneId: _controller.scopeZoneId, page: page, size: _pageSize);
-        if (!mounted) return;
+        if (!mounted || generation != _generation) return;
         setState(() {
           _shifts = reset ? result.items : [..._shifts, ...result.items];
           _shiftPage = page;
@@ -85,17 +98,17 @@ class _RecordsTabState extends State<RecordsTab> {
       } else {
         final result = await ManagerApi.instance
             .alerts(from: _from, to: _to, cursor: reset ? null : _alertCursor, size: _pageSize);
-        if (!mounted) return;
+        if (!mounted || generation != _generation) return;
         setState(() {
           _alerts = reset ? result.items : [..._alerts, ...result.items];
           _alertCursor = result.nextCursor;
         });
       }
-      if (mounted) setState(() => _error = null);
+      if (mounted && generation == _generation) setState(() => _error = null);
     } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (mounted && generation == _generation) setState(() => _error = e.message);
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && generation == _generation) setState(() => _loading = false);
     }
   }
 

@@ -419,15 +419,6 @@ class WatchLink {
   Future<String?> workAction(WorkAction action, {Map<String, Object?>? survey, Map<String, Object?>? pvt}) =>
       _channel.invokeMethod<String>('workAction', {'action': action.code, 'survey': ?survey, 'pvt': ?pvt});
 
-  /// 근무를 시작하지 않고 한 반응 검사 결과를 폰에만 남긴다(7단계). 할 수 없으면 그 이유를, 되면 null을 돌려준다.
-  Future<String?> savePvt(Map<String, Object?> pvt) => _channel.invokeMethod<String>('savePvt', pvt);
-
-  /// 최근 근무 시작 설문(디버그·실기기 확인용).
-  Future<List<Map<Object?, Object?>>> recentSurveys({int limit = 5}) async {
-    final result = await _channel.invokeListMethod<Map<Object?, Object?>>('recentSurveys', {'limit': limit});
-    return result ?? const [];
-  }
-
   /// 마지막으로 받은 근무 구역 목록(JSON). 없으면 null이다. 서버에 닿지 못할 때 설문 블록에 쓴다(7단계).
   Future<String?> zoneCache() => _channel.invokeMethod<String>('zoneCache');
 
