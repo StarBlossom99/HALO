@@ -76,8 +76,9 @@ public class ManagerService {
     /**
      * 작업자 한 명의 현재 모습. 상태 행이 아직 없으면(로그인 뒤 보고 전) 근무 전·정상이다.
      * 구역은 진행 중인 근무의 구역이라 근무 중·휴게 중이 아니면 null이다. 시각은 마지막 하트비트(서버 시각)만 서버 기준이다.
+     * [birthYear]는 관리자 화면의 나이 표시용 출생연도이며 없으면 null이다(2026-11-11, 나이는 폰이 계산).
      */
-    public record WorkerView(Long userId, String name, String employeeNo, WorkerStatus.Status status,
+    public record WorkerView(Long userId, String name, String employeeNo, Integer birthYear, WorkerStatus.Status status,
             List<ReasonCode> reasons, Instant statusChangedAt, WorkPhase phase, Instant phaseChangedAt,
             Instant lastHeartbeatAt, Boolean watchConnected, Integer watchBattery, Boolean watchCharging,
             Instant watchBatteryAt, Instant watchLastReceivedAt, Long zoneId, String zoneName,
@@ -253,14 +254,15 @@ public class ManagerService {
         for (User worker : workers) {
             WorkerStatus row = statusById.get(worker.getId());
             if (row == null) {
-                views.add(new WorkerView(worker.getId(), worker.getName(), worker.getEmployeeNo(),
+                views.add(new WorkerView(worker.getId(), worker.getName(), worker.getEmployeeNo(), worker.getBirthYear(),
                         WorkerStatus.Status.NORMAL, List.of(), null, WorkPhase.BEFORE_WORK, null, null, null, null,
                         null, null, null, null, null, null));
                 continue;
             }
             WorkShift shift = row.getShiftId() == null ? null : shiftById.get(row.getShiftId());
             Long zoneId = shift == null ? null : shift.getZoneId();
-            views.add(new WorkerView(worker.getId(), worker.getName(), worker.getEmployeeNo(), row.getStatus(),
+            views.add(new WorkerView(worker.getId(), worker.getName(), worker.getEmployeeNo(), worker.getBirthYear(),
+                    row.getStatus(),
                     List.copyOf(row.openReasons()), row.getStatusChangedAt(), row.getPhase(), row.getPhaseChangedAt(),
                     row.getLastHeartbeatAt(), row.getWatchConnected(), row.getWatchBattery(), row.getWatchCharging(),
                     row.getWatchBatteryAt(), row.getWatchLastReceivedAt(), zoneId,

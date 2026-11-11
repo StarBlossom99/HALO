@@ -1,5 +1,6 @@
 package com.safeshift.app
 
+import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -22,9 +23,28 @@ enum class SendResult {
     NO_SESSION,
 }
 
-/** HTTP 요청 하나를 보내고 상태 코드를 돌려주는 부분. 테스트에서 가짜로 바꾼다. 통신이 실패하면 [IOException]. */
+/** HTTP 응답 하나. 본문을 읽지 못했으면 [body]가 null이다. */
+data class HttpResponse(val status: Int, val body: String?)
+
+/**
+ * 서버 호출 결과와 마지막 응답. 응답을 받지 못했으면(통신 실패, 세션 없음) [status]가 0이고 [body]가 null이다.
+ * 7단계부터 하트비트 응답의 `consentAgreed`와 근무 시작 403의 `data.code`를 읽으려고 본문도 돌려준다.
+ */
+data class SendReply(val result: SendResult, val status: Int = 0, val body: String? = null) {
+    /** `{success, message, data}` 응답의 `data`. 없거나 JSON이 아니면 null이다. */
+    fun data(): JSONObject? = try {
+        body?.let { JSONObject(it).optJSONObject("data") }
+    } catch (e: Exception) {
+        null
+    }
+
+    /** 서버 구분 코드(`data.code`, 예: CONSENT_REQUIRED). 없으면 null이다. */
+    fun code(): String? = data()?.optString("code")?.takeIf { it.isNotEmpty() }
+}
+
+/** HTTP 요청 하나를 보내고 상태 코드와 본문을 돌려주는 부분. 테스트에서 가짜로 바꾼다. 통신이 실패하면 [IOException]. */
 fun interface HttpTransport {
-    fun send(method: String, url: String, body: String?, bearer: String): Int
+    fun send(method: String, url: String, body: String?, bearer: String): HttpResponse
 }
 
 /**
@@ -35,35 +55,40 @@ fun interface HttpTransport {
 class ApiSender(private val auth: AuthCore, private val transport: HttpTransport = UrlConnectionTransport()) {
 
     /** [userId] 계정의 보고를 보낸다. 지금 로그인한 계정이 다르면 그 계정 토큰으로 보내지 않고 [SendResult.NO_SESSION]이다. */
-    fun send(userId: Long, method: String, path: String, body: String?): SendResult {
-        val session = auth.current() ?: return SendResult.NO_SESSION
-        if (session.userId != userId) return SendResult.NO_SESSION
-        val baseUrl = auth.baseUrl() ?: return SendResult.RETRY
+    fun send(userId: Long, method: String, path: String, body: String?): SendResult = call(userId, method, path, body).result
+
+    /** [send]와 같고, 응답 상태 코드와 본문도 함께 돌려준다. */
+    fun call(userId: Long, method: String, path: String, body: String?): SendReply {
+        val session = auth.current() ?: return SendReply(SendResult.NO_SESSION)
+        if (session.userId != userId) return SendReply(SendResult.NO_SESSION)
+        val baseUrl = auth.baseUrl() ?: return SendReply(SendResult.RETRY)
         var token = session.accessToken
         for (attempt in 0..1) {
-            val status = try {
+            val response = try {
                 transport.send(method, baseUrl + path, body, token)
             } catch (e: IOException) {
-                return SendResult.RETRY
+                return SendReply(SendResult.RETRY)
             }
+            val status = response.status
             when {
-                status in 200..299 -> return SendResult.SENT
+                status in 200..299 -> return SendReply(SendResult.SENT, status, response.body)
                 status == 401 && attempt == 0 -> when (auth.refresh(token)) {
-                    RefreshOutcome.REFRESHED -> token = auth.current()?.accessToken ?: return SendResult.NO_SESSION
-                    RefreshOutcome.REJECTED -> return SendResult.NO_SESSION
-                    RefreshOutcome.UNREACHABLE -> return SendResult.RETRY
+                    RefreshOutcome.REFRESHED -> token = auth.current()?.accessToken ?: return SendReply(SendResult.NO_SESSION)
+                    RefreshOutcome.REJECTED -> return SendReply(SendResult.NO_SESSION)
+                    RefreshOutcome.UNREACHABLE -> return SendReply(SendResult.RETRY)
                 }
-                status == 401 || status == 408 || status == 429 || status >= 500 -> return SendResult.RETRY
-                else -> return SendResult.DROPPED
+                status == 401 || status == 408 || status == 429 || status >= 500 ->
+                    return SendReply(SendResult.RETRY, status, response.body)
+                else -> return SendReply(SendResult.DROPPED, status, response.body)
             }
         }
-        return SendResult.RETRY
+        return SendReply(SendResult.RETRY)
     }
 }
 
-/** [HttpURLConnection]으로 JSON 요청을 보낸다. 응답 본문은 읽어 버린다(연결을 다시 쓰게 하기 위해서). */
+/** [HttpURLConnection]으로 JSON 요청을 보내고 응답 본문을 UTF-8 글로 읽는다. */
 class UrlConnectionTransport(private val timeoutMs: Int = 10_000) : HttpTransport {
-    override fun send(method: String, url: String, body: String?, bearer: String): Int {
+    override fun send(method: String, url: String, body: String?, bearer: String): HttpResponse {
         val connection = URL(url).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = method
@@ -76,8 +101,9 @@ class UrlConnectionTransport(private val timeoutMs: Int = 10_000) : HttpTranspor
                 connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             }
             val status = connection.responseCode
-            (if (status >= 400) connection.errorStream else connection.inputStream)?.use { it.readBytes() }
-            return status
+            val text = (if (status >= 400) connection.errorStream else connection.inputStream)
+                ?.use { it.readBytes().toString(Charsets.UTF_8) }
+            return HttpResponse(status, text)
         } finally {
             connection.disconnect()
         }

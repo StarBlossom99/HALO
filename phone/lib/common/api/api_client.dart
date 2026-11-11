@@ -8,10 +8,13 @@ import '../config/app_config.dart';
 
 /// API 호출 실패. 응답을 받지 못했으면 [statusCode]는 0이다.
 class ApiException implements Exception {
-  const ApiException(this.statusCode, this.message);
+  const ApiException(this.statusCode, this.message, {this.code});
 
   final int statusCode;
   final String message;
+
+  /// 같은 상태 코드 안에서 이유를 가르는 서버 구분 코드(응답 `data.code`, 예: `CONSENT_REQUIRED`). 없으면 null이다.
+  final String? code;
 
   @override
   String toString() => 'ApiException($statusCode): $message';
@@ -45,6 +48,11 @@ class ApiClient {
     return _send('POST', path, body, parse);
   }
 
+  /// PATCH 요청을 보내고 `data`를 [parse]로 바꿔 돌려준다. 관리자 알림 처리·구역 수정에 쓴다(7단계).
+  Future<T> patch<T>(String path, Object? body, T Function(dynamic data) parse) {
+    return _send('PATCH', path, body, parse);
+  }
+
   /// 요청을 보낸다. 401 재시도는 [isRetry]로 한 번만 한다.
   Future<T> _send<T>(
     String method,
@@ -71,6 +79,7 @@ class ApiClient {
       response = await switch (method) {
         'GET' => http.get(uri, headers: headers),
         'POST' => http.post(uri, headers: headers, body: body == null ? null : jsonEncode(body)),
+        'PATCH' => http.patch(uri, headers: headers, body: body == null ? null : jsonEncode(body)),
         _ => throw UnsupportedError('지원하지 않는 메서드: $method'),
       }.timeout(const Duration(seconds: 10));
     } on UnsupportedError {
@@ -105,7 +114,12 @@ class ApiClient {
     }
     final success = decoded['success'] as bool? ?? false;
     if (!success) {
-      throw ApiException(response.statusCode, decoded['message'] as String? ?? '요청에 실패했습니다');
+      final data = decoded['data'];
+      throw ApiException(
+        response.statusCode,
+        decoded['message'] as String? ?? '요청에 실패했습니다',
+        code: data is Map<String, dynamic> ? data['code'] as String? : null,
+      );
     }
     return parse(decoded['data']);
   }

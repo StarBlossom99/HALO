@@ -129,6 +129,11 @@ object WatchVitals {
     internal var worn: Boolean? = null
         private set
 
+    // 폰이 워치 배터리 값을 마지막으로 받은 폰 시각(ms). 하트비트에 배터리 값과 함께 보낸다(7단계, watchBatteryAt).
+    @Volatile
+    internal var batteryReceivedAt: Long? = null
+        private set
+
     // 워치 데이터를 마지막으로 받은 폰 시각(ms). 엔진은 이 값으로 연결 끊김(60초)을 판정한다.
     @Volatile
     internal var lastReceivedAt: Long? = null
@@ -187,6 +192,7 @@ object WatchVitals {
             ibi.clear()
             batteryPercent = null
             charging = null
+            batteryReceivedAt = null
             worn = null
             watchVersion = null
             lastReceivedAt = null
@@ -336,6 +342,7 @@ object WatchVitals {
                 val status = JSONObject(json)
                 batteryPercent = status.getInt("percent")
                 charging = status.optBoolean("charging")
+                batteryReceivedAt = now
                 val row = VitalsStore.Row(
                     status.optLong("t", now), "battery",
                     v1 = status.getInt("percent").toDouble(), v2 = if (status.optBoolean("charging")) 1.0 else 0.0,

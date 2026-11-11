@@ -6,6 +6,9 @@ class Me {
     this.mustChangePassword = false,
     this.consentAgreed = false,
     this.watchNodeId,
+    this.birthYear,
+    this.managedZoneId,
+    this.managedZoneName,
   });
 
   /// 서버 응답의 `data`로 만든다.
@@ -17,6 +20,9 @@ class Me {
       mustChangePassword: json['mustChangePassword'] as bool? ?? false,
       consentAgreed: json['consentAgreed'] as bool? ?? false,
       watchNodeId: json['watchNodeId'] as String?,
+      birthYear: (json['birthYear'] as num?)?.toInt(),
+      managedZoneId: (json['managedZoneId'] as num?)?.toInt(),
+      managedZoneName: json['managedZoneName'] as String?,
     );
   }
 
@@ -33,4 +39,11 @@ class Me {
 
   /// 계정에 등록한 워치의 노드 id. 등록 전이면 null이다.
   final String? watchNodeId;
+
+  /// 출생연도(7단계). 작업자 '내 정보'의 나이 표시에 쓴다. 없으면 null이다.
+  final int? birthYear;
+
+  /// 관리자의 담당 구역 번호와 이름(7단계). 담당 구역이 없거나 작업자면 null이다.
+  final int? managedZoneId;
+  final String? managedZoneName;
 }

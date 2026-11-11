@@ -31,11 +31,18 @@ class RoleShell extends StatefulWidget {
   final List<Widget> accountItems;
 
   @override
-  State<RoleShell> createState() => _RoleShellState();
+  State<RoleShell> createState() => RoleShellState();
 }
 
-class _RoleShellState extends State<RoleShell> {
+/// [RoleShell]의 상태. 관리자 현황 화면의 숫자 칸처럼 다른 탭으로 옮겨야 할 때 [selectTab]을 부른다(7단계).
+class RoleShellState extends State<RoleShell> {
   int _tabIndex = 0;
+
+  /// [index]번 탭으로 옮긴다.
+  void selectTab(int index) {
+    if (index < 0 || index >= widget.tabs.length) return;
+    setState(() => _tabIndex = index);
+  }
   late final StreamSubscription<void> _sessionExpired;
 
   @override
@@ -139,7 +146,10 @@ class _AccountHeader extends StatelessWidget {
         final info = snapshot.data;
         final String detail;
         if (info != null) {
-          detail = info.employeeNo;
+          // 출생연도가 있으면(작업자, 7단계) 나이를 함께 보인다. 서버는 나이를 저장하지 않고 폰이 출생연도로 계산한다
+          // (13단계 최소 안전선 180 − 나이와 같은 셈: 올해 − 출생연도).
+          final birthYear = info.birthYear;
+          detail = birthYear == null ? info.employeeNo : '${info.employeeNo} · ${DateTime.now().year - birthYear}세';
         } else if (snapshot.hasError) {
           detail = '서버에 연결할 수 없습니다';
         } else {

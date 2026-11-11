@@ -34,7 +34,8 @@ void main() {
   testWidgets('관리자는 관리자 탭을 본다', (tester) async {
     await pumpHome(tester, 'MANAGER');
 
-    for (final tab in ['현장 현황', '위험 알림', '작업자']) {
+    // 7단계 safe-shift-v5 시안의 관리자 탭 5개.
+    for (final tab in ['현장 현황', '작업자', '위험 알림', '근무 기록', '설정']) {
       expect(find.widgetWithText(NavigationDestination, tab), findsOneWidget);
     }
     expect(find.widgetWithText(NavigationDestination, '내 상태'), findsNothing);
