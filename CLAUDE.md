@@ -118,7 +118,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## 산출문서와 화면 시안
 
 - 기획서, 요구사항 정의서, DB 요구사항 분석서, 테이블 명세서와 화면 시안의 최신본은 [docs/산출문서/](docs/산출문서/README.md)에 둔다(2026-11-06). 설계를 바꾸면 같은 PR에서 이 폴더의 해당 문서를 고치거나, 고칠 문서를 PR에 적는다. 다른 위치에 산출문서를 따로 두지 않는다.
-- 화면 시안: `docs/산출문서/safe-shift-v5.html`(작업자·관리자 화면, 2026-11-10 최신). 문서에서 "safe-shift"는 이 시안을 뜻한다. 시안은 예시 화면이라 계획과 다른 곳은 계획을 따른다. 다르게 구현하는 점은 [산출문서 README](docs/산출문서/README.md) "시안과 다르게 구현하는 점"에 있다. 예전 시안(`safe-shift-v3-2.html`)은 git 기록에만 남긴다.
+- 화면 시안: `docs/산출문서/safe-shift-v6.html`(작업자·관리자 화면, 2026-11-11 최신). 문서에서 "safe-shift"는 이 시안을 뜻한다. 시안은 예시 화면이라 계획과 다른 곳은 계획을 따른다. 다르게 구현하는 점은 [산출문서 README](docs/산출문서/README.md) "시안과 다르게 구현하는 점"에 있다. 예전 시안(`safe-shift-v3-2.html`~`v5`)은 git 기록에만 남긴다.
 
 ## 기존 앱(참고용, 저장소 밖)
 
