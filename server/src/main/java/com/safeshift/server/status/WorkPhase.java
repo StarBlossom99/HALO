@@ -5,5 +5,10 @@ public enum WorkPhase {
     BEFORE_WORK,
     WORKING,
     BREAK,
-    OFF_WORK
+    OFF_WORK;
+
+    /** 근무 중(휴게 포함)인지. 근무 시작부터 근무 종료까지는 휴게를 포함해 모두 근무 중이다(2026-11-05 결정). */
+    public boolean isOnDuty() {
+        return this == WORKING || this == BREAK;
+    }
 }

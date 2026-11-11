@@ -2,8 +2,6 @@ package com.safeshift.server.status;
 
 import com.safeshift.server.common.ApiResponse;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.Max;
-import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -53,10 +51,12 @@ public class WorkerStatusController {
     }
 
     /**
-     * POST /api/worker/heartbeat 요청. 본문이 없어도 된다. 7단계부터 워치 배터리(0~100, 벗어나면 400)와 충전 여부,
+     * POST /api/worker/heartbeat 요청. 본문이 없어도 된다. 7단계부터 워치 배터리(0~100)와 충전 여부,
      * 폰이 그 값을 받은 시각, 폰이 워치 데이터를 마지막으로 받은 시각을 더한다(모두 폰 시각, 생략 가능).
+     * 배터리가 범위를 벗어나도 400으로 거절하지 않는다(PR #46 리뷰 2). 하트비트 시각과 동의 응답을 잃지 않게
+     * 서비스가 그 값만 없는 것으로 본다.
      */
-    record HeartbeatRequest(Boolean watchConnected, @Min(0) @Max(100) Integer watchBattery, Boolean watchCharging,
+    record HeartbeatRequest(Boolean watchConnected, Integer watchBattery, Boolean watchCharging,
             Instant watchBatteryAt, Instant watchLastReceivedAt) {
     }
 

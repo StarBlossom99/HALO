@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -37,7 +38,7 @@ class ZoneServiceTest {
     void setUp() {
         given(meService.find(2L)).willReturn(manager);
         given(meService.find(1L)).willReturn(worker);
-        given(zones.save(any(Zone.class))).willAnswer(call -> call.getArgument(0));
+        given(zones.saveAndFlush(any(Zone.class))).willAnswer(call -> call.getArgument(0));
         service = new ZoneService(zones, meService, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
@@ -57,8 +58,8 @@ class ZoneServiceTest {
 
     @Test
     void createTrimsNameAndPutsItLastWhenOrderIsMissing() {
-        given(zones.findAllByOrderBySortOrderAscIdAsc())
-                .willReturn(List.of(zone(1, "A동", 1, true), zone(2, "B동", 5, false)));
+        // 꺼진 구역까지 포함한 가장 큰 순서가 5다.
+        given(zones.maxSortOrder()).willReturn(5);
 
         var created = service.create("  C동 입고 ", null);
 
@@ -75,7 +76,7 @@ class ZoneServiceTest {
 
         assertFails(HttpStatus.CONFLICT, () -> service.create("A동", 1));
         assertFails(HttpStatus.CONFLICT, () -> service.update(2L, "A동", null, null));
-        verify(zones, never()).save(any());
+        verify(zones, never()).saveAndFlush(any());
     }
 
     @Test
@@ -111,5 +112,15 @@ class ZoneServiceTest {
     @Test
     void workerCannotHaveManagedZone() {
         assertFails(HttpStatus.FORBIDDEN, () -> service.setManagedZone(1L, 1L));
+    }
+
+    @Test
+    void concurrentDuplicateNameIsConflictNotServerError() {
+        // PR #46 리뷰 6: 두 요청이 동시에 같은 이름 조회를 통과해도, 두 번째 쓰기의 UNIQUE 위반은 409로 바뀐다.
+        given(zones.saveAndFlush(any(Zone.class))).willThrow(new DataIntegrityViolationException("uq_zones_zone_name"));
+        given(zones.findById(2L)).willReturn(Optional.of(zone(2, "B동", 2, true)));
+
+        assertFails(HttpStatus.CONFLICT, () -> service.create("A동", 1));
+        assertFails(HttpStatus.CONFLICT, () -> service.update(2L, "A동", null, null));
     }
 }

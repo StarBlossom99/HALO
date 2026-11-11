@@ -7,6 +7,7 @@ import com.safeshift.server.user.User;
 import java.time.Clock;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -65,9 +66,8 @@ public class ZoneService {
         if (zones.existsByName(name)) {
             throw new ApiException(HttpStatus.CONFLICT, "같은 이름의 구역이 있습니다");
         }
-        int order = sortOrder != null ? sortOrder
-                : zones.findAllByOrderBySortOrderAscIdAsc().stream().mapToInt(Zone::getSortOrder).max().orElse(0) + 1;
-        return ZoneView.of(zones.save(new Zone(name, order, clock.instant())));
+        int order = sortOrder != null ? sortOrder : zones.maxSortOrder() + 1;
+        return ZoneView.of(saveUnique(new Zone(name, order, clock.instant())));
     }
 
     /** 구역 이름·순서·사용 여부를 바꾼다. 비운 값은 그대로 둔다. 없는 구역은 404, 같은 이름이 있으면 409다. */
@@ -89,7 +89,20 @@ public class ZoneService {
         if (active != null) {
             zone.activate(active);
         }
-        return ZoneView.of(zone);
+        return ZoneView.of(saveUnique(zone));
+    }
+
+    /**
+     * 구역을 바로 DB에 써서 이름 UNIQUE 위반을 이 자리에서 409로 바꾼다(PR #46 리뷰 6). 같은 이름 조회는 위에서 하지만,
+     * 두 요청이 동시에 오면 둘 다 조회를 통과하고 두 번째 쓰기가 uq_zones_zone_name에 막힌다. 트랜잭션 끝에 쓰면
+     * 이 예외가 500으로 나가므로 saveAndFlush로 여기서 쓴다. 이 테이블의 다른 제약은 이름 UNIQUE뿐이다.
+     */
+    private Zone saveUnique(Zone zone) {
+        try {
+            return zones.saveAndFlush(zone);
+        } catch (DataIntegrityViolationException e) {
+            throw new ApiException(HttpStatus.CONFLICT, "같은 이름의 구역이 있습니다");
+        }
     }
 
     /**

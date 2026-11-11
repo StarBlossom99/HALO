@@ -192,4 +192,34 @@ class ManagerServiceTest {
         assertFails(HttpStatus.NOT_FOUND,
                 () -> service.updateAlert(9L, 6L, Alert.AlertStatus.ACKNOWLEDGED, null, null));
     }
+
+    @Test
+    void acknowledgeWithResultIsRejected() {
+        // PR #46 리뷰 5: 확인에 처리 결과를 보내면 저장하지 않고 버리는 대신 400으로 알린다.
+        given(alerts.findForUpdate(5L)).willReturn(Optional.of(openAlert(5L)));
+
+        assertFails(HttpStatus.BAD_REQUEST, () -> service.updateAlert(9L, 5L, Alert.AlertStatus.ACKNOWLEDGED,
+                Alert.ResolutionResult.FALSE_ALARM, null));
+    }
+
+    @Test
+    void secondAcknowledgeChangesNothing() {
+        // PR #46 리뷰 5: 다른 관리자가 다시 확인해도 확인자와 메모가 바뀌지 않는다(메모 작성자가 확인자와 어긋나지 않게).
+        User manager2 = new User(8L, "M0002", "관리자2", "manager02", "hash", Role.MANAGER);
+        given(users.findAllById(anyCollection())).willReturn(List.of(w1, manager, manager2));
+        Alert alert = openAlert(5L);
+        given(alerts.findForUpdate(5L)).willReturn(Optional.of(alert));
+
+        service.updateAlert(9L, 5L, Alert.AlertStatus.ACKNOWLEDGED, null, "현장으로 이동");
+        var again = service.updateAlert(8L, 5L, Alert.AlertStatus.ACKNOWLEDGED, null, "다른 메모");
+
+        assertThat(again.acknowledgedByName()).isEqualTo("관리자");
+        assertThat(again.resolutionNote()).isEqualTo("현장으로 이동");
+    }
+
+    @Test
+    void hugePageIsBadRequestNotServerError() {
+        // PR #46 리뷰 7: 오프셋이 int를 넘는 쪽 번호는 400.
+        assertFails(HttpStatus.BAD_REQUEST, () -> service.shifts(null, null, null, null, 20_000_000, 200));
+    }
 }

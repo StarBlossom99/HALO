@@ -181,9 +181,11 @@ public class ManagerService {
     }
 
     /**
-     * 관리자 [managerId]가 알림을 확인(ACKNOWLEDGED)하거나 대응 완료(RESOLVED)한다. 대응 완료는 처리 결과가 있어야 한다.
-     * 이미 확인한 알림을 다시 확인하면 바꾸지 않고(먼저 확인한 사람이 남음), 대응이 끝난 알림은 409다.
-     * 메모는 확인·완료 때 모두 남길 수 있다. 알림 행을 잠가 두 관리자의 동시 처리가 한 번씩만 반영되게 한다.
+     * 관리자 [managerId]가 알림을 확인(ACKNOWLEDGED)하거나 대응 완료(RESOLVED)한다. 대응 완료는 처리 결과가 있어야 하고,
+     * 확인에 처리 결과를 보내면 저장하지 않고 버리는 대신 400으로 알린다(PR #46 리뷰 5). 대응이 끝난 알림은 409다.
+     * 이미 확인한 알림을 다시 확인하면 아무것도 바꾸지 않고 지금 상태를 돌려준다(먼저 확인한 사람이 남고, 메모도 바꾸지 않아
+     * 메모를 쓴 사람이 확인자와 어긋나지 않게 함, 리뷰 5). 메모는 처음 확인할 때와 대응 완료할 때 남긴다.
+     * 알림 행을 잠가 두 관리자의 동시 처리가 한 번씩만 반영되게 한다.
      */
     @Transactional
     public AlertView updateAlert(long managerId, long alertId, Alert.AlertStatus target,
@@ -192,6 +194,12 @@ public class ManagerService {
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "알림을 찾을 수 없습니다"));
         if (alert.isClosed()) {
             throw new ApiException(HttpStatus.CONFLICT, "이미 대응을 마친 알림입니다");
+        }
+        if (target == Alert.AlertStatus.ACKNOWLEDGED && result != null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "처리 결과는 대응 완료 때 고릅니다");
+        }
+        if (target == Alert.AlertStatus.ACKNOWLEDGED && alert.getAlertStatus() == Alert.AlertStatus.ACKNOWLEDGED) {
+            return toView(alert, usersById(namedIds(alert)));
         }
         Instant now = clock.instant();
         switch (target) {
@@ -215,6 +223,10 @@ public class ManagerService {
     public ShiftPage shifts(Long userId, Long zoneId, Instant from, Instant to, Integer page, Integer size) {
         int limit = pageSize(size);
         int pageNo = page == null || page < 0 ? 0 : page;
+        // 오프셋(page × size)이 int를 넘으면 JPA가 500을 낸다. 그 전에 400으로 거절한다(PR #46 리뷰 7).
+        if ((long) pageNo * limit > Integer.MAX_VALUE) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "쪽 번호가 너무 큽니다");
+        }
         Slice<WorkShift> slice = shifts.findPage(userId, zoneId, from, to, PageRequest.of(pageNo, limit));
         Map<Long, User> names = usersById(slice.getContent().stream().map(WorkShift::getUserId).toList());
         Map<Long, String> zoneNames = zoneNames();

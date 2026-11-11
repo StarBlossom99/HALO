@@ -268,4 +268,57 @@ class WorkerStatusServiceTest {
         assertThat(row.getWatchBatteryAt()).isEqualTo(T1);
         assertThat(row.getWatchLastReceivedAt()).isEqualTo(T2);
     }
+
+    @Test
+    void resentWorkStartAfterConsentRevokedIsIgnoredNotRejected() {
+        // PR #46 리뷰 1: 근무 시작 반영 → 동의가 풀림(V6) → outbox가 같은 보고를 다시 보냄. 403이 아니라 버려야 한다.
+        user.agreeConsent(T1);
+        assertThat(phase(WorkPhase.WORKING, WorkEvent.WORK_START, 1L, T1, 1)).isTrue();
+        ReflectionTestUtils.setField(user, "consentAgreed", false);
+
+        assertThat(phase(WorkPhase.WORKING, WorkEvent.WORK_START, 1L, T1, 1)).isFalse();
+        assertThat(row.getPhase()).isEqualTo(WorkPhase.WORKING);
+        assertThat(row.getShiftId()).isEqualTo(1L);
+    }
+
+    @Test
+    void breakReportWhileOffDutyOpensShift() {
+        // PR #46 리뷰 3: 근무 시작 보고를 잃은 채 휴게 보고가 오면 근무 기록 없이 근무 중이 되지 않게 새 근무를 연다.
+        user.agreeConsent(T1);
+        ReflectionTestUtils.setField(row, "phase", WorkPhase.OFF_WORK);
+
+        assertThat(phase(WorkPhase.BREAK, WorkEvent.BREAK_START, null, T1, 1)).isTrue();
+        assertThat(phase(WorkPhase.WORKING, WorkEvent.BREAK_END, null, T2, 2)).isTrue();
+
+        assertThat(savedShifts).hasSize(1);
+        assertThat(row.getShiftId()).isEqualTo(1L);
+        assertThat(savedShifts.get(1L).getBreakSeconds()).isEqualTo(30);
+    }
+
+    @Test
+    void openingShiftThroughBreakStillNeedsConsent() {
+        ReflectionTestUtils.setField(row, "phase", WorkPhase.OFF_WORK);
+
+        assertThatThrownBy(() -> phase(WorkPhase.BREAK, WorkEvent.BREAK_START, null, T1, 1))
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.code()).isEqualTo(WorkerStatusService.CONSENT_REQUIRED));
+        assertThat(savedShifts).isEmpty();
+    }
+
+    @Test
+    void heartbeatIgnoresOutOfRangeBatteryAndFillsMissingTime() {
+        // PR #46 리뷰 2: 범위 밖 배터리는 하트비트를 거절하지 않고 그 값만 버린다.
+        service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, 55, false, T1, null));
+        boolean agreed = service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, -1, true, T2, null));
+
+        assertThat(agreed).isFalse();
+        assertThat(row.getLastHeartbeatAt()).isEqualTo(NOW);
+        assertThat(row.getWatchBattery()).isEqualTo(55);
+        assertThat(row.getWatchBatteryAt()).isEqualTo(T1);
+
+        // PR #46 리뷰 4: 배터리 시각이 없으면 서버 시각으로 채운다(null로 덮지 않음).
+        service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, 40, true, null, null));
+        assertThat(row.getWatchBattery()).isEqualTo(40);
+        assertThat(row.getWatchBatteryAt()).isEqualTo(NOW);
+    }
 }
