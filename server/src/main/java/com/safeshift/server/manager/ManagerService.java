@@ -88,10 +88,12 @@ public class ManagerService {
     /**
      * 현황 숫자. 작업자 수는 [zoneId] 범위 안에서 세고, 알림 수는 구역과 상관없이 센다(알림은 모든 관리자가 받는다).
      * 정상·경고와 기기 사유 수는 근무 중(휴게 포함)인 작업자만 센다. 근무 밖에서는 사유를 열지 않기 때문이다.
+     * reviewNeededWorkers는 [zoneId] 범위의 작업자 중 확인 전(OPEN) 알림이 있는 사람 수다(중복 제외). 관리자 화면의
+     * '확인 필요'가 이 값이다(시안 v6, 2026-11-11 팀 결정). 알림 건수(openAlerts)와 달리 지금 보는 구역 안에서만 센다.
      */
     public record DashboardView(Instant serverTime, int totalWorkers, Map<WorkPhase, Integer> phaseCounts,
             int onDuty, int normal, int warning, int deviceIssue, int watchDisconnected, int offWrist,
-            int lowBattery, long openAlerts, long acknowledgedAlerts) {
+            int lowBattery, long openAlerts, long acknowledgedAlerts, int reviewNeededWorkers) {
     }
 
     /** 알림 한 건. 처리자는 이름으로 보인다. urgent는 긴급(SOS·낙상) 여부다. */
@@ -159,10 +161,13 @@ public class ManagerService {
             offWrist += reasons.contains(ReasonCode.OFF_WRIST) ? 1 : 0;
             lowBattery += reasons.contains(ReasonCode.LOW_BATTERY) ? 1 : 0;
         }
+        // 확인 필요 작업자: 보는 범위의 작업자 중 확인 전 알림이 있는 사람(중복 제외, 시안 v6).
+        Set<Long> withOpenAlert = new HashSet<>(alerts.findUserIdsByAlertStatus(Alert.AlertStatus.OPEN));
+        int reviewNeeded = (int) views.stream().filter(view -> withOpenAlert.contains(view.userId())).count();
         return new DashboardView(clock.instant(), views.size(), phaseCounts, onDuty, onDuty - warning, warning,
                 deviceIssue, disconnected, offWrist, lowBattery,
                 alerts.countByAlertStatus(Alert.AlertStatus.OPEN),
-                alerts.countByAlertStatus(Alert.AlertStatus.ACKNOWLEDGED));
+                alerts.countByAlertStatus(Alert.AlertStatus.ACKNOWLEDGED), reviewNeeded);
     }
 
     /**
@@ -182,7 +187,8 @@ public class ManagerService {
     }
 
     /**
-     * 관리자 [managerId]가 알림을 확인(ACKNOWLEDGED)하거나 대응 완료(RESOLVED)한다. 대응 완료는 처리 결과가 있어야 하고,
+     * 관리자 [managerId]가 알림을 확인(ACKNOWLEDGED)하거나 대응 완료(RESOLVED)한다. 대응 완료는 처리 결과와 메모가 있어야 하고
+     * (메모 필수는 시안 v6, 2026-11-11 팀 결정. 빈칸뿐인 메모도 없는 것으로 본다),
      * 확인에 처리 결과를 보내면 저장하지 않고 버리는 대신 400으로 알린다(PR #46 리뷰 5). 대응이 끝난 알림은 409다.
      * 이미 확인한 알림을 다시 확인하면 아무것도 바꾸지 않고 지금 상태를 돌려준다(먼저 확인한 사람이 남고, 메모도 바꾸지 않아
      * 메모를 쓴 사람이 확인자와 어긋나지 않게 함, 리뷰 5). 메모는 처음 확인할 때와 대응 완료할 때 남긴다.
@@ -208,6 +214,9 @@ public class ManagerService {
             case RESOLVED -> {
                 if (result == null) {
                     throw new ApiException(HttpStatus.BAD_REQUEST, "처리 결과를 골라 주세요");
+                }
+                if (note == null || note.isBlank()) {
+                    throw new ApiException(HttpStatus.BAD_REQUEST, "대응 완료 메모를 남겨 주세요");
                 }
                 alert.resolve(managerId, now, result);
             }

@@ -227,6 +227,7 @@ class DashboardSummary {
     required this.lowBattery,
     required this.openAlerts,
     required this.acknowledgedAlerts,
+    required this.reviewNeededWorkers,
   });
 
   factory DashboardSummary.fromJson(Map<String, dynamic> json) {
@@ -245,6 +246,7 @@ class DashboardSummary {
       lowBattery: number('lowBattery'),
       openAlerts: number('openAlerts'),
       acknowledgedAlerts: number('acknowledgedAlerts'),
+      reviewNeededWorkers: number('reviewNeededWorkers'),
     );
   }
 
@@ -266,6 +268,9 @@ class DashboardSummary {
   /// 확인 필요·대응 중 알림 수. 구역과 상관없이 센다.
   final int openAlerts;
   final int acknowledgedAlerts;
+
+  /// 지금 보는 구역의 작업자 중 확인 전 알림이 있는 사람 수(중복 제외). 현황의 '확인 필요'다(시안 v6, 2026-11-11).
+  final int reviewNeededWorkers;
 }
 
 /// 알림 한 건(GET /api/manager/alerts).

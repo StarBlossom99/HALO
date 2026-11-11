@@ -233,6 +233,11 @@ object StatusEngine {
         }
         val events = StatusRules.eventsFor(phase, action) ?: return "지금은 할 수 없는 동작입니다"
         val now = System.currentTimeMillis()
+        // 근무 시작은 워치가 연결·착용돼 있어야 한다(시안 v6, 2026-11-11 팀 결정). 화면도 미리 막지만, 설문을 쓰는 사이
+        // 워치가 끊길 수 있어 기록 직전에 한 번 더 본다. 서버는 착용을 모르므로 폰에서만 막는다.
+        if (action == WorkAction.START_WORK) {
+            StatusRules.watchStartProblem(WatchVitals.worn, WatchVitals.lastReceivedAt, now)?.let { return it }
+        }
         val wasCollecting = phase.collecting
         val nextPhase = events.last().phaseAfter
         // 서버는 누른 버튼(workEvent)으로 근무 이력을 만든다(7단계). 휴게 중 근무 종료는 기록이 둘(휴게 끝, 근무 끝)이지만

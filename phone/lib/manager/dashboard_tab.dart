@@ -7,8 +7,8 @@ import 'manager_api.dart';
 import 'manager_controller.dart';
 import 'manager_widgets.dart';
 
-/// 관리자 '현장 현황' 탭(7단계). 요약 숫자 4칸, 우선 확인할 알림, 근무 단계별 인원을 보인다.
-/// 숫자는 지금 보는 구역 기준이고, 알림 수는 구역과 상관없이 센다.
+/// 관리자 '현장 현황' 탭(7단계). 근무 현황(출근/전체, 근무 중, 휴게 중, 확인 필요), 우선 확인할 알림, 근무 단계별 인원을 보인다.
+/// 숫자는 지금 보는 구역 기준이다. 우선 확인할 알림 목록은 구역과 상관없이 보인다.
 class DashboardTab extends StatelessWidget {
   const DashboardTab({super.key, required this.onOpenAlerts, required this.onOpenWorkers});
 
@@ -56,7 +56,8 @@ class DashboardTab extends StatelessWidget {
   }
 }
 
-/// 요약 숫자 4칸: 근무 중, 경고, 기기 확인 필요, 확인 필요 알림.
+/// 근무 현황(시안 v6, 2026-11-11 팀 결정): 머리에 '출근 N명 / 전체 M명', 아래에 근무 중·휴게 중·확인 필요 3칸.
+/// 출근은 근무 중과 휴게 중을 더한 수다. 확인 필요는 확인 전 알림이 있는 작업자 수(중복 제외)이고 지금 보는 구역 안에서 센다.
 class _KpiGrid extends StatelessWidget {
   const _KpiGrid({required this.summary, required this.onOpenAlerts, required this.onOpenWorkers});
 
@@ -66,47 +67,34 @@ class _KpiGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 기기 사유 내역. 0인 사유는 뺀다.
-    final device = [
-      if (summary.watchDisconnected > 0) '연결 끊김 ${summary.watchDisconnected}',
-      if (summary.offWrist > 0) '미착용 ${summary.offWrist}',
-      if (summary.lowBattery > 0) '배터리 ${summary.lowBattery}',
-    ].join(' · ');
-    return GridView.count(
-      crossAxisCount: 2,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      mainAxisSpacing: 12,
-      crossAxisSpacing: 12,
-      childAspectRatio: 1.5,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _Kpi(
-          label: '근무 중',
-          value: summary.onDuty,
-          detail: '휴게 ${summary.phaseCounts[Phase.onBreak] ?? 0} 포함 · 전체 ${summary.totalWorkers}명',
-          onTap: onOpenWorkers,
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text('근무 현황', style: AppTextStyles.headlineSm),
+            Text('출근 ${summary.onDuty}명 / 전체 ${summary.totalWorkers}명', style: AppTextStyles.bodyMd),
+          ],
         ),
-        _Kpi(
-          label: '경고',
-          value: summary.warning,
-          detail: '정상 ${summary.normal}명',
-          highlight: summary.warning > 0,
-          onTap: onOpenWorkers,
-        ),
-        _Kpi(
-          label: '기기 확인 필요',
-          value: summary.deviceIssue,
-          detail: device.isEmpty ? '없음' : device,
-          highlight: summary.deviceIssue > 0,
-          onTap: onOpenWorkers,
-        ),
-        _Kpi(
-          label: '확인 필요 알림',
-          value: summary.openAlerts,
-          detail: '대응 중 ${summary.acknowledgedAlerts}건 · 전체 구역',
-          unit: '건',
-          highlight: summary.openAlerts > 0,
-          onTap: onOpenAlerts,
+        const SizedBox(height: 8),
+        GridView.count(
+          crossAxisCount: 3,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 12,
+          crossAxisSpacing: 12,
+          childAspectRatio: 1.1,
+          children: [
+            _Kpi(label: '근무 중', value: summary.phaseCounts[Phase.working] ?? 0, onTap: onOpenWorkers),
+            _Kpi(label: '휴게 중', value: summary.phaseCounts[Phase.onBreak] ?? 0, onTap: onOpenWorkers),
+            _Kpi(
+              label: '확인 필요',
+              value: summary.reviewNeededWorkers,
+              highlight: summary.reviewNeededWorkers > 0,
+              onTap: onOpenAlerts,
+            ),
+          ],
         ),
       ],
     );
@@ -118,16 +106,12 @@ class _Kpi extends StatelessWidget {
   const _Kpi({
     required this.label,
     required this.value,
-    required this.detail,
     required this.onTap,
-    this.unit = '명',
     this.highlight = false,
   });
 
   final String label;
   final int value;
-  final String detail;
-  final String unit;
 
   /// 0이 아닐 때 눈에 띄게 할지.
   final bool highlight;
@@ -151,10 +135,9 @@ class _Kpi extends StatelessWidget {
               Text.rich(
                 TextSpan(children: [
                   TextSpan(text: '$value', style: AppTextStyles.headlineMd),
-                  TextSpan(text: unit, style: AppTextStyles.bodyMd),
+                  const TextSpan(text: '명', style: AppTextStyles.bodyMd),
                 ]),
               ),
-              Text(detail, style: AppTextStyles.labelSm, maxLines: 1, overflow: TextOverflow.ellipsis),
             ],
           ),
         ),

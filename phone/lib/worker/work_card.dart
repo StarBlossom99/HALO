@@ -5,6 +5,22 @@ import '../common/theme/app_text_styles.dart';
 import '../common/watch/watch_link.dart';
 import 'work_controller.dart';
 import 'work_start_screen.dart';
+import 'worker_status_tab.dart' show disconnectedAfter;
+import 'worker_vitals_controller.dart';
+
+/// 근무를 시작할 수 없는 워치 상태면 그 문구를, 시작할 수 있으면 null을 준다(시안 v6, 2026-11-11 팀 결정).
+/// 네이티브 `StatusRules.watchStartProblem`과 같은 규칙이다. 근무 시작 화면(설문)을 열기 전에 미리 막아,
+/// 설문을 다 쓴 뒤에 막히지 않게 한다. 네이티브도 기록 직전에 다시 본다.
+String? workStartWatchProblem(WorkerVitals vitals, DateTime now) {
+  final received = vitals.lastReceivedAt;
+  if (received == null || now.difference(received) > disconnectedAfter) {
+    return '워치가 연결되어 있지 않습니다. 워치 연결·착용 상태를 먼저 확인해 주세요.';
+  }
+  final worn = vitals.worn;
+  if (worn == null) return '워치 착용 상태를 아직 받지 못했습니다. 잠시 뒤 다시 눌러 주세요.';
+  if (!worn) return '워치를 착용해야 근무를 시작할 수 있습니다. 워치 착용을 확인해 주세요.';
+  return null;
+}
 
 /// 시각을 HH:mm으로 적는다.
 String _hourMinute(DateTime time) =>
@@ -21,6 +37,16 @@ class WorkCard extends StatelessWidget {
     if (error != null && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
     }
+  }
+
+  /// 근무 시작: 워치가 연결·착용돼 있으면 근무 시작 화면(구역·설문)을 열고, 아니면 이유를 알려 준다.
+  void _openWorkStart(BuildContext context) {
+    final problem = workStartWatchProblem(WorkerVitalsController.instance.vitals, DateTime.now());
+    if (problem != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(problem)));
+      return;
+    }
+    openWorkStart(context);
   }
 
   /// 근무 종료는 워치 측정을 멈추므로 한 번 더 묻는다.
@@ -50,7 +76,8 @@ class WorkCard extends StatelessWidget {
             child: FilledButton(
               // 동의 전에는 근무를 시작할 수 없다(2026-11-05 결정, 서버도 거부한다).
               // 7단계부터 바로 시작하지 않고 근무 시작 화면(구역·건강 설문, 선택 반응 검사)을 연다.
-              onPressed: state.consent && !busy ? () => openWorkStart(context) : null,
+              // 워치 연결·착용은 누를 때 본다(시안 v6). 버튼을 끄지 않고 이유를 알려 주기 위해서다.
+              onPressed: state.consent && !busy ? () => _openWorkStart(context) : null,
               child: const Text('근무 시작'),
             ),
           ),

@@ -33,8 +33,15 @@ public interface AlertRepository extends JpaRepository<Alert, Long> {
             @Param("status") Alert.AlertStatus status, @Param("from") Instant from, @Param("to") Instant to,
             Pageable pageable);
 
-    /** 상태별 알림 수. 현황 화면의 '확인 필요' 수에 쓴다. */
+    /** 상태별 알림 수. 현황 화면의 '확인 필요'·'대응 중' 알림 수에 쓴다. */
     long countByAlertStatus(Alert.AlertStatus status);
+
+    /**
+     * [status] 상태 알림이 있는 작업자 번호(중복 없음). 현황 화면의 '확인 필요' 작업자 수를 셀 때 쓴다(시안 v6, 2026-11-11).
+     * 한 작업자에게 확인 전 알림이 여러 건이어도 한 명으로 센다.
+     */
+    @Query("select distinct a.userId from Alert a where a.alertStatus = :status")
+    List<Long> findUserIdsByAlertStatus(@Param("status") Alert.AlertStatus status);
 
     /** 알림을 잠그고 읽는다. 관리자 두 명이 동시에 처리해도 한 번씩만 반영되게 한다. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)

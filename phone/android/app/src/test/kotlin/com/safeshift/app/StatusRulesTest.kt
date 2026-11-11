@@ -30,6 +30,18 @@ class StatusRulesTest {
     }
 
     @Test
+    fun workStartNeedsConnectedAndWornWatch() {
+        // 시안 v6(2026-11-11): 20초 안에 받았고 착용이면 시작할 수 있다.
+        assertNull(StatusRules.watchStartProblem(true, now - 20_000, now))
+        // 받은 적이 없거나 20초를 넘겼으면 연결 문구.
+        assertEquals(true, StatusRules.watchStartProblem(true, null, now)?.contains("연결"))
+        assertEquals(true, StatusRules.watchStartProblem(true, now - 20_001, now)?.contains("연결"))
+        // 연결돼 있어도 착용을 모르거나 벗었으면 시작하지 않는다.
+        assertEquals(true, StatusRules.watchStartProblem(null, now - 1_000, now)?.contains("아직"))
+        assertEquals(true, StatusRules.watchStartProblem(false, now - 1_000, now)?.contains("착용"))
+    }
+
+    @Test
     fun lowBatteryOpensAtTenAndClosesAtFifteenOrCharging() {
         assertEquals(setOf(Reasons.LOW_BATTERY), eval(normal.copy(batteryPercent = 10)))
         assertEquals(emptySet<String>(), eval(normal.copy(batteryPercent = 11)))

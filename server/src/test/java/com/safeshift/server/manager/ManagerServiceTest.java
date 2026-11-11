@@ -67,6 +67,8 @@ class ManagerServiceTest {
         given(zones.findAll()).willReturn(List.of(zone(100L, "A동 상차"), zone(200L, "B동 분류")));
         given(users.findAllById(anyCollection())).willReturn(List.of(w1, w2, w3, manager));
         given(alerts.countByAlertStatus(Alert.AlertStatus.OPEN)).willReturn(4L);
+        // 확인 전 알림이 있는 작업자는 w1과 w2(같은 사람의 여러 건은 저장소가 하나로 준다).
+        given(alerts.findUserIdsByAlertStatus(Alert.AlertStatus.OPEN)).willReturn(List.of(1L, 2L));
         service = new ManagerService(users, statuses, shifts, zones, alerts, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
@@ -137,12 +139,15 @@ class ManagerServiceTest {
         assertThat(all.offWrist()).isEqualTo(1);
         assertThat(all.phaseCounts()).containsEntry(WorkPhase.BREAK, 1).containsEntry(WorkPhase.BEFORE_WORK, 1);
         assertThat(all.openAlerts()).isEqualTo(4L);
+        assertThat(all.reviewNeededWorkers()).isEqualTo(2);
 
         var zoneB = service.dashboard(200L);
         assertThat(zoneB.totalWorkers()).isEqualTo(1);
         assertThat(zoneB.warning()).isZero();
-        // 알림 수는 구역과 상관없이 센다.
+        // 알림 건수는 구역과 상관없이 세고, 확인 필요 작업자 수는 보는 구역 안에서만 센다(시안 v6).
         assertThat(zoneB.openAlerts()).isEqualTo(4L);
+        assertThat(zoneB.reviewNeededWorkers()).isEqualTo(1);
+        assertThat(service.dashboard(999L).reviewNeededWorkers()).isZero();
     }
 
     @Test
@@ -180,7 +185,8 @@ class ManagerServiceTest {
         given(alerts.findForUpdate(5L)).willReturn(Optional.of(alert));
 
         service.updateAlert(8L, 5L, Alert.AlertStatus.ACKNOWLEDGED, null, null);
-        var resolved = service.updateAlert(9L, 5L, Alert.AlertStatus.RESOLVED, Alert.ResolutionResult.HANDED_OVER, null);
+        var resolved = service.updateAlert(9L, 5L, Alert.AlertStatus.RESOLVED, Alert.ResolutionResult.HANDED_OVER,
+                "보건실로 인계");
 
         assertThat(resolved.acknowledgedByName()).isEqualTo("관리자2");
         assertThat(resolved.resolvedByName()).isEqualTo("관리자");
@@ -191,17 +197,36 @@ class ManagerServiceTest {
         Alert alert = openAlert(5L);
         given(alerts.findForUpdate(5L)).willReturn(Optional.of(alert));
 
-        assertFails(HttpStatus.BAD_REQUEST, () -> service.updateAlert(9L, 5L, Alert.AlertStatus.RESOLVED, null, null));
+        assertFails(HttpStatus.BAD_REQUEST,
+                () -> service.updateAlert(9L, 5L, Alert.AlertStatus.RESOLVED, null, "메모"));
         assertFails(HttpStatus.BAD_REQUEST, () -> service.updateAlert(9L, 5L, Alert.AlertStatus.OPEN, null, null));
 
         // 확인을 건너뛰고 바로 대응 완료하면 확인도 같은 사람·시각으로 채운다.
-        var resolved = service.updateAlert(9L, 5L, Alert.AlertStatus.RESOLVED, Alert.ResolutionResult.FALSE_ALARM, null);
+        var resolved = service.updateAlert(9L, 5L, Alert.AlertStatus.RESOLVED, Alert.ResolutionResult.FALSE_ALARM,
+                "워치를 다시 차고 정상 수신 확인");
         assertThat(resolved.acknowledgedAt()).isEqualTo(NOW);
 
         assertFails(HttpStatus.CONFLICT,
                 () -> service.updateAlert(9L, 5L, Alert.AlertStatus.ACKNOWLEDGED, null, null));
         assertFails(HttpStatus.NOT_FOUND,
                 () -> service.updateAlert(9L, 6L, Alert.AlertStatus.ACKNOWLEDGED, null, null));
+    }
+
+    @Test
+    void resolveNeedsNote() {
+        // 대응 완료 메모는 필수다(시안 v6, 2026-11-11 팀 결정). 없거나 빈칸뿐이면 400이고 알림은 그대로다.
+        Alert alert = openAlert(5L);
+        given(alerts.findForUpdate(5L)).willReturn(Optional.of(alert));
+
+        assertFails(HttpStatus.BAD_REQUEST, () -> service.updateAlert(9L, 5L, Alert.AlertStatus.RESOLVED,
+                Alert.ResolutionResult.REST_CHECKED, null));
+        assertFails(HttpStatus.BAD_REQUEST, () -> service.updateAlert(9L, 5L, Alert.AlertStatus.RESOLVED,
+                Alert.ResolutionResult.REST_CHECKED, "   "));
+        assertThat(alert.getAlertStatus()).isEqualTo(Alert.AlertStatus.OPEN);
+
+        // 확인은 여전히 메모 없이 할 수 있다.
+        var acked = service.updateAlert(9L, 5L, Alert.AlertStatus.ACKNOWLEDGED, null, null);
+        assertThat(acked.alertStatus()).isEqualTo(Alert.AlertStatus.ACKNOWLEDGED);
     }
 
     @Test
