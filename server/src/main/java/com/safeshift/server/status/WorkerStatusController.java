@@ -54,10 +54,11 @@ public class WorkerStatusController {
      * POST /api/worker/heartbeat 요청. 본문이 없어도 된다. 7단계부터 워치 배터리(0~100)와 충전 여부,
      * 폰이 그 값을 받은 시각, 폰이 워치 데이터를 마지막으로 받은 시각을 더한다(모두 폰 시각, 생략 가능).
      * 배터리가 범위를 벗어나도 400으로 거절하지 않는다(PR #46 리뷰 2). 하트비트 시각과 동의 응답을 잃지 않게
-     * 서비스가 그 값만 없는 것으로 본다.
+     * 서비스가 그 값만 없는 것으로 본다. sentAt은 폰이 하트비트를 보낸 폰 시각이며, 서버는 이것으로 폰 시각을 서버
+     * 시계로 고쳐 저장한다(PR #51 리뷰 8, 생략 가능).
      */
     record HeartbeatRequest(Boolean watchConnected, Integer watchBattery, Boolean watchCharging,
-            Instant watchBatteryAt, Instant watchLastReceivedAt) {
+            Instant watchBatteryAt, Instant watchLastReceivedAt, Instant sentAt) {
     }
 
     /** 하트비트 응답. 폰은 consentAgreed가 거짓이면 저장을 멈추고 다시 동의 알림을 띄운다(7단계). */
@@ -87,9 +88,10 @@ public class WorkerStatusController {
     public ApiResponse<HeartbeatResponse> heartbeat(@AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody(required = false) HeartbeatRequest request) {
         WorkerStatusService.HeartbeatInput input = request == null
-                ? new WorkerStatusService.HeartbeatInput(null, null, null, null, null)
+                ? new WorkerStatusService.HeartbeatInput(null, null, null, null, null, null)
                 : new WorkerStatusService.HeartbeatInput(request.watchConnected(), request.watchBattery(),
-                        request.watchCharging(), request.watchBatteryAt(), request.watchLastReceivedAt());
+                        request.watchCharging(), request.watchBatteryAt(), request.watchLastReceivedAt(),
+                        request.sentAt());
         boolean consentAgreed = service.heartbeat(Long.parseLong(jwt.getSubject()), input);
         return ApiResponse.ok(new HeartbeatResponse(consentAgreed));
     }

@@ -249,16 +249,16 @@ class WorkerStatusServiceTest {
         given(statuses.findForUpdate(7L)).willReturn(Optional.empty());
         given(statuses.saveAndFlush(any(WorkerStatus.class))).willAnswer(call -> call.getArgument(0));
 
-        service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, null, null, null, null));
+        service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, null, null, null, null, null));
 
         verify(statuses).saveAndFlush(any(WorkerStatus.class));
     }
 
     @Test
     void heartbeatKeepsBatteryWhenMissingAndReturnsConsent() {
-        boolean before = service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, 55, false, T1, T2));
+        boolean before = service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, 55, false, T1, T2, null));
         user.agreeConsent(T1);
-        boolean after = service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, null, null, null, null));
+        boolean after = service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, null, null, null, null, null));
 
         assertThat(before).isFalse();
         assertThat(after).isTrue();
@@ -308,8 +308,8 @@ class WorkerStatusServiceTest {
     @Test
     void heartbeatIgnoresOutOfRangeBatteryAndFillsMissingTime() {
         // PR #46 리뷰 2: 범위 밖 배터리는 하트비트를 거절하지 않고 그 값만 버린다.
-        service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, 55, false, T1, null));
-        boolean agreed = service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, -1, true, T2, null));
+        service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, 55, false, T1, null, null));
+        boolean agreed = service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, -1, true, T2, null, null));
 
         assertThat(agreed).isFalse();
         assertThat(row.getLastHeartbeatAt()).isEqualTo(NOW);
@@ -317,8 +317,45 @@ class WorkerStatusServiceTest {
         assertThat(row.getWatchBatteryAt()).isEqualTo(T1);
 
         // PR #46 리뷰 4: 배터리 시각이 없으면 서버 시각으로 채운다(null로 덮지 않음).
-        service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, 40, true, null, null));
+        service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, 40, true, null, null, null));
         assertThat(row.getWatchBattery()).isEqualTo(40);
         assertThat(row.getWatchBatteryAt()).isEqualTo(NOW);
+    }
+
+    @Test
+    void breakEndAndWorkEndAreAcceptedAfterConsentIsRevoked() {
+        // PR #51 리뷰 1: 근무 중에 동의가 풀려도(V6) 휴게 끝·근무 종료는 받아 근무가 서버에 끝나지 않은 채 남지 않는다.
+        user.agreeConsent(T1);
+        Instant start = NOW.minusSeconds(600);
+        phase(WorkPhase.WORKING, WorkEvent.WORK_START, 1L, start, 1);
+        phase(WorkPhase.BREAK, WorkEvent.BREAK_START, null, start.plusSeconds(60), 2);
+        ReflectionTestUtils.setField(user, "consentAgreed", false);
+
+        assertThat(phase(WorkPhase.WORKING, WorkEvent.BREAK_END, null, start.plusSeconds(120), 3)).isTrue();
+        assertThat(phase(WorkPhase.OFF_WORK, WorkEvent.WORK_END, null, start.plusSeconds(300), 4)).isTrue();
+
+        assertThat(savedShifts.get(1L).getEndedAt()).isEqualTo(start.plusSeconds(300));
+        assertThat(savedShifts.get(1L).getBreakSeconds()).isEqualTo(60);
+        // 다음 근무를 여는 것은 여전히 막는다.
+        assertFails(HttpStatus.FORBIDDEN, () -> phase(WorkPhase.WORKING, WorkEvent.WORK_START, 1L, NOW, 5));
+    }
+
+    @Test
+    void heartbeatConvertsPhoneTimesToServerClock() {
+        // PR #51 리뷰 8: 폰 시계가 서버보다 90초 느리면 폰 시각에 90초를 더해 서버 시계로 저장한다.
+        Instant phoneNow = NOW.minusSeconds(90);
+        service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, 50, false,
+                phoneNow.minusSeconds(10), phoneNow.minusSeconds(5), phoneNow));
+
+        assertThat(row.getWatchLastReceivedAt()).isEqualTo(NOW.minusSeconds(5));
+        assertThat(row.getWatchBatteryAt()).isEqualTo(NOW.minusSeconds(10));
+    }
+
+    @Test
+    void phoneTimeAheadOfServerNeverPassesReceiveTime() {
+        // 폰 시각이 보낸 시각보다 뒤(잘못된 값)여도 서버가 받은 시각을 넘지 않는다.
+        assertThat(WorkerStatusService.toServerClock(NOW.plusSeconds(30), NOW, NOW)).isEqualTo(NOW);
+        // sentAt이 없으면(7단계 초기 앱) 그대로 둔다.
+        assertThat(WorkerStatusService.toServerClock(T1, null, NOW)).isEqualTo(T1);
     }
 }

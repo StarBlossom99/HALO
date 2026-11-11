@@ -53,9 +53,12 @@ public class WorkerStatusService {
         this.clock = clock;
     }
 
-    /** 하트비트로 받은 워치 값. 모두 생략할 수 있다. 시각은 폰 기준이다. */
+    /**
+     * 하트비트로 받은 워치 값. 모두 생략할 수 있다. 시각은 폰 기준이고, [sentAt]은 폰이 이 하트비트를 보낸 폰 시각이다
+     * (PR #51 리뷰 8, 있으면 서버가 폰 시각을 서버 시계로 고쳐 저장한다).
+     */
     public record HeartbeatInput(Boolean watchConnected, Integer watchBattery, Boolean watchCharging,
-            Instant watchBatteryAt, Instant watchLastReceivedAt) {
+            Instant watchBatteryAt, Instant watchLastReceivedAt, Instant sentAt) {
     }
 
     /** 상태 보고 결과. 버린 보고면 applied가 거짓이고, alerted는 이번에 알림 기록을 만든 사유다. */
@@ -98,10 +101,12 @@ public class WorkerStatusService {
      * 근무 단계 보고를 반영하고 반영했는지 돌려준다. [workEvent]는 폰이 누른 버튼이고 7단계 이전 앱은 보내지 않는다.
      * [zoneId]는 근무 시작 설문의 구역이다.
      *
-     * 근무 시작(WORKING, 또는 근무 밖에서 근무를 여는 보고)은 수집 동의가 있어야 하고(2026-11-05 결정), 없으면 403에
-     * data.code = CONSENT_REQUIRED를 싣는다(7단계). 이 검사는 오래되었거나 이미 받은 보고를 버린 뒤에 한다(PR #46 리뷰 1):
-     * 이미 반영한 근무 시작이 동의가 풀린 뒤 다시 와도 403이 아니라 applied=false로 버려야, 폰이 근무 단계를 되돌려
-     * 서버(근무 중)와 어긋나지 않는다. 동의는 철회 기능이 없어 휴게에서 돌아올 때도 같은 검사로 충분하다.
+     * 근무를 여는 보고(실질 WORK_START: 근무 시작 버튼, 또는 근무 밖에서 근무 중·휴게로 가는 보고)는 수집 동의가 있어야 하고
+     * (2026-11-05 결정), 없으면 403에 data.code = CONSENT_REQUIRED를 싣는다(7단계). 휴게 시작·끝과 근무 종료는 이미 연
+     * 근무 안의 일이라 동의가 없어도 받는다(PR #51 리뷰 1): V6처럼 근무 중에 동의가 풀려도 근무가 서버에 끝나지 않은 채
+     * 남거나 폰이 근무를 되돌리지 않게 한다. 동의가 없는 동안 폰은 워치 데이터를 저장하지 않으므로 측정은 멈춰 있다.
+     * 이 검사는 오래되었거나 이미 받은 보고를 버린 뒤에 한다(PR #46 리뷰 1): 이미 반영한 근무 시작이 동의가 풀린 뒤 다시
+     * 와도 403이 아니라 applied=false로 버린다.
      */
     @Transactional
     public boolean reportPhase(long userId, WorkPhase phase, WorkEvent workEvent, Long zoneId, Instant changedAt,
@@ -116,7 +121,7 @@ public class WorkerStatusService {
             return false;
         }
         WorkEvent event = effectiveEvent(row.getPhase(), phase, workEvent);
-        if ((phase == WorkPhase.WORKING || event == WorkEvent.WORK_START) && !user.isConsentAgreed()) {
+        if (event == WorkEvent.WORK_START && !user.isConsentAgreed()) {
             throw new ApiException(HttpStatus.FORBIDDEN, "수집 동의 후 근무를 시작할 수 있습니다", CONSENT_REQUIRED);
         }
         if (event != null) {
@@ -210,10 +215,26 @@ public class WorkerStatusService {
         if (battery != null && (battery < 0 || battery > 100)) {
             battery = null;
         }
-        Instant batteryAt = input.watchBatteryAt() != null ? input.watchBatteryAt() : now;
+        // 폰 시각을 서버 시계로 고친다(PR #51 리뷰 8). 관리자 화면의 "N시 N분부터 수신 없음"은 이 값과 서버가 받은 하트비트
+        // 시각을 비교하므로 두 시계가 섞이면 폰 시계가 느린 폰은 늘 수신 없음으로, 빠른 폰은 끊김을 놓친다.
+        Instant batteryAt = input.watchBatteryAt() != null ? toServerClock(input.watchBatteryAt(), input.sentAt(), now) : now;
         row.watchBattery(battery, input.watchCharging(), batteryAt);
-        row.watchLastReceived(input.watchLastReceivedAt());
+        Instant lastReceived = input.watchLastReceivedAt();
+        row.watchLastReceived(lastReceived == null ? null : toServerClock(lastReceived, input.sentAt(), now));
         return user.isConsentAgreed();
+    }
+
+    /**
+     * 폰 시각 [phoneTime]을 서버 시계로 고친다. 폰이 보낸 시각 [sentAt]과 서버가 받은 시각 [now]의 차이를 시계 차이로 본다
+     * (전송 시간이 그 안에 섞이지만 하트비트는 1분 주기라 판정에 영향이 없다). [sentAt]이 없으면(7단계 초기 앱) 그대로 둔다.
+     * 폰 시각이 받은 시각보다 뒤로 가지 않게 [now]를 넘지 않는다.
+     */
+    static Instant toServerClock(Instant phoneTime, Instant sentAt, Instant now) {
+        if (sentAt == null) {
+            return phoneTime;
+        }
+        Instant corrected = phoneTime.plus(Duration.between(sentAt, now));
+        return corrected.isAfter(now) ? now : corrected;
     }
 
     /**
