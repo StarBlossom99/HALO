@@ -10,6 +10,7 @@ reports_dir: reports/bike
 # 자전거 탄 날 → B1, B2 … (수집한 날만 순서대로). 세트 ID 는 P1_B1_1 처럼 나옴
 days:
   "2026-11-10": B1
+  "2026-11-11": B2
 
 participants:
   P1: ["4ad4965f"]   # Galaxy Watch8 (RETT)
