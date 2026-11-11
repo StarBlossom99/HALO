@@ -12,7 +12,10 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-/** 작업자 한 명의 현재 상태, 열린 사유, 근무 단계, 마지막 하트비트. 이력은 두지 않는다. */
+/**
+ * 작업자 한 명의 현재 상태, 열린 사유, 근무 단계, 마지막 하트비트, 워치 배터리. 상태 이력은 두지 않고,
+ * 근무 이력은 work_shifts에 두며 진행 중인 근무만 [shiftId]로 가리킨다(7단계).
+ */
 @Entity
 @Table(name = "worker_status")
 public class WorkerStatus {
@@ -56,6 +59,24 @@ public class WorkerStatus {
 
     @Column(name = "watch_connected")
     private Boolean watchConnected;
+
+    // 진행 중인 근무(work_shifts). 근무가 끝나면 null이다. "끝나지 않은 근무는 한 사람에 하나"를 이 열과 행 잠금으로 지킨다.
+    @Column(name = "shift_id")
+    private Long shiftId;
+
+    // 워치 배터리 %(0~100)와 충전 여부, 폰이 그 값을 받은 시각(폰 기준, V6). 하트비트에 없으면 앞 값을 둔다.
+    @Column(name = "watch_battery", columnDefinition = "TINYINT")
+    private Integer watchBattery;
+
+    @Column(name = "watch_charging")
+    private Boolean watchCharging;
+
+    @Column(name = "watch_battery_at")
+    private Instant watchBatteryAt;
+
+    // 폰이 워치 데이터를 마지막으로 받은 시각(폰 기준, V6). 관리자 화면의 "N시 N분부터 수신 없음"에 쓴다.
+    @Column(name = "watch_last_received_at")
+    private Instant watchLastReceivedAt;
 
     /** JPA 전용 기본 생성자. */
     protected WorkerStatus() {
@@ -106,6 +127,31 @@ public class WorkerStatus {
         this.watchConnected = watchConnected;
     }
 
+    /**
+     * 하트비트에 실려 온 워치 배터리를 남긴다(V6). 배터리 %가 없으면(옛 앱, 워치 값을 아직 못 받음)
+     * 배터리 세 값을 모두 그대로 두어, 값과 그 시각이 서로 다른 때의 것으로 섞이지 않게 한다.
+     */
+    public void watchBattery(Integer battery, Boolean charging, Instant at) {
+        if (battery == null) {
+            return;
+        }
+        this.watchBattery = battery;
+        this.watchCharging = charging;
+        this.watchBatteryAt = at;
+    }
+
+    /** 폰이 워치 데이터를 마지막으로 받은 시각을 남긴다. 없으면 앞 값을 둔다. */
+    public void watchLastReceived(Instant at) {
+        if (at != null) {
+            this.watchLastReceivedAt = at;
+        }
+    }
+
+    /** 진행 중인 근무를 [shiftId]로 바꾼다. 근무가 끝나면 null이다. */
+    public void linkShift(Long shiftId) {
+        this.shiftId = shiftId;
+    }
+
     /** 저장된 열린 사유 목록. 저장 순서를 지킨다. */
     public Set<ReasonCode> openReasons() {
         if (reasons.isEmpty()) {
@@ -142,5 +188,25 @@ public class WorkerStatus {
 
     public Boolean getWatchConnected() {
         return watchConnected;
+    }
+
+    public Long getShiftId() {
+        return shiftId;
+    }
+
+    public Integer getWatchBattery() {
+        return watchBattery;
+    }
+
+    public Boolean getWatchCharging() {
+        return watchCharging;
+    }
+
+    public Instant getWatchBatteryAt() {
+        return watchBatteryAt;
+    }
+
+    public Instant getWatchLastReceivedAt() {
+        return watchLastReceivedAt;
     }
 }

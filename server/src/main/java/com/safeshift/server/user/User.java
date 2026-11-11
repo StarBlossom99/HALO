@@ -51,6 +51,14 @@ public class User {
     @Column(name = "watch_node_id")
     private String watchNodeId;
 
+    // 관리자의 담당 구역(V6). 관리자 화면이 처음에 이 구역의 작업자를 보여 준다. 작업자와 담당 구역 없는 관리자는 null이다.
+    @Column(name = "managed_zone_id")
+    private Long managedZoneId;
+
+    // 출생연도(V6). 작업자 '내 정보'의 나이 표시와 13단계 최소 안전선(180 − 나이)에 쓴다. 나이는 폰이 계산한다.
+    @Column(name = "birth_year", columnDefinition = "SMALLINT")
+    private Integer birthYear;
+
     /** JPA 전용 기본 생성자. */
     protected User() {
     }
@@ -81,6 +89,11 @@ public class User {
     /** 계정의 워치를 [nodeId]로 등록한다. 이전 워치는 덮어쓴다. */
     public void registerWatch(String nodeId) {
         this.watchNodeId = nodeId;
+    }
+
+    /** 관리자의 담당 구역을 [zoneId]로 바꾼다. null이면 담당 구역 없음(처음부터 전체)이다. */
+    public void assignManagedZone(Long zoneId) {
+        this.managedZoneId = zoneId;
     }
 
     public Long getId() {
@@ -121,5 +134,13 @@ public class User {
 
     public String getWatchNodeId() {
         return watchNodeId;
+    }
+
+    public Long getManagedZoneId() {
+        return managedZoneId;
+    }
+
+    public Integer getBirthYear() {
+        return birthYear;
     }
 }

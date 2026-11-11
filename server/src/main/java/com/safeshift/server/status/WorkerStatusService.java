@@ -2,6 +2,7 @@ package com.safeshift.server.status;
 
 import com.safeshift.server.common.ApiException;
 import com.safeshift.server.user.MeService;
+import com.safeshift.server.zone.ZoneRepository;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -14,29 +15,46 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 폰이 보낸 상태·근무 단계·하트비트를 worker_status에 반영하고, 새로 열린 사유로 알림 기록을 만든다. */
+/**
+ * 폰이 보낸 상태·근무 단계·하트비트를 worker_status에 반영하고, 새로 열린 사유로 알림 기록을 만든다.
+ * 7단계부터 근무 단계 보고로 근무 이력(work_shifts)을 만들고 닫으며, 하트비트로 워치 배터리를 받는다.
+ */
 @Service
 public class WorkerStatusService {
 
     // 같은 작업자·같은 사유의 알림을 다시 만들지 않는 시간(docs/guide.md "같은 사유 재알림 억제").
     static final Duration REALERT_SUPPRESS = Duration.ofMinutes(5);
 
+    // 동의가 없어 근무 시작을 거절할 때 응답 data.code. 폰은 이 값을 보고 근무 단계를 되돌린다(docs/guide.md "다시 동의 전의 틈").
+    public static final String CONSENT_REQUIRED = "CONSENT_REQUIRED";
+
     private final WorkerStatusRepository statuses;
     private final AlertRepository alerts;
+    private final WorkShiftRepository shifts;
+    private final ZoneRepository zones;
     private final MeService meService;
     private final Clock clock;
 
     @Autowired
-    public WorkerStatusService(WorkerStatusRepository statuses, AlertRepository alerts, MeService meService) {
-        this(statuses, alerts, meService, Clock.systemUTC());
+    public WorkerStatusService(WorkerStatusRepository statuses, AlertRepository alerts, WorkShiftRepository shifts,
+            ZoneRepository zones, MeService meService) {
+        this(statuses, alerts, shifts, zones, meService, Clock.systemUTC());
     }
 
     /** 테스트에서 서버 시각을 고정할 때 쓴다. */
-    WorkerStatusService(WorkerStatusRepository statuses, AlertRepository alerts, MeService meService, Clock clock) {
+    WorkerStatusService(WorkerStatusRepository statuses, AlertRepository alerts, WorkShiftRepository shifts,
+            ZoneRepository zones, MeService meService, Clock clock) {
         this.statuses = statuses;
         this.alerts = alerts;
+        this.shifts = shifts;
+        this.zones = zones;
         this.meService = meService;
         this.clock = clock;
+    }
+
+    /** 하트비트로 받은 워치 값. 모두 생략할 수 있다. 시각은 폰 기준이다. */
+    public record HeartbeatInput(Boolean watchConnected, Integer watchBattery, Boolean watchCharging,
+            Instant watchBatteryAt, Instant watchLastReceivedAt) {
     }
 
     /** 상태 보고 결과. 버린 보고면 applied가 거짓이고, alerted는 이번에 알림 기록을 만든 사유다. */
@@ -76,26 +94,97 @@ public class WorkerStatusService {
     }
 
     /**
-     * 근무 단계 보고를 반영하고 반영했는지 돌려준다. 근무 시작(WORKING)은 수집 동의가 있어야 한다(2026-11-05 결정).
-     * 동의는 철회 기능이 없어 휴게에서 돌아올 때도 같은 검사로 충분하다.
+     * 근무 단계 보고를 반영하고 반영했는지 돌려준다. 근무 시작(WORKING)은 수집 동의가 있어야 하고(2026-11-05 결정),
+     * 없으면 403에 data.code = CONSENT_REQUIRED를 싣는다(7단계). 동의는 철회 기능이 없어 휴게에서 돌아올 때도 같은
+     * 검사로 충분하다. [workEvent]는 폰이 누른 버튼이고 7단계 이전 앱은 보내지 않는다. [zoneId]는 근무 시작 설문의 구역이다.
      */
     @Transactional
-    public boolean reportPhase(long userId, WorkPhase phase, Instant changedAt, String clientEventId) {
+    public boolean reportPhase(long userId, WorkPhase phase, WorkEvent workEvent, Long zoneId, Instant changedAt,
+            String clientEventId) {
+        if (workEvent != null && workEvent.resultPhase() != phase) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "근무 버튼과 근무 단계가 맞지 않습니다");
+        }
         if (phase == WorkPhase.WORKING && !meService.find(userId).isConsentAgreed()) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "수집 동의 후 근무를 시작할 수 있습니다");
+            throw new ApiException(HttpStatus.FORBIDDEN, "수집 동의 후 근무를 시작할 수 있습니다", CONSENT_REQUIRED);
         }
         WorkerStatus row = lockOrCreate(userId);
         if (!row.acceptsPhase(changedAt, clientEventId)) {
             return false;
         }
+        WorkEvent event = workEvent != null ? workEvent : WorkEvent.infer(row.getPhase(), phase);
+        if (event != null) {
+            recordShift(row, event, zoneId, changedAt, clientEventId);
+        }
         row.applyPhase(phase, changedAt, clientEventId);
         return true;
     }
 
-    /** 하트비트를 서버 시각으로 남긴다. 끊김 판정(PHONE_OFFLINE)은 14단계다. */
+    /**
+     * 반영하기로 한 근무 단계 보고로 근무 이력을 바꾼다(docs/guide.md "근무 이력 규칙"). [row]는 아직 이전 단계와
+     * 그 시각을 들고 있다. worker_status 행 잠금 안에서 불리므로 같은 작업자의 보고가 겹치지 않는다.
+     */
+    private void recordShift(WorkerStatus row, WorkEvent event, Long zoneId, Instant at, String clientEventId) {
+        boolean wasOnBreak = row.getPhase() == WorkPhase.BREAK;
+        WorkShift current = row.getShiftId() == null ? null : shifts.findById(row.getShiftId()).orElse(null);
+        switch (event) {
+            case WORK_START -> {
+                // 폰 시계가 뒤로 가는 경우처럼 버리는 규칙을 빠져나온 재전송. 근무를 두 번 만들지 않는다.
+                if (shifts.existsByStartEventId(clientEventId)) {
+                    return;
+                }
+                // 앞 근무가 남아 있으면 종료 보고를 잃은 것으로 보고 이번 시각으로 닫는다.
+                if (current != null) {
+                    closeShift(current, wasOnBreak, row.getPhaseChangedAt(), at);
+                }
+                WorkShift created = shifts.save(new WorkShift(row.getUserId(), knownZone(zoneId), clientEventId, at));
+                row.linkShift(created.getId());
+            }
+            case BREAK_START -> {
+                // 휴게 시작 시각은 phase_changed_at에 남으므로 이력은 바꾸지 않는다.
+            }
+            case BREAK_END -> {
+                // 휴게 시작 보고를 잃었으면(이전 단계가 BREAK가 아님) 길이를 알 수 없어 더하지 않는다.
+                if (current != null && wasOnBreak) {
+                    current.addBreak(row.getPhaseChangedAt(), at);
+                }
+            }
+            case WORK_END -> {
+                // 근무가 비어 있으면(V5 배포 때 이미 근무 중이던 작업자) 이력만 건너뛴다.
+                if (current != null) {
+                    closeShift(current, wasOnBreak, row.getPhaseChangedAt(), at);
+                }
+                row.linkShift(null);
+            }
+        }
+    }
+
+    /** 근무를 [at]으로 닫는다. 휴게 중이었으면 휴게 시작([breakFrom])부터의 길이도 더한다. */
+    private static void closeShift(WorkShift shift, boolean wasOnBreak, Instant breakFrom, Instant at) {
+        if (wasOnBreak) {
+            shift.addBreak(breakFrom, at);
+        }
+        shift.end(at);
+    }
+
+    /**
+     * 있는 구역 번호면 그대로, 없거나 모르는 번호면 null. 폰 outbox가 400 보고를 버려 근무 단계까지 잃으므로 거절하지 않는다.
+     * 꺼진 구역도 받는다(폰 구역 캐시가 늦을 수 있다).
+     */
+    private Long knownZone(Long zoneId) {
+        return zoneId != null && zones.existsById(zoneId) ? zoneId : null;
+    }
+
+    /**
+     * 하트비트를 서버 시각으로 남기고 워치 배터리·마지막 워치 수신 시각을 반영한 뒤 그 계정의 동의 여부를 돌려준다.
+     * 폰은 거짓을 받으면 앱을 열지 않아도 저장을 멈추고 다시 동의 알림을 띄운다(7단계). 끊김 판정(PHONE_OFFLINE)은 14단계다.
+     */
     @Transactional
-    public void heartbeat(long userId, Boolean watchConnected) {
-        lockOrCreate(userId).heartbeat(clock.instant(), watchConnected);
+    public boolean heartbeat(long userId, HeartbeatInput input) {
+        WorkerStatus row = lockOrCreate(userId);
+        row.heartbeat(clock.instant(), input.watchConnected());
+        row.watchBattery(input.watchBattery(), input.watchCharging(), input.watchBatteryAt());
+        row.watchLastReceived(input.watchLastReceivedAt());
+        return meService.find(userId).isConsentAgreed();
     }
 
     /** 작업자 행을 잠그고 읽는다. 없으면 근무 전·정상 상태로 만든다. */

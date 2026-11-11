@@ -10,7 +10,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
 
-/** 새로 열린 사유 하나의 알림 기록. 처리(확인·완료)는 7단계, 발송은 8단계에서 더한다. */
+/** 새로 열린 사유 하나의 알림 기록. 관리자 처리(확인·대응 완료·처리 결과·메모)는 7단계, 발송은 8단계에서 더한다. */
 @Entity
 @Table(name = "alerts")
 public class Alert {
@@ -65,8 +65,87 @@ public class Alert {
     @Column(name = "resolved_by")
     private Long resolvedBy;
 
+    // 대응 완료 때 관리자가 고르는 처리 결과(V6). 15단계 오알람률을 관리자 기록으로 나눠 볼 때 쓴다.
+    @Enumerated(EnumType.STRING)
+    @Column(name = "resolution_result")
+    private ResolutionResult resolutionResult;
+
+    // 관리자가 남기는 처리 메모(V6, 255자). 사유 문구(message)와 섞지 않는다.
+    @Column(name = "resolution_note")
+    private String resolutionNote;
+
+    /** 대응 완료 때 고르는 처리 결과. 값은 V6 CHECK 제약과 같아야 한다. */
+    public enum ResolutionResult {
+        // 휴식 후 상태 확인
+        REST_CHECKED,
+        // 추가 지원 인계
+        HANDED_OVER,
+        // 오작동·잘못된 요청
+        FALSE_ALARM
+    }
+
     /** JPA 전용 기본 생성자. */
     protected Alert() {
+    }
+
+    /** 관리자 [managerId]가 [at]에 확인했다고 남긴다. 처음 확인한 사람과 시각만 남긴다. */
+    public void acknowledge(Long managerId, Instant at) {
+        if (acknowledgedAt == null) {
+            this.acknowledgedAt = at;
+            this.acknowledgedBy = managerId;
+        }
+        if (alertStatus == AlertStatus.OPEN) {
+            this.alertStatus = AlertStatus.ACKNOWLEDGED;
+        }
+    }
+
+    /** 관리자 [managerId]가 [at]에 대응을 끝냈다고 남긴다. 확인을 건너뛰었으면 확인도 같은 사람·시각으로 채운다. */
+    public void resolve(Long managerId, Instant at, ResolutionResult result) {
+        acknowledge(managerId, at);
+        this.alertStatus = AlertStatus.RESOLVED;
+        this.resolvedAt = at;
+        this.resolvedBy = managerId;
+        this.resolutionResult = result;
+    }
+
+    /** 처리 메모를 바꾼다. null이면 앞 메모를 그대로 둔다. */
+    public void note(String note) {
+        if (note != null) {
+            this.resolutionNote = note;
+        }
+    }
+
+    /** 대응이 끝났거나 자동으로 닫혀 더 처리할 수 없는지. */
+    public boolean isClosed() {
+        return alertStatus == AlertStatus.RESOLVED || alertStatus == AlertStatus.AUTO_CLEARED;
+    }
+
+    public String getMessage() {
+        return message;
+    }
+
+    public Instant getAcknowledgedAt() {
+        return acknowledgedAt;
+    }
+
+    public Long getAcknowledgedBy() {
+        return acknowledgedBy;
+    }
+
+    public Instant getResolvedAt() {
+        return resolvedAt;
+    }
+
+    public Long getResolvedBy() {
+        return resolvedBy;
+    }
+
+    public ResolutionResult getResolutionResult() {
+        return resolutionResult;
+    }
+
+    public String getResolutionNote() {
+        return resolutionNote;
     }
 
     /** 새로 열린 사유의 알림. 문구는 사유 코드에서 정한다. */
