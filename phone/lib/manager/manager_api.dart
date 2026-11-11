@@ -455,6 +455,10 @@ class ManagerApi {
         },
       );
 
+  /// 알림 한 건(8단계). 푸시 알림을 눌러 앱을 열었을 때 그 알림 상세를 띄운다.
+  Future<AlertItem> alert(int alertId) =>
+      _client.get('/api/manager/alerts/$alertId', (data) => AlertItem.fromJson(data as Map<String, dynamic>));
+
   /// 알림을 확인하거나([state] = acknowledged) 대응 완료한다([state] = resolved, [resolution] 필수).
   Future<AlertItem> updateAlert(int alertId, AlertState state, {Resolution? resolution, String? note}) =>
       _client.patch(

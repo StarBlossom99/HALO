@@ -12,6 +12,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,22 +35,25 @@ public class WorkerStatusService {
     private final WorkShiftRepository shifts;
     private final ZoneRepository zones;
     private final MeService meService;
+    // 새 알림을 알리는 이벤트. 커밋 뒤 push/AlertPushService가 받아 관리자에게 FCM을 보낸다(8단계).
+    private final ApplicationEventPublisher events;
     private final Clock clock;
 
     @Autowired
     public WorkerStatusService(WorkerStatusRepository statuses, AlertRepository alerts, WorkShiftRepository shifts,
-            ZoneRepository zones, MeService meService) {
-        this(statuses, alerts, shifts, zones, meService, Clock.systemUTC());
+            ZoneRepository zones, MeService meService, ApplicationEventPublisher events) {
+        this(statuses, alerts, shifts, zones, meService, events, Clock.systemUTC());
     }
 
     /** 테스트에서 서버 시각을 고정할 때 쓴다. */
     WorkerStatusService(WorkerStatusRepository statuses, AlertRepository alerts, WorkShiftRepository shifts,
-            ZoneRepository zones, MeService meService, Clock clock) {
+            ZoneRepository zones, MeService meService, ApplicationEventPublisher events, Clock clock) {
         this.statuses = statuses;
         this.alerts = alerts;
         this.shifts = shifts;
         this.zones = zones;
         this.meService = meService;
+        this.events = events;
         this.clock = clock;
     }
 
@@ -90,7 +94,10 @@ public class WorkerStatusService {
                     userId, reason, now.minus(REALERT_SUPPRESS))) {
                 continue;
             }
-            alerts.save(new Alert(userId, clientEventId, reason, changedAt, now));
+            Alert alert = new Alert(userId, clientEventId, reason, changedAt, now);
+            alerts.save(alert);
+            // 새 알림마다 발송 이벤트를 낸다. 실제 발송은 이 보고가 커밋된 뒤라, 보고가 되돌려지면 보내지 않는다.
+            events.publishEvent(new AlertCreatedEvent(alert.getId()));
             alerted.add(reason);
         }
         row.applyStatus(reasons, changedAt, clientEventId);
@@ -229,7 +236,7 @@ public class WorkerStatusService {
      * (전송 시간이 그 안에 섞이지만 하트비트는 1분 주기라 판정에 영향이 없다). [sentAt]이 없으면(7단계 초기 앱) 그대로 둔다.
      * 폰 시각이 받은 시각보다 뒤로 가지 않게 [now]를 넘지 않는다.
      */
-    static Instant toServerClock(Instant phoneTime, Instant sentAt, Instant now) {
+    public static Instant toServerClock(Instant phoneTime, Instant sentAt, Instant now) {
         if (sentAt == null) {
             return phoneTime;
         }

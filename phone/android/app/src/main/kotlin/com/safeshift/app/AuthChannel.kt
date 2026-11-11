@@ -45,7 +45,7 @@ object AuthChannel {
             val executor = if (call.method == "restore") reader else worker
             executor.execute {
                 val reply = try {
-                    Result.success(handle(AuthSession.get(appContext), call))
+                    Result.success(handle(appContext, AuthSession.get(appContext), call))
                 } catch (e: Exception) {
                     Result.failure(e)
                 }
@@ -62,10 +62,12 @@ object AuthChannel {
     // 모르는 메서드 표시.
     private val NOT_IMPLEMENTED = Any()
 
-    private fun handle(auth: AuthCore, call: MethodCall): Any? = when (call.method) {
+    private fun handle(context: Context, auth: AuthCore, call: MethodCall): Any? = when (call.method) {
         // 앱을 켤 때. 서버 주소를 기억하고 저장된 세션과 마지막 아이디를 돌려준다.
+        // 세션이 있으면 FCM 토큰을 다시 등록한다(8단계). 토큰이 바뀌었거나, 8단계 앱을 처음 깐 뒤 로그인한 채로 켠 경우다.
         "restore" -> {
             call.argument<String>("baseUrl")?.let(auth::configure)
+            FcmToken.sync(context)
             snapshot(auth)
         }
         // 예전 버전이 Flutter에 저장한 세션을 옮긴다.
@@ -80,6 +82,8 @@ object AuthChannel {
                 call.argument<String>("loginId") ?: "",
                 call.argument<String>("password") ?: "",
             )
+            // 로그인했으면 이 폰의 FCM 토큰을 그 계정에 등록한다(8단계). 서버가 같은 토큰을 가진 앞 계정 값은 지운다.
+            if (login.session != null) FcmToken.sync(context)
             mapOf("session" to login.session?.toMap(), "message" to login.message)
         }
         "refresh" -> {
@@ -87,7 +91,9 @@ object AuthChannel {
             mapOf("outcome" to outcome.name, "session" to auth.current()?.toMap())
         }
         "logout" -> {
+            // 서버 로그아웃이 서버의 FCM 토큰도 지운다. 폰의 토큰도 지워, 서버 호출이 실패했어도 이 폰에 알림이 계속 가지 않게 한다.
             auth.logout()
+            FcmToken.forget()
             null
         }
         else -> NOT_IMPLEMENTED

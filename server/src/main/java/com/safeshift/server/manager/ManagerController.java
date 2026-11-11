@@ -13,6 +13,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -58,6 +59,12 @@ public class ManagerController {
         return ApiResponse.ok(service.worker(userId));
     }
 
+    /** 알림 한 건(8단계). 관리자가 푸시 알림을 눌러 앱을 열면 그 알림 상세를 띄울 때 쓴다. 없으면 404다. */
+    @GetMapping("/alerts/{alertId}")
+    public ApiResponse<ManagerService.AlertView> alert(@PathVariable long alertId) {
+        return ApiResponse.ok(service.alert(alertId));
+    }
+
     /** 알림 목록(최신순, 커서 페이지). 기간은 서버 수신 시각 기준 from 이상 to 미만이다. */
     @GetMapping("/alerts")
     public ApiResponse<ManagerService.AlertPage> alerts(@RequestParam(required = false) Long cursor,
@@ -69,6 +76,20 @@ public class ManagerController {
     }
 
     /** 알림 확인·대응 완료. 처리자는 토큰의 관리자다. */
+    /**
+     * POST /api/manager/alerts/{alertId}/delivered 요청(8단계). receivedAt은 관리자 폰이 푸시를 받은 폰 시각,
+     * sentAt은 이 보고를 보낸 폰 시각이다. 서버가 둘의 차이로 폰 시계를 서버 시계로 고친다(하트비트와 같은 방식).
+     */
+    record DeliveredRequest(@NotNull Instant receivedAt, Instant sentAt) {
+    }
+
+    /** 관리자 폰이 알림 푸시를 받았다고 보고한다. 처음 보고만 `delivered_at`에 남는다(통보 지연 측정). */
+    @PostMapping("/alerts/{alertId}/delivered")
+    public ApiResponse<ManagerService.DeliveredView> delivered(@PathVariable long alertId,
+            @Valid @RequestBody DeliveredRequest request) {
+        return ApiResponse.ok(service.markDelivered(alertId, request.receivedAt(), request.sentAt()));
+    }
+
     @PatchMapping("/alerts/{alertId}")
     public ApiResponse<ManagerService.AlertView> updateAlert(@AuthenticationPrincipal Jwt jwt,
             @PathVariable long alertId, @Valid @RequestBody AlertUpdateRequest request) {

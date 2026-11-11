@@ -230,6 +230,34 @@ class ManagerServiceTest {
     }
 
     @Test
+    void firstDeliveryReportIsKeptInServerClock() {
+        // 8단계: 관리자 폰 수신 보고. 폰 시계가 서버보다 2초 빠르면(폰이 보낸 시각이 NOW+2s) 받은 시각도 2초 당겨 저장한다.
+        Alert alert = openAlert(5L);
+        given(alerts.findForUpdate(5L)).willReturn(Optional.of(alert));
+        Instant phoneReceived = NOW.plusMillis(1_500);
+        Instant phoneSent = NOW.plusMillis(2_000);
+
+        var first = service.markDelivered(5L, phoneReceived, phoneSent);
+        var second = service.markDelivered(5L, NOW.plusSeconds(30), NOW.plusSeconds(30));
+
+        assertThat(first.first()).isTrue();
+        assertThat(first.deliveredAt()).isEqualTo(NOW.minusMillis(500));
+        // 두 번째 관리자의 보고는 남기지 않는다(처음 받은 시각으로 지연을 잰다).
+        assertThat(second.first()).isFalse();
+        assertThat(alert.getDeliveredAt()).isEqualTo(NOW.minusMillis(500));
+        assertFails(HttpStatus.NOT_FOUND, () -> service.markDelivered(6L, NOW, NOW));
+    }
+
+    @Test
+    void singleAlertForPushTapOr404() {
+        // 8단계: 푸시 알림을 눌러 연 상세. 작업자 이름이 함께 온다.
+        given(alerts.findById(5L)).willReturn(Optional.of(openAlert(5L)));
+
+        assertThat(service.alert(5L).workerName()).isEqualTo("작업자1");
+        assertFails(HttpStatus.NOT_FOUND, () -> service.alert(6L));
+    }
+
+    @Test
     void acknowledgeWithResultIsRejected() {
         // PR #46 리뷰 5: 확인에 처리 결과를 보내면 저장하지 않고 버리는 대신 400으로 알린다.
         given(alerts.findForUpdate(5L)).willReturn(Optional.of(openAlert(5L)));

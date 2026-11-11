@@ -9,6 +9,7 @@ import com.safeshift.server.status.WorkShift;
 import com.safeshift.server.status.WorkShiftRepository;
 import com.safeshift.server.status.WorkerStatus;
 import com.safeshift.server.status.WorkerStatusRepository;
+import com.safeshift.server.status.WorkerStatusService;
 import com.safeshift.server.user.Role;
 import com.safeshift.server.user.User;
 import com.safeshift.server.user.UserRepository;
@@ -101,6 +102,14 @@ public class ManagerService {
             boolean urgent, Instant occurredAt, Instant receivedAt, Alert.AlertStatus alertStatus,
             Instant acknowledgedAt, String acknowledgedByName, Instant resolvedAt, String resolvedByName,
             Alert.ResolutionResult resolutionResult, String resolutionNote) {
+    }
+
+    /**
+     * 수신 보고 결과(8단계). first는 이 보고가 처음이라 delivered_at에 남았는지, deliveredAt은 저장된 값(서버 시계)이다.
+     * receivedAt·sentAt은 지연을 나눠 볼 수 있게 함께 돌려준다.
+     */
+    public record DeliveredView(Long alertId, boolean first, Instant deliveredAt, Instant receivedAt,
+            Instant sentAt) {
     }
 
     /** 알림 목록 한 쪽. nextCursor가 null이면 마지막 쪽이다. */
@@ -226,6 +235,29 @@ public class ManagerService {
         // 확인한 사람과 완료한 사람이 다를 수 있어 둘 다 읽는다.
         Map<Long, User> names = usersById(namedIds(alert));
         return toView(alert, names);
+    }
+
+    /** 알림 한 건(8단계, 푸시 알림을 눌러 연 상세). 없으면 404다. */
+    @Transactional(readOnly = true)
+    public AlertView alert(long alertId) {
+        Alert alert = alerts.findById(alertId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "알림을 찾을 수 없습니다"));
+        return toView(alert, usersById(namedIds(alert)));
+    }
+
+    /**
+     * 관리자 폰이 알림 [alertId] 푸시를 받았다고 보고한다(8단계). 폰 시각 [phoneReceivedAt]을 [phoneSentAt]과 서버 수신 시각의
+     * 차이로 서버 시계로 고쳐 처음 보고만 `delivered_at`에 남긴다. 고친 값은 보고 전송 시간만큼 늦게 잡힐 수 있어 지연을
+     * 조금 크게 잰다(보수적). 알림 행을 잠가 두 관리자의 동시 보고 중 하나만 남는다. 없는 알림은 404다.
+     */
+    @Transactional
+    public DeliveredView markDelivered(long alertId, Instant phoneReceivedAt, Instant phoneSentAt) {
+        Alert alert = alerts.findForUpdate(alertId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "알림을 찾을 수 없습니다"));
+        Instant at = WorkerStatusService.toServerClock(phoneReceivedAt, phoneSentAt, clock.instant());
+        boolean first = alert.markDelivered(at);
+        return new DeliveredView(alert.getId(), first, alert.getDeliveredAt(), alert.getReceivedAt(),
+                alert.getSentAt());
     }
 
     /** 근무 기록. 최신 시작순 페이지이며 조건(작업자, 구역, 시작 기간)은 생략할 수 있다. [page]는 0부터다. */

@@ -59,6 +59,10 @@ public class User {
     @Column(name = "birth_year", columnDefinition = "SMALLINT")
     private Integer birthYear;
 
+    // 마지막으로 로그인한 폰의 FCM 등록 토큰(V7, 8단계). 로그아웃하면 지운다. 관리자는 알림 푸시, 작업자는 9단계 SOS 해제를 받는다.
+    @Column(name = "fcm_token", length = 512)
+    private String fcmToken;
+
     /** JPA 전용 기본 생성자. */
     protected User() {
     }
@@ -142,5 +146,14 @@ public class User {
 
     public Integer getBirthYear() {
         return birthYear;
+    }
+
+    /** 이 계정 폰의 FCM 토큰을 [token]으로 바꾼다. null이면 지운다(로그아웃). */
+    public void updateFcmToken(String token) {
+        this.fcmToken = token;
+    }
+
+    public String getFcmToken() {
+        return fcmToken;
     }
 }

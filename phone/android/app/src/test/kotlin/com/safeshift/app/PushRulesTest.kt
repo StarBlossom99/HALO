@@ -1,0 +1,73 @@
+package com.safeshift.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 관리자 푸시 규칙(8단계, [PushRules]): 서버 메시지 해석, 같은 알림 두 번 울리지 않기, 알림 제목·번호를 검사한다.
+ * 해석을 잘못하면 알림이 안 뜨고, 중복 판정을 잘못하면 같은 알림이 두 번 울린다(8단계 완료 기준).
+ */
+class PushRulesTest {
+
+    // 서버 AlertPushService.payload와 같은 모양의 메시지.
+    private val data = mapOf(
+        "type" to "ALERT",
+        "alertId" to "31",
+        "userId" to "7",
+        "workerName" to "작업자7",
+        "reasonCode" to "OFF_WRIST",
+        "message" to "워치 미착용",
+        "urgent" to "false",
+        "receivedAt" to "2026-11-11T09:00:00Z",
+        "sentAt" to "2026-11-11T09:00:00.100Z",
+    )
+
+    @Test
+    fun parsesServerAlertMessage() {
+        val push = PushRules.parse(data)!!
+        assertEquals(31L, push.alertId)
+        assertEquals("OFF_WRIST", push.reasonCode)
+        assertFalse(push.urgent)
+        assertEquals("작업자7 · 워치 미착용", PushRules.title(push))
+        assertTrue(PushRules.parse(data + ("urgent" to "true"))!!.urgent)
+    }
+
+    @Test
+    fun otherTypesOrBrokenMessagesAreIgnored() {
+        // 9단계 SOS 해제 같은 다른 종류, 알림 번호나 사유가 없는 메시지는 알림으로 띄우지 않는다.
+        assertNull(PushRules.parse(data + ("type" to "SOS_CLEARED")))
+        assertNull(PushRules.parse(data - "alertId"))
+        assertNull(PushRules.parse(data + ("alertId" to "abc")))
+        assertNull(PushRules.parse(data - "reasonCode"))
+        // 이름이 없으면 제목은 사유 문구만.
+        assertEquals("워치 미착용", PushRules.title(PushRules.parse(data - "workerName")!!))
+    }
+
+    @Test
+    fun sameAlertIsRememberedOnce() {
+        val first = PushRules.remember(emptyList(), 31L)
+        assertEquals(listOf(31L), first)
+        // 같은 알림이 다시 오면 울리지 않는다.
+        assertNull(PushRules.remember(first!!, 31L))
+        // 기억은 최근 RECENT_LIMIT개까지라 오래된 것부터 버린다.
+        val full = (1L..PushRules.RECENT_LIMIT.toLong()).toList()
+        val next = PushRules.remember(full, 1000L)!!
+        assertEquals(PushRules.RECENT_LIMIT, next.size)
+        assertEquals(2L, next.first())
+        assertEquals(1000L, next.last())
+    }
+
+    @Test
+    fun notificationIdIsStablePerAlertAndAvoidsOtherNotices() {
+        assertEquals(PushRules.notificationId(31L), PushRules.notificationId(31L))
+        assertNotEquals(PushRules.notificationId(31L), PushRules.notificationId(32L))
+        // 다시 동의 알림(2001)과 겹치지 않는다.
+        assertTrue(PushRules.notificationId(1L) > 2001)
+        // 긴급 진동이 일반보다 길다.
+        assertTrue(PushRules.VIBRATE_URGENT.sum() > PushRules.VIBRATE_NORMAL.sum())
+    }
+}

@@ -53,6 +53,10 @@ object StatusEngine {
     private const val WATCH_CHECK_WAIT_MS = 5_000L
     private const val WATCH_CHECK_POLL_MS = 250L
 
+    // 근무 시작이 워치 응답을 기다리는 중인지(이 객체의 스레드에서만 읽고 쓴다). 기다리는 동안(최대 5초) 들어온 다른 근무
+    // 동작이 근무 시작보다 먼저 기록되지 않게 막는다(PR #56 승인 리뷰). 화면도 바쁠 때 버튼을 막지만 네이티브에서 한 번 더 지킨다.
+    private var awaitingWorkStart = false
+
     // 서버 호출 전용 스레드. 하나로 두어 outbox 순서를 지킨다.
     private val network = Executors.newSingleThreadExecutor()
 
@@ -168,10 +172,18 @@ object StatusEngine {
     ) {
         appContext = context.applicationContext
         handler.post {
+            if (awaitingWorkStart) {
+                callback("이전 동작을 처리하는 중입니다")
+                return@post
+            }
             // 근무 시작은 워치가 연결·착용돼 있어야 한다(시안 v6, 2026-11-11 팀 결정). 설문을 쓰는 사이 워치가 끊길 수 있어
             // 화면의 사전 확인과 별도로 기록 직전에 다시 본다. 서버는 착용을 모르므로 폰에서만 막는다.
             if (action == WorkAction.START_WORK) {
-                awaitWatchReady { problem -> callback(problem ?: runWorkAction(action, survey, pvt)) }
+                awaitingWorkStart = true
+                awaitWatchReady { problem ->
+                    awaitingWorkStart = false
+                    callback(problem ?: runWorkAction(action, survey, pvt))
+                }
             } else {
                 callback(runWorkAction(action, survey, pvt))
             }

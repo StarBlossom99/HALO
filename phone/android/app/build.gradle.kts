@@ -2,6 +2,8 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
+    // 8단계 FCM. google-services.json(패키지 com.safeshift.app)으로 Firebase를 초기화한다.
+    id("com.google.gms.google-services")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
@@ -72,6 +74,11 @@ flutter {
 dependencies {
     // Wear OS Data Layer (MessageClient) for talking to the watch app. Used from step 1.
     implementation("com.google.android.gms:play-services-wearable:19.0.0")
+
+    // 8단계 관리자 푸시. firebase_messaging(Flutter 플러그인) 없이 네이티브 FirebaseMessagingService로 받는다(2026-11-11 결정).
+    // BoM으로 Firebase 라이브러리 버전을 맞춘다(35.1.0 = firebase-messaging 26.0.1).
+    implementation(platform("com.google.firebase:firebase-bom:35.1.0"))
+    implementation("com.google.firebase:firebase-messaging")
 
     // JVM 단위 테스트(src/test). 로그인 세션의 판정 로직(AuthCore, HttpAuthServer)을 기기 없이 검사한다.
     // org.json은 Android에 들어 있지만 JVM 테스트에서는 빈 껍데기라 실제 구현을 따로 넣는다.

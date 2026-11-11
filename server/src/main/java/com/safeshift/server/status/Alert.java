@@ -10,7 +10,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
 
-/** 새로 열린 사유 하나의 알림 기록. 관리자 처리(확인·대응 완료·처리 결과·메모)는 7단계, 발송은 8단계에서 더한다. */
+/** 새로 열린 사유 하나의 알림 기록. 관리자 처리(확인·대응 완료·처리 결과·메모)는 7단계, 발송·수신 시각은 8단계(V7)다. */
 @Entity
 @Table(name = "alerts")
 public class Alert {
@@ -73,6 +73,14 @@ public class Alert {
     // 관리자가 남기는 처리 메모(V6, 255자). 사유 문구(message)와 섞지 않는다.
     @Column(name = "resolution_note")
     private String resolutionNote;
+
+    // FCM으로 관리자에게 보낸 시각(V7, 서버 시계). 관리자 토큰이 없으면 null이다.
+    @Column(name = "sent_at")
+    private Instant sentAt;
+
+    // 관리자 폰 중 처음으로 받았다고 보고한 시각(V7, 서버 시계로 고친 값). 통보 지연 3초를 이 값으로 잰다.
+    @Column(name = "delivered_at")
+    private Instant deliveredAt;
 
     /** 대응 완료 때 고르는 처리 결과. 값은 V6 CHECK 제약과 같아야 한다. */
     public enum ResolutionResult {
@@ -142,6 +150,30 @@ public class Alert {
 
     public ResolutionResult getResolutionResult() {
         return resolutionResult;
+    }
+
+    /** FCM으로 보낸 시각을 남긴다. 처음 보낸 시각만 남긴다. */
+    public void markSent(Instant at) {
+        if (sentAt == null) {
+            this.sentAt = at;
+        }
+    }
+
+    /** 관리자 폰이 받은 시각을 남긴다. 처음 보고만 남기고, 남겼으면 참이다. */
+    public boolean markDelivered(Instant at) {
+        if (deliveredAt != null) {
+            return false;
+        }
+        this.deliveredAt = at;
+        return true;
+    }
+
+    public Instant getSentAt() {
+        return sentAt;
+    }
+
+    public Instant getDeliveredAt() {
+        return deliveredAt;
     }
 
     public String getResolutionNote() {

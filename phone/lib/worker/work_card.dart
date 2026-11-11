@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../common/theme/app_colors.dart';
 import '../common/theme/app_text_styles.dart';
@@ -34,9 +35,12 @@ class WorkCard extends StatelessWidget {
     _checkingWatch = true;
     final messenger = ScaffoldMessenger.of(context);
     messenger.showSnackBar(const SnackBar(content: Text('워치 상태를 확인하고 있습니다'), duration: Duration(seconds: 6)));
-    final String? problem;
+    String? problem;
     try {
       problem = await WatchLink.instance.checkWatchForWorkStart();
+    } on PlatformException catch (e) {
+      // 네이티브 확인이 실패하면 안내만 사라지고 아무 문구도 없던 문제(PR #56 승인 리뷰). 이유를 보여 주고 시작하지 않는다.
+      problem = '워치 상태를 확인하지 못했습니다. 잠시 뒤 다시 눌러 주세요 (${e.message ?? e.code})';
     } finally {
       _checkingWatch = false;
       messenger.hideCurrentSnackBar();
