@@ -211,8 +211,35 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
         la, lb = s.load_win
     lw = _between(hr, la, lb)
     sm = _smooth(lw, W["hr_smooth_samples"])
-    m["load_peak_hr"] = sm.max() if len(sm) else np.nan
-    peak_t = sm.idxmax() if len(sm) else None
+    watch_peak = sm.max() if len(sm) else np.nan
+    watch_t = sm.idxmax() if len(sm) else None
+    # 워치 HR 이 늦게 잡힌 세트만 IBI 심박으로 (11-11 결정, 3안). 오르기만 하고 바로 앉으면 워치 HR 이 다시 잡히는 데
+    # 20~40초 걸려 창에 값이 없거나 올라오는 중간값만 잡힌다(11-11 리허설 P2 21초·P4 42초). 내려오고 멈춘 세트는 1초 안.
+    # IBI 심박 = 같은 창의 유효 박동(±20% 통과)을 60000/IBI 로 바꾼 5박 이동 중앙값의 최고치.
+    # 둘 다 있을 때 높은 값을 고르지 않는 이유: IBI 는 박동마다 흔들려 최고치가 워치 HR(몇 초 평균)보다 몇 bpm 높게 나와
+    # 멀쩡한 세트도 출발 심박이 올라간다(11-11 P4 오전 워치 117, IBI 125)
+    ibi_peak, ibi_t = np.nan, None
+    if W.get("peak_use_ibi", True):
+        vb = _between(beats, la, lb)
+        vb = vb[vb["valid"]]
+        if len(vb) >= 3:
+            ih = (60000.0 / vb.set_index("t")["ibi"]).rolling(5, center=True, min_periods=3).median().dropna()
+            if len(ih):
+                ibi_peak, ibi_t = ih.max(), ih.idxmax()
+    m["load_peak_hr_watch"], m["load_peak_hr_ibi"] = watch_peak, ibi_peak
+    stop_t = s.recovery_win[0] if s.recovery_win else la
+    early = _between(hr, stop_t, stop_t + pd.Timedelta(seconds=W.get("peak_hr_late_s", 10)))
+    watch_late = not early["usable"].any()
+    m["hr_first_after_stop_s"] = np.nan
+    after_stop = hr[(hr["t"] >= stop_t) & hr["usable"]]
+    if len(after_stop):
+        m["hr_first_after_stop_s"] = (after_stop["t"].iloc[0] - stop_t).total_seconds()
+    if not np.isnan(ibi_peak) and (np.isnan(watch_peak) or watch_late):
+        m["load_peak_hr"], peak_t, m["load_peak_source"] = ibi_peak, ibi_t, "ibi"
+        notes.append(f"멈춘 뒤 {W.get('peak_hr_late_s', 10)}초 안에 워치 HR 없음 → 출발 심박은 IBI 심박")
+    else:
+        m["load_peak_hr"], peak_t = watch_peak, watch_t
+        m["load_peak_source"] = "hr" if watch_t is not None else ""
     m["load_peak_time"] = peak_t.strftime("%H:%M:%S") if peak_t is not None else ""
 
     # 부하 시간: 블록 길이(버튼 기준)와, 그 안에서 실제로 움직인 시간(가속도 2초 SD > movement_std 인
@@ -225,6 +252,7 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
 
     # 회복
     m["recovery_1min_hr"] = m["recovery_rmssd"] = m["recovery_time_s"] = m["recovery_target_hr"] = np.nan
+    m["recovery_3min_hr"] = np.nan
     m["recovery_ibi_ratio"] = m["recovery_ibi_ratio_valid"] = np.nan
     m["recovery_rmssd_pairs"] = 0
     m["recovery_start"] = s.recovery_win[0].strftime("%H:%M:%S") if s.recovery_win else ""
@@ -242,6 +270,10 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
         m["recovery_1min_hr"] = one.loc[one["usable"], "hr_device"].median()
         if not one["usable"].any():
             notes.append("회복 1분 시점 ±5초에 유효 HR 없음")
+        # 최고점이 필요 없는 지표 (11-11, 3안): 1분 → 3분 심박 하강. 두 시점 모두 워치 HR 이 다시 잡힌 뒤라 안정적
+        c3 = ra + pd.Timedelta(seconds=W.get("hr_3min_s", 180))
+        three = _between(hw, c3 - h, c3 + h)
+        m["recovery_3min_hr"] = three.loc[three["usable"], "hr_device"].median()
 
         # 회복 구간 박동은 시각으로만 고른다. 버튼보다 먼저 멈췄으면 버튼 전 박동(부하 라벨)도 회복이다
         bb = _between(beats, ra, rb)
@@ -262,6 +294,13 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
             # 시간은 그대로 휴식 시작부터 잰다
             if peak_t is not None and peak_t > ra:
                 sm = sm[sm.index >= peak_t]
+            # 출발 심박을 IBI 로 잡은 세트(워치 HR 이 늦게 잡힘)는 워치 HR 이 다시 잡히며 낮은 값에서 올라오는 동안을
+            # 회복으로 보지 않는다. 멈춘 뒤 90초 안의 워치 HR 최고점부터 본다 (11-11 리허설 P2: 100 → 131 로 올라오는
+            # 첫 값 때문에 회복 소요 20초)
+            if m["load_peak_source"] == "ibi":
+                early_sm = sm[sm.index < ra + pd.Timedelta(seconds=90)]
+                if len(early_sm):
+                    sm = sm[sm.index >= early_sm.idxmax()]
             hit = sm[sm <= target]
             if len(hit):
                 m["recovery_time_s"] = (hit.index[0] - ra).total_seconds()
@@ -277,5 +316,6 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
         if present and np.isnan(m[k]):
             notes.append(f"{name} RMSSD 계산 불가 (이웃 유효 박동 쌍 {m[k + '_pairs']}개 < {cfg.ibi['min_pairs']})")
 
+    m["hr_drop_1to3min"] = m["recovery_1min_hr"] - m["recovery_3min_hr"]
     m["notes"] = " / ".join(notes)
     return m

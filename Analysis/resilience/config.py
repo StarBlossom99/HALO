@@ -113,6 +113,9 @@ DEFAULTS = {
         # 출발 심박(현황판 Q '부하 최고 HR'): 멈춘 시각 앞 peak_before_s ~ 뒤 peak_after_s 안 최고 (C안)
         "peak_before_s": 10,
         "peak_after_s": 30,
+        "peak_use_ibi": True,  # 워치 HR 이 늦게 잡힌 세트는 출발 심박을 IBI 심박(5박 중앙값 최고)으로 (11-11)
+        "peak_hr_late_s": 10,  # 멈춘 뒤 이 초 안에 유효 워치 HR 이 없으면 '늦게 잡힘'
+        "hr_3min_s": 180,  # 회복 3분 HR (1분 → 3분 심박 하강 = 최고점이 필요 없는 보조 지표, 11-11)
         "chain_max_gap_s": 900,  # 연속 세트: 앞 휴식 끝 ~ 다음 부하 시작이 이 안이면 앞 세트 기준선을 이어받음
     },
     "ibi": {"min_ms": 300, "max_ms": 2000, "max_change": 0.20, "max_chunk_gap_s": 5, "min_pairs": 10},

@@ -29,7 +29,9 @@ SUMMARY_COLS = [
     "set_id", "participant", "day", "set_no", "date", "start_time", "end_time", "labels_complete",
     "battery_start", "battery_end",
     "wear_connected_ratio", "usable_hr_ratio", "recovery_ibi_ratio", "recovery_ibi_ratio_valid",
-    "baseline_hr", "load_block_s", "load_move_s", "load_peak_hr", "load_peak_time", "recovery_1min_hr", "hrr60",
+    "baseline_hr", "load_block_s", "load_move_s", "load_peak_hr", "load_peak_time",
+    "load_peak_source", "load_peak_hr_watch", "load_peak_hr_ibi", "hr_first_after_stop_s", "recovery_1min_hr", "hrr60",
+    "recovery_3min_hr", "hr_drop_1to3min",
     "baseline_rmssd", "recovery_rmssd", "rmssd_recovery_ratio", "recovery_target_hr", "recovery_time_s",
     "recovery_start", "rest_anchor_offset_s", "baseline_from",
     "baseline_rmssd_pairs", "recovery_rmssd_pairs", "baseline_ibi_ratio_valid",
@@ -224,7 +226,8 @@ def main(argv=None) -> int:
                   f" | 착용·연결 {fmt_pct(m['wear_connected_ratio'])} HR {fmt_pct(m['usable_hr_ratio'])}"
                   f" 회복IBI {fmt_pct(m['recovery_ibi_ratio'])}"
                   f" | 부하 {m['load_move_s']:.0f}초 (블록 {m['load_block_s']:.0f}초)"
-                  f" | HR 기준선 {m['baseline_hr']:.1f} 최고 {m['load_peak_hr']:.1f} 1분 {m['recovery_1min_hr']:.1f}"
+                  f" | HR 기준선 {m['baseline_hr']:.1f} 최고 {m['load_peak_hr']:.1f}{'(IBI)' if m['load_peak_source'] == 'ibi' else ''}"
+                  f" 1분 {m['recovery_1min_hr']:.1f} 3분 {m['recovery_3min_hr']:.1f}"
                   f" | RMSSD {m['baseline_rmssd']:.1f}→{m['recovery_rmssd']:.1f} | 회복 소요 {'–' if np.isnan(m['recovery_time_s']) else f"{m['recovery_time_s']:.0f}"}초")
             if m["notes"]:
                 print(f"    참고: {m['notes']}")

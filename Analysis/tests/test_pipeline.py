@@ -705,3 +705,69 @@ def test_bike_load_hr_ratio_nan_becomes_none(tmp_path):
         tmp_path / "2026-11-10" / "구간요약_P1.csv", index=False, encoding="utf-8-sig")
     row = pd.Series({"date": "2026-11-10", "participant": "P1", "start_time": "07:13:06", "end_time": "07:36:02"})
     assert bike_board.load_hr_ratio(tmp_path, row) is None
+
+
+# ---- 11-11 출발 심박: 워치 HR 과 IBI 심박 중 높은 값 (3안) ----
+
+def _invalidate_hr(rows, a_s, b_s):
+    """REST0+a_s ~ REST0+b_s 동안 워치 HR 을 신호 약함(-10)으로 (오르기만 하고 앉은 직후 HR 이 늦게 잡히는 상황)."""
+    hit = rows["hr_device"].notna() & (rows["t"] >= REST0 + pd.Timedelta(seconds=a_s)) & (rows["t"] < REST0 + pd.Timedelta(seconds=b_s))
+    rows.loc[hit, "hr_device_status"] = -10
+    return rows
+
+
+def test_peak_uses_ibi_when_watch_hr_is_late(synth, tmp_path):
+    # 11-11 리허설 P4: 멈춘 뒤 42초 동안 워치 HR 없음 → 출발 심박은 IBI 심박(약 130)
+    cfg = load_config(write_config(tmp_path))
+    rows = _invalidate_hr(load_csv(synth).rows, -20, 45)
+    _, m = _metrics(rows, cfg)
+    assert np.isnan(m["load_peak_hr_watch"])
+    assert m["load_peak_source"] == "ibi"
+    assert m["load_peak_hr"] == pytest.approx(131, abs=6)  # 합성 IBI 흔들림(±10ms)만큼 오차
+
+
+def test_peak_keeps_watch_hr_when_it_is_higher(synth, tmp_path):
+    # IBI 를 모두 지우면 워치 HR 그대로 (11-11 P1 오전처럼 박동이 걸러진 경우)
+    cfg = load_config(write_config(tmp_path))
+    rows = load_csv(synth).rows
+    rows.loc[(rows["t"] >= REST0 - pd.Timedelta(seconds=30)) & (rows["t"] < REST0 + pd.Timedelta(seconds=60)), "ibi_list"] = ""
+    _, m = _metrics(rows, cfg)
+    assert m["load_peak_source"] == "hr" and np.isnan(m["load_peak_hr_ibi"])
+    assert m["load_peak_hr"] == m["load_peak_hr_watch"]
+
+
+def test_peak_use_ibi_off_restores_watch_only(synth, tmp_path):
+    cfg = load_config(write_config(tmp_path, "windows:\n  peak_use_ibi: false\n"))
+    rows = _invalidate_hr(load_csv(synth).rows, -20, 45)
+    _, m = _metrics(rows, cfg)
+    assert np.isnan(m["load_peak_hr"]) and m["load_peak_source"] == ""
+
+
+def test_hr_drop_1_to_3_min(synth, tmp_path):
+    # 합성 회복 곡선 72 + 58·e^(−t/60): 1분 ≈ 93.3, 3분 ≈ 74.9 → 하강 ≈ 18.4
+    cfg = load_config(write_config(tmp_path))
+    _, m = _metrics(load_csv(synth).rows, cfg)
+    assert m["recovery_3min_hr"] == pytest.approx(72 + 58 * np.exp(-3), abs=1.5)
+    assert m["hr_drop_1to3min"] == pytest.approx(m["recovery_1min_hr"] - m["recovery_3min_hr"])
+    assert {"load_peak_source", "load_peak_hr_watch", "load_peak_hr_ibi", "recovery_3min_hr", "hr_drop_1to3min"} <= set(analyze.SUMMARY_COLS)
+
+
+def test_peak_stays_watch_hr_when_it_arrives_in_time_even_if_ibi_is_higher(synth, tmp_path):
+    # 합성 IBI 는 박동마다 흔들려 IBI 심박 최고가 워치 HR 보다 높다. 워치 HR 이 제때 있으면 그대로 워치 HR
+    cfg = load_config(write_config(tmp_path))
+    _, m = _metrics(load_csv(synth).rows, cfg)
+    assert m["load_peak_hr_ibi"] > m["load_peak_hr_watch"]
+    assert m["load_peak_source"] == "hr" and m["load_peak_hr"] == m["load_peak_hr_watch"]
+    assert m["hr_first_after_stop_s"] < 2
+
+
+def test_recovery_time_skips_watch_hr_lock_in_ramp(synth, tmp_path):
+    # 11-11 리허설 P2: 워치 HR 이 20초 뒤에야 낮은 값(95)부터 잡히며 올라옴 → 그 첫 값을 회복으로 보면 회복 소요 20초.
+    # 워치 HR 최고점 뒤부터 보면 합성 곡선이 목표(약 100.5)에 닿는 약 43초
+    cfg = load_config(write_config(tmp_path))
+    rows = _invalidate_hr(load_csv(synth).rows, -20, 20)
+    ramp = rows["hr_device"].notna() & (rows["t"] >= REST0 + pd.Timedelta(seconds=20)) & (rows["t"] < REST0 + pd.Timedelta(seconds=30))
+    rows.loc[ramp, "hr_device"] = 95
+    _, m = _metrics(rows, cfg)
+    assert m["load_peak_source"] == "ibi"
+    assert m["recovery_time_s"] == pytest.approx(43, abs=4)
