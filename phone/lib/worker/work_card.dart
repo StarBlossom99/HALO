@@ -4,6 +4,7 @@ import '../common/theme/app_colors.dart';
 import '../common/theme/app_text_styles.dart';
 import '../common/watch/watch_link.dart';
 import 'work_controller.dart';
+import 'work_start_screen.dart';
 
 /// 시각을 HH:mm으로 적는다.
 String _hourMinute(DateTime time) =>
@@ -48,7 +49,8 @@ class WorkCard extends StatelessWidget {
           Expanded(
             child: FilledButton(
               // 동의 전에는 근무를 시작할 수 없다(2026-11-05 결정, 서버도 거부한다).
-              onPressed: state.consent ? on(WorkAction.startWork) : null,
+              // 7단계부터 바로 시작하지 않고 근무 시작 화면(구역·건강 설문, 선택 반응 검사)을 연다.
+              onPressed: state.consent && !busy ? () => openWorkStart(context) : null,
               child: const Text('근무 시작'),
             ),
           ),

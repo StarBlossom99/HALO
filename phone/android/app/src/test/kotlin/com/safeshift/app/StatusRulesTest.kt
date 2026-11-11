@@ -124,4 +124,11 @@ class StatusRulesTest {
         assertEquals(300_000L, StatusRules.retryDelayMs(7))
         assertEquals(300_000L, StatusRules.retryDelayMs(100))
     }
+
+    @Test
+    fun rejectedWorkStartReturnsToBeforeWork() {
+        // 서버가 근무 시작을 동의 없음으로 거절하면 이 기록이 마지막이 되고, 다시 근무를 시작할 수 있어야 한다(7단계).
+        assertEquals(WorkPhase.BEFORE_WORK, StatusRules.phaseOf(WorkEventType.WORK_START_REJECTED))
+        assertEquals(listOf(WorkEventType.WORK_START), StatusRules.eventsFor(WorkPhase.BEFORE_WORK, WorkAction.START_WORK))
+    }
 }

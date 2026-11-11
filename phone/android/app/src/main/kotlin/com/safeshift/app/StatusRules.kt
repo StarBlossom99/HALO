@@ -27,6 +27,12 @@ enum class WorkEventType(val phaseAfter: WorkPhase) {
     BREAK_START(WorkPhase.BREAK),
     BREAK_END(WorkPhase.WORKING),
     WORK_END(WorkPhase.OFF_WORK),
+
+    /**
+     * 서버가 근무 시작을 동의 없음(403 CONSENT_REQUIRED)으로 거절해 폰 근무 단계를 근무 전으로 되돌린 기록(7단계).
+     * 버튼 기록이 아니므로 서버로 보내지 않는다. 분석기는 바로 앞 WORK_START부터 이 시각까지를 근무로 보지 않는다.
+     */
+    WORK_START_REJECTED(WorkPhase.BEFORE_WORK),
 }
 
 /** 근무 버튼 동작. Flutter가 보내는 이름과 같다. */

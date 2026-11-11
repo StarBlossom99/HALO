@@ -414,8 +414,25 @@ class WatchLink {
   }
 
   /// 근무 버튼을 처리한다. 할 수 없으면 그 이유를, 되면 null을 돌려준다.
-  Future<String?> workAction(WorkAction action) =>
-      _channel.invokeMethod<String>('workAction', {'action': action.code});
+  /// 7단계부터 근무 시작에는 근무 시작 설문 [survey]를 넘긴다(고른 구역만 서버로 감). 근무 시작 화면에서 반응 검사를
+  /// 했으면 [pvt]도 넘겨 그 근무 시작 기록에 잇는다. 값의 키는 MainActivity.kt `parseSurvey`·`parsePvt`와 같다.
+  Future<String?> workAction(WorkAction action, {Map<String, Object?>? survey, Map<String, Object?>? pvt}) =>
+      _channel.invokeMethod<String>('workAction', {'action': action.code, 'survey': ?survey, 'pvt': ?pvt});
+
+  /// 근무를 시작하지 않고 한 반응 검사 결과를 폰에만 남긴다(7단계). 할 수 없으면 그 이유를, 되면 null을 돌려준다.
+  Future<String?> savePvt(Map<String, Object?> pvt) => _channel.invokeMethod<String>('savePvt', pvt);
+
+  /// 최근 근무 시작 설문(디버그·실기기 확인용).
+  Future<List<Map<Object?, Object?>>> recentSurveys({int limit = 5}) async {
+    final result = await _channel.invokeListMethod<Map<Object?, Object?>>('recentSurveys', {'limit': limit});
+    return result ?? const [];
+  }
+
+  /// 마지막으로 받은 근무 구역 목록(JSON). 없으면 null이다. 서버에 닿지 못할 때 설문 블록에 쓴다(7단계).
+  Future<String?> zoneCache() => _channel.invokeMethod<String>('zoneCache');
+
+  /// 근무 구역 목록 캐시를 바꾼다.
+  Future<void> setZoneCache(String json) => _channel.invokeMethod<void>('setZoneCache', {'json': json});
 
   /// 디버그: 사유 [code]를 강제로 열거나 닫는다. 실패하면 이유를, 되면 null을 돌려준다.
   Future<String?> forceReason(String code, {required bool open}) =>

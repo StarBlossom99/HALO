@@ -52,6 +52,18 @@ object WorkerSession {
         return prefs.contains(KEY_USER_ID) && prefs.getLong(KEY_USER_ID, 0) == userId && prefs.getBoolean(KEY_CONSENT, false)
     }
 
+    /**
+     * 서버가 알려 준 [userId] 계정의 동의 여부로 바꾼다(7단계, 하트비트 응답·근무 시작 403). 저장된 값이 다른 계정의
+     * 것이면 건드리지 않는다. 값이 실제로 바뀌었으면 true를 돌려준다. 거짓이 되면 [accepts]가 바로 워치 데이터를 받지 않는다.
+     */
+    fun updateConsent(context: Context, userId: Long, consent: Boolean): Boolean {
+        val prefs = prefs(context)
+        if (!prefs.contains(KEY_USER_ID) || prefs.getLong(KEY_USER_ID, 0) != userId) return false
+        if (prefs.getBoolean(KEY_CONSENT, false) == consent) return false
+        prefs.edit().putBoolean(KEY_CONSENT, consent).commit()
+        return true
+    }
+
     /** 저장된 값. 테스트용으로 따로 둔다. */
     data class Stored(val userId: Long?, val consent: Boolean, val nodeId: String?)
 

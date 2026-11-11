@@ -21,7 +21,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - 근무 버튼: [workAction]이 `work_events`에 시각을 남기고 근무 단계를 서버에 보낸다. 근무 시작·종료면 워치 일정을 바꾼다.
  * - 서버 전송: 바뀐 상태와 근무 단계를 먼저 `outbox`에 저장하고, 전송 스레드가 넣은 순서대로 하나씩 보낸다.
  *   실패하면 간격을 늘려 다시 보낸다. 로그인 세션이 없으면(서버가 refresh 토큰을 거절) 다시 로그인할 때까지 멈춘다.
- * - 하트비트: [HEARTBEAT_MS]마다 보낸다. outbox에 넣지 않는다(마지막 시각만 의미가 있다).
+ * - 하트비트: [HEARTBEAT_MS]마다 보낸다. outbox에 넣지 않는다(마지막 시각만 의미가 있다). 7단계부터 워치 배터리와
+ *   마지막 워치 수신 시각을 싣고, 응답의 `consentAgreed`로 동의 값을 맞춘다(앱을 열지 않아도 1분 안에 저장이 멈춤).
+ * - 다시 동의(7단계): 근무 시작이 403 `CONSENT_REQUIRED`로 거절되면 폰 근무 단계를 근무 전으로 되돌린다.
+ *   동의가 거짓이 되면 작업자에게 다시 동의 알림을 띄운다(docs/guide.md "다시 동의 전의 틈").
  *
  * 화면이 없어도 돌아야 하므로 [WatchService]가 켜고 끈다. 판정과 DB 쓰기는 이 객체의 스레드 하나에서만 하고,
  * 서버 호출은 전송 스레드에서 한다(최대 20초 기다리므로 판정을 막지 않게).
@@ -38,6 +41,9 @@ object StatusEngine {
     private const val PATH_STATUS = "/api/worker/status"
     private const val PATH_PHASE = "/api/worker/phase"
     private const val PATH_HEARTBEAT = "/api/worker/heartbeat"
+
+    // 근무 시작 403 중 동의가 없어서 거절한 것을 가르는 서버 코드(7단계, 서버 WorkerStatusService.CONSENT_REQUIRED).
+    private const val CONSENT_REQUIRED = "CONSENT_REQUIRED"
 
     private val thread = HandlerThread("status-engine").apply { start() }
     private val handler = Handler(thread.looper)
@@ -139,15 +145,26 @@ object StatusEngine {
         handler.post(evaluate)
     }
 
+    /** 근무 시작 화면에서 잰 반응 검사 결과(7단계). [reactionMsJson]은 회차별 반응 시간 JSON 배열이다. */
+    data class PvtResult(val takenAt: Long, val reactionMsJson: String, val meanMs: Int)
+
     /**
      * 근무 버튼 [action]을 처리하고 결과를 [callback]으로 알려 준다. 할 수 없으면 오류 문구를, 되면 null을 준다.
      * 근무 시작은 수집 동의가 있어야 한다(2026-11-05 결정, 서버도 다시 검사한다).
+     * 7단계부터 근무 시작은 근무 시작 설문 [survey]와 함께 오고, 고른 구역만 서버로 보낸다. 설문이 없으면(디버그 경로)
+     * 설문 없이 근무만 시작한다. 근무 시작 화면에서 반응 검사를 했으면 [pvt]를 그 근무 시작 기록에 이어 남긴다.
      */
-    fun workAction(context: Context, action: WorkAction, callback: (String?) -> Unit) {
+    fun workAction(
+        context: Context,
+        action: WorkAction,
+        survey: StatusStore.StartSurvey?,
+        pvt: PvtResult?,
+        callback: (String?) -> Unit,
+    ) {
         appContext = context.applicationContext
         handler.post {
             val error = try {
-                doWorkAction(action)
+                doWorkAction(action, survey, pvt)
             } catch (e: Exception) {
                 Log.w(TAG, "work action $action failed", e)
                 "기록하지 못했습니다: ${e.message ?: e.javaClass.simpleName}"
@@ -207,8 +224,41 @@ object StatusEngine {
         }
     }
 
+    /**
+     * 근무 시작 화면에서 근무를 시작하지 않고 반응 검사만 한 결과를 남긴다(7단계, 근무 시작 기록과 잇지 않음).
+     * 할 수 없으면 오류 문구를, 되면 null을 [callback]으로 준다.
+     */
+    fun savePvt(context: Context, pvt: PvtResult, callback: (String?) -> Unit) {
+        appContext = context.applicationContext
+        handler.post {
+            val error = try {
+                val userId = currentUserId() ?: throw IllegalStateException("작업자로 로그인되어 있지 않습니다")
+                StatusStore.addPvtResult(appContext, userId, pvt.takenAt, pvt.reactionMsJson, pvt.meanMs, null)
+                null
+            } catch (e: Exception) {
+                Log.w(TAG, "save pvt failed", e)
+                "기록하지 못했습니다: ${e.message ?: e.javaClass.simpleName}"
+            }
+            callback(error)
+        }
+    }
+
+    /** 디버그 화면용: 최근 근무 시작 설문 [limit]개를 [callback]으로 준다. 로그인하지 않았으면 빈 목록이다. */
+    fun recentSurveys(context: Context, limit: Int, callback: (List<Map<String, Any?>>) -> Unit) {
+        appContext = context.applicationContext
+        handler.post {
+            val list = try {
+                currentUserId()?.let { StatusStore.recentSurveys(appContext, it, limit) } ?: emptyList()
+            } catch (e: Exception) {
+                Log.w(TAG, "recent surveys failed", e)
+                emptyList()
+            }
+            callback(list)
+        }
+    }
+
     /** 근무 버튼 처리. 이 객체의 스레드에서 부른다. */
-    private fun doWorkAction(action: WorkAction): String? {
+    private fun doWorkAction(action: WorkAction, survey: StatusStore.StartSurvey?, pvt: PvtResult?): String? {
         val userId = currentUserId() ?: return "작업자로 로그인되어 있지 않습니다"
         loadPhase(userId)
         if (action == WorkAction.START_WORK && !WorkerSession.consentOf(appContext, userId)) {
@@ -218,11 +268,25 @@ object StatusEngine {
         val now = System.currentTimeMillis()
         val wasCollecting = phase.collecting
         val nextPhase = events.last().phaseAfter
+        // 서버는 누른 버튼(workEvent)으로 근무 이력을 만든다(7단계). 휴게 중 근무 종료는 기록이 둘(휴게 끝, 근무 끝)이지만
+        // 마지막 것(WORK_END) 하나만 보낸다(docs/guide.md "근무 이력 규칙").
         val body = JSONObject()
             .put("phase", nextPhase.name)
+            .put("workEvent", events.last().name)
             .put("changedAt", iso(now))
             .put("clientEventId", UUID.randomUUID().toString())
-        StatusStore.addWorkEvents(appContext, userId, events, now, StatusStore.OutboxItem("PUT", PATH_PHASE, body.toString()))
+        val zoneId = survey?.zoneId
+        if (action == WorkAction.START_WORK && zoneId != null) body.put("zoneId", zoneId)
+        val report = StatusStore.OutboxItem("PUT", PATH_PHASE, body.toString())
+        if (action == WorkAction.START_WORK && survey != null) {
+            // 근무 시작 기록·설문·보고를 한 트랜잭션으로 남긴다(guide.md "근무 시작 설문"). 반응 검사는 그 근무 시작에 잇는다.
+            val eventId = StatusStore.addWorkStartWithSurvey(appContext, userId, now, survey, report)
+            if (pvt != null) {
+                StatusStore.addPvtResult(appContext, userId, pvt.takenAt, pvt.reactionMsJson, pvt.meanMs, eventId)
+            }
+        } else {
+            StatusStore.addWorkEvents(appContext, userId, events, now, report)
+        }
         phase = nextPhase
         phaseSince = now
         if (action == WorkAction.START_WORK) dutySince = now
@@ -294,7 +358,11 @@ object StatusEngine {
         flushOutbox()
     }
 
-    /** 하트비트 시각이 됐으면 보낸다. 워치 연결 여부는 연결 끊김 사유와 같은 60초 기준이다. */
+    /**
+     * 하트비트 시각이 됐으면 보낸다. 워치 연결 여부는 연결 끊김 사유와 같은 60초 기준이다. 7단계부터 워치 배터리 %·충전 여부와
+     * 그 값을 받은 시각, 마지막 워치 수신 시각을 싣는다(아직 받지 못한 값은 빼서 서버가 앞 값을 두게 한다). 동의가 없어
+     * 워치 데이터를 받지 않는 동안에도 보낸다. 다시 동의했는지 이 응답으로 알기 때문이다.
+     */
     private fun heartbeatIfDue() {
         if (!running) return
         val now = System.currentTimeMillis()
@@ -303,11 +371,65 @@ object StatusEngine {
         lastHeartbeatAt = now
         val received = WatchVitals.lastReceivedAt
         val connected = received != null && now - received < StatusRules.DISCONNECTED_AFTER_MS
-        val body = JSONObject().put("watchConnected", connected).toString()
-        network.execute {
-            val result = guardedSend { sender.send(userId, "POST", PATH_HEARTBEAT, body) }
-            if (result != SendResult.SENT) Log.d(TAG, "heartbeat $result")
+        val body = JSONObject().put("watchConnected", connected)
+        val battery = WatchVitals.batteryPercent
+        val batteryAt = WatchVitals.batteryReceivedAt
+        if (battery != null && batteryAt != null) {
+            body.put("watchBattery", battery.coerceIn(0, 100))
+                .put("watchCharging", WatchVitals.charging == true)
+                .put("watchBatteryAt", iso(batteryAt))
         }
+        if (received != null) body.put("watchLastReceivedAt", iso(received))
+        network.execute {
+            val reply = guardedCall { sender.call(userId, "POST", PATH_HEARTBEAT, body.toString()) }
+            if (reply.result != SendResult.SENT) {
+                Log.d(TAG, "heartbeat ${reply.result}")
+                return@execute
+            }
+            // 7단계 서버만 consentAgreed를 준다. 없으면(옛 서버) 동의 값을 건드리지 않는다.
+            val data = reply.data()
+            if (data != null && data.has("consentAgreed")) {
+                val agreed = data.optBoolean("consentAgreed")
+                handler.post { guarded("server consent") { applyServerConsent(userId, agreed, "heartbeat") } }
+            }
+        }
+    }
+
+    /**
+     * 서버의 동의 값 [agreed]로 네이티브 동의 값을 맞춘다. 거짓이 되면 [WorkerSession.accepts]가 바로 워치 데이터 저장·ACK를
+     * 멈추고(워치는 보관했다가 다시 동의하면 다시 보냄), 작업자에게 다시 동의 알림을 띄운다. 참으로 돌아오면 알림을 지운다.
+     * 그 사이 모은 데이터는 지우지 않는다(앞 동의가 유효할 때 모은 것, guide.md "다시 동의 전의 틈" 4).
+     */
+    private fun applyServerConsent(userId: Long, agreed: Boolean, source: String) {
+        if (!WorkerSession.updateConsent(appContext, userId, agreed)) return
+        VitalsLog.write(appContext, "consent -> $agreed ($source)")
+        if (agreed) {
+            ConsentNotice.cancel(appContext)
+        } else if (!ConsentNotice.show(appContext)) {
+            VitalsLog.write(appContext, "consent notice not shown: notification permission missing")
+        }
+    }
+
+    /**
+     * 근무 시작 보고가 동의 없음(403 CONSENT_REQUIRED)으로 거절됐다. 서버는 근무 전이므로 폰도 근무 전으로 되돌린다:
+     * `work_events`에 되돌린 기록을 남기고, 근무 중에만 여는 사유(배터리·미착용·연결 끊김)를 닫고, 동의 값을 거짓으로 바꾼다.
+     * 그사이 근무를 끝냈다면(폰이 근무 중이 아님) 단계는 그대로 둔다. 이 객체의 스레드에서 부른다.
+     */
+    private fun onConsentRequired(userId: Long) {
+        applyServerConsent(userId, false, "work start 403")
+        if (currentUserId() != userId) return
+        loadPhase(userId)
+        if (!phase.onDuty) return
+        val now = System.currentTimeMillis()
+        val wasCollecting = phase.collecting
+        StatusStore.addWorkEvents(appContext, userId, listOf(WorkEventType.WORK_START_REJECTED), now, report = null)
+        phase = WorkPhase.BEFORE_WORK
+        phaseSince = now
+        dutySince = 0L
+        VitalsLog.write(appContext, "work start rejected by server (consent required) -> BEFORE_WORK")
+        val current = StatusStore.reasons(appContext, userId)
+        commitIfChanged(userId, current, applyRules(current.filter { it.reason !in Reasons.CLOSED_AT_WORK_END }, now), now)
+        if (wasCollecting != phase.collecting) WatchVitals.resendSchedule()
     }
 
     /**
@@ -324,7 +446,8 @@ object StatusEngine {
                     val row = StatusStore.firstOutbox(appContext, userId) ?: break
                     val now = System.currentTimeMillis()
                     if (row.nextAttemptAt > now) break
-                    val result = guardedSend { sender.send(row.userId, row.method, row.path, row.body) }
+                    val reply = guardedCall { sender.call(row.userId, row.method, row.path, row.body) }
+                    val result = reply.result
                     lastSend = "${row.path} $result"
                     when (result) {
                         SendResult.SENT -> {
@@ -334,8 +457,15 @@ object StatusEngine {
                         }
                         SendResult.DROPPED -> {
                             // 서버가 받지 않을 요청(400·403·404 등)이다. 기록만 남기고 버려 뒤 보고가 막히지 않게 한다.
-                            VitalsLog.write(appContext, "outbox dropped ${row.path} id=${row.id}")
+                            VitalsLog.write(appContext, "outbox dropped ${row.path} id=${row.id} status=${reply.status}")
                             StatusStore.deleteOutbox(appContext, row.id)
+                            // 근무 시작이 동의 없음으로 거절됐다(7단계). 이 근무를 전제로 넣어 둔 휴게·종료 보고는 서버가
+                            // 근무 전과 어긋나게 반영하므로, 다음 행을 보내기 전에 이 스레드에서 바로 지운다.
+                            if (row.path == PATH_PHASE && reply.status == 403 && reply.code() == CONSENT_REQUIRED) {
+                                val removed = StatusStore.deleteOutboxPath(appContext, row.userId, PATH_PHASE)
+                                VitalsLog.write(appContext, "consent required: dropped $removed pending phase reports")
+                                handler.post { guarded("consent required") { onConsentRequired(row.userId) } }
+                            }
                         }
                         SendResult.RETRY -> {
                             val attempts = row.attempts + 1
@@ -371,11 +501,11 @@ object StatusEngine {
     private fun iso(millis: Long): String = Instant.ofEpochMilli(millis).toString()
 
     /** 서버 호출 중 예상하지 못한 예외도 재시도로 본다. */
-    private fun guardedSend(send: () -> SendResult): SendResult = try {
-        send()
+    private fun guardedCall(call: () -> SendReply): SendReply = try {
+        call()
     } catch (e: Exception) {
         Log.w(TAG, "send failed", e)
-        SendResult.RETRY
+        SendReply(SendResult.RETRY)
     }
 
     /** 예외 하나가 주기 작업을 멈추지 않게 기록만 하고 넘긴다. */

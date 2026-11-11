@@ -45,6 +45,8 @@ class MainActivity : FlutterActivity() {
                     "stopVitalsService" -> {
                         WatchService.disable(applicationContext)
                         WatchVitals.clear()
+                        // 다시 동의 알림(7단계)은 그 계정의 것이라 로그아웃하면 지운다.
+                        ConsentNotice.cancel(applicationContext)
                         background.execute {
                             WorkerSession.clear(applicationContext)
                             runOnUiThread { result.success(null) }
@@ -61,6 +63,8 @@ class MainActivity : FlutterActivity() {
                                 WorkerSession.clear(applicationContext)
                             } else {
                                 WorkerSession.set(applicationContext, userId, consent, nodeId)
+                                // 앱에서 다시 동의했으면 다시 동의 알림(7단계)을 지운다.
+                                if (consent) ConsentNotice.cancel(applicationContext)
                             }
                             runOnUiThread { result.success(null) }
                         }
@@ -74,6 +78,23 @@ class MainActivity : FlutterActivity() {
                     }
                     // 하루치 CSV를 Download 폴더에 저장. {path, lines}를 돌려주고, 데이터가 없으면 path가 null이다.
                     "exportCsv" -> exportCsv(call.argument<String>("day"), call.argument<String>("participant"), result)
+                    // 관리자 근무 기록·알림 처리 기록 CSV(7단계). Flutter가 만든 글을 Download 폴더에 저장하고 경로를 돌려준다.
+                    "saveDownloadText" -> {
+                        val fileName = call.argument<String>("fileName")
+                        val text = call.argument<String>("text")
+                        if (fileName.isNullOrBlank() || text == null) {
+                            result.error("bad_args", "fileName, text가 없습니다", null)
+                        } else {
+                            Thread {
+                                try {
+                                    val path = DownloadFile.saveText(applicationContext, fileName, "text/csv", text)
+                                    runOnUiThread { result.success(path) }
+                                } catch (e: Exception) {
+                                    runOnUiThread { result.error("save_failed", e.message ?: e.javaClass.simpleName, null) }
+                                }
+                            }.start()
+                        }
+                    }
                     // '내 기록' 그래프. [start, end) 구간의 HR·피부 온도 1분 평균을 {hr, temperature}로 돌려준다.
                     "vitalsTrend" -> {
                         val start = call.argument<Number>("start")?.toLong()
@@ -147,13 +168,38 @@ class MainActivity : FlutterActivity() {
                     // 근무 단계, 열린 사유, 남은 outbox 수 등 화면에 보여 줄 지금 상태를 Map으로 돌려준다.
                     "workState" -> StatusEngine.state(applicationContext) { runOnUiThread { result.success(it) } }
                     // 근무 버튼(START_WORK, START_BREAK, END_BREAK, END_WORK). 할 수 없으면 오류 문구를, 되면 null을 돌려준다.
+                    // 7단계: 근무 시작에는 근무 시작 설문(survey)과, 했으면 반응 검사 결과(pvt)가 함께 온다.
                     "workAction" -> {
                         val action = call.argument<String>("action")?.let { name -> WorkAction.entries.firstOrNull { it.name == name } }
                         if (action == null) {
                             result.error("bad_args", "action이 없거나 알 수 없습니다", null)
                         } else {
-                            StatusEngine.workAction(applicationContext, action) { runOnUiThread { result.success(it) } }
+                            val survey = call.argument<Map<String, Any?>>("survey")?.let(::parseSurvey)
+                            val pvt = call.argument<Map<String, Any?>>("pvt")?.let(::parsePvt)
+                            StatusEngine.workAction(applicationContext, action, survey, pvt) { runOnUiThread { result.success(it) } }
                         }
+                    }
+                    // 근무를 시작하지 않고 한 반응 검사 결과 저장(7단계). 할 수 없으면 오류 문구를, 되면 null을 돌려준다.
+                    "savePvt" -> {
+                        val pvt = parsePvt(call.arguments as? Map<String, Any?> ?: emptyMap())
+                        if (pvt == null) {
+                            result.error("bad_args", "반응 검사 값이 올바르지 않습니다", null)
+                        } else {
+                            StatusEngine.savePvt(applicationContext, pvt) { runOnUiThread { result.success(it) } }
+                        }
+                    }
+                    // 최근 근무 시작 설문(디버그 화면·실기기 확인용). 목록을 돌려준다.
+                    "recentSurveys" -> StatusEngine.recentSurveys(applicationContext, call.argument<Number>("limit")?.toInt() ?: 5) {
+                        runOnUiThread { result.success(it) }
+                    }
+                    // 근무 시작 설문의 구역 목록 캐시(7단계). 서버에 닿지 못해도 설문 블록을 보여 주려고 마지막으로 받은 목록(JSON)을 둔다.
+                    "zoneCache" -> result.success(
+                        getSharedPreferences(ZONE_CACHE_PREFS, MODE_PRIVATE).getString(ZONE_CACHE_KEY, null),
+                    )
+                    "setZoneCache" -> {
+                        getSharedPreferences(ZONE_CACHE_PREFS, MODE_PRIVATE).edit()
+                            .putString(ZONE_CACHE_KEY, call.argument<String>("json")).apply()
+                        result.success(null)
                     }
                     // 디버그 메뉴: 사유 강제 열기·닫기. 실패하면 오류 문구를, 되면 null을 돌려준다.
                     "forceReason" -> {
@@ -202,6 +248,36 @@ class MainActivity : FlutterActivity() {
     }
 
     /** 하루치가 수십만 줄이라 별도 스레드에서 CSV를 만들고, 결과는 메인 스레드에서 Flutter로 돌려준다. */
+    /**
+     * Flutter가 보낸 근무 시작 설문 값을 읽는다(7단계). 필수 값(수면·피로·스트레스·증상)이 없거나 범위를 벗어나면 null이라
+     * 설문 없이 근무를 시작하지 않도록 [StatusEngine]이 아니라 여기서 걸러 오류로 돌려준다.
+     */
+    private fun parseSurvey(map: Map<String, Any?>): StatusStore.StartSurvey? {
+        val sleep = (map["sleepMinutes"] as? Number)?.toInt() ?: return null
+        val fatigue = (map["fatigue"] as? Number)?.toInt()?.takeIf { it in 1..3 } ?: return null
+        val stress = (map["stress"] as? Number)?.toInt()?.takeIf { it in 1..3 } ?: return null
+        val symptoms = (map["symptoms"] as? List<*>)?.filterIsInstance<String>() ?: return null
+        return StatusStore.StartSurvey(
+            zoneId = (map["zoneId"] as? Number)?.toLong(),
+            zoneName = map["zoneName"] as? String,
+            sleepMinutes = sleep,
+            fatigue = fatigue,
+            stress = stress,
+            symptomsJson = org.json.JSONArray(symptoms).toString(),
+            symptomNote = (map["symptomNote"] as? String)?.takeIf { it.isNotBlank() },
+        )
+    }
+
+    /** Flutter가 보낸 반응 검사 결과를 읽는다(7단계). 회차 기록이 없으면 null이다. */
+    private fun parsePvt(map: Map<String, Any?>): StatusEngine.PvtResult? {
+        val times = (map["reactionMs"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }?.takeIf { it.isNotEmpty() } ?: return null
+        return StatusEngine.PvtResult(
+            takenAt = (map["takenAt"] as? Number)?.toLong() ?: System.currentTimeMillis(),
+            reactionMsJson = org.json.JSONArray(times).toString(),
+            meanMs = times.average().toInt(),
+        )
+    }
+
     private fun exportCsv(day: String?, participant: String?, result: MethodChannel.Result) {
         if (day == null) {
             result.error("bad_args", "day가 없습니다", null)
@@ -243,6 +319,10 @@ class MainActivity : FlutterActivity() {
     private companion object {
         // 워치 기능 채널 이름. lib/common/watch/watch_link.dart와 같아야 하므로 함께 바꾼다.
         const val WATCH_CHANNEL = "com.safeshift.app/watch"
+
+        // 근무 시작 설문 구역 목록 캐시(7단계). 계정과 상관없는 구역 목록이라 로그아웃해도 지우지 않는다.
+        private const val ZONE_CACHE_PREFS = "zone_cache"
+        private const val ZONE_CACHE_KEY = "zones_json"
 
         // 생체 신호 채널 이름. lib/worker/worker_vitals_controller.dart와 같아야 하므로 함께 바꾼다.
         const val VITALS_CHANNEL = "com.safeshift.app/watch/vitals"
