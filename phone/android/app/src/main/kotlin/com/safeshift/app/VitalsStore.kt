@@ -13,7 +13,7 @@ import android.util.Log
  *   유효하지 않은 상태 코드의 값도 그대로 남긴다. 분석에서 공백과 나쁜 값을 구분해야 하기 때문이다.
  * - 쓰기: [WatchVitals]의 전용 스레드에서 청크마다 트랜잭션 하나로, 청크 번호와 함께 쓴다([insertChunk]). 저장에 성공한
  *   청크만 ACK하므로 ACK한 청크는 저장돼 있고, 같은 청크는 두 번 저장되지 않는다.
- * - 읽기: [CsvExport]가 다른 스레드에서 같은 연결을 쓴다. WAL을 켜서 쓰는 중에도 읽을 수 있다.
+ * - 읽기: [CsvExport]와 '내 기록' 그래프([bucketAverages])가 다른 스레드에서 같은 연결을 쓴다. WAL을 켜서 쓰는 중에도 읽을 수 있다.
  * - 암호화(SQLCipher 등)는 팀 결정 뒤 [database]만 바꿔 붙인다. 지금 데이터는 시험용이라 바꿀 때 지워도 된다.
  */
 object VitalsStore {
@@ -47,7 +47,7 @@ object VitalsStore {
     /** 메타 키: 워치에 보낸 측정·휴식 일정. */
     const val KEY_SCHEDULE = "schedule"
 
-    // 보관 기간. 임시값이며 4단계 8시간 수집으로 DB 크기를 잰 뒤 정한다.
+    // 보관 기간 7일(2026-11-10). 동의서(assets/consent/collection_consent.txt)에 같은 기간을 적었으므로 바꾸면 함께 고친다.
     private const val RETENTION_MS = 7L * 24 * 60 * 60 * 1000
 
     // 청크 번호를 남기는 기간. 워치 보관 기간(12시간)보다 넉넉하게 둔다.
@@ -191,6 +191,44 @@ object VitalsStore {
             })
         } catch (e: Exception) {
             Log.w(TAG, "meta insert failed ($key)", e)
+        }
+    }
+
+    /**
+     * '내 기록' 그래프용. [type] 신호 중 상태 코드가 [validStatus]인 값만 [startMs]부터 [endMs] 전까지
+     * [bucketMs] 간격으로 평균 내어 `[구간 시작 시각, 평균]` 목록으로 돌려준다. 하루 HR은 수만 행이라 화면에
+     * 그대로 넘기지 않고 DB에서 줄인다. (신호 종류, 측정 시각) 인덱스를 탄다.
+     *
+     * [wornOnly]가 true면 측정 시각 직전의 마지막 `wear` 행이 미착용(0)인 값을 뺀다. 피부 온도는 워치를 벗어도
+     * 상태 코드 0으로 주변 온도를 보내기 때문이다(2026-11-10 실기기, 밤새 15~21°C). 워치는 착용 상태가 바뀔 때와
+     * 착용 중 약 1분마다 `wear`를 보낸다. `wear` 기록이 아직 없으면 착용으로 본다. 원시값은 지우지 않으므로 CSV에는 그대로 나온다.
+     */
+    fun bucketAverages(
+        context: Context,
+        type: String,
+        validStatus: Int,
+        startMs: Long,
+        endMs: Long,
+        bucketMs: Long,
+        wornOnly: Boolean = false,
+    ): List<List<Number>> {
+        // 측정 시각 이전 마지막 착용 상태가 0이 아닌 행만 남긴다. 온도처럼 하루 수백 행인 신호에만 쓴다.
+        val wornFilter = if (wornOnly) {
+            " AND COALESCE((SELECT w.v1 FROM $TABLE w WHERE w.type = 'wear' AND w.measured_at <= r.measured_at " +
+                "ORDER BY w.measured_at DESC LIMIT 1), 1) != 0"
+        } else {
+            ""
+        }
+        return database(context).rawQuery(
+            "SELECT (r.measured_at / ?) * ? AS bucket, AVG(r.v1) FROM $TABLE r " +
+                "WHERE r.type = ? AND r.status = ? AND r.v1 IS NOT NULL AND r.measured_at >= ? AND r.measured_at < ?" +
+                wornFilter +
+                " GROUP BY bucket ORDER BY bucket",
+            arrayOf(bucketMs.toString(), bucketMs.toString(), type, validStatus.toString(), startMs.toString(), endMs.toString()),
+        ).use { c ->
+            val out = ArrayList<List<Number>>()
+            while (c.moveToNext()) out += listOf(c.getLong(0), c.getDouble(1))
+            out
         }
     }
 

@@ -37,8 +37,9 @@ object WatchVitals {
     private const val PATH_WATCH_INFO = "/psafety/samsung/watch_info"
 
     // 유효한 값의 상태 코드. CLAUDE.md "수집 생체 신호" 표를 따른다. IBI는 분석 파트 기준(status 0)이다.
-    private const val HR_STATUS_VALID = 1
-    private const val TEMP_STATUS_VALID = 0
+    // HR·온도는 '내 기록' 그래프(MainActivity)도 같은 기준으로 거르므로 앱 안에서 공개한다.
+    internal const val HR_STATUS_VALID = 1
+    internal const val TEMP_STATUS_VALID = 0
     private const val IBI_STATUS_VALID = 0
 
     // 이 범위 밖의 IBI(ms)는 상태 코드가 유효해도 버린다. Analysis/config.yaml의 `ibi`와 같은 값이다.
@@ -115,11 +116,24 @@ object WatchVitals {
     private val hr = Signal(HR_STATUS_VALID)
     private val temperature = Signal(TEMP_STATUS_VALID)
     private val ibi = Signal(IBI_STATUS_VALID)
-    private var batteryPercent: Int? = null
-    private var charging: Boolean? = null
-    private var worn: Boolean? = null
+    // 아래 넷은 상태 엔진(StatusEngine)이 자기 스레드에서 읽으므로 @Volatile이다. 쓰기는 이 객체의 스레드에서만 한다.
+    @Volatile
+    internal var batteryPercent: Int? = null
+        private set
+
+    @Volatile
+    internal var charging: Boolean? = null
+        private set
+
+    @Volatile
+    internal var worn: Boolean? = null
+        private set
+
+    // 워치 데이터를 마지막으로 받은 폰 시각(ms). 엔진은 이 값으로 연결 끊김(60초)을 판정한다.
+    @Volatile
+    internal var lastReceivedAt: Long? = null
+        private set
     private var watchVersion: String? = null
-    private var lastReceivedAt: Long? = null
 
     // 이름을 조회해 저장한 마지막 워치 노드 id. 워치가 바뀌면 다시 조회한다.
     private var knownNodeId: String? = null
@@ -194,6 +208,8 @@ object WatchVitals {
                 val json = String(data, Charsets.UTF_8)
                 if (path == PATH_CHUNK) onChunk(json, nodeId) else dispatch(path, json)
                 schedulePublish()
+                // 착용·배터리가 바뀌었거나 끊겼던 연결이 돌아왔을 수 있으므로 상태 엔진이 바로 다시 판정하게 한다.
+                StatusEngine.poke()
             } catch (e: Exception) {
                 Log.w(TAG, "dropping unparseable message on $path", e)
             }
@@ -430,13 +446,33 @@ object WatchVitals {
         VitalsLog.write(appContext, "watchInfo version=$watchVersion")
         watchVersion?.takeIf { it.isNotEmpty() }?.let { VitalsStore.logMeta(appContext, VitalsStore.KEY_WATCH_APP_VERSION, it) }
         if (scheduleSent) return
+        sendSchedule()
+    }
+
+    /**
+     * 근무 단계에 맞는 일정을 보낸다. 근무 종료 뒤면 센서 없는 일정, 아니면 운영 일정이다(6단계). 실패하면 다음
+     * `watch_info`(워치 상태 요청에 1분마다 답함) 때 다시 보낸다. 이 객체의 스레드에서 부른다.
+     */
+    private fun sendSchedule() {
         scheduleSent = true
-        WatchLink.sendOperatingSchedule(appContext) { sent ->
-            VitalsLog.write(appContext, "schedule sent=$sent")
+        val collecting = StatusEngine.phase.collecting
+        val done: (Boolean) -> Unit = { sent ->
+            VitalsLog.write(appContext, "schedule sent=$sent collecting=$collecting")
             worker.post {
-                if (sent) VitalsStore.logMeta(appContext, VitalsStore.KEY_SCHEDULE, WatchLink.scheduleSummary()) else scheduleSent = false
+                if (sent) {
+                    val summary = if (collecting) WatchLink.scheduleSummary() else WatchLink.IDLE_SCHEDULE_SUMMARY
+                    VitalsStore.logMeta(appContext, VitalsStore.KEY_SCHEDULE, summary)
+                } else {
+                    scheduleSent = false
+                }
             }
         }
+        if (collecting) WatchLink.sendOperatingSchedule(appContext, done) else WatchLink.sendIdleSchedule(appContext, done)
+    }
+
+    /** 근무 시작·종료로 일정이 바뀌었을 때 [StatusEngine]이 부른다. 바로 보내고, 실패하면 다음 `watch_info` 때 보낸다. */
+    fun resendSchedule() {
+        worker.post { sendSchedule() }
     }
 
     /** 변경을 묶어 [PUBLISH_INTERVAL_MS]마다 한 번만 Flutter로 보내도록 예약한다. */

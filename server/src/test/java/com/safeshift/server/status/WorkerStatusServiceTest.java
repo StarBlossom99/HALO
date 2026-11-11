@@ -1,0 +1,324 @@
+package com.safeshift.server.status;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+
+import com.safeshift.server.common.ApiException;
+import com.safeshift.server.status.WorkerStatus.Status;
+import com.safeshift.server.user.MeService;
+import com.safeshift.server.user.Role;
+import com.safeshift.server.user.User;
+import com.safeshift.server.zone.ZoneRepository;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.test.util.ReflectionTestUtils;
+
+/**
+ * 상태 보고의 순서·중복 처리, 알림 생성과 재알림 억제, 근무 시작 동의 검사, 근무 이력(work_shifts) 규칙,
+ * 하트비트의 워치 배터리·동의 응답을 저장소 없이 검사한다.
+ */
+class WorkerStatusServiceTest {
+
+    private static final Instant NOW = Instant.parse("2026-11-10T03:00:00Z");
+    private static final Instant T1 = NOW.minusSeconds(60);
+    private static final Instant T2 = NOW.minusSeconds(30);
+
+    private final WorkerStatusRepository statuses = mock(WorkerStatusRepository.class);
+    private final AlertRepository alerts = mock(AlertRepository.class);
+    private final MeService meService = mock(MeService.class);
+    private final WorkShiftRepository shifts = mock(WorkShiftRepository.class);
+    private final ZoneRepository zones = mock(ZoneRepository.class);
+    // 저장소 대신 근무 이력을 들고 있는 맵. save가 번호를 매기고 findById가 꺼낸다.
+    private final Map<Long, WorkShift> savedShifts = new HashMap<>();
+    private final User user = new User(7L, "E7", "시험", "tester", "hash", Role.WORKER);
+    private WorkerStatus row;
+    private WorkerStatusService service;
+
+    @BeforeEach
+    void setUp() {
+        row = new WorkerStatus(7L);
+        given(statuses.findForUpdate(7L)).willReturn(Optional.of(row));
+        given(meService.find(7L)).willReturn(user);
+        given(shifts.save(any(WorkShift.class))).willAnswer(call -> {
+            WorkShift shift = call.getArgument(0);
+            long id = savedShifts.size() + 1L;
+            ReflectionTestUtils.setField(shift, "id", id);
+            savedShifts.put(id, shift);
+            return shift;
+        });
+        given(shifts.findById(any())).willAnswer(call -> Optional.ofNullable(savedShifts.get((Long) call.getArgument(0))));
+        given(shifts.existsByStartEventId(any())).willAnswer(call -> savedShifts.values().stream()
+                .anyMatch(s -> s.getStartEventId().equals(call.getArgument(0))));
+        given(zones.existsById(1L)).willReturn(true);
+        service = new WorkerStatusService(statuses, alerts, shifts, zones, meService, Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    /** 무작위가 아닌 읽기 쉬운 UUID를 만든다. */
+    private static String id(int n) {
+        return String.format("00000000-0000-0000-0000-%012d", n);
+    }
+
+    /** [action]이 [status] ApiException으로 끝나는지 확인한다. */
+    private static void assertFails(HttpStatus status, Runnable action) {
+        assertThatThrownBy(action::run)
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status()).isEqualTo(status));
+    }
+
+    /** 버튼 값과 함께 근무 단계를 보고한다. [n]은 clientEventId 번호다. */
+    private boolean phase(WorkPhase phase, WorkEvent event, Long zoneId, Instant at, int n) {
+        return service.reportPhase(7L, phase, event, zoneId, at, id(n));
+    }
+
+    @Test
+    void newReasonBecomesWarningAndCreatesAnAlert() {
+        var result = service.reportStatus(7L, Status.WARNING, List.of("OFF_WRIST"), T1, id(1));
+
+        assertThat(result.applied()).isTrue();
+        assertThat(result.alerted()).containsExactly(ReasonCode.OFF_WRIST);
+        assertThat(row.getStatus()).isEqualTo(Status.WARNING);
+        verify(alerts).save(any(Alert.class));
+    }
+
+    @Test
+    void secondReasonWhileWarningStillAlertsAndClosingOneKeepsWarning() {
+        service.reportStatus(7L, Status.WARNING, List.of("LOW_BATTERY"), T1, id(1));
+        var second = service.reportStatus(7L, Status.WARNING, List.of("LOW_BATTERY", "OFF_WRIST"), T2, id(2));
+        var closed = service.reportStatus(7L, Status.WARNING, List.of("OFF_WRIST"), NOW, id(3));
+
+        assertThat(second.alerted()).containsExactly(ReasonCode.OFF_WRIST);
+        assertThat(closed.alerted()).isEmpty();
+        assertThat(row.getStatus()).isEqualTo(Status.WARNING);
+        assertThat(row.openReasons()).containsExactly(ReasonCode.OFF_WRIST);
+    }
+
+    @Test
+    void olderOrRepeatedReportIsIgnored() {
+        service.reportStatus(7L, Status.NORMAL, List.of(), T2, id(2));
+
+        assertThat(service.reportStatus(7L, Status.WARNING, List.of("OFF_WRIST"), T1, id(1)).applied()).isFalse();
+        assertThat(service.reportStatus(7L, Status.NORMAL, List.of(), T2, id(2)).applied()).isFalse();
+        assertThat(row.getStatus()).isEqualTo(Status.NORMAL);
+        verify(alerts, never()).save(any());
+    }
+
+    @Test
+    void sameReasonWithinFiveMinutesIsNotAlertedAgainExceptUrgent() {
+        given(alerts.existsByUserIdAndReasonCodeAndReceivedAtAfter(eq(7L), any(), eq(NOW.minusSeconds(300))))
+                .willReturn(true);
+
+        var result = service.reportStatus(7L, Status.WARNING, List.of("OFF_WRIST", "SOS"), T1, id(1));
+
+        assertThat(result.alerted()).containsExactly(ReasonCode.SOS);
+        assertThat(row.openReasons()).containsExactly(ReasonCode.OFF_WRIST, ReasonCode.SOS);
+    }
+
+    @Test
+    void badReportsAreRejected() {
+        assertFails(HttpStatus.BAD_REQUEST,
+                () -> service.reportStatus(7L, Status.NORMAL, List.of("OFF_WRIST"), T1, id(1)));
+        assertFails(HttpStatus.BAD_REQUEST,
+                () -> service.reportStatus(7L, Status.WARNING, List.of("NO_SUCH"), T1, id(1)));
+        assertFails(HttpStatus.BAD_REQUEST,
+                () -> service.reportStatus(7L, Status.WARNING, List.of("PHONE_OFFLINE"), T1, id(1)));
+    }
+
+    @Test
+    void workStartNeedsConsentButOtherPhasesDoNot() {
+        assertFails(HttpStatus.FORBIDDEN, () -> phase(WorkPhase.WORKING, null, null, T1, 1));
+        assertThat(phase(WorkPhase.OFF_WORK, null, null, T1, 2)).isTrue();
+
+        user.agreeConsent(T1);
+        assertThat(phase(WorkPhase.WORKING, null, null, T2, 3)).isTrue();
+        assertThat(row.getPhase()).isEqualTo(WorkPhase.WORKING);
+        assertThat(phase(WorkPhase.BREAK, null, null, T1, 4)).isFalse();
+    }
+
+    @Test
+    void workStartWithoutConsentCarriesConsentRequiredCode() {
+        assertThatThrownBy(() -> phase(WorkPhase.WORKING, WorkEvent.WORK_START, 1L, T1, 1))
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.code()).isEqualTo(WorkerStatusService.CONSENT_REQUIRED));
+        assertThat(savedShifts).isEmpty();
+    }
+
+    @Test
+    void buttonThatDoesNotMatchPhaseIsRejected() {
+        user.agreeConsent(T1);
+        assertFails(HttpStatus.BAD_REQUEST, () -> phase(WorkPhase.BREAK, WorkEvent.WORK_START, null, T1, 1));
+    }
+
+    @Test
+    void shiftRecordsZoneStartEndAndBreakTotal() {
+        user.agreeConsent(T1);
+        Instant start = NOW.minusSeconds(3600);
+        phase(WorkPhase.WORKING, WorkEvent.WORK_START, 1L, start, 1);
+        phase(WorkPhase.BREAK, WorkEvent.BREAK_START, null, start.plusSeconds(600), 2);
+        phase(WorkPhase.WORKING, WorkEvent.BREAK_END, null, start.plusSeconds(900), 3);
+        phase(WorkPhase.BREAK, WorkEvent.BREAK_START, null, start.plusSeconds(1800), 4);
+        // 휴게 중에 근무를 끝내면 WORK_END 하나만 오고, 그 휴게 길이도 더한다.
+        phase(WorkPhase.OFF_WORK, WorkEvent.WORK_END, null, start.plusSeconds(1900), 5);
+
+        assertThat(savedShifts).hasSize(1);
+        WorkShift shift = savedShifts.get(1L);
+        assertThat(shift.getZoneId()).isEqualTo(1L);
+        assertThat(shift.getStartedAt()).isEqualTo(start);
+        assertThat(shift.getEndedAt()).isEqualTo(start.plusSeconds(1900));
+        assertThat(shift.getBreakSeconds()).isEqualTo(300 + 100);
+        assertThat(row.getShiftId()).isNull();
+    }
+
+    @Test
+    void lostWorkEndIsClosedByNextWorkStart() {
+        user.agreeConsent(T1);
+        Instant first = NOW.minusSeconds(7200);
+        phase(WorkPhase.WORKING, WorkEvent.WORK_START, 1L, first, 1);
+        // 근무 종료 보고를 잃은 채 다음 근무를 시작한다.
+        phase(WorkPhase.WORKING, WorkEvent.WORK_START, 1L, NOW, 2);
+
+        assertThat(savedShifts).hasSize(2);
+        assertThat(savedShifts.get(1L).getEndedAt()).isEqualTo(NOW);
+        assertThat(savedShifts.get(2L).getEndedAt()).isNull();
+        assertThat(row.getShiftId()).isEqualTo(2L);
+    }
+
+    @Test
+    void resentWorkStartDoesNotCreateSecondShift() {
+        user.agreeConsent(T1);
+        phase(WorkPhase.WORKING, WorkEvent.WORK_START, 1L, T1, 1);
+        // 같은 보고가 다시 오면 버리는 규칙이 막는다.
+        assertThat(phase(WorkPhase.WORKING, WorkEvent.WORK_START, 1L, T1, 1)).isFalse();
+        // 버리는 규칙을 빠져나온 재전송(폰 시계가 뒤로 가는 경우 등)은 start_event_id 조회가 막는다.
+        ReflectionTestUtils.setField(row, "phaseEventId", null);
+        phase(WorkPhase.WORKING, WorkEvent.WORK_START, 1L, T2, 1);
+
+        assertThat(savedShifts).hasSize(1);
+    }
+
+    @Test
+    void unknownZoneIsRecordedWithoutZone() {
+        user.agreeConsent(T1);
+
+        assertThat(phase(WorkPhase.WORKING, WorkEvent.WORK_START, 99L, T1, 1)).isTrue();
+
+        assertThat(savedShifts.get(1L).getZoneId()).isNull();
+    }
+
+    @Test
+    void oldAppWithoutButtonIsInferredFromPhaseChange() {
+        user.agreeConsent(T1);
+        Instant start = NOW.minusSeconds(600);
+        phase(WorkPhase.WORKING, null, null, start, 1);
+        phase(WorkPhase.BREAK, null, null, start.plusSeconds(60), 2);
+        phase(WorkPhase.WORKING, null, null, start.plusSeconds(180), 3);
+        phase(WorkPhase.OFF_WORK, null, null, start.plusSeconds(300), 4);
+
+        assertThat(savedShifts).hasSize(1);
+        assertThat(savedShifts.get(1L).getBreakSeconds()).isEqualTo(120);
+        assertThat(savedShifts.get(1L).getEndedAt()).isEqualTo(start.plusSeconds(300));
+    }
+
+    @Test
+    void breakAndEndWithoutOpenShiftOnlyChangePhase() {
+        user.agreeConsent(T1);
+        // V5 배포 때 이미 근무 중이던 작업자: 진행 중인 근무 행이 없다.
+        ReflectionTestUtils.setField(row, "phase", WorkPhase.WORKING);
+
+        assertThat(phase(WorkPhase.BREAK, WorkEvent.BREAK_START, null, T1, 1)).isTrue();
+        assertThat(phase(WorkPhase.OFF_WORK, WorkEvent.WORK_END, null, T2, 2)).isTrue();
+
+        assertThat(savedShifts).isEmpty();
+        assertThat(row.getPhase()).isEqualTo(WorkPhase.OFF_WORK);
+    }
+
+    @Test
+    void missingRowIsCreatedAndHeartbeatUsesServerTime() {
+        given(statuses.findForUpdate(7L)).willReturn(Optional.empty());
+        given(statuses.saveAndFlush(any(WorkerStatus.class))).willAnswer(call -> call.getArgument(0));
+
+        service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, null, null, null, null));
+
+        verify(statuses).saveAndFlush(any(WorkerStatus.class));
+    }
+
+    @Test
+    void heartbeatKeepsBatteryWhenMissingAndReturnsConsent() {
+        boolean before = service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, 55, false, T1, T2));
+        user.agreeConsent(T1);
+        boolean after = service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, null, null, null, null));
+
+        assertThat(before).isFalse();
+        assertThat(after).isTrue();
+        assertThat(row.getLastHeartbeatAt()).isEqualTo(NOW);
+        assertThat(row.getWatchBattery()).isEqualTo(55);
+        assertThat(row.getWatchCharging()).isFalse();
+        assertThat(row.getWatchBatteryAt()).isEqualTo(T1);
+        assertThat(row.getWatchLastReceivedAt()).isEqualTo(T2);
+    }
+
+    @Test
+    void resentWorkStartAfterConsentRevokedIsIgnoredNotRejected() {
+        // PR #46 리뷰 1: 근무 시작 반영 → 동의가 풀림(V6) → outbox가 같은 보고를 다시 보냄. 403이 아니라 버려야 한다.
+        user.agreeConsent(T1);
+        assertThat(phase(WorkPhase.WORKING, WorkEvent.WORK_START, 1L, T1, 1)).isTrue();
+        ReflectionTestUtils.setField(user, "consentAgreed", false);
+
+        assertThat(phase(WorkPhase.WORKING, WorkEvent.WORK_START, 1L, T1, 1)).isFalse();
+        assertThat(row.getPhase()).isEqualTo(WorkPhase.WORKING);
+        assertThat(row.getShiftId()).isEqualTo(1L);
+    }
+
+    @Test
+    void breakReportWhileOffDutyOpensShift() {
+        // PR #46 리뷰 3: 근무 시작 보고를 잃은 채 휴게 보고가 오면 근무 기록 없이 근무 중이 되지 않게 새 근무를 연다.
+        user.agreeConsent(T1);
+        ReflectionTestUtils.setField(row, "phase", WorkPhase.OFF_WORK);
+
+        assertThat(phase(WorkPhase.BREAK, WorkEvent.BREAK_START, null, T1, 1)).isTrue();
+        assertThat(phase(WorkPhase.WORKING, WorkEvent.BREAK_END, null, T2, 2)).isTrue();
+
+        assertThat(savedShifts).hasSize(1);
+        assertThat(row.getShiftId()).isEqualTo(1L);
+        assertThat(savedShifts.get(1L).getBreakSeconds()).isEqualTo(30);
+    }
+
+    @Test
+    void openingShiftThroughBreakStillNeedsConsent() {
+        ReflectionTestUtils.setField(row, "phase", WorkPhase.OFF_WORK);
+
+        assertThatThrownBy(() -> phase(WorkPhase.BREAK, WorkEvent.BREAK_START, null, T1, 1))
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.code()).isEqualTo(WorkerStatusService.CONSENT_REQUIRED));
+        assertThat(savedShifts).isEmpty();
+    }
+
+    @Test
+    void heartbeatIgnoresOutOfRangeBatteryAndFillsMissingTime() {
+        // PR #46 리뷰 2: 범위 밖 배터리는 하트비트를 거절하지 않고 그 값만 버린다.
+        service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, 55, false, T1, null));
+        boolean agreed = service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, -1, true, T2, null));
+
+        assertThat(agreed).isFalse();
+        assertThat(row.getLastHeartbeatAt()).isEqualTo(NOW);
+        assertThat(row.getWatchBattery()).isEqualTo(55);
+        assertThat(row.getWatchBatteryAt()).isEqualTo(T1);
+
+        // PR #46 리뷰 4: 배터리 시각이 없으면 서버 시각으로 채운다(null로 덮지 않음).
+        service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, 40, true, null, null));
+        assertThat(row.getWatchBattery()).isEqualTo(40);
+        assertThat(row.getWatchBatteryAt()).isEqualTo(NOW);
+    }
+}

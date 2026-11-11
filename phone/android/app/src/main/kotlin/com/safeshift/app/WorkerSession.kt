@@ -46,6 +46,12 @@ object WorkerSession {
         return accepts(AuthSession.get(context).current(), stored, nodeId)
     }
 
+    /** [userId] 계정이 수집에 동의했는지. 근무 시작 버튼을 막는 데 쓴다(6단계, 서버도 다시 검사한다). */
+    fun consentOf(context: Context, userId: Long): Boolean {
+        val prefs = prefs(context)
+        return prefs.contains(KEY_USER_ID) && prefs.getLong(KEY_USER_ID, 0) == userId && prefs.getBoolean(KEY_CONSENT, false)
+    }
+
     /** 저장된 값. 테스트용으로 따로 둔다. */
     data class Stored(val userId: Long?, val consent: Boolean, val nodeId: String?)
 

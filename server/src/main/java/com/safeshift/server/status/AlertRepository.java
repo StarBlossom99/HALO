@@ -1,0 +1,43 @@
+package com.safeshift.server.status;
+
+import jakarta.persistence.LockModeType;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+/** 알림 기록 저장소. */
+public interface AlertRepository extends JpaRepository<Alert, Long> {
+
+    /** 같은 작업자·같은 사유의 알림이 [since] 뒤에 받은 것 중에 있는지. 재알림 억제에 쓴다. */
+    boolean existsByUserIdAndReasonCodeAndReceivedAtAfter(Long userId, ReasonCode reasonCode, Instant since);
+
+    /**
+     * 관리자 알림 목록. 최신순(알림 번호 내림차순)이고 [cursor]보다 작은 번호부터 읽는다. 조건은 모두 생략할 수 있다.
+     * 기간은 서버 수신 시각 기준 [from] 이상 [to] 미만이다(CSV 저장용). [pageable]로 개수만 자른다.
+     */
+    @Query("""
+            select a from Alert a
+            where (:cursor is null or a.id < :cursor)
+              and (:userId is null or a.userId = :userId)
+              and (:status is null or a.alertStatus = :status)
+              and (:from is null or a.receivedAt >= :from)
+              and (:to is null or a.receivedAt < :to)
+            order by a.id desc
+            """)
+    List<Alert> findPage(@Param("cursor") Long cursor, @Param("userId") Long userId,
+            @Param("status") Alert.AlertStatus status, @Param("from") Instant from, @Param("to") Instant to,
+            Pageable pageable);
+
+    /** 상태별 알림 수. 현황 화면의 '확인 필요' 수에 쓴다. */
+    long countByAlertStatus(Alert.AlertStatus status);
+
+    /** 알림을 잠그고 읽는다. 관리자 두 명이 동시에 처리해도 한 번씩만 반영되게 한다. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from Alert a where a.id = :id")
+    Optional<Alert> findForUpdate(@Param("id") Long id);
+}
