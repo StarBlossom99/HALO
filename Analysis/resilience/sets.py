@@ -8,6 +8,8 @@
     앞이 바로 앞 세트의 휴식 블록이면 그 세트의 기준선을 이어받는다 (연속 세트 모두 첫 세트 기준선).
     앞 휴식이 끝난 뒤 chain_max_gap_s 안에 부하가 시작해야 연속으로 본다.
   - 앞뒤 블록이 빠지면 '라벨 불완전' 세트로 남긴다 (번호가 밀리지 않게).
+  - labels.skip_memos: 부하 블록 메모에 이 말이 있으면 세트로 세지 않는다 (P1 아침 실내 자전거 → 계단 분석에서 뺌).
+    labels.only_memos: 이 말이 있는 부하 블록만 센다 (config.bike.yaml 로 자전거만 따로 분석).
 세트 번호는 하루 안에서 부하 블록 순서대로 1, 2, 3, 4.
 """
 from __future__ import annotations
@@ -41,6 +43,7 @@ class SetWindow:
     recovery_win: tuple[pd.Timestamp, pd.Timestamp] | None
     warnings: list[str] = field(default_factory=list)
     baseline_from: int | None = None  # 연속 세트가 기준선을 이어받은 세트 번호 (자기 기준선이면 None)
+    recovery_button: pd.Timestamp | None = None  # 휴식 버튼 시각 (회복 시작을 가속도로 옮겼을 때만, metrics.anchor_recovery)
 
     @property
     def complete(self) -> bool:
@@ -83,12 +86,27 @@ def find_blocks(rows: pd.DataFrame, break_s: float = 60) -> list[Block]:
     return blocks
 
 
+def _as_list(v) -> list[str]:
+    if not v:
+        return []
+    return [str(v)] if isinstance(v, str) else [str(x) for x in v if x]
+
+
+def _memo_hit(blks: list[Block | None], kws: list[str]) -> bool:
+    """부하 블록(과 바로 앞 기준선 블록) 메모에 키워드가 들어 있는가. 띄어쓰기는 무시 ('실내 자전거' = '실내자전거').
+    메모는 적은 시각 뒤 첫 줄에만 찍히므로, '기타'를 누르기 직전에 적으면 기준선 블록에 들어갈 수 있다."""
+    memos = [m.replace(" ", "") for b in blks if b is not None for m in b.memos]
+    return any(k.replace(" ", "") in m for k in kws for m in memos)
+
+
 def find_sets(blocks: list[Block], labels: dict, windows: dict) -> tuple[list[SetWindow], list[str]]:
     base_l, rest_l = labels["baseline"], labels["rest"]
     # 부하 라벨은 여러 개 허용 (11-09: '선 채 팔 작업' 블록으로 바꿈, 예전 '기타'도 받음). 메모는 비우면 확인 안 함
     load_ls = [labels["load"]] if isinstance(labels["load"], str) else list(labels["load"])
     load_l = "·".join(load_ls)
     memo_kw = labels.get("load_memo") or ""
+    skip_kws = _as_list(labels.get("skip_memos"))
+    only_kws = _as_list(labels.get("only_memos"))
     sets: list[SetWindow] = []
     notes: list[str] = []
     used: set[int] = set()
@@ -105,6 +123,17 @@ def find_sets(blocks: list[Block], labels: dict, windows: dict) -> tuple[list[Se
         chain_src = rest_owner.get(i - 1) if prev is None else None
         if chain_src is not None and (chain_src.baseline is None or blk.start - blocks[i - 1].last_row > chain_gap):
             chain_src = None
+        # 메모로 고르기 (11-10): skip_memos 가 들어 있으면 빼고(P1 아침 실내 자전거), only_memos 가 있으면 그것만 셈.
+        # 뺀 세트의 기준선·휴식 블록도 '쓴 블록'으로 두어 "어느 세트에도 속하지 않음" 참고가 안 뜨게 한다. 번호도 안 씀
+        near = [prev, blk]
+        skip_hit = _memo_hit(near, skip_kws)
+        if skip_hit or (only_kws and not _memo_hit(near, only_kws)):
+            got = [m for b in near if b is not None for m in b.memos]
+            why = f"메모 '{', '.join(got)}'" if got else "메모 없음"
+            rule = "skip_memos" if skip_hit else "only_memos"
+            notes.append(f"{blk.start:%H:%M:%S} '{blk.label}' 블록: {why} → 이 분석에서 뺌 (labels {rule})")
+            used.update(j for j, b in ((i - 1, prev), (i, blk), (i + 1, nxt)) if b is not None)
+            continue
         # 메모 확인을 끄면(load_memo 빈칸) 앞이 기준선이거나 뒤가 휴식인 부하 블록만 세트 (잠깐 잘못 누른 블록 제외)
         has_memo = bool(memo_kw) and any(memo_kw in m for m in blk.memos)
         if not (has_memo or prev or nxt):

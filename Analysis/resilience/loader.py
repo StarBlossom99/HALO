@@ -70,12 +70,24 @@ def load_csv(path: str | Path) -> Recording:
     return Recording(paths=[path], meta=meta, rows=df)
 
 
+LABEL_COLS = ("label_block", "label_posture", "memo", "wrist")
+
+
 def merge_recordings(recs: list[Recording]) -> Recording:
-    """같은 참가자·같은 날의 파일 여러 개를 합친다. 내보내기 구간이 겹치면 같은 줄을 한 번만 남긴다."""
+    """같은 참가자·같은 날의 파일 여러 개를 합친다. 내보내기 구간이 겹치면 같은 줄을 한 번만 남긴다.
+
+    같은 줄 = 시각·측정값이 같은 줄 (라벨 열은 보지 않음). 그중 라벨이 있는 줄을 남긴다.
+    11-10: 앱의 '이전 데이터 지우기'가 라벨만 지워, 다시 내보낸 파일의 오전 구간이 측정값은 같고 라벨만 비었다.
+    라벨까지 같아야 같은 줄로 보면 오전 줄이 두 번 들어가 IBI 가 겹친다.
+    """
     if len(recs) == 1:
         return recs[0]
     rows = pd.concat([r.rows for r in recs], ignore_index=True)
-    key_cols = [c for c in rows.columns if c != "t"]
-    rows = rows.drop_duplicates(subset=key_cols).sort_values("t", kind="stable").reset_index(drop=True)
+    label_cols = [c for c in LABEL_COLS if c in rows.columns]
+    has_label = rows[label_cols].fillna("").astype(str).ne("").any(axis=1) if label_cols else False
+    rows = rows.assign(_has_label=has_label).sort_values("_has_label", ascending=False, kind="stable")
+    key_cols = [c for c in rows.columns if c not in ("t", "_has_label", *label_cols)]
+    rows = (rows.drop_duplicates(subset=key_cols, keep="first").drop(columns="_has_label")
+            .sort_values("t", kind="stable").reset_index(drop=True))
     paths = [p for r in recs for p in r.paths]
     return Recording(paths=paths, meta=recs[0].meta, rows=rows)
