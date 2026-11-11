@@ -18,3 +18,30 @@ INSERT INTO users (user_id, emp_no, name, phone, login_id, password_hash, role) 
 ON DUPLICATE KEY UPDATE emp_no = VALUES(emp_no), name = VALUES(name),
     login_id = VALUES(login_id), role = VALUES(role);
 
+
+-- 7단계 시험용 근무 구역(2026-11-11). 이름은 safe-shift-v5 시안과 같다. 구역 이름이 UNIQUE라 이름으로 맞춰
+-- 다시 실행돼도 행이 늘지 않는다. 관리자가 구역 관리 화면에서 바꾼 이름·순서·사용 여부는 덮어쓰지 않는다.
+-- bootRunShared(local,shared)에서도 이 시드가 돌므로 공용 DB에도 같은 구역이 생긴다.
+INSERT INTO zones (zone_name, active, sort_order, created_at) VALUES
+    ('A동 상차', TRUE, 1, NOW(3)),
+    ('B동 분류', TRUE, 2, NOW(3)),
+    ('C동 입고', TRUE, 3, NOW(3))
+ON DUPLICATE KEY UPDATE zone_name = zone_name;
+
+-- 담당 구역이 다른 관리자 두 명(7단계 완료 기준). 비어 있을 때만 채워, 설정 화면에서 고른 값을 되돌리지 않는다.
+-- role = 'MANAGER' 조건은 ck_users_managed_zone(담당 구역은 관리자만)에 걸리지 않게 하는 안전장치다.
+UPDATE users SET managed_zone_id = (SELECT zone_id FROM zones WHERE zone_name = 'A동 상차')
+WHERE login_id = 'manager01' AND role = 'MANAGER' AND managed_zone_id IS NULL;
+
+UPDATE users SET managed_zone_id = (SELECT zone_id FROM zones WHERE zone_name = 'B동 분류')
+WHERE login_id = 'manager02' AND role = 'MANAGER' AND managed_zone_id IS NULL;
+
+-- 작업자 출생연도('내 정보' 나이 표시, 13단계 최소 안전선). 시험 값이며 비어 있을 때만 채운다.
+UPDATE users SET birth_year = CASE login_id
+        WHEN 'worker01' THEN 1995
+        WHEN 'worker02' THEN 1988
+        WHEN 'worker03' THEN 1979
+        WHEN 'worker04' THEN 1970
+        WHEN 'worker05' THEN 1999
+    END
+WHERE login_id IN ('worker01', 'worker02', 'worker03', 'worker04', 'worker05') AND birth_year IS NULL;
