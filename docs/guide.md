@@ -186,13 +186,13 @@ flowchart TD
 
 스키마는 Flyway로 관리한다. 파일은 `server/src/main/resources/db/migration/V번호__설명.sql`이고, 서버가 켜질 때 적용되지 않은 파일만 실행한다. 이미 적용한 파일은 고치지 말고 다음 번호의 새 파일을 추가한다. 시험 계정은 `db/seed-local/`에 있고 `local` 프로필에서만 들어간다(`bootRun`과 `bootRunShared` 모두 이 프로필을 켜므로 로컬 DB와 공용 DB에 들어간다). 평소에는 로컬 MySQL 8.0에 켜고, 공용 DB에는 최신 `main`에서 `gradlew bootRunShared`로만 켠다([server/README.md](../server/README.md)). 새 마이그레이션은 로컬에서 "옛 코드 → 새 스키마 → 옛 코드 → 새 코드" 순서로 시험한 뒤 합친다.
 
-**DB 시각은 UTC다(2026-11-11 확인).** 서버는 시각을 `Instant`로 다루고, Hibernate는 이것을 MySQL `DATETIME(3)`에 UTC로 쓴다. 반면 SQL의 `NOW()`·`CURRENT_TIMESTAMP`는 DB 세션 시간대(한국 시간)를 쓴다. 로컬 DB에서 로그인 직후 `refresh_tokens.expires_at`(서버가 쓴 지금 + 14일)이 `NOW()`보다 9시간 이르게 찍히는 것으로 확인했다. 앱과 API는 읽을 때 다시 바꾸므로 맞게 보이고, 사람이 DB를 직접 볼 때와 SQL로 집계할 때만 어긋난다. 그래서 다음을 지킨다.
+**DB 시각은 UTC다(2026-11-11 확인).** 서버는 시각을 `Instant`로 다루고, Hibernate는 이것을 MySQL `DATETIME(3)`에 UTC로 쓴다. 이 저장 방식은 `application.properties`의 `hibernate.type.preferred_instant_jdbc_type=TIMESTAMP_UTC`로 고정해 두었다(라이브러리 기본값과 같은 값, PR #52 리뷰). 접속 주소의 `serverTimezone=Asia/Seoul`은 이 저장 방식도, DB 세션 시간대도 바꾸지 않는다. 반면 SQL의 `NOW()`·`CURRENT_TIMESTAMP`는 그 DB 서버의 시간대를 쓴다. 로컬 compose DB는 `compose.yaml`의 `TZ: Asia/Seoul` 때문에 한국 시간이고, 로그인 직후 `refresh_tokens.expires_at`(서버가 쓴 지금 + 14일)이 `NOW()`보다 9시간 이르게 찍히는 것으로 확인했다. 공용 DB(8.0.26)의 시간대는 아직 확인하지 않았다(UTC일 수도 있다). 공용 DB에서 `SELECT @@global.time_zone, @@system_time_zone, NOW(3), UTC_TIMESTAMP(3);`을 실행해 확인하고 여기에 적는다. 앱과 API는 읽을 때 다시 바꾸므로 맞게 보이고, 사람이 DB를 직접 볼 때와 SQL로 집계할 때만 어긋난다. 그래서 다음을 지킨다.
 
-- DB에 시각을 넣는 SQL(시드, `V` 파일의 데이터 변경)은 `NOW()` 대신 `UTC_TIMESTAMP(3)`를 쓴다. 열 기본값에 `CURRENT_TIMESTAMP`를 두지 않는다. 시드의 `zones.created_at`은 2026-11-11에 `UTC_TIMESTAMP(3)`로 바꿨다. 그 전에 시드가 만든 구역 3개는 한국 시간으로 남아 있지만 이 열은 화면·API에서 쓰지 않는다.
+- DB에 시각을 넣는 SQL(시드, `V` 파일의 데이터 변경)은 `NOW()` 대신 `UTC_TIMESTAMP(3)`를 쓴다. 열 기본값에 `CURRENT_TIMESTAMP`를 두지 않는다. 시드의 `zones.created_at`은 2026-11-11에 `UTC_TIMESTAMP(3)`로 바꿨다. 그 전에 시드가 만든 구역 3개는 그 DB의 `NOW()` 시간대(로컬 DB는 한국 시간)로 남아 있지만 이 열은 화면·API에서 쓰지 않는다.
 - Workbench 등으로 직접 볼 때는 9시간을 더해 읽는다. 예: `started_at`이 `2026-11-10 23:00`이면 한국 시간 11-11 08:00 근무다.
 - SQL로 날짜별로 묶거나 기간을 자를 때(15단계 평가 지표 등)는 한국 시간으로 바꾼 뒤 쓴다. 예: `DATE(CONVERT_TZ(received_at, '+00:00', '+09:00'))`. "최근 5분"처럼 지금과 비교할 때는 `NOW()`가 아니라 `UTC_TIMESTAMP()`와 비교한다.
 - 서버의 저장 방식을 한국 시간으로 바꾸지 않는다. 공용 DB에 이미 UTC로 쌓인 근무·알림 기록과 섞인다.
-- Flyway가 쓰는 `flyway_schema_history.installed_on`은 DB 기본값이라 한국 시간이다.
+- Flyway가 쓰는 `flyway_schema_history.installed_on`은 DB 기본값이라 그 DB의 `NOW()` 시간대다(로컬 DB는 한국 시간).
 
 ### 서버 API
 
