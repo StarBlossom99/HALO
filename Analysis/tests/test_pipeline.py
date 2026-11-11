@@ -188,6 +188,31 @@ def test_recovery_starts_when_walking_stops_not_at_late_button(synth, tmp_path):
     assert m["recovery_time_s"] == pytest.approx(43.7, abs=3)
 
 
+def _jolt(rows, start_s, dur_s):
+    """REST0+start_s 부터 dur_s 초 동안 가속도를 크게 흔든다 (앉은 채 자세 고치기 / 다시 걷기 흉내)."""
+    a, b = REST0 + pd.Timedelta(seconds=start_s), REST0 + pd.Timedelta(seconds=start_s + dur_s)
+    hit = rows["acc_x"].notna() & (rows["t"] >= a) & (rows["t"] < b)
+    idx = rows.index[hit]
+    rows.loc[idx, "acc_x"] = np.where(np.arange(len(idx)) % 2 == 0, 3000.0, 10.0)  # 크기가 출렁여야 SD 가 큼
+    return rows
+
+
+def test_single_2s_jolt_after_sitting_is_not_walking(synth, tmp_path):
+    # 11-11 P1_D2_1: 버튼(=멈춤) 18초 뒤 2초 한 칸만 튐 → 회복 시작은 그대로 멈춘 시각
+    cfg = load_config(write_config(tmp_path))
+    rows = _jolt(load_csv(synth).rows, 18, 2)
+    s, _ = _metrics(rows, cfg)
+    assert abs((s.recovery_win[0] - REST0).total_seconds()) < 1
+
+
+def test_walking_again_after_button_moves_recovery_start(synth, tmp_path):
+    # 버튼 뒤 10초 동안 계속 걸으면(2초 칸 여러 개) 그 끝이 회복 시작
+    cfg = load_config(write_config(tmp_path))
+    rows = _jolt(load_csv(synth).rows, 10, 10)
+    s, _ = _metrics(rows, cfg)
+    assert (s.recovery_win[0] - REST0).total_seconds() == pytest.approx(20, abs=2)
+
+
 def test_button_mode_keeps_old_recovery_start(synth, tmp_path):
     cfg = load_config(write_config(tmp_path, "windows:\n  rest_anchor: button\n"))
     s, m = _metrics(_late_button_rows(synth), cfg)

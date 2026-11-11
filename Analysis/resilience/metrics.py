@@ -101,6 +101,21 @@ def segment_summary(rows: pd.DataFrame, beats: pd.DataFrame, blocks: list[Block]
     return pd.DataFrame(out)
 
 
+def _walking_runs(over: pd.Series, min_bins: int) -> pd.Series:
+    """2초 칸 중 walk_std 를 넘은 칸이 min_bins 개 이상 연달아 있는 칸만 True.
+
+    앉은 뒤 자세를 고치느라 2초 한 칸만 튀는 것은 걷기로 보지 않는다 (11-11 P1_D2_1: 버튼 18초 뒤
+    한 칸 312 때문에 회복 시작이 19초 늦게 잡힘). 빠진 칸(샘플 부족)은 연속을 끊는다.
+    """
+    if over.empty or min_bins <= 1:
+        return over
+    grid = over.reindex(pd.date_range(over.index[0], over.index[-1], freq="2s"), fill_value=False).astype(bool)
+    run_id = (grid != grid.shift()).cumsum()
+    run_len = grid.groupby(run_id).transform("size")
+    keep = grid & (run_len >= min_bins)
+    return keep.reindex(over.index, fill_value=False)
+
+
 def anchor_recovery(rows: pd.DataFrame, s: SetWindow, cfg) -> SetWindow:
     """회복 시작을 휴식 버튼에서 '걷기가 멈춘 시각'으로 옮긴다 (C안, 11-10 결정, 분석설계_결정사항 2절).
 
@@ -116,7 +131,8 @@ def anchor_recovery(rows: pd.DataFrame, s: SetWindow, cfg) -> SetWindow:
     lo, hi = s.load_win[0], button + pd.Timedelta(seconds=W["anchor_after_s"])
     win = _between(rows, lo, hi)
     bins = acc_std_bins(win, 2, 5)
-    big = bins[(bins.index >= lo) & (bins.index < hi) & (bins > W["walk_std"])]
+    bins = bins[(bins.index >= lo) & (bins.index < hi)]
+    big = bins[_walking_runs(bins > W["walk_std"], W.get("walk_min_bins", 2))]
     warnings = [w for w in s.warnings if not re.match(r"회복 \d+초 \(권장", w)]
     if big.empty:
         warnings.append("가속도로 걷기 멈춘 시각을 못 찾음 → 휴식 버튼 기준")
