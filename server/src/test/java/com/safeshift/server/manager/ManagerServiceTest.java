@@ -109,6 +109,17 @@ class ManagerServiceTest {
     }
 
     @Test
+    void workerViewCarriesBirthYearForAge() {
+        // 관리자 화면 나이 표시(2026-11-11). 출생연도가 없으면 null이다.
+        ReflectionTestUtils.setField(w1, "birthYear", 1995);
+
+        var list = service.workers(null);
+
+        assertThat(list.get(0).birthYear()).isEqualTo(1995);
+        assertThat(list.get(1).birthYear()).isNull();
+    }
+
+    @Test
     void zoneFilterKeepsOnlyWorkersOnDutyInThatZone() {
         assertThat(service.workers(200L)).extracting(ManagerService.WorkerView::name).containsExactly("작업자2");
         assertThat(service.workers(999L)).isEmpty();
