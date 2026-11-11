@@ -10,6 +10,7 @@
 Project_3/            (Windows 예: C:\project\)
   1.4.1/              Samsung Health Sensor SDK (각자 가진 사본)
   signing/            safeshift.jks, key.properties (팀 채널로 받음)
+  safe_shift_secret/  Firebase 서비스 계정 키 (팀 채널로 받음, 8단계부터 서버 FCM 발송용)
   safe_shift/         git 저장소
   app/                기존 P-Safety 앱 (참고용, 선택)
 ```
@@ -128,6 +129,17 @@ git remote -v                    # origin이 github.com/StarBlossom99/safe_shift
     ```
 
 - Windows에서 위 옵션이 필요한 이유는 두 가지다. JDK의 한국어 출력에 버그가 있어 `-v`로 출력하면 `IllegalFormatConversionException`이 나므로 영어로 출력한다. 그리고 PowerShell은 `-`로 시작하는 인자를 점(`.`)에서 쪼개므로 따옴표로 감싼다. 이 버그는 확인 화면에만 있고 빌드 서명에는 영향이 없다.
+
+### Firebase (8단계부터)
+
+관리자 푸시(FCM)는 팀 공용 Firebase 프로젝트 `safe-shift-78307` 하나를 쓴다(2026-11-11 생성, Google Analytics 끔). 콘솔 접근이 필요하면 프로젝트 소유자에게 팀원 추가를 부탁한다.
+
+- **폰 `google-services.json`:** 저장소의 `phone/android/app/google-services.json`을 그대로 쓴다. 패키지명 `com.safeshift.app` 앱 하나로 등록했다(debug·release 같은 패키지라 하나로 충분하고, FCM만 쓰므로 SHA-1은 등록하지 않았다). 비밀 키가 아니고 팀원 모두 같은 파일로 빌드해야 해서 저장소에 둔다. 콘솔에서 다시 받으면 이 파일을 바꿔 커밋한다.
+- **서버 서비스 계정 키:** 서버가 FCM을 보낼 때 쓰는 비밀 키다(`safe-shift-78307-firebase-adminsdk-....json`). 이 파일만 있으면 누구나 우리 프로젝트 이름으로 푸시를 보낼 수 있다.
+    - 팀 채널로 받아 저장소 옆 `safe_shift_secret/`에 둔다. 저장소 안에는 두지 않는다(`.gitignore`에 `*firebase-adminsdk*.json`을 넣어 두었다).
+    - macOS는 본인만 읽게 권한을 좁힌다: `chmod 700 ../safe_shift_secret; chmod 600 ../safe_shift_secret/*.json`
+    - 서버는 이 파일의 경로를 `server/.env`·`server/.env.shared`의 `FIREBASE_CREDENTIALS`로 읽는다(8단계에서 만든다, [server/README.md](../server/README.md)).
+    - 키가 밖으로 나갔으면 콘솔 프로젝트 설정 → 서비스 계정에서 그 키를 지우고 새로 만들어 팀 채널로 다시 나눈다. 키는 팀이 하나를 같이 쓴다.
 
 ## 5. 기기
 

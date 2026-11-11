@@ -456,10 +456,10 @@ Project_3/
 
 **만들 것**
 
-- Firebase 프로젝트를 만들고 `google-services.json`(패키지명 일치)과 `firebase_messaging` 패키지를 추가한다.
+- Firebase 프로젝트를 만들고 `google-services.json`(패키지명 `com.safeshift.app` 일치)을 넣는다. 2026-11-11에 팀 프로젝트 `safe-shift-78307`을 만들어 `google-services.json`은 저장소에 넣었고, 서버용 서비스 계정 키는 저장소 밖 `safe_shift_secret/`에 둔다([setup.md](setup.md) 4절 "Firebase"). Gradle 설정(google-services 플러그인, Firebase Messaging SDK)은 8단계 브랜치에서 수신 코드와 함께 넣는다. FCM은 `firebase_messaging` 플러그인 없이 Android Firebase Messaging SDK와 네이티브 `FirebaseMessagingService`로 받는다(2026-11-11 결정, 아래 주의).
 - 로그인할 때 FCM 토큰을 서버 `users.fcm_token`에 등록하고, 토큰이 바뀌면 다시 등록, 로그아웃하면 지운다. 작업자 폰도 등록한다(9단계 SOS 해제 수신용).
 - 서버: `alerts`가 생기면 모든 관리자의 토큰에 고우선 데이터 메시지를 보내고 `alerts.sent_at`에 발송 시각을, 관리자 폰이 처음 보고한 수신 시각을 `alerts.delivered_at`에 남긴다(2026-11-06, `notification_deliveries` 대신).
-- 폰: 백그라운드 수신 처리, 알림 채널 2개(일반, 긴급: SOS·낙상)에 각각 다른 진동 패턴(긴급 여부는 사유 코드로 정한다), 알림을 누르면 해당 알림 상세로 이동. 받은 즉시 서버에 수신 시각을 보고한다.
+- 폰: 네이티브 `FirebaseMessagingService`에서 수신 처리(앱이 꺼져 있어도 Flutter를 띄우지 않는다), 알림 채널 2개(일반, 긴급: SOS·낙상)에 각각 다른 진동 패턴(긴급 여부는 사유 코드로 정한다), 알림을 누르면 해당 알림 상세로 이동. 받은 즉시 서버에 수신 시각을 보고한다.
 - 7단계의 15초 조회는 푸시를 받으면 즉시 새로고침하는 방식으로 바꾼다.
 
 **완료 기준**
@@ -469,8 +469,8 @@ Project_3/
 - [ ] 같은 알림이 두 번 울리지 않는다
 
 **주의:**
-- 백그라운드 푸시 처리는 Flutter의 별도 isolate에서 돈다. 10단계에서 여기서 관리자 워치로 전달해야 한다.
-- `firebase_messaging` 플러그인은 자체 `FirebaseMessagingService`를 등록한다. 네이티브 서비스를 하나 더 만들면 둘 중 하나만 메시지를 받으므로, 둘 중 하나로 정한다. (가) 플러그인 없이 네이티브 `FirebaseMessagingService`로만 받는다. (나) 플러그인 백그라운드 핸들러에서 MethodChannel로 네이티브를 불러 워치로 넘긴다.
+- 푸시는 앱이 꺼져 있어도 네이티브 `FirebaseMessagingService`에서 처리한다. 10단계에서는 같은 곳에서 관리자 워치로 전달한다(Data Layer 코드도 네이티브에 있다). 앱이 열려 있으면 MethodChannel로 Flutter 화면에 새로고침을 알린다. 작업자 폰의 SOS 해제 메시지(9단계)도 같은 서비스로 받는다.
+- **수신 방식은 네이티브로 정했다(2026-11-11).** `firebase_messaging` 플러그인은 자체 `FirebaseMessagingService`를 등록해, 네이티브 서비스를 하나 더 두면 둘 중 하나만 메시지를 받는다. 그래서 (가) 플러그인 없이 네이티브 `FirebaseMessagingService`로만 받기와 (나) 플러그인 백그라운드 핸들러에서 MethodChannel로 네이티브를 불러 워치로 넘기기 중 (가)를 골랐다. 이유: 앱이 꺼졌을 때 Flutter를 새로 띄우지 않아 거치는 단계가 짧고(3초 목표), 10단계 워치 전달을 같은 네이티브 코드에서 바로 하며, "백그라운드 로직은 네이티브에 둔다"는 진행 원칙과 맞는다. 플러그인이 해 주던 FCM 토큰 읽기·갱신(`onNewToken`)과 알림 권한 요청(Android 13 이상 `POST_NOTIFICATIONS`)은 직접 만들고, 다른 플러그인이 `FirebaseMessagingService`를 끌어오지 않는지 확인한다. 8단계 초반에 앱 종료·화면 꺼짐·도즈 상태에서 수신·진동하는지 먼저 시험하고, 안 되면 이 결정을 다시 본다.
 - FCM 고우선 메시지도 전달 시간이 보장되지 않는다. 데이터 메시지만 보내고 알림을 표시하지 않으면 우선순위가 낮아질 수 있으므로, 받으면 반드시 알림을 띄운다.
 
 ### 9단계. SOS
