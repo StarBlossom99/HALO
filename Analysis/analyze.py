@@ -144,7 +144,8 @@ def main(argv=None) -> int:
         rec = merge_recordings(recs)
         rows = rec.rows
         pid = who_mapped[who]  # 보정 고르기 전에 이 묶음의 참가자로 (전에는 직전 묶음 참가자 보정이 적용됐음)
-        ran_files[(pid or who, date)] = {p.name for p in rec.paths}  # 세트가 0개여도 기록 (세트요약 정리용)
+        # 세트가 0개여도 기록 (세트요약 정리용). 같은 사람이 같은 날 워치 두 대로 찍어 묶음이 둘이면 합친다
+        ran_files.setdefault((pid or who, date), set()).update(p.name for p in rec.paths)
         day = cfg.day_for(pid, date)
         seen_groups.add((pid or "", date))
         tag = f"{pid or 'P?'}_{day or date}"

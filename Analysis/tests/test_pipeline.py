@@ -707,7 +707,7 @@ def test_bike_load_hr_ratio_nan_becomes_none(tmp_path):
     assert bike_board.load_hr_ratio(tmp_path, row) is None
 
 
-# ---- 11-11 출발 심박: 워치 HR 과 IBI 심박 중 높은 값 (3안) ----
+# ---- 11-11 출발 심박: 멈춘 뒤 10초 안에 워치 HR 이 없을 때만 IBI 심박 (3안) ----
 
 def _invalidate_hr(rows, a_s, b_s):
     """REST0+a_s ~ REST0+b_s 동안 워치 HR 을 신호 약함(-10)으로 (오르기만 하고 앉은 직후 HR 이 늦게 잡히는 상황)."""
@@ -726,8 +726,8 @@ def test_peak_uses_ibi_when_watch_hr_is_late(synth, tmp_path):
     assert m["load_peak_hr"] == pytest.approx(131, abs=6)  # 합성 IBI 흔들림(±10ms)만큼 오차
 
 
-def test_peak_keeps_watch_hr_when_it_is_higher(synth, tmp_path):
-    # IBI 를 모두 지우면 워치 HR 그대로 (11-11 P1 오전처럼 박동이 걸러진 경우)
+def test_peak_falls_back_to_watch_hr_without_ibi(synth, tmp_path):
+    # 그 창에 IBI 가 없으면 워치 HR 그대로 (11-11 P3 리허설처럼 멈춘 뒤 30초 동안 유효 박동이 없는 경우)
     cfg = load_config(write_config(tmp_path))
     rows = load_csv(synth).rows
     rows.loc[(rows["t"] >= REST0 - pd.Timedelta(seconds=30)) & (rows["t"] < REST0 + pd.Timedelta(seconds=60)), "ibi_list"] = ""
@@ -771,3 +771,21 @@ def test_recovery_time_skips_watch_hr_lock_in_ramp(synth, tmp_path):
     _, m = _metrics(rows, cfg)
     assert m["load_peak_source"] == "ibi"
     assert m["recovery_time_s"] == pytest.approx(43, abs=4)
+
+
+def test_missing_3min_hr_leaves_a_note(synth, tmp_path):
+    # PR #47 리뷰 3: 3분 시점에 유효 HR 이 없으면 빈칸만이 아니라 안내도 남김
+    cfg = load_config(write_config(tmp_path))
+    rows = _invalidate_hr(load_csv(synth).rows, 170, 190)
+    _, m = _metrics(rows, cfg)
+    assert np.isnan(m["hr_drop_1to3min"])
+    assert "회복 3분 시점 ±5초에 유효 HR 없음" in m["notes"]
+
+
+def test_bike_yaml_unquoted_fractional_seconds(tmp_path):
+    # PR #47 리뷰(승인 때 남은 빈틈): time_5km: 14:24.5 → PyYAML 864.5 → 14분 24.5초
+    import bike_board
+    from datetime import timedelta
+    (tmp_path / "m.yaml").write_text("P1_B1_1:\n  time_5km: 14:24.5\n", encoding="utf-8")
+    got = bike_board.load_manual_yaml(tmp_path / "m.yaml")
+    assert bike_board.parse_mmss(got["P1_B1_1"]["time_5km"]) == timedelta(minutes=14, seconds=24.5)

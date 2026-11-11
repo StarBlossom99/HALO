@@ -216,8 +216,9 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
     # 워치 HR 이 늦게 잡힌 세트만 IBI 심박으로 (11-11 결정, 3안). 오르기만 하고 바로 앉으면 워치 HR 이 다시 잡히는 데
     # 20~40초 걸려 창에 값이 없거나 올라오는 중간값만 잡힌다(11-11 리허설 P2 21초·P4 42초). 내려오고 멈춘 세트는 1초 안.
     # IBI 심박 = 같은 창의 유효 박동(±20% 통과)을 60000/IBI 로 바꾼 5박 이동 중앙값의 최고치.
-    # 둘 다 있을 때 높은 값을 고르지 않는 이유: IBI 는 박동마다 흔들려 최고치가 워치 HR(몇 초 평균)보다 몇 bpm 높게 나와
-    # 멀쩡한 세트도 출발 심박이 올라간다(11-11 P4 오전 워치 117, IBI 125)
+    # 둘 다 있을 때 높은 값을 고르지 않는 이유: 같은 시각끼리 보면 IBI 심박과 워치 HR 은 거의 같지만(18세트 중앙값
+    # −0.3bpm), 창 안 최고치끼리는 세트마다 −18~+8bpm 으로 들쭉날쭉하다(멈춘 직후 박동이 걸러지면 IBI 가 낮고, 흔들림이
+    # 크면 높다). 높은 값을 고르면 IBI 가 높게 튄 세트만 올라간다(11-11 P4 오전 워치 117, IBI 125). PR #47 리뷰 답
     ibi_peak, ibi_t = np.nan, None
     if W.get("peak_use_ibi", True):
         vb = _between(beats, la, lb)
@@ -274,6 +275,8 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
         c3 = ra + pd.Timedelta(seconds=W.get("hr_3min_s", 180))
         three = _between(hw, c3 - h, c3 + h)
         m["recovery_3min_hr"] = three.loc[three["usable"], "hr_device"].median()
+        if not three["usable"].any():
+            notes.append(f"회복 {W.get('hr_3min_s', 180) // 60}분 시점 ±5초에 유효 HR 없음 (1분 → 3분 하강 빈칸)")
 
         # 회복 구간 박동은 시각으로만 고른다. 버튼보다 먼저 멈췄으면 버튼 전 박동(부하 라벨)도 회복이다
         bb = _between(beats, ra, rb)

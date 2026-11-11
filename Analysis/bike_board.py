@@ -74,10 +74,11 @@ def parse_mmss(v) -> timedelta | None:
 
 def load_manual_yaml(path: Path) -> dict:
     """수기기록.yaml. 따옴표 없이 적은 14:24 는 PyYAML(YAML 1.1)이 60진수 정수 864 로 읽으므로
-    time_5km 의 정수는 초로 보고 timedelta 로 바꾼다 (그대로 두면 엑셀 일 단위 864일이 됨, PR #47 리뷰 5)."""
+    time_5km 의 숫자는 초로 보고 timedelta 로 바꾼다 (그대로 두면 엑셀 일 단위 864일이 됨, PR #47 리뷰 5).
+    소수 초(14:24.5 → 864.5)도 같다. yaml 에서는 엑셀 일 단위 숫자가 올 일이 없다."""
     data = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.exists() else {}
     for rec in data.values():
-        if isinstance(rec, dict) and isinstance(rec.get("time_5km"), int) and not isinstance(rec["time_5km"], bool):
+        if isinstance(rec, dict) and isinstance(rec.get("time_5km"), (int, float)) and not isinstance(rec["time_5km"], bool):
             rec["time_5km"] = timedelta(seconds=rec["time_5km"])
     return data
 
