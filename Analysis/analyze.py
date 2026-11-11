@@ -30,11 +30,36 @@ SUMMARY_COLS = [
     "battery_start", "battery_end",
     "wear_connected_ratio", "usable_hr_ratio", "recovery_ibi_ratio", "recovery_ibi_ratio_valid",
     "baseline_hr", "load_block_s", "load_move_s", "load_peak_hr", "load_peak_time", "recovery_1min_hr", "hrr60",
-    "baseline_rmssd", "recovery_rmssd", "rmssd_recovery_ratio", "recovery_target_hr", "recovery_time_s", "baseline_from",
+    "baseline_rmssd", "recovery_rmssd", "rmssd_recovery_ratio", "recovery_target_hr", "recovery_time_s",
+    "recovery_start", "rest_anchor_offset_s", "baseline_from",
     "baseline_rmssd_pairs", "recovery_rmssd_pairs", "baseline_ibi_ratio_valid",
     "baseline_acc10s_std_median", "recovery_acc10s_std_median", "recovery_acc10s_moving_bins",
     "notes", "source",
 ]
+
+
+def merge_summary(old: pd.DataFrame, new: pd.DataFrame,
+                  ran_files: dict[tuple[str, str], set[str]]) -> tuple[pd.DataFrame, list[str]]:
+    """예전 세트요약(old)에 이번 결과(new)를 합친다.
+
+    빼는 예전 행: 같은 세트 ID, 또는 이번에 읽은 (참가자, 날짜)에서 나왔고 그 행의 원본 CSV 를 이번에
+    모두 다시 읽은 행. 일차·ID 가 바뀌거나(11-11 P2 D1 재시작) 세트가 0개가 된 날의 예전 행이 남지 않게 한다.
+    원본 CSV 중 이번에 안 읽은 파일이 있으면 지우지 않고 알린다 (하루치 CSV 중 하나만 다시 돌린 경우).
+    """
+    msgs = []
+    drop = old["set_id"].isin(new["set_id"])
+    for i, r in old.iterrows():
+        files = ran_files.get((str(r["participant"]), str(r["date"])))
+        if files is None or drop[i]:
+            continue
+        src = {s.strip() for s in str(r.get("source", "")).split(";") if s.strip()}
+        if src <= files:
+            drop[i] = True
+        else:
+            msgs.append(f"[경고] 세트요약 {r['set_id']}: 원본 중 이번에 읽지 않은 파일({', '.join(sorted(src - files))})이 있어 "
+                        f"그대로 둠. 그날 CSV 를 모두 넣고 다시 돌리세요")
+    merged = pd.concat([old[~drop], new.astype(object)], ignore_index=True) if len(new) else old[~drop].copy()
+    return merged, msgs
 
 
 def collect_csvs(inputs: list[str]) -> list[Path]:
@@ -111,11 +136,13 @@ def main(argv=None) -> int:
     all_results = []
     used_overrides: set[str] = set()
     seen_groups: set[tuple[str, str]] = set()
+    ran_files: dict[tuple[str, str], set[str]] = {}
 
     for (who, date), recs in sorted(groups.items()):
         rec = merge_recordings(recs)
         rows = rec.rows
         pid = who_mapped[who]  # 보정 고르기 전에 이 묶음의 참가자로 (전에는 직전 묶음 참가자 보정이 적용됐음)
+        ran_files[(pid or who, date)] = {p.name for p in rec.paths}  # 세트가 0개여도 기록 (세트요약 정리용)
         day = cfg.day_for(pid, date)
         seen_groups.add((pid or "", date))
         tag = f"{pid or 'P?'}_{day or date}"
@@ -209,21 +236,19 @@ def main(argv=None) -> int:
         if (o.pid, o.date) in seen_groups and o.text not in used_overrides:
             print(f"[경고] set_overrides '{o.text}': 그 시각에 걸리는 세트가 없음 (시각·날짜 확인)")
 
-    if all_results:
-        summary_path = cfg.reports_dir / "세트요약.csv"
-        new = pd.DataFrame(all_results)[SUMMARY_COLS].round(3)
+    summary_path = cfg.reports_dir / "세트요약.csv"
+    if all_results or (summary_path.exists() and ran_files):
+        new = (pd.DataFrame(all_results)[SUMMARY_COLS] if all_results else pd.DataFrame(columns=SUMMARY_COLS)).round(3)
         if summary_path.exists():
             old = pd.read_csv(summary_path, encoding="utf-8-sig", dtype=str, keep_default_na=False)
-            # 같은 ID 뿐 아니라, 이번에 다시 돌린 (참가자, 날짜)의 예전 행도 뺀다. 일차·ID 가 바뀌면
-            # (예: 11-11 P2 D1 재시작) 예전 ID 행이 남아 같은 세트가 두 번 들어가기 때문
-            ran = set(zip(new["participant"].astype(str), new["date"].astype(str)))
-            stale = [(p, d) in ran for p, d in zip(old["participant"], old["date"])]
-            old = old[~old["set_id"].isin(new["set_id"]) & ~pd.Series(stale, index=old.index, dtype=bool)]
-            new = pd.concat([old, new.astype(object)], ignore_index=True)
+            new, msgs = merge_summary(old, new, ran_files)
+            for msg in msgs:
+                print(msg)
         new = new.sort_values("set_id", kind="stable")
         new.to_csv(summary_path, index=False, encoding="utf-8-sig", float_format="%.3f")
         print(f"\n세트 요약: {summary_path}")
 
+    if all_results:
         to_write = [r for r in all_results if r["_mapped"]]
         skipped = [r["set_id"] for r in all_results if not r["_mapped"]]
         if skipped:

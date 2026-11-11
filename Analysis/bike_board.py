@@ -66,21 +66,33 @@ def parse_mmss(v) -> timedelta | None:
         return v
     if hasattr(v, "hour"):  # datetime.time
         return timedelta(hours=v.hour, minutes=v.minute, seconds=v.second)
-    if isinstance(v, (int, float)):  # 엑셀 일 단위
+    if isinstance(v, (int, float)):  # 엑셀 일 단위 (yaml 정수는 load_manual_yaml 에서 미리 초로 바꿈)
         return timedelta(days=float(v))
     m, s = str(v).strip().split(":")
     return timedelta(minutes=int(m), seconds=float(s))
+
+
+def load_manual_yaml(path: Path) -> dict:
+    """수기기록.yaml. 따옴표 없이 적은 14:24 는 PyYAML(YAML 1.1)이 60진수 정수 864 로 읽으므로
+    time_5km 의 정수는 초로 보고 timedelta 로 바꾼다 (그대로 두면 엑셀 일 단위 864일이 됨, PR #47 리뷰 5)."""
+    data = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.exists() else {}
+    for rec in data.values():
+        if isinstance(rec, dict) and isinstance(rec.get("time_5km"), int) and not isinstance(rec["time_5km"], bool):
+            rec["time_5km"] = timedelta(seconds=rec["time_5km"])
+    return data
+
+
+def has_manual(values: dict | None) -> bool:
+    return any(v not in (None, "") for v in (values or {}).values())
 
 
 def formula(key: str, r: int) -> str:
     c = COL
     if key == "speed":
         return f'=IF({c["time_5km"]}{r}="","",5/({c["time_5km"]}{r}*24))'
-    if key == "hrr60_vs_b1":
-        a, b = f"{c['hrr60']}{r}", f"{c['hrr60']}${FIRST_ROW}"
-        return f'=IF(OR({a}="",{b}="",{b}=0),"",{a}/{b})'
-    if key == "ratio_vs_b1":
-        a, b = f"{c['rmssd_recovery_ratio']}{r}", f"{c['rmssd_recovery_ratio']}${FIRST_ROW}"
+    base = {"hrr60_vs_b1": "hrr60", "ratio_vs_b1": "rmssd_recovery_ratio"}.get(key)
+    if base:
+        a, b = f"{c[base]}{r}", f"{c[base]}${FIRST_ROW}"
         return f'=IF(OR({a}="",{b}="",{b}=0),"",{a}/{b})'
     raise KeyError(key)
 
@@ -93,7 +105,9 @@ def load_hr_ratio(reports: Path, row: pd.Series) -> float | None:
     seg = pd.read_csv(p, encoding="utf-8-sig", dtype={"start": str})
     seg = seg[seg["block"].isin(["기타", "선 채 팔 작업"]) & (seg["part"] == "블록 전체")]
     seg = seg[(seg["start"] >= str(row["start_time"])) & (seg["start"] <= str(row["end_time"]))]
-    return float(seg["usable_hr_ratio"].iat[0]) if len(seg) else None
+    if not len(seg) or pd.isna(seg["usable_hr_ratio"].iat[0]):
+        return None  # NaN 을 셀에 넣으면 엑셀이 복구 창을 띄움 (리뷰 8)
+    return float(seg["usable_hr_ratio"].iat[0])
 
 
 def existing_manual(path: Path) -> dict[str, dict]:
@@ -111,7 +125,7 @@ def existing_manual(path: Path) -> dict[str, dict]:
 def build(summary: Path, manual_yaml: Path, out: Path) -> int:
     df = pd.read_csv(summary, encoding="utf-8-sig", dtype=str, keep_default_na=False)
     df = df.sort_values(["date", "start_time"], kind="stable").reset_index(drop=True)
-    given = (yaml.safe_load(manual_yaml.read_text(encoding="utf-8")) or {}) if manual_yaml.exists() else {}
+    given = load_manual_yaml(manual_yaml)
     kept = existing_manual(out)
 
     wb = Workbook()
@@ -169,7 +183,7 @@ def build(summary: Path, manual_yaml: Path, out: Path) -> int:
     except PermissionError:
         print(f"[오류] {out} 저장 실패 — 엑셀에서 열려 있으면 닫고 다시 실행")
         return 2
-    missing = [sid for sid in df["set_id"] if not (given.get(sid) or kept.get(sid))]
+    missing = [sid for sid in df["set_id"] if not (has_manual(given.get(sid)) or has_manual(kept.get(sid)))]
     print(f"자전거 기록표: {out} ({len(df)}줄)")
     if missing:
         print(f"수기 칸이 빈 세트: {', '.join(missing)} → data/bike/수기기록.yaml 에 적기")

@@ -128,19 +128,23 @@ def anchor_recovery(rows: pd.DataFrame, s: SetWindow, cfg) -> SetWindow:
     if not s.recovery_win or s.rest is None or W.get("rest_anchor", "accel") != "accel":
         return s
     button = s.recovery_win[0]
-    lo, hi = s.load_win[0], button + pd.Timedelta(seconds=W["anchor_after_s"])
+    # 탐색 상한은 휴식 블록 끝을 넘지 않는다. 넘으면 멈춘 시각이 휴식 끝 뒤가 되어 회복 창이 거꾸로 됨 (PR #47 리뷰 2)
+    lo = s.load_win[0]
+    hi = min(button + pd.Timedelta(seconds=W["anchor_after_s"]), s.rest.end)
     win = _between(rows, lo, hi)
     bins = acc_std_bins(win, 2, 5)
     bins = bins[(bins.index >= lo) & (bins.index < hi)]
     big = bins[_walking_runs(bins > W["walk_std"], W.get("walk_min_bins", 2))]
-    warnings = [w for w in s.warnings if not re.match(r"회복 \d+초 \(권장", w)]
     if big.empty:
-        warnings.append("가속도로 걷기 멈춘 시각을 못 찾음 → 휴식 버튼 기준")
-        return replace(s, warnings=warnings)
+        # 버튼 기준 그대로: find_sets 가 버튼 기준으로 낸 "회복 N초 (권장…)" 경고도 그대로 둔다 (리뷰 1)
+        return replace(s, warnings=list(s.warnings) + ["가속도로 걷기 멈춘 시각을 못 찾음 → 휴식 버튼 기준"])
     b0 = big.index[-1]
     acc = win[win["acc_x"].notna() & (win["t"] >= b0) & (win["t"] < b0 + pd.Timedelta(seconds=2))]
     stop = acc["t"].max()
     r_end = min(stop + pd.Timedelta(seconds=W["recovery_s"]), s.rest.end)
+    if r_end - stop <= pd.Timedelta(seconds=2):  # 휴식 블록 끝(마지막 2초 칸)까지 걸음
+        return replace(s, warnings=list(s.warnings) + ["휴식 블록이 끝날 때까지 걷기 → 휴식 버튼 기준 (라벨 확인)"])
+    warnings = [w for w in s.warnings if not re.match(r"회복 \d+초 \(권장", w)]
     if (r_end - stop).total_seconds() < W["recovery_s"] - 10:
         warnings.append(f"회복 {int((r_end - stop).total_seconds())}초 (권장 {W['recovery_s']}초)")
     off = (stop - button).total_seconds()

@@ -611,3 +611,97 @@ def test_bike_board_keeps_manual_and_orders_by_date(tmp_path):
     assert bike_board.main(["--summary", str(tmp_path / "세트요약.csv"), "--manual", str(tmp_path / "m.yaml"), "--out", str(out)]) == 0
     ws = load_workbook(out)[bike_board.SHEET]
     assert ws[f"{c['kss']}6"].value == 3 and ws[f"{c['resistance']}5"].value == 1
+
+
+# ---- PR #47 리뷰 반영 ----
+
+def _relabel_after(rows, start_s, label):
+    """REST0+start_s 부터 첫 세트 휴식 블록 줄의 라벨을 바꿔 휴식을 짧게 만든다."""
+    hit = (rows["t"] >= REST0 + pd.Timedelta(seconds=start_s)) & (rows["t"] < REST0 + pd.Timedelta(seconds=600)) & (rows["label_block"] == "휴식")
+    rows.loc[hit, "label_block"] = label
+    return rows
+
+
+def test_button_fallback_keeps_short_recovery_warning(synth, tmp_path):
+    # 리뷰 1: 걷기를 못 찾아 버튼 기준으로 돌아가도 "회복 120초 (권장 300초)" 경고는 남아야 함
+    cfg = load_config(write_config(tmp_path))
+    rows = load_csv(synth).rows
+    load = (rows["t"] >= REST0 - pd.Timedelta(seconds=150)) & (rows["t"] < REST0) & rows["acc_x"].notna()
+    rows.loc[load, ["acc_x", "acc_y", "acc_z"]] = [10.0, 20.0, 1000.0]  # 부하 중 가속도 정지 = 걷기 없음
+    rows = _relabel_after(rows, 120, "안정 앉음")
+    s, _ = _metrics(rows, cfg)
+    assert s.recovery_win[0] == REST0 or abs((s.recovery_win[0] - REST0).total_seconds()) < 1
+    assert any("가속도로 걷기 멈춘 시각을 못 찾음" in w for w in s.warnings)
+    assert any(w.startswith("회복 1") and "(권장 300초)" in w for w in s.warnings)
+
+
+def test_walking_through_short_rest_does_not_reverse_window(synth, tmp_path):
+    # 리뷰 2: 휴식이 30초뿐이고 그 뒤까지 걸으면 회복 창이 거꾸로 되지 않고 버튼 기준으로 돌아감
+    cfg = load_config(write_config(tmp_path))
+    rows = _jolt(load_csv(synth).rows, 0, 50)
+    rows = _relabel_after(rows, 30, "안정 앉음")
+    s, _ = _metrics(rows, cfg)
+    a, b = s.recovery_win
+    assert a < b
+    assert abs((a - REST0).total_seconds()) < 1
+    assert any("휴식 블록이 끝날 때까지 걷기" in w for w in s.warnings)
+
+
+def test_summary_has_recovery_start_columns():
+    # 리뷰 3
+    assert {"recovery_start", "rest_anchor_offset_s"} <= set(analyze.SUMMARY_COLS)
+
+
+def _summary_rows(rows):
+    return pd.DataFrame([{**{c: "" for c in analyze.SUMMARY_COLS}, **r} for r in rows], columns=analyze.SUMMARY_COLS)
+
+
+def test_merge_summary_drops_rows_of_rerun_day_even_without_new_sets():
+    # 리뷰 4-2: 다시 돌린 날 세트가 0개가 돼도 그날 예전 행은 지움. 다른 날은 그대로
+    old = _summary_rows([{"set_id": "P1_D2_1", "participant": "P1", "date": "2026-11-11", "source": "a.csv"},
+                         {"set_id": "P1_D1_1", "participant": "P1", "date": "2026-11-10", "source": "x.csv"}])
+    merged, msgs = analyze.merge_summary(old, _summary_rows([]), {("P1", "2026-11-11"): {"a.csv"}})
+    assert list(merged["set_id"]) == ["P1_D1_1"] and not msgs
+
+
+def test_merge_summary_keeps_rows_from_files_not_read_this_time():
+    # 리뷰 4-1: 하루치 CSV 두 개 중 하나만 다시 돌리면, 안 읽은 파일이 섞인 예전 행은 지우지 않고 알림
+    old = _summary_rows([{"set_id": "P2_D1_2", "participant": "P2", "date": "2026-11-11", "source": "am.csv; pm.csv"}])
+    new = _summary_rows([{"set_id": "P2_D1_1", "participant": "P2", "date": "2026-11-11", "source": "am.csv"}])
+    merged, msgs = analyze.merge_summary(old, new, {("P2", "2026-11-11"): {"am.csv"}})
+    assert sorted(merged["set_id"]) == ["P2_D1_1", "P2_D1_2"]
+    assert len(msgs) == 1 and "pm.csv" in msgs[0]
+
+
+def test_merge_summary_replaces_renamed_ids_of_rerun_day():
+    # 11-11 P2: 일차가 바뀌어 ID 가 달라진 예전 행(P2_D2_1)은 같은 파일을 다시 읽었으니 지움
+    old = _summary_rows([{"set_id": "P2_D2_1", "participant": "P2", "date": "2026-11-11", "source": "am.csv"}])
+    new = _summary_rows([{"set_id": "P2_D1_1", "participant": "P2", "date": "2026-11-11", "source": "am.csv"}])
+    merged, _ = analyze.merge_summary(old, new, {("P2", "2026-11-11"): {"am.csv"}})
+    assert list(merged["set_id"]) == ["P2_D1_1"]
+
+
+def test_bike_yaml_unquoted_time_is_not_864_days(tmp_path):
+    # 리뷰 5: time_5km: 14:24 (따옴표 없음) → PyYAML 이 864 로 읽어도 14분 24초
+    import bike_board
+    from datetime import timedelta
+    (tmp_path / "m.yaml").write_text("P1_B1_1:\n  time_5km: 14:24\n  kss: 2\n", encoding="utf-8")
+    got = bike_board.load_manual_yaml(tmp_path / "m.yaml")
+    assert bike_board.parse_mmss(got["P1_B1_1"]["time_5km"]) == timedelta(minutes=14, seconds=24)
+
+
+def test_bike_has_manual_ignores_all_empty_values():
+    # 리뷰 7
+    import bike_board
+    assert not bike_board.has_manual({"time_5km": None, "kss": ""})
+    assert bike_board.has_manual({"time_5km": None, "kss": 2})
+
+
+def test_bike_load_hr_ratio_nan_becomes_none(tmp_path):
+    # 리뷰 8: 구간요약의 HR 유효 비율이 빈칸이면 셀에 NaN 대신 None
+    import bike_board
+    (tmp_path / "2026-11-10").mkdir()
+    pd.DataFrame([{"block": "기타", "part": "블록 전체", "start": "07:16:06", "usable_hr_ratio": ""}]).to_csv(
+        tmp_path / "2026-11-10" / "구간요약_P1.csv", index=False, encoding="utf-8-sig")
+    row = pd.Series({"date": "2026-11-10", "participant": "P1", "start_time": "07:13:06", "end_time": "07:36:02"})
+    assert bike_board.load_hr_ratio(tmp_path, row) is None
