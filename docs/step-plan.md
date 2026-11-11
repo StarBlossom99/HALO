@@ -455,7 +455,7 @@ Project_3/
 
 **만들 것**
 
-- Firebase 프로젝트를 만들고 `google-services.json`(패키지명 `com.safeshift.app` 일치)을 넣는다. FCM은 `firebase_messaging` 플러그인 없이 Android Firebase Messaging SDK와 네이티브 `FirebaseMessagingService`로 받는다(2026-11-11 결정, 아래 주의).
+- Firebase 프로젝트를 만들고 `google-services.json`(패키지명 `com.safeshift.app` 일치)을 넣는다. 2026-11-11에 팀 프로젝트 `safe-shift-78307`을 만들어 `google-services.json`은 저장소에 넣었고, 서버용 서비스 계정 키는 저장소 밖 `safe_shift_secret/`에 둔다([setup.md](setup.md) 4절 "Firebase"). Gradle 설정(google-services 플러그인, Firebase Messaging SDK)은 8단계 브랜치에서 수신 코드와 함께 넣는다. FCM은 `firebase_messaging` 플러그인 없이 Android Firebase Messaging SDK와 네이티브 `FirebaseMessagingService`로 받는다(2026-11-11 결정, 아래 주의).
 - 로그인할 때 FCM 토큰을 서버 `users.fcm_token`에 등록하고, 토큰이 바뀌면 다시 등록, 로그아웃하면 지운다. 작업자 폰도 등록한다(9단계 SOS 해제 수신용).
 - 서버: `alerts`가 생기면 모든 관리자의 토큰에 고우선 데이터 메시지를 보내고 `alerts.sent_at`에 발송 시각을, 관리자 폰이 처음 보고한 수신 시각을 `alerts.delivered_at`에 남긴다(2026-11-06, `notification_deliveries` 대신).
 - 폰: 네이티브 `FirebaseMessagingService`에서 수신 처리(앱이 꺼져 있어도 Flutter를 띄우지 않는다), 알림 채널 2개(일반, 긴급: SOS·낙상)에 각각 다른 진동 패턴(긴급 여부는 사유 코드로 정한다), 알림을 누르면 해당 알림 상세로 이동. 받은 즉시 서버에 수신 시각을 보고한다.

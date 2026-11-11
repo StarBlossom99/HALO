@@ -34,6 +34,8 @@ DB_USER=계정
 DB_PASSWORD=비밀번호
 # 공용 서버의 access 토큰 서명 키(32바이트 이상). 팀 채널의 값을 쓴다. 처음 만드는 사람은 openssl rand -base64 48
 JWT_SECRET=키
+# 8단계부터: FCM 발송용 Firebase 서비스 계정 키 파일 경로. 키는 저장소 밖 safe_shift_secret/에 둔다(docs/setup.md 4절 "Firebase")
+FIREBASE_CREDENTIALS=../../safe_shift_secret/safe-shift-78307-firebase-adminsdk-....json
 ```
 
 - **`JWT_SECRET`이 있어야 공용 서버가 켜진다**(2026-11-09). 통합 시험은 폰들이 같은 Wi-Fi로 공용 서버에 접속하는 방식이라([docs/setup.md](../docs/setup.md) "같은 Wi-Fi로 공용 서버에 붙기") 같은 Wi-Fi의 다른 기기도 서버에 닿는다. `local` 프로필의 개발용 키는 저장소에 공개돼 있어, 그 키로 켜면 누구나 관리자 토큰을 만들 수 있다(개발용 키로 만든 관리자 토큰이 `local` 프로필에서는 200, `shared` 프로필에서는 401임을 확인). 그래서 `shared` 프로필은 `JWT_SECRET`을 반드시 읽고, `bootRunShared`도 키가 없으면 먼저 멈춘다.
@@ -42,7 +44,7 @@ JWT_SECRET=키
 | 파일 | 내용 | 읽는 명령 |
 | --- | --- | --- |
 | `server/.env` | 로컬 개발용 값(`SERVER_PORT`, `DB_*`) | `gradlew bootRun`, `docker compose` |
-| `server/.env.shared` | 공용 DB 값(`DB_*` 5개)과 공용 서버 키(`JWT_SECRET`). 팀 채널로만 공유 | `gradlew bootRunShared` |
+| `server/.env.shared` | 공용 DB 값(`DB_*` 5개)과 공용 서버 키(`JWT_SECRET`). 8단계부터 FCM 키 경로(`FIREBASE_CREDENTIALS`). 팀 채널로만 공유 | `gradlew bootRunShared` |
 
 - **평소 개발과 브랜치 시험:** 로컬 MySQL과 `gradlew bootRun`. 어느 브랜치든 공용 DB에 영향이 없다.
 - **공용 DB 통합 시험:** `gradlew bootRunShared`. 아래가 모두 맞을 때만 실행되고, 아니면 이유를 알리고 멈춘다. 다른 브랜치나 커밋하지 않은 Flyway 파일과 시드가 공용 DB에 실행되는 사고를 막기 위해서다.
