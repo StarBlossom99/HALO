@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 작업자 폰의 상태 엔진이 부르는 API(6단계). 폰 네이티브 서비스가 outbox 순서대로 보낸다. */
+/** 작업자 폰의 상태 엔진이 부르는 API(6단계, 7단계에 근무 버튼·구역·워치 배터리를 더함). 폰 네이티브 서비스가 outbox 순서대로 보낸다. */
 @RestController
 @RequestMapping("/api/worker")
 public class WorkerStatusController {
@@ -38,8 +38,11 @@ public class WorkerStatusController {
     record StatusResponse(boolean applied, List<ReasonCode> alerted) {
     }
 
-    /** PUT /api/worker/phase 요청. */
-    record PhaseRequest(@NotNull WorkPhase phase, @NotNull Instant changedAt,
+    /**
+     * PUT /api/worker/phase 요청. workEvent(누른 버튼)와 zoneId(근무 시작 설문의 구역)는 7단계부터 보내며 생략할 수 있다.
+     * 모르는 zoneId는 거절하지 않고 구역 없이 기록한다.
+     */
+    record PhaseRequest(@NotNull WorkPhase phase, WorkEvent workEvent, Long zoneId, @NotNull Instant changedAt,
             @NotNull @Pattern(regexp = UUID_PATTERN) String clientEventId) {
     }
 
@@ -47,8 +50,18 @@ public class WorkerStatusController {
     record PhaseResponse(boolean applied) {
     }
 
-    /** POST /api/worker/heartbeat 요청. 본문이 없어도 된다. */
-    record HeartbeatRequest(Boolean watchConnected) {
+    /**
+     * POST /api/worker/heartbeat 요청. 본문이 없어도 된다. 7단계부터 워치 배터리(0~100)와 충전 여부,
+     * 폰이 그 값을 받은 시각, 폰이 워치 데이터를 마지막으로 받은 시각을 더한다(모두 폰 시각, 생략 가능).
+     * 배터리가 범위를 벗어나도 400으로 거절하지 않는다(PR #46 리뷰 2). 하트비트 시각과 동의 응답을 잃지 않게
+     * 서비스가 그 값만 없는 것으로 본다.
+     */
+    record HeartbeatRequest(Boolean watchConnected, Integer watchBattery, Boolean watchCharging,
+            Instant watchBatteryAt, Instant watchLastReceivedAt) {
+    }
+
+    /** 하트비트 응답. 폰은 consentAgreed가 거짓이면 저장을 멈추고 다시 동의 알림을 띄운다(7단계). */
+    record HeartbeatResponse(boolean consentAgreed) {
     }
 
     /** 사유가 열리거나 닫힐 때마다 폰이 보내는 상태. */
@@ -60,20 +73,24 @@ public class WorkerStatusController {
         return ApiResponse.ok(new StatusResponse(result.applied(), result.alerted()));
     }
 
-    /** 근무 시작·종료, 휴게 시작·종료. 근무 시작은 수집 동의가 없으면 403이다. */
+    /** 근무 시작·종료, 휴게 시작·종료. 근무 시작은 수집 동의가 없으면 403(data.code = CONSENT_REQUIRED)이다. */
     @PutMapping("/phase")
     public ApiResponse<PhaseResponse> reportPhase(@AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody PhaseRequest request) {
         boolean applied = service.reportPhase(Long.parseLong(jwt.getSubject()), request.phase(),
-                request.changedAt(), request.clientEventId());
+                request.workEvent(), request.zoneId(), request.changedAt(), request.clientEventId());
         return ApiResponse.ok(new PhaseResponse(applied));
     }
 
-    /** 1분마다 오는 하트비트. 마지막 시각만 남긴다. */
+    /** 1분마다 오는 하트비트. 마지막 시각과 워치 배터리를 남기고 그 계정의 동의 여부를 돌려준다. */
     @PostMapping("/heartbeat")
-    public ApiResponse<Void> heartbeat(@AuthenticationPrincipal Jwt jwt,
-            @RequestBody(required = false) HeartbeatRequest request) {
-        service.heartbeat(Long.parseLong(jwt.getSubject()), request == null ? null : request.watchConnected());
-        return ApiResponse.ok(null);
+    public ApiResponse<HeartbeatResponse> heartbeat(@AuthenticationPrincipal Jwt jwt,
+            @Valid @RequestBody(required = false) HeartbeatRequest request) {
+        WorkerStatusService.HeartbeatInput input = request == null
+                ? new WorkerStatusService.HeartbeatInput(null, null, null, null, null)
+                : new WorkerStatusService.HeartbeatInput(request.watchConnected(), request.watchBattery(),
+                        request.watchCharging(), request.watchBatteryAt(), request.watchLastReceivedAt());
+        boolean consentAgreed = service.heartbeat(Long.parseLong(jwt.getSubject()), input);
+        return ApiResponse.ok(new HeartbeatResponse(consentAgreed));
     }
 }
