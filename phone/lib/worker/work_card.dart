@@ -6,6 +6,9 @@ import '../common/watch/watch_link.dart';
 import 'work_controller.dart';
 import 'work_start_screen.dart';
 
+// 근무 시작 전 워치 확인 중인지. 확인은 최대 5초 걸릴 수 있어 그사이 여러 번 눌러도 한 번만 묻게 한다.
+bool _checkingWatch = false;
+
 /// 시각을 HH:mm으로 적는다.
 String _hourMinute(DateTime time) =>
     '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
@@ -21,6 +24,29 @@ class WorkCard extends StatelessWidget {
     if (error != null && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
     }
+  }
+
+  /// 근무 시작: 워치가 연결·착용돼 있으면 근무 시작 화면(구역·설문)을 열고, 아니면 이유를 알려 준다(시안 v6).
+  /// 판정은 네이티브가 한다(`StatusEngine.checkWatchForWorkStart`). 근무 종료 뒤처럼 워치 값이 오래됐으면 워치에 상태를
+  /// 물어 최대 5초 기다리므로, 그동안 '확인하는 중' 안내를 띄운다(PR #56 리뷰 1). 설문을 다 쓴 뒤에 막히지 않게 미리 본다.
+  Future<void> _openWorkStart(BuildContext context) async {
+    if (_checkingWatch) return;
+    _checkingWatch = true;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(const SnackBar(content: Text('워치 상태를 확인하고 있습니다'), duration: Duration(seconds: 6)));
+    final String? problem;
+    try {
+      problem = await WatchLink.instance.checkWatchForWorkStart();
+    } finally {
+      _checkingWatch = false;
+      messenger.hideCurrentSnackBar();
+    }
+    if (!context.mounted) return;
+    if (problem != null) {
+      messenger.showSnackBar(SnackBar(content: Text(problem)));
+      return;
+    }
+    await openWorkStart(context);
   }
 
   /// 근무 종료는 워치 측정을 멈추므로 한 번 더 묻는다.
@@ -50,7 +76,8 @@ class WorkCard extends StatelessWidget {
             child: FilledButton(
               // 동의 전에는 근무를 시작할 수 없다(2026-11-05 결정, 서버도 거부한다).
               // 7단계부터 바로 시작하지 않고 근무 시작 화면(구역·건강 설문, 선택 반응 검사)을 연다.
-              onPressed: state.consent && !busy ? () => openWorkStart(context) : null,
+              // 워치 연결·착용은 누를 때 본다(시안 v6). 버튼을 끄지 않고 이유를 알려 주기 위해서다.
+              onPressed: state.consent && !busy ? () => _openWorkStart(context) : null,
               child: const Text('근무 시작'),
             ),
           ),

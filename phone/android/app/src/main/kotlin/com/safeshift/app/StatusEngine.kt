@@ -48,6 +48,11 @@ object StatusEngine {
     private val thread = HandlerThread("status-engine").apply { start() }
     private val handler = Handler(thread.looper)
 
+    // 근무 시작 전 워치 확인에서 워치 응답을 기다리는 최대 시간과 다시 보는 간격(PR #56 리뷰 1).
+    // 연결된 워치의 응답은 보통 1초 안에 오고(1단계 왕복 측정), 꺼졌거나 멀리 있으면 5초 뒤 막는다.
+    private const val WATCH_CHECK_WAIT_MS = 5_000L
+    private const val WATCH_CHECK_POLL_MS = 250L
+
     // 서버 호출 전용 스레드. 하나로 두어 outbox 순서를 지킨다.
     private val network = Executors.newSingleThreadExecutor()
 
@@ -163,14 +168,61 @@ object StatusEngine {
     ) {
         appContext = context.applicationContext
         handler.post {
-            val error = try {
-                doWorkAction(action, survey, pvt)
-            } catch (e: Exception) {
-                Log.w(TAG, "work action $action failed", e)
-                "기록하지 못했습니다: ${e.message ?: e.javaClass.simpleName}"
+            // 근무 시작은 워치가 연결·착용돼 있어야 한다(시안 v6, 2026-11-11 팀 결정). 설문을 쓰는 사이 워치가 끊길 수 있어
+            // 화면의 사전 확인과 별도로 기록 직전에 다시 본다. 서버는 착용을 모르므로 폰에서만 막는다.
+            if (action == WorkAction.START_WORK) {
+                awaitWatchReady { problem -> callback(problem ?: runWorkAction(action, survey, pvt)) }
+            } else {
+                callback(runWorkAction(action, survey, pvt))
             }
-            callback(error)
         }
+    }
+
+    /** [doWorkAction]을 실행하고, 예외가 나면 오류 문구로 바꾼다. 이 객체의 스레드에서 부른다. */
+    private fun runWorkAction(action: WorkAction, survey: StatusStore.StartSurvey?, pvt: PvtResult?): String? = try {
+        doWorkAction(action, survey, pvt)
+    } catch (e: Exception) {
+        Log.w(TAG, "work action $action failed", e)
+        "기록하지 못했습니다: ${e.message ?: e.javaClass.simpleName}"
+    }
+
+    /**
+     * 근무 시작 화면을 열기 전에 워치가 근무를 시작할 수 있는 상태인지 확인해 [callback]으로 문구(막힘)나 null(통과)을 준다.
+     * 판정은 [awaitWatchReady]와 같다(시안 v6, 2026-11-11).
+     */
+    fun checkWatchForWorkStart(context: Context, callback: (String?) -> Unit) {
+        appContext = context.applicationContext
+        handler.post { awaitWatchReady(callback) }
+    }
+
+    /**
+     * 워치가 근무를 시작할 수 있는 상태인지 판정해 [callback]으로 알려 준다(이 객체의 스레드에서 부름). 지금 값으로 통과하면
+     * 바로 null을 준다. 아니면 워치에 상태를 다시 보내 달라고 하고 [WATCH_CHECK_WAIT_MS] 동안 [WATCH_CHECK_POLL_MS]마다
+     * 다시 본다. 그래도 안 되면 마지막 문구를 준다.
+     *
+     * 근무 종료 뒤에는 워치가 센서 없는 일정으로 돌아 배터리·착용을 바뀔 때만 보내고, 폰은 60초마다 상태를 물을 뿐이다.
+     * 그래서 마지막 수신 시각만 보면 워치가 멀쩡해도 대기 시간의 약 2/3 동안 '연결 안 됨'으로 막혔다(PR #56 리뷰 1).
+     * 요청에 대한 워치 응답이 수신 시각과 착용 값을 채우므로, 연결된 워치는 보통 1초 안에 통과한다.
+     */
+    private fun awaitWatchReady(callback: (String?) -> Unit) {
+        val start = System.currentTimeMillis()
+        if (StatusRules.watchStartProblem(WatchVitals.worn, WatchVitals.lastReceivedAt, start) == null) {
+            callback(null)
+            return
+        }
+        WatchLink.requestWatchState(appContext)
+        val poll = object : Runnable {
+            override fun run() {
+                val now = System.currentTimeMillis()
+                val problem = StatusRules.watchStartProblem(WatchVitals.worn, WatchVitals.lastReceivedAt, now)
+                if (problem == null || now - start >= WATCH_CHECK_WAIT_MS) {
+                    callback(problem)
+                } else {
+                    handler.postDelayed(this, WATCH_CHECK_POLL_MS)
+                }
+            }
+        }
+        handler.postDelayed(poll, WATCH_CHECK_POLL_MS)
     }
 
     /** 디버그 메뉴: [reason]을 강제로 열거나 닫는다. 강제로 연 사유는 규칙이 닫지 않는다. 근무 종료 때 닫는 사유는 닫힌다. */

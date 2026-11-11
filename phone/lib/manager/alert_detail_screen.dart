@@ -46,7 +46,7 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
     }
   }
 
-  /// 대응 완료 시트. 처리 결과는 꼭 고르고, 메모는 선택이다.
+  /// 대응 완료 시트. 처리 결과와 메모를 모두 넣어야 한다(메모 필수는 시안 v6, 2026-11-11 팀 결정. 서버도 거절한다).
   Future<void> _resolve() async {
     final input = await showModalBottomSheet<({Resolution resolution, String note})>(
       context: context,
@@ -55,7 +55,7 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
       builder: (_) => _ResolveSheet(initialNote: _alert.note ?? ''),
     );
     if (input == null) return;
-    await _update(AlertState.resolved, resolution: input.resolution, note: input.note.trim().isEmpty ? null : input.note.trim());
+    await _update(AlertState.resolved, resolution: input.resolution, note: input.note.trim());
   }
 
   @override
@@ -133,7 +133,8 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
   }
 }
 
-/// 대응 완료 입력 시트: 처리 결과 3개 중 하나와 메모(255자까지).
+/// 대응 완료 입력 시트: 처리 결과 3개 중 하나와 메모(필수, 255자까지). 둘 다 넣어야 기록 버튼이 켜진다.
+/// 시안은 500자지만 서버 열(V6 `resolution_note`)이 255자라 255자로 둔다.
 class _ResolveSheet extends StatefulWidget {
   const _ResolveSheet({required this.initialNote});
 
@@ -180,13 +181,19 @@ class _ResolveSheetState extends State<_ResolveSheet> {
               controller: _note,
               maxLength: 255,
               maxLines: 3,
-              decoration: const InputDecoration(labelText: '처리 메모(선택)', border: OutlineInputBorder()),
+              // 메모를 쓰는 대로 기록 버튼을 켜고 끈다.
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(
+                labelText: '대응 완료 메모',
+                hintText: '확인한 상황과 조치 내용을 남겨 주세요.',
+                border: OutlineInputBorder(),
+              ),
             ),
             const SizedBox(height: 8),
             SizedBox(
               width: double.infinity,
               child: FilledButton(
-                onPressed: _resolution == null
+                onPressed: _resolution == null || _note.text.trim().isEmpty
                     ? null
                     : () => Navigator.of(context).pop((resolution: _resolution!, note: _note.text)),
                 child: const Text('대응 완료로 기록'),

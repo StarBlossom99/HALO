@@ -85,6 +85,24 @@ object StatusRules {
     // 워치 데이터가 이 시간 이상 없으면 연결 끊김 사유를 연다. 화면 표시(20초)와 따로 둔다(guide.md, 측정 휴식 15초).
     const val DISCONNECTED_AFTER_MS = 60_000L
 
+    // 근무 시작 때 워치가 '연결됨'으로 보는 기준. 작업자 화면의 연결 표시(lib/worker/worker_status_tab.dart
+    // `disconnectedAfter`, 20초)와 같게 두어, 화면이 '연결됨'인데 근무 시작이 막히는 일이 없게 한다.
+    const val WATCH_READY_WITHIN_MS = 20_000L
+
+    /**
+     * 근무를 시작할 수 없는 워치 상태면 작업자에게 보일 문구를, 시작할 수 있으면 null을 준다(시안 v6, 2026-11-11 팀 결정).
+     * 워치에서 [WATCH_READY_WITHIN_MS] 안에 데이터를 받았고([lastReceivedAt]) 착용([worn])이 참이어야 한다.
+     * 착용 값을 아직 받지 못했으면(null) 시작하지 않는다.
+     * 값이 오래됐을 때 워치에 상태를 다시 물어보고 기다리는 일은 `StatusEngine.awaitWatchReady`가 한다(PR #56 리뷰 1).
+     */
+    fun watchStartProblem(worn: Boolean?, lastReceivedAt: Long?, now: Long): String? = when {
+        lastReceivedAt == null || now - lastReceivedAt > WATCH_READY_WITHIN_MS ->
+            "워치가 연결되어 있지 않습니다. 워치 연결·착용 상태를 먼저 확인해 주세요."
+        worn == null -> "워치 착용 상태를 아직 받지 못했습니다. 잠시 뒤 다시 눌러 주세요."
+        !worn -> "워치를 착용해야 근무를 시작할 수 있습니다. 워치 착용을 확인해 주세요."
+        else -> null
+    }
+
     /**
      * 지금 열린 규칙 사유 [open]과 [inputs]로 다음에 열려 있어야 할 규칙 사유를 정한다.
      *

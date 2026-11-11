@@ -32,7 +32,10 @@ public class ManagerController {
         this.service = service;
     }
 
-    /** PATCH /api/manager/alerts/{alertId} 요청. 대응 완료(RESOLVED)는 처리 결과가 있어야 한다. 메모는 255자까지다. */
+    /**
+     * PATCH /api/manager/alerts/{alertId} 요청. 대응 완료(RESOLVED)는 처리 결과와 메모가 있어야 한다(메모 필수는 2026-11-11).
+     * 메모는 255자까지다(V6 `resolution_note` 열 길이. 시안은 500자).
+     */
     record AlertUpdateRequest(@NotNull Alert.AlertStatus alertStatus, Alert.ResolutionResult resolutionResult,
             @Size(max = 255) String resolutionNote) {
     }
