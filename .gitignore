@@ -22,6 +22,11 @@ bio_data/
 key.properties
 local.properties
 
+# Firebase 서비스 계정 키(서버 FCM 발송용, 8단계): 저장소 밖 ../safe_shift_secret/에 둔다 (docs/setup.md 4절)
+# google-services.json(폰)은 비밀 키가 아니라 저장소에 둔다
+*firebase-adminsdk*.json
+*service-account*.json
+
 # 서명 키: 팀 공용 키는 저장소 밖에서 공유한다 (README 참고)
 *.jks
 *.keystore
