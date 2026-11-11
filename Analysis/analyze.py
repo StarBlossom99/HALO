@@ -214,7 +214,11 @@ def main(argv=None) -> int:
         new = pd.DataFrame(all_results)[SUMMARY_COLS].round(3)
         if summary_path.exists():
             old = pd.read_csv(summary_path, encoding="utf-8-sig", dtype=str, keep_default_na=False)
-            old = old[~old["set_id"].isin(new["set_id"])]
+            # 같은 ID 뿐 아니라, 이번에 다시 돌린 (참가자, 날짜)의 예전 행도 뺀다. 일차·ID 가 바뀌면
+            # (예: 11-11 P2 D1 재시작) 예전 ID 행이 남아 같은 세트가 두 번 들어가기 때문
+            ran = set(zip(new["participant"].astype(str), new["date"].astype(str)))
+            stale = [(p, d) in ran for p, d in zip(old["participant"], old["date"])]
+            old = old[~old["set_id"].isin(new["set_id"]) & ~pd.Series(stale, index=old.index, dtype=bool)]
             new = pd.concat([old, new.astype(object)], ignore_index=True)
         new = new.sort_values("set_id", kind="stable")
         new.to_csv(summary_path, index=False, encoding="utf-8-sig", float_format="%.3f")
