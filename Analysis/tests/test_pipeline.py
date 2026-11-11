@@ -789,3 +789,14 @@ def test_bike_yaml_unquoted_fractional_seconds(tmp_path):
     (tmp_path / "m.yaml").write_text("P1_B1_1:\n  time_5km: 14:24.5\n", encoding="utf-8")
     got = bike_board.load_manual_yaml(tmp_path / "m.yaml")
     assert bike_board.parse_mmss(got["P1_B1_1"]["time_5km"]) == timedelta(minutes=14, seconds=24.5)
+
+
+def test_set_override_accepts_pilot_day_tags():
+    # 11-11: 시범 일차 T1·T2·R1 을 세트 ID 로 지정할 수 있어야 함 (예전에는 D숫자만)
+    from resilience.config import parse_set_override
+    assert parse_set_override("P2 2026-11-11 16:00 P2_R1_1").action == "P2_R1_1"
+    assert parse_set_override("P1 2026-11-10 15:30 P1_T1_2").action == "P1_T1_2"
+    with pytest.raises(ValueError):
+        parse_set_override("P2 2026-11-11 16:00 P2_r1_1")
+    with pytest.raises(ValueError):
+        parse_set_override("P2 2026-11-11 16:00 P3_R1_1")  # 다른 참가자 ID

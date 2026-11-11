@@ -26,7 +26,7 @@ class SetOverride:
 
 
 _OVR = re.compile(r"^(\S+)\s+(\d{4}-\d{2}-\d{2})\s+(\d{1,2}:\d{2})\s+(\S+)$")
-_SET_ID = re.compile(r"^(\S+)_(D\d+)_(\d+)$")
+_SET_ID = re.compile(r"^(\S+)_([A-Z]\d+)_(\d+)$")  # 일차: D1~ 본 수집·매일, D0·T1·T2·R1 시범 (11-11)
 
 
 def parse_set_override(text: str) -> SetOverride:
@@ -38,7 +38,7 @@ def parse_set_override(text: str) -> SetOverride:
     if action != EXCLUDE:
         idm = _SET_ID.match(action)
         if not idm or idm.group(1) != pid:
-            raise ValueError(f"set_overrides '{text}': 동작은 '{EXCLUDE}' 또는 '{pid}_D1_1' 같은 세트 ID")
+            raise ValueError(f"set_overrides '{text}': 동작은 '{EXCLUDE}' 또는 '{pid}_D1_1'·'{pid}_R1_1' 같은 세트 ID (일차 = 대문자 1개 + 숫자)")
     return SetOverride(str(text).strip(), pid, date, at, action)
 
 
