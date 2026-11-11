@@ -1,4 +1,5 @@
--- 로컬 개발용 시험 데이터. local 프로필에서만 실행되고 운영 DB에는 들어가지 않는다.
+-- 개발·시험용 데이터. local 프로필에서만 실행된다. bootRun(local)과 bootRunShared(local,shared) 모두 이 프로필을 켜므로
+-- 로컬 DB와 공용 DB에 들어가고, local 프로필 없이 켜는 운영 DB에는 들어가지 않는다.
 -- 비밀번호 원문은 저장소에 두지 않고 팀 채널로 공유한다. 파일을 고치면 Flyway가 다시 실행하므로 여러 번 실행돼도 되게 쓴다.
 
 -- 작업자 worker01~05, 관리자 manager01~05. 팀원마다 계정 하나씩 쓴다(2026-11-09). 처음 비밀번호는 모두 같고,
@@ -22,10 +23,12 @@ ON DUPLICATE KEY UPDATE emp_no = VALUES(emp_no), name = VALUES(name),
 -- 7단계 시험용 근무 구역(2026-11-11). 이름은 safe-shift-v5 시안과 같다. 구역 이름이 UNIQUE라 이름으로 맞춰
 -- 다시 실행돼도 행이 늘지 않는다. 관리자가 구역 관리 화면에서 바꾼 이름·순서·사용 여부는 덮어쓰지 않는다.
 -- bootRunShared(local,shared)에서도 이 시드가 돌므로 공용 DB에도 같은 구역이 생긴다.
+-- 시각은 UTC로 넣는다(2026-11-11). 서버(Hibernate)가 DATETIME에 Instant를 UTC로 쓰므로 NOW()(DB 세션 시간대, 한국 시간)를
+-- 쓰면 한 열에 기준이 섞인다(docs/guide.md "DB 시각은 UTC"). 이미 들어간 구역의 created_at은 다시 쓰지 않는다.
 INSERT INTO zones (zone_name, active, sort_order, created_at) VALUES
-    ('A동 상차', TRUE, 1, NOW(3)),
-    ('B동 분류', TRUE, 2, NOW(3)),
-    ('C동 입고', TRUE, 3, NOW(3))
+    ('A동 상차', TRUE, 1, UTC_TIMESTAMP(3)),
+    ('B동 분류', TRUE, 2, UTC_TIMESTAMP(3)),
+    ('C동 입고', TRUE, 3, UTC_TIMESTAMP(3))
 ON DUPLICATE KEY UPDATE zone_name = zone_name;
 
 -- 담당 구역이 다른 관리자 두 명(7단계 완료 기준). 비어 있을 때만 채워, 설정 화면에서 고른 값을 되돌리지 않는다.
