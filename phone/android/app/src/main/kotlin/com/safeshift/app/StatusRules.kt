@@ -142,7 +142,6 @@ object StatusRules {
     /** 마지막 기록 [last]로 지금 근무 단계를 정한다. 기록이 없으면 근무 전이다. */
     fun phaseOf(last: WorkEventType?): WorkPhase = last?.phaseAfter ?: WorkPhase.BEFORE_WORK
 
-    /** outbox 재시도 간격. 5초에서 두 배씩 늘려 5분에서 멈춘다. [attempts]는 지금까지 실패한 횟수다. */
     /**
      * 근무 단계 보고 본문(`PUT /api/worker/phase`)이 근무 시작이면 그 시작 시각(ms, 보고의 changedAt)을, 아니면 null을 준다.
      * 403 CONSENT_REQUIRED를 받은 보고가 근무 시작일 때만 폰 근무를 되돌리기 위해 쓴다(PR #51 리뷰 1). `workEvent`가 없는
@@ -169,6 +168,7 @@ object StatusRules {
     fun reportsOfRejectedShift(later: List<Pair<Long, String?>>): List<Long> =
         later.takeWhile { it.second != WorkEventType.WORK_START.name }.map { it.first }
 
+    /** outbox 재시도 간격. 5초에서 두 배씩 늘려 5분에서 멈춘다. [attempts]는 지금까지 실패한 횟수다. */
     fun retryDelayMs(attempts: Int): Long {
         val shift = (attempts - 1).coerceIn(0, 6)
         return minOf(5_000L shl shift, 300_000L)
