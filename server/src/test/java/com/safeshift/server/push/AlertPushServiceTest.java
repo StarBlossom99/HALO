@@ -127,7 +127,7 @@ class AlertPushServiceTest {
 
     @Test
     void sosIsMarkedUrgent() {
-        // 폰은 urgent로 긴급 채널(다른 진동)을 고른다. SOS·낙상만 긴급이다.
+        // 폰은 urgent로 긴급 채널(다른 진동)을 고른다. SOS만 긴급이다.
         Alert sos = new Alert(7L, "00000000-0000-0000-0000-000000000002", ReasonCode.SOS, RECEIVED, RECEIVED);
         ReflectionTestUtils.setField(sos, "id", 32L);
         given(alerts.findById(32L)).willReturn(Optional.of(sos));

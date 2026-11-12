@@ -46,7 +46,7 @@ public class ManagerService {
     static final int MAX_PAGE_SIZE = 200;
     static final int DEFAULT_PAGE_SIZE = 30;
 
-    // 현황의 '기기 확인 필요'로 세는 사유. 생체 이상·SOS·낙상은 알림으로 따로 본다.
+    // 현황의 '기기 확인 필요'로 세는 사유. 생체 이상·SOS는 알림으로 따로 본다.
     private static final Set<ReasonCode> DEVICE_REASONS =
             Set.of(ReasonCode.WATCH_DISCONNECTED, ReasonCode.OFF_WRIST, ReasonCode.LOW_BATTERY);
 
@@ -97,7 +97,7 @@ public class ManagerService {
             int lowBattery, long openAlerts, long acknowledgedAlerts, int reviewNeededWorkers) {
     }
 
-    /** 알림 한 건. 처리자는 이름으로 보인다. urgent는 긴급(SOS·낙상) 여부다. */
+    /** 알림 한 건. 처리자는 이름으로 보인다. urgent는 긴급(SOS) 여부다. */
     public record AlertView(Long alertId, Long userId, String workerName, ReasonCode reasonCode, String message,
             boolean urgent, Instant occurredAt, Instant receivedAt, Alert.AlertStatus alertStatus,
             Instant acknowledgedAt, String acknowledgedByName, Instant resolvedAt, String resolvedByName,

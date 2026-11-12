@@ -10,7 +10,7 @@ data class AlertPush(
     val workerName: String,
     val reasonCode: String,
     val message: String,
-    // 긴급(SOS·낙상)이면 긴급 채널(다른 진동)로 띄운다.
+    // 긴급(SOS)이면 긴급 채널(다른 진동)로 띄운다.
     val urgent: Boolean,
     // 서버가 받은 시각과 보낸 시각(ISO-8601, 서버 시계). 지연 기록용이다.
     val receivedAt: String?,
@@ -28,7 +28,7 @@ object PushRules {
     // 같은 알림을 두 번 울리지 않으려고 기억하는 최근 알림 번호 수. 알림 하나는 5분 재알림 억제가 있어 넉넉하다.
     const val RECENT_LIMIT = 100
 
-    // 일반 알림 진동: 0.4초 두 번. 긴급(SOS·낙상): 0.8초 다섯 번으로 길고 많게 해 손에 쥐지 않아도 구분되게 한다.
+    // 일반 알림 진동: 0.4초 두 번. 긴급(SOS): 0.8초 다섯 번으로 길고 많게 해 손에 쥐지 않아도 구분되게 한다.
     // 첫 값은 시작 전 대기(ms)이고 이후 켜짐·꺼짐이 번갈아 온다(Android VibrationEffect 형식).
     val VIBRATE_NORMAL = longArrayOf(0, 400, 200, 400)
     val VIBRATE_URGENT = longArrayOf(0, 800, 300, 800, 300, 800, 300, 800, 300, 800)
