@@ -34,12 +34,15 @@ class MainActivity : FlutterActivity() {
         launchAlertId = alertIdOf(intent)
     }
 
-    /** 앱이 이미 열려 있을 때 알림을 누르면 바로 Flutter에 알려 알림 상세로 보낸다. */
+    /**
+     * 앱이 이미 열려 있을 때 알림을 누르면 알림 번호를 보관하고 Flutter에 알린다. 관리자 화면이 떠 있으면 `takeLaunchAlert`로
+     * 가져가 바로 열고, 아니면(로그인 화면 등) 보관된 번호를 관리자 화면이 뜰 때 연다(PR #61 리뷰 4).
+     */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val alertId = alertIdOf(intent) ?: return
-        val channel = pushChannel
-        if (channel == null) launchAlertId = alertId else channel.invokeMethod("alertOpened", mapOf("alertId" to alertId))
+        launchAlertId = alertId
+        pushChannel?.invokeMethod("alertOpened", mapOf("alertId" to alertId))
     }
 
     /** 알림이 넘긴 알림 번호. 없으면 null이다. */

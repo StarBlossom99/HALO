@@ -28,8 +28,8 @@ import org.springframework.transaction.event.TransactionalEventListener;
  *
  * 작업자 상태 보고가 커밋된 뒤([TransactionPhase.AFTER_COMMIT]) 별도 스레드([Async])에서 보낸다. FCM이 느리거나 실패해도
  * 작업자 보고는 이미 끝났고, 알림 기록도 남아 관리자는 앱의 알림 목록에서 볼 수 있다.
- * 알림은 구역과 상관없이 모든 관리자에게 간다(2026-11-10). 보내기 직전 서버 시각을 `alerts.sent_at`에 남기고,
- * 등록이 풀린 토큰은 지운다. 같은 알림을 두 번 보내지 않도록 이미 보낸 알림(sent_at이 있음)은 건너뛴다.
+ * 알림은 구역과 상관없이 모든 관리자에게 간다(2026-11-10). 한 토큰이라도 보내면 보내기 직전 서버 시각을 `alerts.sent_at`에
+ * 남기고, 등록이 풀린 토큰은 지운다. 같은 알림을 두 번 보내지 않도록 이미 보낸 알림(sent_at이 있음)은 건너뛴다.
  */
 @Service
 public class AlertPushService {
@@ -91,8 +91,9 @@ public class AlertPushService {
             return 0;
         }
         String workerName = users.findById(alert.getUserId()).map(User::getName).orElse("");
+        // 보내기 직전 시각. 한 토큰이라도 보냈을 때만 sent_at에 남긴다(전부 실패하면 비워 둬 지연 분석에서 보낸 것처럼
+        // 보이지 않게, PR #61 리뷰 2). 메시지에는 넣어 폰이 구간을 나눠 볼 수 있게 한다.
         Instant sentAt = clock.instant();
-        alert.markSent(sentAt);
         List<PushGateway.SendResult> results = gateway.get().send(tokens, payload(alert, workerName, sentAt));
 
         List<String> invalid = new ArrayList<>();
@@ -107,6 +108,11 @@ public class AlertPushService {
                     invalid.add(tokens.get(i));
                 }
             }
+        }
+        if (sent > 0) {
+            alert.markSent(sentAt);
+        } else {
+            log.warn("알림 {}을 어느 관리자에게도 보내지 못했습니다(sent_at 비움)", alertId);
         }
         if (!invalid.isEmpty()) {
             users.clearFcmTokens(invalid);

@@ -68,15 +68,18 @@ public class FirebasePushGateway implements PushGateway {
         return results;
     }
 
-    /** 토큰 하나의 응답을 결과로 바꾼다. 등록이 풀렸거나 잘못된 토큰이면 지울 대상으로 표시한다. */
+    /**
+     * 토큰 하나의 응답을 결과로 바꾼다. 등록이 풀렸거나(UNREGISTERED) 다른 프로젝트의 토큰(SENDER_ID_MISMATCH)일 때만 지울
+     * 대상으로 표시한다. INVALID_ARGUMENT는 토큰뿐 아니라 메시지 내용(예약된 키, 크기 초과 등) 문제에서도 나와, 그때 지우면
+     * 관리자 토큰이 한꺼번에 사라지고 앱을 다시 열 때까지 알림이 가지 않으므로 지우지 않는다(PR #61 리뷰 1).
+     */
     private static SendResult toResult(SendResponse response) {
         if (response.isSuccessful()) {
             return new SendResult(true, false, null);
         }
         FirebaseMessagingException e = response.getException();
         MessagingErrorCode code = e == null ? null : e.getMessagingErrorCode();
-        boolean invalid = code == MessagingErrorCode.UNREGISTERED || code == MessagingErrorCode.INVALID_ARGUMENT
-                || code == MessagingErrorCode.SENDER_ID_MISMATCH;
+        boolean invalid = code == MessagingErrorCode.UNREGISTERED || code == MessagingErrorCode.SENDER_ID_MISMATCH;
         return new SendResult(false, invalid, e == null ? "unknown" : code + " " + e.getMessage());
     }
 }

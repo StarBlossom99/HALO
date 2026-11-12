@@ -6,7 +6,8 @@ import 'manager_controller.dart';
 /// 관리자 푸시(8단계)와 Flutter 화면을 잇는다. 알림 수신·표시·서버 보고는 네이티브(`AlertNotifier.kt`)가 앱이 꺼져 있어도 하고,
 /// 여기서는 앱이 열려 있을 때의 일만 한다.
 /// - 푸시를 받으면(`alertPushed`) 관리자 화면을 바로 다시 읽는다. 7단계의 15초 조회를 대신한다.
-/// - 알림을 눌러 앱을 열면(`alertOpened`, 처음 열 때는 `takeLaunchAlert`) 그 알림 상세로 보낸다.
+/// - 알림을 눌러 앱을 열면 그 알림 상세로 보낸다. 네이티브가 번호를 보관하고(`takeLaunchAlert`로 가져감), 관리자 화면이
+///   떠 있으면 `alertOpened`로 바로, 아니면 관리자 화면이 뜰 때 연다.
 /// - 관리자 화면이 뜰 때 알림 권한(Android 13+)을 요청한다. 권한이 없으면 진동·알림이 뜨지 않는다.
 class ManagerPush {
   ManagerPush._();
@@ -48,7 +49,10 @@ class ManagerPush {
         // 새 알림이 왔으니 현황·작업자·알림 목록을 바로 다시 읽는다.
         await ManagerController.instance.refresh();
       case 'alertOpened':
-        if (alertId != null) _onOpenAlert?.call(alertId);
+        // 네이티브가 보관한 번호를 가져가 연다. 관리자 화면이 아니라 이 처리기가 없을 때는 번호가 남아 다음 [start]에서 연다.
+        final pending = await _channel.invokeMethod<int>('takeLaunchAlert');
+        final open = pending ?? alertId;
+        if (open != null) _onOpenAlert?.call(open);
     }
   }
 }

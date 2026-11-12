@@ -75,7 +75,6 @@ public class ManagerController {
         return ApiResponse.ok(service.alerts(cursor, size, userId, status, from, to));
     }
 
-    /** 알림 확인·대응 완료. 처리자는 토큰의 관리자다. */
     /**
      * POST /api/manager/alerts/{alertId}/delivered 요청(8단계). receivedAt은 관리자 폰이 푸시를 받은 폰 시각,
      * sentAt은 이 보고를 보낸 폰 시각이다. 서버가 둘의 차이로 폰 시계를 서버 시계로 고친다(하트비트와 같은 방식).
@@ -90,6 +89,7 @@ public class ManagerController {
         return ApiResponse.ok(service.markDelivered(alertId, request.receivedAt(), request.sentAt()));
     }
 
+    /** 알림 확인·대응 완료. 처리자는 토큰의 관리자다. */
     @PatchMapping("/alerts/{alertId}")
     public ApiResponse<ManagerService.AlertView> updateAlert(@AuthenticationPrincipal Jwt jwt,
             @PathVariable long alertId, @Valid @RequestBody AlertUpdateRequest request) {

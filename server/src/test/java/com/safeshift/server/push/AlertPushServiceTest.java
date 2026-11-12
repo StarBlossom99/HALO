@@ -109,8 +109,8 @@ class AlertPushServiceTest {
         assertThat(sent).isZero();
         // 등록이 풀린 토큰만 지운다. 일시적인 실패는 토큰을 남긴다.
         verify(users).clearFcmTokens(List.of("tok-a"));
-        // 보내려고 한 시각은 남는다(지연 구간을 나눠 볼 수 있게).
-        assertThat(alert.getSentAt()).isEqualTo(NOW);
+        // 아무에게도 보내지 못했으면 sent_at을 비워 둔다(PR #61 리뷰 2).
+        assertThat(alert.getSentAt()).isNull();
     }
 
     @Test

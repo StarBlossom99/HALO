@@ -43,6 +43,10 @@ object AlertNotifier {
 
     private val main = Handler(Looper.getMainLooper())
 
+    // 수신 보고를 보내는 스레드. FCM 수신 스레드에서 서버 응답(최대 10초, 토큰 갱신이 끼면 더)을 기다리면 onMessageReceived의
+    // 처리 시간 제한을 넘길 수 있어 넘긴다(PR #61 리뷰 5). 알림은 그 전에 이미 떠 있다.
+    private val reporter = java.util.concurrent.Executors.newSingleThreadExecutor()
+
     /**
      * 알림 푸시 [push]를 처리한다. [receivedAtMs]는 FCM 서비스가 받은 폰 시각이다. 받는 스레드(FCM 작업 스레드)에서 부른다.
      * 관리자로 로그인해 있지 않으면 무시한다(로그아웃 뒤 늦게 온 푸시, 토큰이 앞 계정에 남은 경우).
@@ -67,7 +71,7 @@ object AlertNotifier {
                 "serverReceived=${push.receivedAt} serverSent=${push.sentAt}",
         )
         main.post { flutterListener?.invoke("alertPushed", mapOf("alertId" to push.alertId)) }
-        reportDelivered(auth, session.userId, push.alertId, receivedAtMs)
+        reporter.execute { reportDelivered(auth, session.userId, push.alertId, receivedAtMs) }
     }
 
     /** 알림 채널 두 개를 만든다. 이미 있으면 그대로 둔다. 앱을 켤 때도 불러 설정 화면에 채널이 미리 보이게 한다. */
