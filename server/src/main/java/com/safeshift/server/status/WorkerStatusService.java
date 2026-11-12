@@ -4,6 +4,8 @@ import com.safeshift.server.common.ApiException;
 import com.safeshift.server.user.MeService;
 import com.safeshift.server.user.User;
 import com.safeshift.server.zone.ZoneRepository;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -20,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * 폰이 보낸 상태·근무 단계·하트비트를 worker_status에 반영하고, 새로 열린 사유로 알림 기록을 만든다.
  * 7단계부터 근무 단계 보고로 근무 이력(work_shifts)을 만들고 닫으며, 하트비트로 워치 배터리를 받는다.
+ * 9단계부터 작업자의 SOS 취소와 SOS 위치를 받고, 하트비트 응답에 그 작업자의 마지막 SOS 처리 상태를 싣는다.
  */
 @Service
 public class WorkerStatusService {
@@ -65,27 +68,52 @@ public class WorkerStatusService {
             Instant watchBatteryAt, Instant watchLastReceivedAt, Instant sentAt) {
     }
 
-    /** 상태 보고 결과. 버린 보고면 applied가 거짓이고, alerted는 이번에 알림 기록을 만든 사유다. */
-    public record StatusResult(boolean applied, List<ReasonCode> alerted) {
+    /**
+     * 상태 보고 결과. 버린 보고면 applied가 거짓이고, alerted는 이번에 알림 기록을 만든 사유다.
+     * sosCancelled는 이 보고로 SOS 알림을 취소(CANCELLED)했는지다(9단계). 관리자가 먼저 대응 완료했으면 거짓이다.
+     */
+    public record StatusResult(boolean applied, List<ReasonCode> alerted, boolean sosCancelled) {
+    }
+
+    /**
+     * 작업자의 마지막 SOS 알림 상태(9단계, 하트비트 응답). 폰은 [clientEventId]로 자기가 연 SOS인지 맞춰 보고, RESOLVED면
+     * SOS 사유를 닫고 ACKNOWLEDGED면 '관리자 확인'을 보인다. FCM을 놓쳐도 1분 안에 따라잡게 하려는 것이다.
+     */
+    public record SosState(Long alertId, String clientEventId, Alert.AlertStatus alertStatus, Instant acknowledgedAt) {
+    }
+
+    /** 취소 표시 없이 상태를 보고한다(9단계 전 앱, 테스트). */
+    public StatusResult reportStatus(long userId, WorkerStatus.Status status, List<String> reasonNames,
+            Instant changedAt, String clientEventId) {
+        return reportStatus(userId, status, reasonNames, changedAt, clientEventId, false);
     }
 
     /**
      * 상태 보고를 반영한다. 오래되었거나 이미 받은 보고는 버린다. 저장된 목록에 없던 사유마다 알림 기록을 만들되,
      * 긴급이 아닌 사유는 5분 안에 같은 사유 알림이 있으면 만들지 않는다. 상태가 이미 WARNING이어도 만든다.
+     *
+     * [sosCancelled]가 참이면 작업자가 SOS를 직접 취소한 보고다(9단계, 2026-11-12 팀 결정). 저장된 목록에 있던 SOS가 이 보고로
+     * 빠질 때만 그 작업자의 마지막 SOS 알림을 CANCELLED로 닫고 관리자에게 알린다. 표시 없이 SOS가 빠지면(관리자 대응 완료를
+     * 받은 폰, 앱을 다시 깔아 사유 목록이 빈 폰) 사유 목록만 반영한다. "SOS가 빠졌다"만으로 취소로 짐작하지 않기 위해서다.
      */
     @Transactional
     public StatusResult reportStatus(long userId, WorkerStatus.Status status, List<String> reasonNames,
-            Instant changedAt, String clientEventId) {
+            Instant changedAt, String clientEventId, boolean sosCancelled) {
         Set<ReasonCode> reasons = parseReasons(reasonNames);
         WorkerStatus.Status expected = reasons.isEmpty() ? WorkerStatus.Status.NORMAL : WorkerStatus.Status.WARNING;
         if (status != expected) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "상태와 사유 목록이 맞지 않습니다");
         }
+        if (sosCancelled && reasons.contains(ReasonCode.SOS)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "SOS를 취소하는 보고에 SOS 사유가 있습니다");
+        }
         WorkerStatus row = lockOrCreate(userId, null);
         if (!row.acceptsStatus(changedAt, clientEventId)) {
-            return new StatusResult(false, List.of());
+            return new StatusResult(false, List.of(), false);
         }
         Instant now = clock.instant();
+        boolean sosClosing = row.openReasons().contains(ReasonCode.SOS) && !reasons.contains(ReasonCode.SOS);
+        boolean cancelled = sosCancelled && sosClosing && cancelLatestSos(userId, now);
         Set<ReasonCode> opened = new LinkedHashSet<>(reasons);
         opened.removeAll(row.openReasons());
         List<ReasonCode> alerted = new ArrayList<>();
@@ -101,7 +129,46 @@ public class WorkerStatusService {
             alerted.add(reason);
         }
         row.applyStatus(reasons, changedAt, clientEventId);
-        return new StatusResult(true, alerted);
+        return new StatusResult(true, alerted, cancelled);
+    }
+
+    /**
+     * 작업자 [userId]의 마지막 SOS 알림을 [now]에 취소하고 취소했으면 참이다. 관리자가 먼저 대응 완료했으면 그대로 둔다
+     * (먼저 닫은 쪽이 남음). 관리자 처리와 겹치지 않게 알림 행을 잠근다.
+     */
+    private boolean cancelLatestSos(long userId, Instant now) {
+        Long alertId = alerts.findFirstByUserIdAndReasonCodeOrderByIdDesc(userId, ReasonCode.SOS)
+                .map(Alert::getId).orElse(null);
+        if (alertId == null) {
+            return false;
+        }
+        Alert alert = alerts.findForUpdate(alertId).orElse(null);
+        if (alert == null || !alert.cancel(now)) {
+            return false;
+        }
+        // 커밋 뒤 관리자에게 '작업자가 취소함'을 보낸다(push/SosPushService).
+        events.publishEvent(new SosEvent(alert.getId(), SosEvent.Kind.CANCELLED));
+        return true;
+    }
+
+    /**
+     * SOS 위치를 남기고 남겼으면 참이다(9단계). [clientEventId]는 SOS를 연 상태 보고의 번호다. 폰은 위치를 잡을 때까지 SOS를
+     * 붙잡지 않고 먼저 보낸 뒤 같은 outbox로 위치를 보내므로, 그 SOS 알림이 이미 있어야 한다(없으면 404, outbox는 버림).
+     * 처음 온 위치만 남긴다. 소수 여섯째 자리(V8 DECIMAL(9,6))로 반올림한다.
+     */
+    @Transactional
+    public boolean reportSosLocation(long userId, String clientEventId, BigDecimal latitude, BigDecimal longitude) {
+        Alert alert = alerts.findForUpdateByEvent(userId, clientEventId, ReasonCode.SOS)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "SOS 알림을 찾을 수 없습니다"));
+        return alert.locate(latitude.setScale(6, RoundingMode.HALF_UP), longitude.setScale(6, RoundingMode.HALF_UP));
+    }
+
+    /** 작업자 [userId]의 마지막 SOS 알림 상태. SOS를 한 번도 보내지 않았으면 null이다(9단계, 하트비트 응답). */
+    @Transactional(readOnly = true)
+    public SosState sosState(long userId) {
+        return alerts.findFirstByUserIdAndReasonCodeOrderByIdDesc(userId, ReasonCode.SOS)
+                .map(a -> new SosState(a.getId(), a.getClientEventId(), a.getAlertStatus(), a.getAcknowledgedAt()))
+                .orElse(null);
     }
 
     /**
