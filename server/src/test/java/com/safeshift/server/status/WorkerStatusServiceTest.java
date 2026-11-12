@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -42,6 +43,8 @@ class WorkerStatusServiceTest {
     private final MeService meService = mock(MeService.class);
     private final WorkShiftRepository shifts = mock(WorkShiftRepository.class);
     private final ZoneRepository zones = mock(ZoneRepository.class);
+    // 새 알림 발송 이벤트(8단계). 실제 발송은 push/AlertPushService가 커밋 뒤에 한다.
+    private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
     // 저장소 대신 근무 이력을 들고 있는 맵. save가 번호를 매기고 findById가 꺼낸다.
     private final Map<Long, WorkShift> savedShifts = new HashMap<>();
     private final User user = new User(7L, "E7", "시험", "tester", "hash", Role.WORKER);
@@ -64,7 +67,8 @@ class WorkerStatusServiceTest {
         given(shifts.existsByStartEventId(any())).willAnswer(call -> savedShifts.values().stream()
                 .anyMatch(s -> s.getStartEventId().equals(call.getArgument(0))));
         given(zones.existsById(1L)).willReturn(true);
-        service = new WorkerStatusService(statuses, alerts, shifts, zones, meService, Clock.fixed(NOW, ZoneOffset.UTC));
+        service = new WorkerStatusService(statuses, alerts, shifts, zones, meService, events,
+                Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     /** 무작위가 아닌 읽기 쉬운 UUID를 만든다. */
@@ -91,6 +95,8 @@ class WorkerStatusServiceTest {
         assertThat(result.alerted()).containsExactly(ReasonCode.OFF_WRIST);
         assertThat(row.getStatus()).isEqualTo(Status.WARNING);
         verify(alerts).save(any(Alert.class));
+        // 새 알림마다 푸시 이벤트를 낸다(8단계).
+        verify(events).publishEvent(any(AlertCreatedEvent.class));
     }
 
     @Test
@@ -113,6 +119,7 @@ class WorkerStatusServiceTest {
         assertThat(service.reportStatus(7L, Status.NORMAL, List.of(), T2, id(2)).applied()).isFalse();
         assertThat(row.getStatus()).isEqualTo(Status.NORMAL);
         verify(alerts, never()).save(any());
+        verify(events, never()).publishEvent(any(Object.class));
     }
 
     @Test

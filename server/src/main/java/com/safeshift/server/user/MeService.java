@@ -5,6 +5,7 @@ import com.safeshift.server.zone.Zone;
 import com.safeshift.server.zone.ZoneRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /** 로그인한 사람의 정보를 모은다. */
 @Service
@@ -27,6 +28,23 @@ public class MeService {
         return new MeResponse(user.getName(), user.getEmployeeNo(), user.isMustChangePassword(),
                 user.isConsentAgreed(), user.getWatchNodeId(), user.getBirthYear(), user.getManagedZoneId(),
                 zoneName);
+    }
+
+    /**
+     * [userId] 계정 폰의 FCM 토큰을 [token]으로 등록한다(8단계). 로그인할 때와 토큰이 바뀔 때 폰이 부른다.
+     * 같은 토큰을 가진 다른 계정의 값은 지운다(한 폰에서 계정을 바꾼 경우).
+     */
+    @Transactional
+    public void registerFcmToken(long userId, String token) {
+        User user = find(userId);
+        userRepository.clearFcmTokenOfOthers(token, userId);
+        user.updateFcmToken(token);
+    }
+
+    /** [userId] 계정의 FCM 토큰을 지운다. 폰이 로그아웃 직전에 부르고, 서버 로그아웃도 같이 지운다. */
+    @Transactional
+    public void clearFcmToken(long userId) {
+        find(userId).updateFcmToken(null);
     }
 
     /** [userId] 계정을 찾는다. 토큰은 유효한데 계정이 지워졌으면 401이다. */

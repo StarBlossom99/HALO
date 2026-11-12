@@ -24,6 +24,8 @@ dependencies {
 	implementation("org.springframework.boot:spring-boot-starter-security-oauth2-resource-server")
 	implementation("org.springframework.boot:spring-boot-starter-validation")
 	implementation("org.springframework.boot:spring-boot-starter-webmvc")
+	// 8단계 관리자 푸시(FCM) 발송. 서비스 계정 키가 없으면 푸시만 꺼진다(push/PushConfig.java).
+	implementation("com.google.firebase:firebase-admin:9.11.0")
 	runtimeOnly("com.mysql:mysql-connector-j")
 	runtimeOnly("org.flywaydb:flyway-mysql")
 	testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")

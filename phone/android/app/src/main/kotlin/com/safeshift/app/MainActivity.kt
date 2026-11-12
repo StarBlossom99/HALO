@@ -19,6 +19,36 @@ class MainActivity : FlutterActivity() {
     // 권한 창의 결과를 기다리는 Flutter 호출. 없으면 null이다.
     private var pendingPermissionResult: MethodChannel.Result? = null
 
+    // 알림 권한 창(관리자, 8단계)의 결과를 기다리는 Flutter 호출.
+    private var pendingNotificationResult: MethodChannel.Result? = null
+
+    // 푸시 알림을 눌러 앱을 열었을 때의 알림 번호. Flutter가 시작하며 한 번 가져간다(8단계).
+    private var launchAlertId: Long? = null
+
+    // Flutter로 푸시 이벤트를 보내는 채널(8단계). 엔진이 붙어 있을 때만 있다.
+    private var pushChannel: MethodChannel? = null
+
+    /** 알림을 눌러 앱이 처음 열렸으면 그 알림 번호를 기억한다(Flutter가 준비되면 가져간다). */
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        launchAlertId = alertIdOf(intent)
+    }
+
+    /**
+     * 앱이 이미 열려 있을 때 알림을 누르면 알림 번호를 보관하고 Flutter에 알린다. 관리자 화면이 떠 있으면 `takeLaunchAlert`로
+     * 가져가 바로 열고, 아니면(로그인 화면 등) 보관된 번호를 관리자 화면이 뜰 때 연다(PR #61 리뷰 4).
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val alertId = alertIdOf(intent) ?: return
+        launchAlertId = alertId
+        pushChannel?.invokeMethod("alertOpened", mapOf("alertId" to alertId))
+    }
+
+    /** 알림이 넘긴 알림 번호. 없으면 null이다. */
+    private fun alertIdOf(intent: Intent?): Long? =
+        intent?.getLongExtra(AlertNotifier.EXTRA_ALERT_ID, -1L)?.takeIf { it > 0 }
+
     /** Flutter 엔진이 준비되면 워치 메시지 리스너를 등록하고 채널을 연결한다. */
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -206,6 +236,21 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        // 관리자 푸시(8단계). 알림 권한 요청, 알림을 눌러 연 알림 번호 넘기기, 받은 푸시로 화면 새로고침 알리기.
+        val push = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PUSH_CHANNEL)
+        push.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "requestNotificationPermission" -> requestNotificationPermission(result)
+                "takeLaunchAlert" -> {
+                    result.success(launchAlertId)
+                    launchAlertId = null
+                }
+                else -> result.notImplemented()
+            }
+        }
+        pushChannel = push
+        AlertNotifier.flutterListener = { method, args -> pushChannel?.invokeMethod(method, args) }
+        AlertNotifier.ensureChannels(applicationContext)
         // 신호별 최신값을 Flutter로 흘려보낸다.
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, VITALS_CHANNEL)
             .setStreamHandler(object : EventChannel.StreamHandler {
@@ -213,6 +258,26 @@ class MainActivity : FlutterActivity() {
 
                 override fun onCancel(arguments: Any?) = WatchVitals.detachSink()
             })
+    }
+
+    /** 엔진을 떼면 푸시 이벤트를 보낼 곳이 없으므로 비운다. 알림은 계속 네이티브가 띄운다. */
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        AlertNotifier.flutterListener = null
+        pushChannel = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    /** 관리자 알림 권한(Android 13+)을 요청한다(8단계). 있거나 필요 없으면 바로 true다. */
+    private fun requestNotificationPermission(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        ) {
+            result.success(true)
+            return
+        }
+        pendingNotificationResult?.success(false)
+        pendingNotificationResult = result
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_REQUEST_CODE)
     }
 
     /** 블루투스 연결과 알림 권한을 요청한다. 이미 있으면 창을 띄우지 않는다. */
@@ -234,6 +299,11 @@ class MainActivity : FlutterActivity() {
     /** 권한 창의 결과를 기다리던 Flutter 호출에 돌려준다. */
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == NOTIFICATION_REQUEST_CODE) {
+            pendingNotificationResult?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+            pendingNotificationResult = null
+            return
+        }
         if (requestCode != PERMISSION_REQUEST_CODE) return
         pendingPermissionResult?.success(WatchService.hasConnectPermission(this))
         pendingPermissionResult = null
@@ -325,6 +395,12 @@ class MainActivity : FlutterActivity() {
         val background = Executors.newSingleThreadExecutor()
 
         const val PERMISSION_REQUEST_CODE = 3103
+
+        // 관리자 알림 권한 요청 번호(8단계).
+        const val NOTIFICATION_REQUEST_CODE = 3104
+
+        // 관리자 푸시 채널 이름(8단계). lib/manager/manager_push.dart와 같아야 한다.
+        const val PUSH_CHANNEL = "com.safeshift.app/push"
 
         // '내 기록' 그래프의 평균 간격. 8시간이면 신호마다 약 480점이라 화면에 그리기에 충분하다.
         const val TREND_BUCKET_MS = 60_000L

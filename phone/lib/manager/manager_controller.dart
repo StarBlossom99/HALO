@@ -6,16 +6,18 @@ import '../common/api/api_client.dart';
 import '../common/auth/me.dart';
 import 'manager_api.dart';
 
-/// 관리자 화면(7단계)이 함께 보는 상태. 지금 보는 구역, 현황 숫자, 작업자 목록, 우선 확인할 알림을 들고,
-/// 푸시가 없는 동안(8단계 전) 15초마다 서버에서 다시 읽는다. 앱이 백그라운드로 가면 멈추고 돌아오면 바로 읽는다.
+/// 관리자 화면(7단계)이 함께 보는 상태. 지금 보는 구역, 현황 숫자, 작업자 목록, 우선 확인할 알림을 든다.
+/// 8단계부터 새 알림 푸시를 받으면 바로 다시 읽고(manager_push.dart), 주기 조회는 60초로 늘려 푸시가 없는 변화
+/// (근무 단계·사유 닫힘 등은 푸시를 보내지 않음)만 따라잡는다. 앱이 백그라운드로 가면 멈추고 돌아오면 바로 읽는다.
 class ManagerController extends ChangeNotifier {
   ManagerController._();
 
   /// 앱 전체에서 하나만 쓰는 인스턴스.
   static final ManagerController instance = ManagerController._();
 
-  // 자동 새로고침 간격(step-plan 7단계 "15초마다 조회").
-  static const Duration _pollInterval = Duration(seconds: 15);
+  // 자동 새로고침 간격. 7단계는 15초였고, 8단계부터 새 알림은 푸시로 바로 읽으므로 60초로 늘렸다(step-plan 8단계
+  // "15초 조회는 푸시를 받으면 즉시 새로고침하는 방식으로 바꾼다"). 근무 단계·사유가 닫히는 변화는 푸시가 없어 이 주기로 본다.
+  static const Duration _pollInterval = Duration(seconds: 60);
 
   // 현황 화면의 '우선 확인할 알림'에 보일 개수.
   static const int _priorityAlertCount = 5;

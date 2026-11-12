@@ -1,0 +1,154 @@
+package com.safeshift.app
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import org.json.JSONObject
+import java.time.Instant
+
+/**
+ * 관리자 폰의 알림 푸시 처리(8단계, docs/step-plan.md 8단계). [SafeShiftMessagingService]가 받은 알림을 띄우고,
+ * 서버에 받은 시각을 보고하고, 앱이 열려 있으면 Flutter 관리자 화면에 새로고침을 알린다.
+ *
+ * 순서는 알림(진동) → Flutter 알림 → 서버 보고다. 진동까지의 시간이 통보 지연 목표(3초)이므로 서버 보고(최대 10초)를
+ * 기다리지 않고 먼저 띄운다. 앱이 꺼져 있어도 Flutter를 띄우지 않고 여기서 끝난다.
+ */
+object AlertNotifier {
+    private const val TAG = "SafeShiftPush"
+
+    // 알림 채널. 진동 패턴은 채널을 처음 만들 때 정해지고 그 뒤에는 바꿀 수 없으므로, 패턴을 바꾸면 채널 id도 바꾼다.
+    const val CHANNEL_NORMAL = "alerts_normal_v1"
+    const val CHANNEL_URGENT = "alerts_urgent_v1"
+
+    // 알림을 눌러 앱을 열 때 넘기는 알림 번호 키. MainActivity가 읽어 Flutter 알림 상세로 보낸다.
+    const val EXTRA_ALERT_ID = "safeshift.alertId"
+
+    private const val PREFS = "alert_push"
+    private const val KEY_RECENT = "recent_alert_ids"
+
+    /** 앱이 열려 있을 때 Flutter로 알리는 통로. MainActivity가 엔진을 붙일 때 넣고 떼면 비운다. 메인 스레드에서 부른다. */
+    @Volatile
+    var flutterListener: ((method: String, args: Map<String, Any?>) -> Unit)? = null
+
+    private val main = Handler(Looper.getMainLooper())
+
+    // 수신 보고를 보내는 스레드. FCM 수신 스레드에서 서버 응답(최대 10초, 토큰 갱신이 끼면 더)을 기다리면 onMessageReceived의
+    // 처리 시간 제한을 넘길 수 있어 넘긴다(PR #61 리뷰 5). 알림은 그 전에 이미 떠 있다.
+    private val reporter = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    /**
+     * 알림 푸시 [push]를 처리한다. [receivedAtMs]는 FCM 서비스가 받은 폰 시각이다. 받는 스레드(FCM 작업 스레드)에서 부른다.
+     * 관리자로 로그인해 있지 않으면 무시한다(로그아웃 뒤 늦게 온 푸시, 토큰이 앞 계정에 남은 경우).
+     */
+    fun handle(context: Context, push: AlertPush, receivedAtMs: Long) {
+        val auth = AuthSession.get(context)
+        val session = auth.current()
+        if (session == null || session.role != "MANAGER") {
+            Log.i(TAG, "alert ${push.alertId} ignored: not a manager session")
+            return
+        }
+        if (!rememberOnce(context, push.alertId)) {
+            Log.i(TAG, "alert ${push.alertId} already shown")
+            return
+        }
+        val shown = show(context, push)
+        val shownAtMs = System.currentTimeMillis()
+        Log.i(
+            TAG,
+            "alert ${push.alertId} ${push.reasonCode} urgent=${push.urgent} shown=$shown " +
+                "phoneReceived=${Instant.ofEpochMilli(receivedAtMs)} phoneShown=${Instant.ofEpochMilli(shownAtMs)} " +
+                "serverReceived=${push.receivedAt} serverSent=${push.sentAt}",
+        )
+        main.post { flutterListener?.invoke("alertPushed", mapOf("alertId" to push.alertId)) }
+        reporter.execute { reportDelivered(auth, session.userId, push.alertId, receivedAtMs) }
+    }
+
+    /** 알림 채널 두 개를 만든다. 이미 있으면 그대로 둔다. 앱을 켤 때도 불러 설정 화면에 채널이 미리 보이게 한다. */
+    fun ensureChannels(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val audio = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT).build()
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_NORMAL, "위험 알림", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "작업자의 배터리 부족·미착용·연결 끊김·생체 이상 알림"
+                enableVibration(true)
+                vibrationPattern = PushRules.VIBRATE_NORMAL
+                setSound(sound, audio)
+            },
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_URGENT, "긴급 알림(SOS·낙상)", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "SOS와 낙상. 일반 알림보다 길고 많이 진동한다"
+                enableVibration(true)
+                vibrationPattern = PushRules.VIBRATE_URGENT
+                setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) ?: sound, audio)
+            },
+        )
+    }
+
+    /** 알림을 띄운다. 알림 권한이 없으면(Android 13+ 거부) 띄우지 못하고 false다. 같은 알림 번호는 같은 줄을 덮어쓴다. */
+    private fun show(context: Context, push: AlertPush): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            Log.w(TAG, "alert ${push.alertId}: notification permission missing")
+            return false
+        }
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        ensureChannels(context)
+        val id = PushRules.notificationId(push.alertId)
+        val open = PendingIntent.getActivity(
+            context,
+            id,
+            Intent(context, MainActivity::class.java)
+                .putExtra(EXTRA_ALERT_ID, push.alertId)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = Notification.Builder(context, if (push.urgent) CHANNEL_URGENT else CHANNEL_NORMAL)
+            .setSmallIcon(android.R.drawable.stat_sys_warning)
+            .setContentTitle(PushRules.title(push))
+            .setContentText(if (push.urgent) "긴급 · 눌러서 알림을 확인하세요" else "눌러서 알림을 확인하세요")
+            .setCategory(if (push.urgent) Notification.CATEGORY_ALARM else Notification.CATEGORY_MESSAGE)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setShowWhen(true)
+            .build()
+        manager.notify(id, notification)
+        return true
+    }
+
+    /** 이 알림을 처음 받았으면 기억하고 true, 이미 울렸으면 false다. 앱이 꺼졌다 켜져도 기억하도록 파일에 둔다. */
+    @Synchronized
+    private fun rememberOnce(context: Context, alertId: Long): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val recent = prefs.getString(KEY_RECENT, "").orEmpty().split(',').mapNotNull { it.toLongOrNull() }
+        val next = PushRules.remember(recent, alertId) ?: return false
+        prefs.edit().putString(KEY_RECENT, next.joinToString(",")).apply()
+        return true
+    }
+
+    /**
+     * 서버에 받은 시각을 보고한다(`delivered_at`, 통보 지연 측정). 폰 시각과 보낸 시각을 함께 보내 서버가 시계 차이를 고친다.
+     * 실패해도 다시 보내지 않는다. 알림은 이미 떴고, 지연 기록 하나가 빠질 뿐이다.
+     */
+    private fun reportDelivered(auth: AuthCore, userId: Long, alertId: Long, receivedAtMs: Long) {
+        val body = JSONObject()
+            .put("receivedAt", Instant.ofEpochMilli(receivedAtMs).toString())
+            .put("sentAt", Instant.now().toString())
+            .toString()
+        val reply = ApiSender(auth).call(userId, "POST", "/api/manager/alerts/$alertId/delivered", body)
+        Log.i(TAG, "alert $alertId delivered report ${reply.result} ${reply.status}")
+    }
+}

@@ -102,6 +102,9 @@ public class AuthService {
     @Transactional
     public void logout(long userId) {
         refreshTokenRepository.deleteAllOfUser(userId);
+        // 로그아웃한 폰에 알림 푸시가 가지 않게 FCM 토큰도 지운다(8단계). access 토큰이 만료돼 이 API가 실패해도
+        // 폰이 자기 FCM 토큰을 지우므로(deleteToken) 다음 발송에서 FCM이 등록 해제로 답하고 서버가 지운다.
+        userRepository.findById(userId).ifPresent(user -> user.updateFcmToken(null));
     }
 
     /** 새 access·refresh 토큰을 만들고 refresh 토큰의 해시만 저장한다. */
