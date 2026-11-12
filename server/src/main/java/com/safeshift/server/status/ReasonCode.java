@@ -1,10 +1,9 @@
 package com.safeshift.server.status;
 
-/** 상태 사유 코드. 목록과 뜻은 docs/guide.md "상태 사유"와 같아야 한다. */
+/** 상태 사유 코드. 목록과 뜻은 docs/guide.md "상태 사유"와 같아야 한다. 낙상(FALL)은 범위에서 뺐다(2026-11-12). */
 public enum ReasonCode {
     SOS("SOS 요청", true),
     VITAL_ANOMALY("생체 이상", false),
-    FALL("낙상 의심", true),
     LOW_BATTERY("워치 배터리 부족", false),
     OFF_WRIST("워치 미착용", false),
     WATCH_DISCONNECTED("워치 연결 끊김", false),
@@ -24,7 +23,7 @@ public enum ReasonCode {
         return message;
     }
 
-    /** 긴급(SOS·낙상)이면 참이다. */
+    /** 긴급(SOS)이면 참이다. */
     public boolean urgent() {
         return urgent;
     }

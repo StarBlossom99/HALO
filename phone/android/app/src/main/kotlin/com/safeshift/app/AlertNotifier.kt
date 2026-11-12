@@ -88,8 +88,8 @@ object AlertNotifier {
             },
         )
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_URGENT, "긴급 알림(SOS·낙상)", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "SOS와 낙상. 일반 알림보다 길고 많이 진동한다"
+            NotificationChannel(CHANNEL_URGENT, "긴급 알림(SOS)", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "SOS 요청. 일반 알림보다 길고 많이 진동한다"
                 enableVibration(true)
                 vibrationPattern = PushRules.VIBRATE_URGENT
                 setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) ?: sound, audio)

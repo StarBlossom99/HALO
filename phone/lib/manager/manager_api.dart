@@ -13,7 +13,6 @@ String isoUtc(DateTime time) => time.toUtc().toIso8601String();
 enum Reason {
   sos('SOS', 'SOS 요청'),
   vitalAnomaly('VITAL_ANOMALY', '생체 이상'),
-  fall('FALL', '낙상 의심'),
   lowBattery('LOW_BATTERY', '워치 배터리 부족'),
   offWrist('OFF_WRIST', '워치 미착용'),
   watchDisconnected('WATCH_DISCONNECTED', '워치 연결 끊김'),
@@ -319,7 +318,7 @@ class AlertItem {
   /// 사유 문구(서버가 사유 코드로 정함).
   final String message;
 
-  /// 긴급(SOS·낙상)이면 참이다.
+  /// 긴급(SOS)이면 참이다.
   final bool urgent;
 
   /// 폰 기준 발생 시각과 서버 수신 시각.
