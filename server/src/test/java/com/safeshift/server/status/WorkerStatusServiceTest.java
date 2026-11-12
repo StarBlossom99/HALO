@@ -30,7 +30,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 /**
  * 상태 보고의 순서·중복 처리, 알림 생성과 재알림 억제, 근무 시작 동의 검사, 근무 이력(work_shifts) 규칙,
- * 하트비트의 워치 배터리·동의 응답을 저장소 없이 검사한다.
+ * 하트비트의 워치 배터리·동의 응답, 9단계 SOS 취소·위치·상태를 저장소 없이 검사한다.
  */
 class WorkerStatusServiceTest {
 
@@ -364,5 +364,113 @@ class WorkerStatusServiceTest {
         assertThat(WorkerStatusService.toServerClock(NOW.plusSeconds(30), NOW, NOW)).isEqualTo(NOW);
         // sentAt이 없으면(7단계 초기 앱) 그대로 둔다.
         assertThat(WorkerStatusService.toServerClock(T1, null, NOW)).isEqualTo(T1);
+    }
+
+    // ---- 9단계 SOS: 작업자 취소, 위치, 하트비트용 SOS 상태 ----
+
+    /** 저장소가 돌려줄 작업자 7의 SOS 알림(번호 [id], 보고 번호 id(n)). */
+    private Alert sosAlert(long id, int n) {
+        Alert sos = new Alert(7L, id(n), ReasonCode.SOS, T1, T1);
+        ReflectionTestUtils.setField(sos, "id", id);
+        given(alerts.findFirstByUserIdAndReasonCodeOrderByIdDesc(7L, ReasonCode.SOS)).willReturn(Optional.of(sos));
+        given(alerts.findForUpdate(id)).willReturn(Optional.of(sos));
+        given(alerts.findForUpdateByEvent(7L, id(n), ReasonCode.SOS)).willReturn(Optional.of(sos));
+        return sos;
+    }
+
+    @Test
+    void sosIsNeverSuppressedEvenWithinFiveMinutes() {
+        // 긴급 사유는 5분 재알림 억제를 하지 않는다(취소한 뒤 다시 눌러도 바로 알림).
+        given(alerts.existsByUserIdAndReasonCodeAndReceivedAtAfter(eq(7L), eq(ReasonCode.SOS), any())).willReturn(true);
+
+        var result = service.reportStatus(7L, Status.WARNING, List.of("SOS"), T1, id(1));
+
+        assertThat(result.alerted()).containsExactly(ReasonCode.SOS);
+    }
+
+    @Test
+    void workerCancelClosesSosAlertAndTellsManagers() {
+        service.reportStatus(7L, Status.WARNING, List.of("SOS", "LOW_BATTERY"), T1, id(1));
+        Alert sos = sosAlert(40L, 1);
+
+        var result = service.reportStatus(7L, Status.WARNING, List.of("LOW_BATTERY"), T2, id(2), true);
+
+        assertThat(result.sosCancelled()).isTrue();
+        assertThat(sos.getAlertStatus()).isEqualTo(Alert.AlertStatus.CANCELLED);
+        assertThat(sos.getCancelledAt()).isEqualTo(NOW);
+        // 다른 사유(배터리)가 남아 경고는 유지된다.
+        assertThat(row.openReasons()).containsExactly(ReasonCode.LOW_BATTERY);
+        verify(events).publishEvent(new SosEvent(40L, SosEvent.Kind.CANCELLED));
+    }
+
+    @Test
+    void sosRemovedWithoutCancelFlagKeepsAlertForManager() {
+        // 관리자 해제를 받은 폰이나 앱을 다시 깔아 사유가 빈 폰의 보고는 취소가 아니다(이름만 보고 짐작하지 않음).
+        service.reportStatus(7L, Status.WARNING, List.of("SOS"), T1, id(1));
+        Alert sos = sosAlert(40L, 1);
+
+        var result = service.reportStatus(7L, Status.NORMAL, List.of(), T2, id(2));
+
+        assertThat(result.sosCancelled()).isFalse();
+        assertThat(sos.getAlertStatus()).isEqualTo(Alert.AlertStatus.OPEN);
+        assertThat(row.getStatus()).isEqualTo(Status.NORMAL);
+        verify(events, never()).publishEvent(any(SosEvent.class));
+    }
+
+    @Test
+    void lateCancelAfterManagerResolvedIsNotApplied() {
+        // 관리자가 먼저 대응 완료했으면 늦게 온 취소는 알림을 바꾸지 않는다(먼저 닫은 쪽이 남음).
+        service.reportStatus(7L, Status.WARNING, List.of("SOS"), T1, id(1));
+        Alert sos = sosAlert(40L, 1);
+        sos.resolve(9L, T2, Alert.ResolutionResult.FALSE_ALARM);
+
+        var result = service.reportStatus(7L, Status.NORMAL, List.of(), NOW, id(2), true);
+
+        assertThat(result.applied()).isTrue();
+        assertThat(result.sosCancelled()).isFalse();
+        assertThat(sos.getAlertStatus()).isEqualTo(Alert.AlertStatus.RESOLVED);
+        verify(events, never()).publishEvent(any(SosEvent.class));
+    }
+
+    @Test
+    void cancelFlagWithoutOpenSosDoesNothingAndContradictionIs400() {
+        // 서버에 SOS가 열려 있지 않으면(그 SOS 보고가 버려졌으면) 표시는 무시한다.
+        var result = service.reportStatus(7L, Status.NORMAL, List.of(), T1, id(1), true);
+        assertThat(result.applied()).isTrue();
+        assertThat(result.sosCancelled()).isFalse();
+        // 취소하면서 SOS를 여는 보고는 앞뒤가 맞지 않는다.
+        assertFails(HttpStatus.BAD_REQUEST,
+                () -> service.reportStatus(7L, Status.WARNING, List.of("SOS"), T2, id(2), true));
+    }
+
+    @Test
+    void sosLocationKeepsFirstValueRoundedToSixDigits() {
+        Alert sos = sosAlert(40L, 1);
+
+        boolean first = service.reportSosLocation(7L, id(1), new java.math.BigDecimal("35.15950123"),
+                new java.math.BigDecimal("126.85260987"));
+        boolean second = service.reportSosLocation(7L, id(1), java.math.BigDecimal.ONE, java.math.BigDecimal.ONE);
+
+        assertThat(first).isTrue();
+        assertThat(second).isFalse();
+        assertThat(sos.getLatitude()).isEqualByComparingTo("35.159501");
+        assertThat(sos.getLongitude()).isEqualByComparingTo("126.852610");
+        // 그 보고로 만든 SOS 알림이 없으면 404다(outbox는 버림).
+        assertFails(HttpStatus.NOT_FOUND, () -> service.reportSosLocation(7L, id(9), java.math.BigDecimal.ONE,
+                java.math.BigDecimal.ONE));
+    }
+
+    @Test
+    void sosStateIsLatestSosOrNull() {
+        assertThat(service.sosState(7L)).isNull();
+        Alert sos = sosAlert(40L, 1);
+        sos.acknowledge(9L, T2);
+
+        var state = service.sosState(7L);
+
+        assertThat(state.alertId()).isEqualTo(40L);
+        assertThat(state.clientEventId()).isEqualTo(id(1));
+        assertThat(state.alertStatus()).isEqualTo(Alert.AlertStatus.ACKNOWLEDGED);
+        assertThat(state.acknowledgedAt()).isEqualTo(T2);
     }
 }

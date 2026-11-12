@@ -12,6 +12,10 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <!-- 재부팅 뒤 작업자 수신을 다시 시작한다. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- 9단계 SOS: 누른 때의 위도·경도(알림 기록에만 남김)와 SOS 버튼의 짧은 진동. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.VIBRATE"/>
     <application
         android:label="SAFE SHIFT"
         android:name="${applicationName}"

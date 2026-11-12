@@ -2,9 +2,12 @@ package com.safeshift.server.status;
 
 import com.safeshift.server.common.ApiResponse;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -15,7 +18,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 작업자 폰의 상태 엔진이 부르는 API(6단계, 7단계에 근무 버튼·구역·워치 배터리를 더함). 폰 네이티브 서비스가 outbox 순서대로 보낸다. */
+/**
+ * 작업자 폰의 상태 엔진이 부르는 API(6단계, 7단계에 근무 버튼·구역·워치 배터리, 9단계에 SOS 취소·위치를 더함).
+ * 폰 네이티브 서비스가 outbox 순서대로 보낸다.
+ */
 @RestController
 @RequestMapping("/api/worker")
 public class WorkerStatusController {
@@ -29,13 +35,33 @@ public class WorkerStatusController {
         this.service = service;
     }
 
-    /** PUT /api/worker/status 요청. changedAt은 폰 시각(ISO-8601)이다. */
+    /**
+     * PUT /api/worker/status 요청. changedAt은 폰 시각(ISO-8601)이다. sosCancelled는 작업자가 SOS를 직접 취소한 보고에만
+     * 참으로 보낸다(9단계, 생략하면 거짓). 이때 reasons에 SOS가 있으면 400이다.
+     */
     record StatusRequest(@NotNull WorkerStatus.Status status, @NotNull @Size(max = 10) List<String> reasons,
-            @NotNull Instant changedAt, @NotNull @Pattern(regexp = UUID_PATTERN) String clientEventId) {
+            @NotNull Instant changedAt, @NotNull @Pattern(regexp = UUID_PATTERN) String clientEventId,
+            Boolean sosCancelled) {
     }
 
-    /** 상태 보고 응답. applied가 거짓이면 오래되었거나 이미 받은 보고라 버린 것이다. */
-    record StatusResponse(boolean applied, List<ReasonCode> alerted) {
+    /**
+     * 상태 보고 응답. applied가 거짓이면 오래되었거나 이미 받은 보고라 버린 것이다. sosCancelled는 이 보고로 SOS 알림을
+     * 취소했는지다(관리자가 먼저 대응 완료했으면 거짓).
+     */
+    record StatusResponse(boolean applied, List<ReasonCode> alerted, boolean sosCancelled) {
+    }
+
+    /**
+     * PUT /api/worker/sos/location 요청(9단계). clientEventId는 SOS를 연 상태 보고의 번호, 위치는 위도·경도(도)만 보낸다
+     * (2026-11-12 팀 결정).
+     */
+    record SosLocationRequest(@NotNull @Pattern(regexp = UUID_PATTERN) String clientEventId,
+            @NotNull @DecimalMin("-90") @DecimalMax("90") BigDecimal latitude,
+            @NotNull @DecimalMin("-180") @DecimalMax("180") BigDecimal longitude) {
+    }
+
+    /** SOS 위치 응답. applied가 거짓이면 이미 위치가 있어 남기지 않은 것이다. */
+    record SosLocationResponse(boolean applied) {
     }
 
     /**
@@ -61,8 +87,11 @@ public class WorkerStatusController {
             Instant watchBatteryAt, Instant watchLastReceivedAt, Instant sentAt) {
     }
 
-    /** 하트비트 응답. 폰은 consentAgreed가 거짓이면 저장을 멈추고 다시 동의 알림을 띄운다(7단계). */
-    record HeartbeatResponse(boolean consentAgreed) {
+    /**
+     * 하트비트 응답. 폰은 consentAgreed가 거짓이면 저장을 멈추고 다시 동의 알림을 띄운다(7단계). sos는 그 작업자의 마지막
+     * SOS 알림 상태이고 보낸 적이 없으면 null이다(9단계). FCM으로 받는 확인·해제를 놓쳐도 1분 안에 따라잡게 한다.
+     */
+    record HeartbeatResponse(boolean consentAgreed, WorkerStatusService.SosState sos) {
     }
 
     /** 사유가 열리거나 닫힐 때마다 폰이 보내는 상태. */
@@ -70,8 +99,18 @@ public class WorkerStatusController {
     public ApiResponse<StatusResponse> reportStatus(@AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody StatusRequest request) {
         WorkerStatusService.StatusResult result = service.reportStatus(Long.parseLong(jwt.getSubject()),
-                request.status(), request.reasons(), request.changedAt(), request.clientEventId());
-        return ApiResponse.ok(new StatusResponse(result.applied(), result.alerted()));
+                request.status(), request.reasons(), request.changedAt(), request.clientEventId(),
+                Boolean.TRUE.equals(request.sosCancelled()));
+        return ApiResponse.ok(new StatusResponse(result.applied(), result.alerted(), result.sosCancelled()));
+    }
+
+    /** SOS를 누른 때의 위치. SOS 보고 뒤에 따로 온다. 그 SOS 알림이 없으면 404다. */
+    @PutMapping("/sos/location")
+    public ApiResponse<SosLocationResponse> reportSosLocation(@AuthenticationPrincipal Jwt jwt,
+            @Valid @RequestBody SosLocationRequest request) {
+        boolean applied = service.reportSosLocation(Long.parseLong(jwt.getSubject()), request.clientEventId(),
+                request.latitude(), request.longitude());
+        return ApiResponse.ok(new SosLocationResponse(applied));
     }
 
     /** 근무 시작·종료, 휴게 시작·종료. 근무 시작은 수집 동의가 없으면 403(data.code = CONSENT_REQUIRED)이다. */
@@ -92,7 +131,8 @@ public class WorkerStatusController {
                 : new WorkerStatusService.HeartbeatInput(request.watchConnected(), request.watchBattery(),
                         request.watchCharging(), request.watchBatteryAt(), request.watchLastReceivedAt(),
                         request.sentAt());
-        boolean consentAgreed = service.heartbeat(Long.parseLong(jwt.getSubject()), input);
-        return ApiResponse.ok(new HeartbeatResponse(consentAgreed));
+        long userId = Long.parseLong(jwt.getSubject());
+        boolean consentAgreed = service.heartbeat(userId, input);
+        return ApiResponse.ok(new HeartbeatResponse(consentAgreed, service.sosState(userId)));
     }
 }

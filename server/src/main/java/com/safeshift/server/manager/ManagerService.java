@@ -4,6 +4,7 @@ import com.safeshift.server.common.ApiException;
 import com.safeshift.server.status.Alert;
 import com.safeshift.server.status.AlertRepository;
 import com.safeshift.server.status.ReasonCode;
+import com.safeshift.server.status.SosEvent;
 import com.safeshift.server.status.WorkPhase;
 import com.safeshift.server.status.WorkShift;
 import com.safeshift.server.status.WorkShiftRepository;
@@ -15,6 +16,7 @@ import com.safeshift.server.user.User;
 import com.safeshift.server.user.UserRepository;
 import com.safeshift.server.zone.Zone;
 import com.safeshift.server.zone.ZoneRepository;
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -33,6 +35,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Slice;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -55,22 +58,25 @@ public class ManagerService {
     private final WorkShiftRepository shifts;
     private final ZoneRepository zones;
     private final AlertRepository alerts;
+    // SOS 처리 이벤트(9단계). 커밋 뒤 push/SosPushService가 받아 작업자 폰에 확인·해제를 보낸다.
+    private final ApplicationEventPublisher events;
     private final Clock clock;
 
     @Autowired
     public ManagerService(UserRepository users, WorkerStatusRepository statuses, WorkShiftRepository shifts,
-            ZoneRepository zones, AlertRepository alerts) {
-        this(users, statuses, shifts, zones, alerts, Clock.systemUTC());
+            ZoneRepository zones, AlertRepository alerts, ApplicationEventPublisher events) {
+        this(users, statuses, shifts, zones, alerts, events, Clock.systemUTC());
     }
 
     /** 테스트에서 서버 시각을 고정할 때 쓴다. */
     ManagerService(UserRepository users, WorkerStatusRepository statuses, WorkShiftRepository shifts,
-            ZoneRepository zones, AlertRepository alerts, Clock clock) {
+            ZoneRepository zones, AlertRepository alerts, ApplicationEventPublisher events, Clock clock) {
         this.users = users;
         this.statuses = statuses;
         this.shifts = shifts;
         this.zones = zones;
         this.alerts = alerts;
+        this.events = events;
         this.clock = clock;
     }
 
@@ -97,11 +103,15 @@ public class ManagerService {
             int lowBattery, long openAlerts, long acknowledgedAlerts, int reviewNeededWorkers) {
     }
 
-    /** 알림 한 건. 처리자는 이름으로 보인다. urgent는 긴급(SOS) 여부다. */
+    /**
+     * 알림 한 건. 처리자는 이름으로 보인다. urgent는 긴급(SOS) 여부다. latitude·longitude는 SOS를 누른 때의 위치이고
+     * cancelledAt은 작업자가 SOS를 취소한 시각이다(9단계, V8). 다른 사유와 위치를 아직 받지 못한 SOS는 null이다.
+     */
     public record AlertView(Long alertId, Long userId, String workerName, ReasonCode reasonCode, String message,
             boolean urgent, Instant occurredAt, Instant receivedAt, Alert.AlertStatus alertStatus,
             Instant acknowledgedAt, String acknowledgedByName, Instant resolvedAt, String resolvedByName,
-            Alert.ResolutionResult resolutionResult, String resolutionNote) {
+            Alert.ResolutionResult resolutionResult, String resolutionNote, BigDecimal latitude, BigDecimal longitude,
+            Instant cancelledAt) {
     }
 
     /**
@@ -202,12 +212,16 @@ public class ManagerService {
      * 이미 확인한 알림을 다시 확인하면 아무것도 바꾸지 않고 지금 상태를 돌려준다(먼저 확인한 사람이 남고, 메모도 바꾸지 않아
      * 메모를 쓴 사람이 확인자와 어긋나지 않게 함, 리뷰 5). 메모는 처음 확인할 때와 대응 완료할 때 남긴다.
      * 알림 행을 잠가 두 관리자의 동시 처리가 한 번씩만 반영되게 한다.
+     * SOS면 처음 확인할 때와 대응 완료할 때 작업자 폰에 알린다(9단계). 작업자가 취소한 SOS는 409다(먼저 닫은 쪽이 남음).
      */
     @Transactional
     public AlertView updateAlert(long managerId, long alertId, Alert.AlertStatus target,
             Alert.ResolutionResult result, String note) {
         Alert alert = alerts.findForUpdate(alertId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "알림을 찾을 수 없습니다"));
+        if (alert.getAlertStatus() == Alert.AlertStatus.CANCELLED) {
+            throw new ApiException(HttpStatus.CONFLICT, "작업자가 취소한 SOS입니다");
+        }
         if (alert.isClosed()) {
             throw new ApiException(HttpStatus.CONFLICT, "이미 대응을 마친 알림입니다");
         }
@@ -232,6 +246,11 @@ public class ManagerService {
             default -> throw new ApiException(HttpStatus.BAD_REQUEST, "확인 또는 대응 완료만 할 수 있습니다");
         }
         alert.note(note);
+        if (alert.getReasonCode() == ReasonCode.SOS) {
+            // 커밋 뒤 작업자 폰에 보낸다. 확인이면 '관리자 확인', 대응 완료면 폰이 SOS 사유를 닫는다.
+            events.publishEvent(new SosEvent(alert.getId(),
+                    target == Alert.AlertStatus.RESOLVED ? SosEvent.Kind.RESOLVED : SosEvent.Kind.ACKNOWLEDGED));
+        }
         // 확인한 사람과 완료한 사람이 다를 수 있어 둘 다 읽는다.
         Map<Long, User> names = usersById(namedIds(alert));
         return toView(alert, names);
@@ -318,7 +337,8 @@ public class ManagerService {
                 alert.getReasonCode(), alert.getMessage(), alert.getReasonCode().urgent(), alert.getOccurredAt(),
                 alert.getReceivedAt(), alert.getAlertStatus(), alert.getAcknowledgedAt(),
                 nameOf(names, alert.getAcknowledgedBy()), alert.getResolvedAt(), nameOf(names, alert.getResolvedBy()),
-                alert.getResolutionResult(), alert.getResolutionNote());
+                alert.getResolutionResult(), alert.getResolutionNote(), alert.getLatitude(), alert.getLongitude(),
+                alert.getCancelledAt());
     }
 
     /** 알림 화면에 이름으로 보일 계정 번호: 작업자, 확인한 사람, 완료한 사람. 없는 값은 null로 두고 usersById가 건너뛴다. */

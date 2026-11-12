@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../common/api/api_client.dart';
 import '../common/auth/account_setup.dart';
 import '../common/auth/role_shell.dart';
 import '../common/debug/watch_debug_screen.dart';
+import '../common/watch/watch_link.dart';
 import 'collect_screen.dart';
+import 'sos_screen.dart';
 import 'status_debug_screen.dart';
 import 'vitals_export.dart';
 import 'work_controller.dart';
@@ -27,11 +30,23 @@ class _WorkerShellState extends State<WorkerShell> {
   @override
   void initState() {
     super.initState();
-    // 수신 서비스는 로그아웃해 로그인 화면으로 돌아갈 때 끈다.
-    WorkerVitalsController.instance.start();
+    // 수신 서비스는 로그아웃해 로그인 화면으로 돌아갈 때 끈다. 워치 권한을 다 물은 뒤 SOS 위치 권한을 묻는다(9단계).
+    // SOS를 누른 뒤에 물으면 위치를 놓치므로 미리 묻는다. 거부해도 SOS는 위치 없이 가고, SOS 화면에서 다시 허용할 수 있다.
+    WorkerVitalsController.instance.start().then((_) => _askLocationPermission());
     // 근무 단계와 열린 사유를 주기적으로 읽는다. 판정은 네이티브 상태 엔진이 화면과 상관없이 한다(6단계).
     WorkController.instance.start();
     WorkController.instance.addListener(_onWorkState);
+  }
+
+  /// SOS 위치 권한을 한 번 묻는다. 네이티브가 없는 위젯 테스트에서는 건너뛴다.
+  Future<void> _askLocationPermission() async {
+    try {
+      await WatchLink.instance.requestLocationPermission();
+    } on MissingPluginException {
+      // 위젯 테스트
+    } on PlatformException catch (e) {
+      debugPrint('위치 권한 요청 실패: $e');
+    }
   }
 
   @override
@@ -64,6 +79,8 @@ class _WorkerShellState extends State<WorkerShell> {
   @override
   Widget build(BuildContext context) {
     return RoleShell(
+      // 어느 탭에서든 3초 길게 눌러 SOS를 보낸다(9단계).
+      centerAction: const SosHoldButton(),
       tabs: const [
         RoleTab('내 상태', Icons.favorite_outline, child: WorkerStatusTab()),
         RoleTab('내 기록', Icons.history, child: WorkerRecordsTab()),

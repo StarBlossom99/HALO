@@ -59,4 +59,38 @@ void main() {
   test('회신이 하나도 없으면 요약이 없다', () {
     expect(WatchRttSummary.from([]), isNull);
   });
+
+  // 9단계 SOS: 네이티브 상태의 sos 값을 읽는다. 키가 네이티브 StatusEngine.sosMap과 어긋나면 SOS 화면이 진행 단계를 못 보인다.
+  test('SOS 진행 상태를 읽고 닫힌 SOS는 진행 중으로 보지 않는다', () {
+    final state = WorkState.fromMap({
+      'loggedIn': true,
+      'phase': 'WORKING',
+      'reasons': [
+        {'reason': 'SOS', 'openedAt': 1000, 'forced': false},
+      ],
+      'sos': {
+        'clientEventId': 'e1',
+        'openedAt': 1000,
+        'changedAt': 2000,
+        'stage': 'SENDING',
+        'location': 'QUEUED',
+        'sendAttempts': 2,
+      },
+    });
+    expect(state.reasons.single.label, 'SOS 요청');
+    expect(state.sosActive, isTrue);
+    expect(state.sos!.stage, SosStage.sending);
+    expect(state.sos!.location, SosLocationState.queued);
+    // 실패 횟수가 있으면 화면이 전송 실패를 크게 알린다.
+    expect(state.sos!.failing, isTrue);
+
+    final resolved = WorkState.fromMap({
+      'loggedIn': true,
+      'sos': {'clientEventId': 'e1', 'openedAt': 1000, 'changedAt': 3000, 'stage': 'RESOLVED', 'location': 'UNAVAILABLE'},
+    });
+    expect(resolved.sosActive, isFalse);
+    expect(resolved.sos!.failing, isFalse);
+    // SOS를 한 번도 누르지 않았으면 없다.
+    expect(WorkState.fromMap({'loggedIn': true}).sos, isNull);
+  });
 }

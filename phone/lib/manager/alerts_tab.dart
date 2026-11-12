@@ -98,6 +98,8 @@ class _AlertsTabState extends State<AlertsTab> {
       ('확인 필요', AlertState.open),
       ('대응 중', AlertState.acknowledged),
       ('대응 완료', AlertState.resolved),
+      // 작업자가 직접 취소한 SOS(9단계).
+      ('작업자 취소', AlertState.cancelled),
     ];
     return Column(
       children: [
