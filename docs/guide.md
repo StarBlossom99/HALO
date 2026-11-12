@@ -232,6 +232,15 @@ flowchart TD
 | `/api/worker/**` | WORKER | | 3단계부터 추가 |
 | `/api/manager/**` | MANAGER | | 7단계부터 추가 |
 
+서버가 보내는 FCM 데이터 메시지(고우선, 값은 모두 문자열). 폰 `SafeShiftMessagingService`가 `type`으로 나눠 처리한다.
+
+| `type` | 받는 폰 | 키 | 폰이 하는 일 |
+| --- | --- | --- | --- |
+| `ALERT` | 모든 관리자(8단계) | `alertId`, `userId`, `workerName`, `reasonCode`, `message`, `urgent`, `receivedAt`, `sentAt` | 알림을 띄우고(SOS는 긴급 채널) 받은 시각을 `.../delivered`로 보고한다. 같은 알림 번호는 한 번만 울린다 |
+| `SOS_ACKNOWLEDGED` | 그 작업자(9단계) | `alertId`, `clientEventId`, `sentAt` | `clientEventId`가 폰의 마지막 SOS와 같으면 '관리자 확인'으로 바꾸고 알린다 |
+| `SOS_RESOLVED` | 그 작업자(9단계) | `alertId`, `clientEventId`, `sentAt` | 같으면 SOS 사유를 닫아 보고하고 'SOS가 해제되었습니다'를 알린다 |
+| `SOS_CANCELLED` | 모든 관리자(9단계) | `ALERT`와 같은 키(`urgent`는 거짓) + `cancelledAt` | 같은 알림 줄을 '작업자가 SOS를 취소함'으로 바꿔 일반 채널로 띄우고, 그 알림 번호의 `ALERT`가 늦게 와도 울리지 않는다 |
+
 access 토큰은 30분(`JWT_ACCESS_TTL`), refresh 토큰은 14일(`JWT_REFRESH_TTL`) 유효하다. 갱신 응답이 폰에 도착하지 못해도 폰에 남은 옛 토큰을 유예 시간(30분) 안에 다시 쓰면 갱신된다(2026-11-09). 그 전에는 옛 토큰이 바로 무효라 다시 로그인해야 했고, 6단계부터는 그 작업자 상태가 서버에 올라오지 않게 된다. 폰은 실패한 갱신을 바로 다시 보내지 않고 다음 API 호출 때 보내므로, 통신이 끊긴 시간을 덮도록 access 토큰 수명과 같은 30분으로 두었다. 옛 토큰이 살아 있는 시간은 access 토큰 수명을 넘지 않는다. 같은 토큰을 여러 번 써도 유예는 처음 쓴 때 기준이라 늘어나지 않는다.
 
 폰에서 토큰을 저장하고 이 세 API를 부르는 곳은 네이티브 `AuthCore`(`phone/android/.../AuthCore.kt`) 하나다(2026-11-09). refresh 토큰은 갱신에 쓰면 유예 시간 뒤 무효가 되므로, 화면 없이 도는 네이티브 서비스(6단계)와 Flutter 화면이 토큰을 각자 들고 갱신하면 한쪽이 옛 토큰을 들고 있다가 거절되어 로그아웃된다. 서버 API를 부르는 네이티브 코드는 `AuthSession.get(context)`에서 access 토큰을 읽고, 401을 받으면 `refresh(받은 토큰)`을 부른 뒤 다시 읽는다. 자세한 규칙은 [phone/README.md](../phone/README.md) "로그인".
