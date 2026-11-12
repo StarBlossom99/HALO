@@ -79,13 +79,25 @@ object SosRules {
     const val SERVER_ACKNOWLEDGED = "ACKNOWLEDGED"
     const val SERVER_RESOLVED = "RESOLVED"
 
+    // 위치를 한 번 찾는 최대 시간(SosLocator가 쓴다). 실내에서 GPS가 안 잡혀도 네트워크 위치는 보통 몇 초 안에 온다.
+    const val LOCATE_TIMEOUT_MS = 30_000L
+
+    // '찾는 중'이 이보다 오래 바뀌지 않으면 찾기가 끝나지 못한 것(찾는 사이 앱 프로세스가 죽어 콜백이 오지 않음)으로 본다
+    // (PR #66 리뷰 2). 찾기는 기록을 바꾼 시각이나 그 전에 시작하므로, 제한 시간에 여유 5초를 더하면 아직 찾는 중인 것을 끊지 않는다.
+    const val LOCATING_STALE_MS = LOCATE_TIMEOUT_MS + 5_000L
+
     /**
      * 폰의 마지막 SOS [record]에 서버 상태 [serverStatus]가 왔을 때 할 일. [clientEventId]가 다르면 다른 SOS(앞 SOS의 늦은 푸시,
-     * 다시 설치하기 전의 SOS)이므로 아무것도 하지 않는다. 이미 닫힌 SOS도 그대로 둔다(먼저 닫은 쪽이 남음: 취소한 뒤 온 해제는 무시).
-     * 단계는 앞으로만 간다. 확인 푸시가 하트비트보다 늦게 와도 '관리자 확인'이 '서버 접수'로 돌아가지 않는다.
+     * 다시 설치하기 전의 SOS)이므로 아무것도 하지 않는다. 단계는 앞으로만 간다. 확인 푸시가 하트비트보다 늦게 와도 '관리자 확인'이
+     * '서버 접수'로 돌아가지 않는다.
+     *
+     * 닫힌 SOS는 서버가 정한 결과를 따른다(먼저 닫은 쪽이 남음). 폰은 취소를 누르면 서버 응답 전에 '취소함'으로 적는데, 관리자가 먼저
+     * 대응 완료했으면 서버는 취소를 받지 않는다. 그래서 '취소함'이어도 서버가 RESOLVED면 '대응 완료'로 바로잡는다(PR #66 리뷰 1).
+     * 서버가 취소를 받았으면 서버 상태가 CANCELLED라 바뀌지 않는다.
      */
     fun onServer(record: SosRecord?, clientEventId: String?, serverStatus: String?): SosServerAction {
         if (record == null || clientEventId == null || record.clientEventId != clientEventId) return SosServerAction.NONE
+        if (record.stage == SosStage.CANCELLED && serverStatus == SERVER_RESOLVED) return SosServerAction.CLOSE_RESOLVED
         if (record.stage.closed) return SosServerAction.NONE
         return when (serverStatus) {
             SERVER_OPEN -> if (record.stage == SosStage.SENDING) SosServerAction.MARK_RECEIVED else SosServerAction.NONE
@@ -104,6 +116,18 @@ object SosRules {
         if (record == null || record.stage != SosStage.SENDING) return false
         return eventIdOf(body) == record.clientEventId
     }
+
+    /**
+     * 화면과 다시 찾기에 쓸 위치 상태. '찾는 중'이 [LOCATING_STALE_MS]보다 오래 바뀌지 않았으면 '위치 없음'으로 본다
+     * (찾는 사이 앱 프로세스가 죽으면 '찾는 중'이 남아 다시 찾을 수 없었음, PR #66 리뷰 2). [record.changedAt]은 찾기를 시작한
+     * 시각이거나 그 뒤다(SOS를 열 때와 다시 찾을 때 함께 바꾼다).
+     */
+    fun effectiveLocation(record: SosRecord, now: Long): SosLocation =
+        if (record.location == SosLocation.LOCATING && now - record.changedAt > LOCATING_STALE_MS) {
+            SosLocation.UNAVAILABLE
+        } else {
+            record.location
+        }
 
     /** 보고 본문의 `clientEventId`. 없거나 읽을 수 없으면 null이다. */
     fun eventIdOf(body: String): String? = try {

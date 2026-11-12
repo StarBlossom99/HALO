@@ -28,8 +28,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 object SosLocator {
     private const val TAG = "SosLocator"
 
-    // 새 위치를 기다리는 최대 시간. 실내에서 GPS가 안 잡혀도 네트워크 위치는 보통 몇 초 안에 온다.
-    const val TIMEOUT_MS = 30_000L
+    // 새 위치를 기다리는 최대 시간. 값과 이유는 SosRules에 둔다('찾는 중'이 멈췄는지 판정에도 쓰므로).
+    const val TIMEOUT_MS = SosRules.LOCATE_TIMEOUT_MS
 
     // 이보다 최근에 잡힌 위치는 새로 찾지 않고 쓴다. 작업자가 SOS를 누를 즈음의 위치로 볼 수 있는 시간이다.
     private const val FRESH_MS = 120_000L

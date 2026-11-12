@@ -638,8 +638,11 @@ object StatusEngine {
             val error = try {
                 val userId = currentUserId() ?: throw IllegalStateException("작업자로 로그인되어 있지 않습니다")
                 val record = StatusStore.sos(appContext, userId) ?: throw IllegalStateException("보낸 SOS가 없습니다")
-                if (record.location == SosLocation.UNAVAILABLE) {
-                    StatusStore.saveSos(appContext, userId, record.copy(location = SosLocation.LOCATING))
+                val now = System.currentTimeMillis()
+                // '찾는 중'에 멈춘 것(찾는 사이 앱이 죽음)도 다시 찾는다(PR #66 리뷰 2).
+                if (SosRules.effectiveLocation(record, now) == SosLocation.UNAVAILABLE) {
+                    // 변경 시각도 지금으로 바꿔, 이번 찾기가 끝나기 전에 '멈춤'으로 보지 않게 한다.
+                    StatusStore.saveSos(appContext, userId, record.copy(location = SosLocation.LOCATING, changedAt = now))
                     val eventId = record.clientEventId
                     SosLocator.locate(appContext) { location ->
                         handler.post { guarded("sos location") { onSosLocation(userId, eventId, location?.latitude, location?.longitude) } }
@@ -692,6 +695,7 @@ object StatusEngine {
                 StatusStore.saveSos(appContext, userId, record.copy(stage = SosStage.ACKNOWLEDGED, changedAt = now))
                 SosNotice.showAcknowledged(appContext)
             }
+            // 관리자 대응 완료. 폰이 먼저 '취소함'으로 적었어도 서버가 취소를 받지 않았으면 여기서 '대응 완료'로 바로잡는다.
             SosServerAction.CLOSE_RESOLVED -> {
                 loadPhase(userId)
                 val resolved = record.copy(stage = SosStage.RESOLVED, changedAt = now)
@@ -715,7 +719,8 @@ object StatusEngine {
             "clientEventId" to record.clientEventId,
             "openedAt" to record.openedAt,
             "stage" to record.stage.name,
-            "location" to record.location.name,
+            // 찾는 사이 앱이 죽어 '찾는 중'이 남았으면 '위치 없음'으로 보여 '위치 다시 보내기'를 누를 수 있게 한다(PR #66 리뷰 2).
+            "location" to SosRules.effectiveLocation(record, System.currentTimeMillis()).name,
             "changedAt" to record.changedAt,
             // 아직 보내지 못한 SOS 보고의 실패 횟수. 0보다 크면 화면이 전송 실패를 크게 알린다.
             "sendAttempts" to if (record.stage == SosStage.SENDING) {

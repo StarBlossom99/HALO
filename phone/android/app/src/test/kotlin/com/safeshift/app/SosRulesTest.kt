@@ -36,12 +36,35 @@ class SosRulesTest {
         assertEquals(SosServerAction.NONE, SosRules.onServer(record(SosStage.RECEIVED), "other", "RESOLVED"))
         assertEquals(SosServerAction.NONE, SosRules.onServer(null, eventId, "RESOLVED"))
         assertEquals(SosServerAction.NONE, SosRules.onServer(record(SosStage.RECEIVED), null, "RESOLVED"))
-        // 먼저 닫은 쪽이 남는다: 취소한 뒤 온 해제는 무시한다.
-        assertEquals(SosServerAction.NONE, SosRules.onServer(record(SosStage.CANCELLED), eventId, "RESOLVED"))
+        // 이미 대응 완료로 닫힌 SOS는 다시 닫지 않는다(푸시와 하트비트가 겹쳐도 해제 알림은 한 번).
         assertEquals(SosServerAction.NONE, SosRules.onServer(record(SosStage.RESOLVED), eventId, "RESOLVED"))
         // 서버 CANCELLED는 이 폰이 취소한 것이고, 모르는 값은 건드리지 않는다.
         assertEquals(SosServerAction.NONE, SosRules.onServer(record(SosStage.RECEIVED), eventId, "CANCELLED"))
         assertEquals(SosServerAction.NONE, SosRules.onServer(record(SosStage.RECEIVED), eventId, "SOMETHING"))
+    }
+
+    @Test
+    fun cancelThatLostToResolveIsCorrectedToResolved() {
+        // PR #66 리뷰 1: 관리자가 먼저 대응 완료한 뒤 작업자가 취소를 누르면, 폰은 '취소함'으로 적지만 서버는 취소를 받지 않는다.
+        // 뒤에 온 해제 푸시나 하트비트 RESOLVED로 '대응 완료'로 바로잡아야 화면과 서버 기록이 같아진다.
+        assertEquals(SosServerAction.CLOSE_RESOLVED, SosRules.onServer(record(SosStage.CANCELLED), eventId, "RESOLVED"))
+        // 서버가 취소를 받았으면(CANCELLED) 그대로 둔다.
+        assertEquals(SosServerAction.NONE, SosRules.onServer(record(SosStage.CANCELLED), eventId, "CANCELLED"))
+        // 다른 SOS의 해제로는 바꾸지 않는다.
+        assertEquals(SosServerAction.NONE, SosRules.onServer(record(SosStage.CANCELLED), "other", "RESOLVED"))
+    }
+
+    @Test
+    fun locatingStuckAfterTheTimeoutIsUnavailable() {
+        // PR #66 리뷰 2: 찾는 사이 앱이 죽으면 '찾는 중'이 남는다. 제한 시간 + 여유가 지나면 '위치 없음'으로 보아 다시 찾게 한다.
+        val locating = SosRecord(eventId, 1_000L, SosStage.RECEIVED, SosLocation.LOCATING, 1_000L)
+        assertEquals(SosLocation.LOCATING, SosRules.effectiveLocation(locating, 1_000L + SosRules.LOCATING_STALE_MS))
+        assertEquals(SosLocation.UNAVAILABLE, SosRules.effectiveLocation(locating, 1_001L + SosRules.LOCATING_STALE_MS))
+        // 아직 찾고 있을 수 있는 동안(제한 시간 30초 안)은 그대로 둔다.
+        assertEquals(SosLocation.LOCATING, SosRules.effectiveLocation(locating, 1_000L + SosRules.LOCATE_TIMEOUT_MS))
+        // 이미 보냈거나 없음으로 끝난 위치는 시간이 지나도 그대로다.
+        val queued = locating.copy(location = SosLocation.QUEUED)
+        assertEquals(SosLocation.QUEUED, SosRules.effectiveLocation(queued, 10_000_000L))
     }
 
     @Test
