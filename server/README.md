@@ -38,12 +38,13 @@ JWT_SECRET=키
 FIREBASE_CREDENTIALS=../../safe_shift_secret/safe-shift-78307-firebase-adminsdk-....json
 ```
 
+- **`FIREBASE_CREDENTIALS`가 없으면 푸시만 꺼진다**(8단계, 2026-11-11). 서버는 켜지고 알림 기록도 남지만 관리자 폰으로 FCM을 보내지 않는다(로그 "FCM 키가 없어 알림 N을 보내지 않습니다"). 키가 없는 팀원도 개발할 수 있게 하기 위해서다. 값이 있으면 켤 때 "FCM 발송을 켭니다(Firebase 프로젝트 safe-shift-78307)"가 나오고, 값이 있는데 파일을 읽지 못하면 시작을 멈춘다. 상대 경로는 `server/` 기준이다. 키 파일 내용은 로그·문서·채널 어디에도 붙이지 않는다.
 - **`JWT_SECRET`이 있어야 공용 서버가 켜진다**(2026-11-09). 통합 시험은 폰들이 같은 Wi-Fi로 공용 서버에 접속하는 방식이라([docs/setup.md](../docs/setup.md) "같은 Wi-Fi로 공용 서버에 붙기") 같은 Wi-Fi의 다른 기기도 서버에 닿는다. `local` 프로필의 개발용 키는 저장소에 공개돼 있어, 그 키로 켜면 누구나 관리자 토큰을 만들 수 있다(개발용 키로 만든 관리자 토큰이 `local` 프로필에서는 200, `shared` 프로필에서는 401임을 확인). 그래서 `shared` 프로필은 `JWT_SECRET`을 반드시 읽고, `bootRunShared`도 키가 없으면 먼저 멈춘다.
 - 팀원 모두 같은 키를 쓴다. 키가 달라도 서버는 켜지지만, 다른 팀원이 켠 공용 서버로 바뀌면 폰이 access 토큰을 한 번 갱신한다(refresh 토큰은 DB에 있어 로그인은 유지된다).
 
 | 파일 | 내용 | 읽는 명령 |
 | --- | --- | --- |
-| `server/.env` | 로컬 개발용 값(`SERVER_PORT`, `DB_*`) | `gradlew bootRun`, `docker compose` |
+| `server/.env` | 로컬 개발용 값(`SERVER_PORT`, `DB_*`). 8단계부터 로컬 서버도 푸시를 보내려면 `FIREBASE_CREDENTIALS`(선택) | `gradlew bootRun`, `docker compose` |
 | `server/.env.shared` | 공용 DB 값(`DB_*` 5개)과 공용 서버 키(`JWT_SECRET`). 8단계부터 FCM 키 경로(`FIREBASE_CREDENTIALS`). 팀 채널로만 공유 | `gradlew bootRunShared` |
 
 - **평소 개발과 브랜치 시험:** 로컬 MySQL과 `gradlew bootRun`. 어느 브랜치든 공용 DB에 영향이 없다.
