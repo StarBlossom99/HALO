@@ -7,7 +7,7 @@
 ## 환경
 
 - **Python 3.14.7** (2026-11-06 확인, Windows 11)
-- 패키지는 [requirements.txt](requirements.txt)에 버전을 고정했다 (pandas 3.1, numpy 2.5, matplotlib 3.11, openpyxl 3.1, PyYAML 6.0, pytest 9.2)
+- 패키지는 [requirements.txt](requirements.txt)에 버전을 고정했다 (pandas 3.1, numpy 2.5, matplotlib 3.11, openpyxl 3.1, PyYAML 6.0, pytest 9.2, scikit-learn 1.9 — 이상 탐지 초안용으로 2026-11-12 추가, 받은 뒤 `pip install -r requirements.txt` 다시 실행)
 - 개발은 이 `Analysis/` 폴더 안에서만, 가상환경 `.venv/`를 쓴다
 
 | 할 일 | Windows (PowerShell) | macOS |
@@ -141,6 +141,31 @@ P1은 매일 아침(7:45 전) 실내 자전거 5km를 타고, 계단 세트와 �
 | `reports/backup/` | 현황판 저장 직전 사본 |
 
 매핑(`days`, `participants`)이 없는 세트는 `P?_2026-11-06_1`처럼 임시 ID로 요약·그래프만 만들고 현황판에는 쓰지 않는다.
+
+## 개인 기준선 이상 탐지 초안 (13단계 설계용, 2026-11-12)
+
+13단계 분석기에 쓸 두 모델(활동 등급별 마할라노비스 거리, Isolation Forest)의 Python 초안이다. **팀 합의 전 제안**이다. 분석 설계의 메인 판정은 규칙 기반 회복 지수이고, 이 구성을 어디에 쓸지는 아직 정하지 않았다. 폰 Kotlin 초안은 `phone/android/app/src/main/kotlin/com/safeshift/app/analysis/`에 있다(수신 서비스에는 아직 연결하지 않음).
+
+| 파일 | 내용 |
+|---|---|
+| [anomaly/features.py](anomaly/features.py) | 원시 CSV → 1분 구간 요약(`window_features`): HR 평균, RMSSD, 유효 IBI 비율, 가속도 10초 SD 중앙값 → 활동 등급(정지 < 60 ≤ 가벼움 < 300 ≤ 활동), 제외 사유 |
+| [anomaly/models.py](anomaly/models.py) | 마할라노비스(numpy 직접 구현, 상위 5% 다듬기), Isolation Forest(sklearn), 트리 내보내기 |
+| [anomaly/rules.py](anomaly/rules.py) | 특징 세트(정지: 심박·RMSSD, 움직임: 심박·ln(1+가속도 SD)), 99% 분위수 기준, 위험 방향, 지속 조건(5분 중 3분) |
+| [anomaly/inject.py](anomaly/inject.py) | 이상 주입 시나리오(회복 지연, 심박만, RMSSD만, 이상한 조합, 작업 중 과부하) |
+| [anomaly/simulate.py](anomaly/simulate.py) | 실측 분포를 본뜬 가상 8시간 근무일 (실제 성능 근거가 아니라 운영 규모 동작 확인용) |
+| [anomaly/fixtures.py](anomaly/fixtures.py) | Kotlin 테스트 기준값(고정 시드 가상 데이터) → `phone/android/app/src/test/resources/anomaly/` |
+
+| 할 일 | Windows (PowerShell) | macOS |
+|---|---|---|
+| 실측 CSV로 평가 | `.\.venv\Scripts\python anomaly_eval.py ..\bio_data` | `.venv/bin/python anomaly_eval.py ../bio_data` |
+| 가상 8시간 × 10일로 평가 | 위 명령 뒤에 `--simulate 10` | 같음 |
+| Kotlin 기준값 다시 만들기 | `.\.venv\Scripts\python -m anomaly.fixtures` | `.venv/bin/python -m anomaly.fixtures` |
+| Kotlin 테스트 | `cd ..\phone\android; .\gradlew.bat :app:testDebugUnitTest --tests "com.safeshift.app.analysis.*"` | `cd ../phone/android; ./gradlew :app:testDebugUnitTest --tests 'com.safeshift.app.analysis.*'` |
+
+- 평가는 사람별로 하루씩 떼어 두고 나머지 날로 학습한다. 결과는 `reports/anomaly/`(git 제외)에 쓴다
+- **Python 코드를 고치면 Kotlin 기준값을 다시 만든다.** `tests/test_anomaly.py`의 `test_phone_fixture_is_current`가 기준값이 오래되면 실패한다
+- 2026-11-12 실측 CSV(4명)는 사람·날짜마다 쓸 수 있는 1분 구간이 수십 개뿐이라 모델이 거의 만들어지지 않는다. 8시간 수집 데이터가 쌓이면 다시 돌린다
+- 이때 확인한 점: 정지 구간에 "안정 앉음"(심박 SD 4~5)과 "부하 직후 휴식"(평균 10~15bpm 높음)이 섞여 심박 SD가 약 10으로 커진다. 휴게 구간은 경과 시간대별로 나눠 학습해야 한다. 또 회복 지연(심박↑·RMSSD↓)은 평소 두 신호가 함께 움직이는 방향이라 두 모델 모두 덜 민감하다
 
 ## 테스트
 
