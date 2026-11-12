@@ -220,7 +220,7 @@ flowchart TD
 | `GET /api/manager/shifts` | MANAGER | `userId`, `zoneId`, `from`, `to`(근무 시작 시각 기준 `from` 이상 `to` 미만, ISO-8601), `page`(0부터, `page`×`size`가 int를 넘으면 400), `size`(기본 30, 최대 200), 모두 생략 가능 | `items`[{`shiftId`, `userId`, `workerName`, `employeeNo`, `zoneId`, `zoneName`, `startedAt`, `endedAt`(진행 중이거나 종료 보고를 못 받았으면 null), `breakSeconds`}], `page`, `size`, `hasNext`. 최신 시작순. 꺼진 구역도 이름이 보인다(7단계) |
 | `GET /api/manager/dashboard` | MANAGER | `zoneId`(생략 가능) | `serverTime`, `totalWorkers`, `phaseCounts`(근무 단계별 인원), `onDuty`(근무 중·휴게 인원), `normal`, `warning`, `deviceIssue`(연결 끊김·미착용·배터리 부족 중 하나라도 열린 인원), `watchDisconnected`, `offWrist`, `lowBattery`, `openAlerts`(확인 필요), `acknowledgedAlerts`(대응 중), `reviewNeededWorkers`(지금 보는 구역의 작업자 중 확인 전 알림이 있는 사람 수, 중복 제외. 관리자 화면의 '확인 필요', 2026-11-11 시안 v6). 정상·경고·기기 사유 수는 근무 중(휴게 포함)인 작업자만 센다(근무 밖에서는 사유를 열지 않음). 알림 수는 구역과 상관없이 센다(7단계) |
 | `GET /api/manager/workers`, `GET /api/manager/workers/{userId}` | MANAGER | `zoneId`(목록만, 생략 가능) | 작업자마다 `userId`, `name`, `employeeNo`, `birthYear`(관리자 화면 나이 표시용, 없으면 null, 2026-11-11), `status`, `reasons`, `statusChangedAt`, `phase`, `phaseChangedAt`, `lastHeartbeatAt`(서버 시각), `watchConnected`, `watchBattery`, `watchCharging`, `watchBatteryAt`, `watchLastReceivedAt`(폰 시각), `zoneId`·`zoneName`·`shiftStartedAt`(진행 중인 근무, 없으면 null). 상태 행이 없는 작업자는 근무 전·정상. 목록은 경고가 먼저, 나머지는 사번순. 상세는 작업자가 아니면 404(7단계) |
-| `GET /api/manager/alerts` | MANAGER | `cursor`(앞 쪽의 `nextCursor`), `size`(기본 30, 최대 200), `userId`, `status`(OPEN/ACKNOWLEDGED/RESOLVED/AUTO_CLEARED), `from`, `to`(서버 수신 시각 기준), 모두 생략 가능 | `items`[{`alertId`, `userId`, `workerName`, `reasonCode`, `message`, `urgent`(SOS·낙상), `occurredAt`, `receivedAt`, `alertStatus`, `acknowledgedAt`, `acknowledgedByName`, `resolvedAt`, `resolvedByName`, `resolutionResult`, `resolutionNote`}], `nextCursor`(마지막 쪽이면 null). 최신순(알림 번호 내림차순). 알림은 구역으로 거르지 않는다(7단계) |
+| `GET /api/manager/alerts` | MANAGER | `cursor`(앞 쪽의 `nextCursor`), `size`(기본 30, 최대 200), `userId`, `status`(OPEN/ACKNOWLEDGED/RESOLVED/AUTO_CLEARED), `from`, `to`(서버 수신 시각 기준), 모두 생략 가능 | `items`[{`alertId`, `userId`, `workerName`, `reasonCode`, `message`, `urgent`(SOS), `occurredAt`, `receivedAt`, `alertStatus`, `acknowledgedAt`, `acknowledgedByName`, `resolvedAt`, `resolvedByName`, `resolutionResult`, `resolutionNote`}], `nextCursor`(마지막 쪽이면 null). 최신순(알림 번호 내림차순). 알림은 구역으로 거르지 않는다(7단계) |
 | `GET /api/manager/alerts/{alertId}` | MANAGER | 없음 | 알림 한 건(목록 항목과 같은 형식). 관리자가 푸시 알림을 눌러 앱을 열면 그 알림 상세를 띄울 때 쓴다. 없으면 404(8단계) |
 | `POST /api/manager/alerts/{alertId}/delivered` | MANAGER | `receivedAt`(관리자 폰이 푸시를 받은 폰 시각, 필수), `sentAt`(이 보고를 보낸 폰 시각) | `alertId`, `first`(이 보고가 처음이라 남았는지), `deliveredAt`(저장된 값, 서버 시계), `receivedAt`, `sentAt`(서버 수신·발송 시각). 서버가 `receivedAt + (받은 시각 − sentAt)`로 서버 시계로 고쳐 처음 보고만 `delivered_at`에 남긴다(하트비트와 같은 방식, 보고 전송 시간만큼 크게 잡힘). 알림 행을 잠가 두 관리자의 동시 보고 중 하나만 남는다. 없으면 404(8단계) |
 | `PATCH /api/manager/alerts/{alertId}` | MANAGER | `alertStatus`(ACKNOWLEDGED 또는 RESOLVED), `resolutionResult`(REST_CHECKED/HANDED_OVER/FALSE_ALARM, RESOLVED면 필수), `resolutionNote`(255자까지. 확인 때는 생략하면 앞 메모 유지, 대응 완료 때는 필수, 2026-11-11 시안 v6) | 처리한 알림(목록 항목과 같은 형식). 처리자는 토큰의 관리자다. 확인에 `resolutionResult`를 보내면 400이다. 이미 확인한 알림을 다시 확인하면 메모까지 아무것도 바꾸지 않고 지금 상태를 돌려준다(먼저 확인한 사람이 남음, 메모 작성자가 확인자와 어긋나지 않게, PR #46 리뷰). 확인을 건너뛰고 대응 완료하면 확인도 같은 사람·시각으로 채운다. 대응을 마친 알림은 409, 처리 결과나 메모(빈칸뿐인 것 포함) 없는 대응 완료는 400. 알림 행을 잠가 두 관리자의 동시 처리는 한 번씩만 반영된다(7단계) |
@@ -241,7 +241,6 @@ access 토큰은 30분(`JWT_ACCESS_TTL`), refresh 토큰은 14일(`JWT_REFRESH_T
 | --- | --- | --- | --- |
 | `SOS` | 작업자가 폰에서 요청 | 긴급 | 없음(즉시 통보) |
 | `VITAL_ANOMALY` | 폰 분석기 판정. 학습 전에는 회복 지연·작업 중 예외 규칙, 학습 후에는 개인 기준선과의 편차 | 일반 | 워치에서 10초 |
-| `FALL`(가칭, 13단계에서 확정) | 폰 분석기가 낙상성 충격 뒤 무동작을 감지하고, 10초 카운트다운에 작업자가 응답하지 않음 | 긴급 | 카운트다운 10초 안에 응답 |
 | `LOW_BATTERY` | 워치 배터리 10% 이하, 충전 중 아님 | 일반 | 없음 |
 | `OFF_WRIST` | 근무 중(휴게 포함) 벗음이 확정됨 | 일반 | 없음 |
 | `WATCH_DISCONNECTED` | 워치-폰 연결이 60초 이상 끊김 | 일반 | 없음 |
@@ -251,8 +250,8 @@ access 토큰은 30분(`JWT_ACCESS_TTL`), refresh 토큰은 14일(`JWT_REFRESH_T
 
 - 상태는 정상(NORMAL)과 경고(WARNING) 2단계다(2026-11-06). 폰이 현재 풀리지 않은 사유 목록을 들고 있고, 사유가 하나라도 있으면 경고, 없으면 정상이다. 배터리 사유가 풀려도 SOS가 남아 있으면 경고를 유지한다.
 - 사유가 열리거나 닫힐 때마다 서버에 보낸다(status, 사유 목록, 변경 시각). 상태가 이미 경고여도 보낸다. 서버는 저장된 목록에 없던 사유가 들어오면 그 사유로 알림 기록을 만들고 FCM으로 관리자에게 보낸다. 상태 변화만 보면 배터리 경고 중에 생긴 SOS를 놓치기 때문이다. 사유가 닫히거나 정상으로 돌아갈 때는 알림을 보내지 않는다.
-- **같은 사유 재알림 억제(2026-11-06):** 같은 작업자에게 같은 사유 코드의 알림이 서버 수신 시각(`received_at`) 기준 5분 안에 이미 있으면, 그 사유가 다시 열려도 알림 기록을 만들지 않고 FCM도 보내지 않는다. 미착용·연결 끊김처럼 짧게 열렸다 닫히기를 반복하는 사유로 관리자 폰이 계속 울리는 것을 막기 위해서다. `worker_status`의 상태와 사유 목록은 그대로 갱신하므로 관리자 화면에는 경고가 보인다. SOS와 낙상(`FALL`)은 억제하지 않는다. 5분은 6단계 시험 뒤 조정할 수 있다. 서버가 만드는 `PHONE_OFFLINE`에도 같은 규칙을 적용한다.
-- 알림은 모두 경고다. 긴급도는 위 표의 알림 구분(사유 코드로 정해짐)으로 나누고, 긴급(SOS·낙상)은 관리자 폰에서 다른 채널·진동으로 울린다. 사유 코드로 정해지므로 DB에 위험 수준을 저장하지 않는다.
+- **같은 사유 재알림 억제(2026-11-06):** 같은 작업자에게 같은 사유 코드의 알림이 서버 수신 시각(`received_at`) 기준 5분 안에 이미 있으면, 그 사유가 다시 열려도 알림 기록을 만들지 않고 FCM도 보내지 않는다. 미착용·연결 끊김처럼 짧게 열렸다 닫히기를 반복하는 사유로 관리자 폰이 계속 울리는 것을 막기 위해서다. `worker_status`의 상태와 사유 목록은 그대로 갱신하므로 관리자 화면에는 경고가 보인다. SOS는 억제하지 않는다. 5분은 6단계 시험 뒤 조정할 수 있다. 서버가 만드는 `PHONE_OFFLINE`에도 같은 규칙을 적용한다.
+- 알림은 모두 경고다. 긴급도는 위 표의 알림 구분(사유 코드로 정해짐)으로 나누고, 긴급(SOS)은 관리자 폰에서 다른 채널·진동으로 울린다. 사유 코드로 정해지므로 DB에 위험 수준을 저장하지 않는다.
 - 서버는 이미 저장된 것보다 변경 시각이 오래된 보고를 버린다. 오프라인 대기열에서 늦게 도착한 보고가 최신 상태를 덮어쓰지 않게 하기 위해서다.
 - 관리자의 확인·대응 완료는 서버의 알림 기록만 닫는다. 생체 이상·배터리·착용·연결 사유는 폰이 원인이 풀렸는지 보고 닫는다.
 - SOS는 신호로 풀릴 수 없다. 관리자가 대응을 완료하면 서버가 FCM으로 작업자 폰에 알려 SOS 사유를 닫는다. 따라서 작업자 폰에도 FCM 수신이 필요하다.
@@ -338,7 +337,7 @@ access 토큰은 30분(`JWT_ACCESS_TTL`), refresh 토큰은 14일(`JWT_REFRESH_T
     4. **그 사이 모은 데이터:** 지우지 않는다. 생체 신호 부분의 동의 내용은 바뀌지 않았고 앞 동의가 유효할 때 모은 것이다
     - 확인한 점(2026-11-11 실기기): 수집이 멈춘 상태에서도 하트비트는 계속 가고, 앱을 닫아 둔 채 DB 동의를 거짓으로 바꾸면 30초 만에 저장·ACK가 멈추고 알림이 뜬다. 근무 시작 403이면 폰은 `work_events`에 `WORK_START_REJECTED`를 남겨 근무 전으로 되돌리고, 그 근무를 전제로 쌓인 근무 단계 보고를 outbox에서 버린다
 - [ ] 기준선: 학습 기간(며칠), 이상 판정 편차와 지속 시간. 학습 기간 중에는 13-A를 쓰기로 했다(2026-11-05). 13-A는 문헌 규칙이 아니라 직업군 기준선이다(2026-11-09). 기준선 단위(직업/직무/작업 유형), 위험으로 볼 하위 비율, 개인 기준선으로 넘어가는 방식, 최소 안전선의 '5분 이상' 세는 방법은 13단계에서 정한다. 최소 안전선(180 − 나이)은 유지한다(2026-11-09). 나이는 `users.birth_year`로 계산한다(2026-11-05)
-- [ ] 낙상(2026-11-05, 13단계에 넣기로 결정): 충격·무동작 기준값, 사유 코드 이름, 카운트다운 응답 방식
+- [x] 낙상: **범위에서 뺌**(2026-11-12). 2026-11-05에 13단계에 넣었으나 멘토 의견(가속도만으로는 실효성이 낮음)에 따라 분석 설계에서 이미 제외한 것([분석설계_결정사항.md](분석관련문서/분석설계_결정사항.md))에 맞췄다. 사유 코드 `FALL`도 지웠다
 - [x] 워치 배정: **1인 1워치**(2026-11-04 결정). Galaxy 워치는 폰 한 대와만 페어링되고 다른 폰에 붙이려면 초기화해야 하므로, 교대조가 공용 워치를 각자의 폰에 붙여 쓰는 방식은 쓸 수 없다
 - [ ] 통신 불가 시 SOS: 문자(SMS) 대체 발송을 넣을지
 - [ ] 관리자 화면에 보여 줄 범위: 서버에 측정값이 없으므로 관리자 화면에 HR·SpO2 수치는 표시하지 않는다. 작업자 정보는 워치 상태(연결) 외에 작업 구역, 워치 배터리, 근무 중 여부만 보이고, 소속·근무조는 두지 않는다(2026-11-10). 2026-11-11부터 나이(출생연도로 폰이 계산)도 보인다. 동의서 1항의 출생연도 목적("나이 계산용", 근무 상태 표시·위험 상황 알림) 안이라고 보고 동의서는 고치지 않았다(2026-11-11 팀 결정: 이대로 표시하고, 동의서를 고쳐야 한다는 판단이 나오면 그때 다시 동의 V 파일과 함께 고친다). 근무 시작 설문·반응 검사 값은 관리자에게 보여 주지 않는다. 마지막 워치 수신 시각은 하트비트에 실어 보인다(2026-11-10, V6). 신호 품질("측정 신호 양호/약함")은 생체 신호에서 나온 판정값이라 서버로 보내지 않는다(2026-11-10). 사유 문구(예: "심박이 개인 기준보다 높음")만 보낼지는 정하지 않았다
