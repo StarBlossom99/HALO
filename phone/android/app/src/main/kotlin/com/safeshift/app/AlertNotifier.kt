@@ -37,6 +37,9 @@ object AlertNotifier {
     private const val PREFS = "alert_push"
     private const val KEY_RECENT = "recent_alert_ids"
 
+    // 작업자가 취소한 SOS의 알림 번호(9단계). 취소 알림을 두 번 띄우지 않고, 취소 뒤 늦게 온 SOS 알림을 울리지 않는 데 쓴다.
+    private const val KEY_CANCELLED = "cancelled_alert_ids"
+
     /** 앱이 열려 있을 때 Flutter로 알리는 통로. MainActivity가 엔진을 붙일 때 넣고 떼면 비운다. 메인 스레드에서 부른다. */
     @Volatile
     var flutterListener: ((method: String, args: Map<String, Any?>) -> Unit)? = null
@@ -58,7 +61,12 @@ object AlertNotifier {
             Log.i(TAG, "alert ${push.alertId} ignored: not a manager session")
             return
         }
-        if (!rememberOnce(context, push.alertId)) {
+        // 통신이 끊긴 사이 SOS를 누르고 바로 취소하면 취소 푸시가 SOS 푸시보다 먼저 올 수 있다(9단계). 이미 취소된 SOS는 울리지 않는다.
+        if (push.alertId in remembered(context, KEY_CANCELLED)) {
+            Log.i(TAG, "alert ${push.alertId} ignored: already cancelled by the worker")
+            return
+        }
+        if (!rememberOnce(context, KEY_RECENT, push.alertId)) {
             Log.i(TAG, "alert ${push.alertId} already shown")
             return
         }
@@ -72,6 +80,26 @@ object AlertNotifier {
         )
         main.post { flutterListener?.invoke("alertPushed", mapOf("alertId" to push.alertId)) }
         reporter.execute { reportDelivered(auth, session.userId, push.alertId, receivedAtMs) }
+    }
+
+    /**
+     * 작업자가 SOS를 취소했다는 푸시 [push]를 처리한다(9단계). 같은 알림 번호의 SOS 알림 줄을 '작업자가 SOS를 취소함'으로 바꿔
+     * 일반 채널로 띄우고(긴급 진동을 다시 울리지 않음), 앱이 열려 있으면 관리자 화면을 새로고침한다. 받은 시각은 보고하지 않는다
+     * (통보 지연은 SOS 알림으로 잰다). 관리자로 로그인해 있지 않으면 무시한다.
+     */
+    fun handleCancelled(context: Context, push: AlertPush) {
+        val session = AuthSession.get(context).current()
+        if (session == null || session.role != "MANAGER") {
+            Log.i(TAG, "cancel ${push.alertId} ignored: not a manager session")
+            return
+        }
+        if (!rememberOnce(context, KEY_CANCELLED, push.alertId)) {
+            Log.i(TAG, "cancel ${push.alertId} already shown")
+            return
+        }
+        val shown = show(context, push)
+        Log.i(TAG, "sos ${push.alertId} cancelled by the worker, shown=$shown serverSent=${push.sentAt}")
+        main.post { flutterListener?.invoke("alertPushed", mapOf("alertId" to push.alertId)) }
     }
 
     /** 알림 채널 두 개를 만든다. 이미 있으면 그대로 둔다. 앱을 켤 때도 불러 설정 화면에 채널이 미리 보이게 한다. */
@@ -120,6 +148,8 @@ object AlertNotifier {
             .setSmallIcon(android.R.drawable.stat_sys_warning)
             .setContentTitle(PushRules.title(push))
             .setContentText(if (push.urgent) "긴급 · 눌러서 알림을 확인하세요" else "눌러서 알림을 확인하세요")
+            // 취소 알림은 같은 줄의 SOS 알림을 덮어쓰므로 시각이 바뀐 것을 보이게 한다.
+            .setWhen(System.currentTimeMillis())
             .setCategory(if (push.urgent) Notification.CATEGORY_ALARM else Notification.CATEGORY_MESSAGE)
             .setContentIntent(open)
             .setAutoCancel(true)
@@ -129,15 +159,23 @@ object AlertNotifier {
         return true
     }
 
-    /** 이 알림을 처음 받았으면 기억하고 true, 이미 울렸으면 false다. 앱이 꺼졌다 켜져도 기억하도록 파일에 둔다. */
+    /**
+     * [key] 목록에서 이 알림을 처음 받았으면 기억하고 true, 이미 있으면 false다. 앱이 꺼졌다 켜져도 기억하도록 파일에 둔다.
+     * 목록은 울린 알림([KEY_RECENT])과 취소된 SOS([KEY_CANCELLED]) 두 개다.
+     */
     @Synchronized
-    private fun rememberOnce(context: Context, alertId: Long): Boolean {
+    private fun rememberOnce(context: Context, key: String, alertId: Long): Boolean {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val recent = prefs.getString(KEY_RECENT, "").orEmpty().split(',').mapNotNull { it.toLongOrNull() }
-        val next = PushRules.remember(recent, alertId) ?: return false
-        prefs.edit().putString(KEY_RECENT, next.joinToString(",")).apply()
+        val next = PushRules.remember(remembered(context, key), alertId) ?: return false
+        prefs.edit().putString(key, next.joinToString(",")).apply()
         return true
     }
+
+    /** [key] 목록에 기억한 알림 번호(오래된 것부터). */
+    @Synchronized
+    private fun remembered(context: Context, key: String): List<Long> =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(key, "").orEmpty().split(',').mapNotNull { it.toLongOrNull() }
 
     /**
      * 서버에 받은 시각을 보고한다(`delivered_at`, 통보 지연 측정). 폰 시각과 보낸 시각을 함께 보내 서버가 시계 차이를 고친다.

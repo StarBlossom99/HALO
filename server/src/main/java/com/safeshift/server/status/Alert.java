@@ -10,12 +10,19 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.Instant;
+import org.hibernate.annotations.DynamicUpdate;
 
 /**
  * 새로 열린 사유 하나의 알림 기록. 관리자 처리(확인·대응 완료·처리 결과·메모)는 7단계, 발송·수신 시각은 8단계(V7),
  * SOS 위치와 작업자 취소는 9단계(V8)다.
+ *
+ * 바뀐 열만 UPDATE한다([DynamicUpdate], 9단계). 알림 한 줄을 여러 요청이 거의 동시에 고치기 때문이다. 푸시 발송
+ * (`AlertPushService`, 별도 스레드)이 알림을 읽고 FCM을 보내는 0.4초쯤 사이에 SOS 위치가 들어오면, 기본 설정(모든 열 UPDATE)에서는
+ * 발송 시각을 저장하면서 읽어 둔 빈 위치로 덮어썼다(2026-11-12 실기기, 위치가 SOS 0.1초 뒤에 옴). 수신 시각(delivered_at)과 관리자
+ * 확인도 같은 경합에 놓인다. 같은 열을 동시에 고치는 처리(확인·완료·취소)는 [AlertRepository.findForUpdate] 잠금으로 막는다.
  */
 @Entity
+@DynamicUpdate
 @Table(name = "alerts")
 public class Alert {
 

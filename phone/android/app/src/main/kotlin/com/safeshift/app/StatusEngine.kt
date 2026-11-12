@@ -25,6 +25,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   마지막 워치 수신 시각을 싣고, 응답의 `consentAgreed`로 동의 값을 맞춘다(앱을 열지 않아도 1분 안에 저장이 멈춤).
  * - 다시 동의(7단계): 근무 시작이 403 `CONSENT_REQUIRED`로 거절되면 폰 근무 단계를 근무 전으로 되돌린다.
  *   동의가 거짓이 되면 작업자에게 다시 동의 알림을 띄운다(docs/guide.md "다시 동의 전의 틈").
+ * - SOS(9단계): [sosAction]이 SOS 사유를 열거나(작업자가 누름) 취소 표시와 함께 닫는다. 위치는 SOS를 붙잡지 않고 찾는 대로
+ *   outbox로 따로 보낸다. 관리자 확인·대응 완료는 FCM([onSosPush])과 하트비트 응답의 `sos`로 받아 반영한다. 대응 완료면
+ *   SOS 사유를 닫아 보고한다(docs/step-plan.md 9단계 설계).
  *
  * 화면이 없어도 돌아야 하므로 [WatchService]가 켜고 끈다. 판정과 DB 쓰기는 이 객체의 스레드 하나에서만 하고,
  * 서버 호출은 전송 스레드에서 한다(최대 20초 기다리므로 판정을 막지 않게).
@@ -41,6 +44,7 @@ object StatusEngine {
     private const val PATH_STATUS = "/api/worker/status"
     private const val PATH_PHASE = "/api/worker/phase"
     private const val PATH_HEARTBEAT = "/api/worker/heartbeat"
+    private const val PATH_SOS_LOCATION = "/api/worker/sos/location"
 
     // 근무 시작 403 중 동의가 없어서 거절한 것을 가르는 서버 코드(7단계, 서버 WorkerStatusService.CONSENT_REQUIRED).
     private const val CONSENT_REQUIRED = "CONSENT_REQUIRED"
@@ -278,6 +282,7 @@ object StatusEngine {
                         "outboxPending" to StatusStore.outboxCount(appContext, userId),
                         "lastSend" to lastSend,
                         "workEvents" to StatusStore.workEvents(appContext, userId, dayStart),
+                        "sos" to sosMap(userId),
                     )
                 }
             } catch (e: Exception) {
@@ -364,12 +369,19 @@ object StatusEngine {
         return kept + (ruledNext - keptNames).map { StatusStore.ActiveReason(it, now, false) }
     }
 
-    /** 열린 사유 이름이 바뀌었으면 [next]를 저장하고 상태 보고를 outbox에 넣는다. */
+    /**
+     * 열린 사유 이름이 바뀌었으면 [next]를 저장하고 상태 보고를 outbox에 넣는다.
+     * SOS를 열거나 닫을 때(9단계)는 보고 번호 [eventId]를 SOS 기록과 맞추고, 작업자 취소면 [sosCancelled]를 실어 보내며,
+     * 바뀐 SOS 기록 [sos]를 사유·보고와 같은 트랜잭션으로 저장한다.
+     */
     private fun commitIfChanged(
         userId: Long,
         current: List<StatusStore.ActiveReason>,
         next: List<StatusStore.ActiveReason>,
         now: Long,
+        eventId: String = UUID.randomUUID().toString(),
+        sosCancelled: Boolean = false,
+        sos: SosRecord? = null,
     ) {
         if (current.map { it.reason to it.forced }.toSet() == next.map { it.reason to it.forced }.toSet()) return
         val before = current.map { it.reason }.toSet()
@@ -383,8 +395,10 @@ object StatusEngine {
             .put("status", if (after.isEmpty()) "NORMAL" else "WARNING")
             .put("reasons", JSONArray(next.map { it.reason }))
             .put("changedAt", iso(now))
-            .put("clientEventId", UUID.randomUUID().toString())
-        StatusStore.replaceReasons(appContext, userId, next, StatusStore.OutboxItem("PUT", PATH_STATUS, body.toString()), now)
+            .put("clientEventId", eventId)
+        // 취소 표시는 작업자가 취소 버튼을 누른 보고에만 싣는다. 서버는 표시 없이 SOS가 빠진 보고를 취소로 보지 않는다.
+        if (sosCancelled) body.put("sosCancelled", true)
+        StatusStore.replaceReasons(appContext, userId, next, StatusStore.OutboxItem("PUT", PATH_STATUS, body.toString()), now, sos)
         VitalsLog.write(appContext, "status ${body.getString("status")} reasons=$after (was $before)")
         flushOutbox()
     }
@@ -424,6 +438,13 @@ object StatusEngine {
             if (data != null && data.has("consentAgreed")) {
                 val agreed = data.optBoolean("consentAgreed")
                 handler.post { guarded("server consent") { applyServerConsent(userId, agreed, "heartbeat") } }
+            }
+            // 9단계 서버는 이 작업자의 마지막 SOS 상태를 싣는다. FCM(확인·해제)을 놓쳐도 1분 안에 따라잡는다.
+            val sos = data?.optJSONObject("sos")
+            if (sos != null) {
+                val eventId = sos.optString("clientEventId").ifEmpty { null }
+                val status = sos.optString("alertStatus").ifEmpty { null }
+                handler.post { guarded("heartbeat sos") { applyServerSos(userId, eventId, status, "heartbeat") } }
             }
         }
     }
@@ -491,6 +512,11 @@ object StatusEngine {
                             // 재시도 끝에 보냈으면 남긴다. 통신 복구 뒤 얼마 만에 서버에 닿았는지 이 기록으로 잰다.
                             if (row.attempts > 0) VitalsLog.write(appContext, "outbox sent ${row.path} after ${row.attempts} retries")
                             StatusStore.deleteOutbox(appContext, row.id)
+                            // SOS를 연 보고가 서버에 닿았으면 작업자 화면을 '서버 접수'로 바꾼다(9단계).
+                            if (row.path == PATH_STATUS) {
+                                val body = row.body
+                                handler.post { guarded("sos received") { markSosReceived(row.userId, body) } }
+                            }
                         }
                         SendResult.DROPPED -> {
                             // 서버가 받지 않을 요청(400·403·404 등)이다. 기록만 남기고 버려 뒤 보고가 막히지 않게 한다.
@@ -525,6 +551,181 @@ object StatusEngine {
             }
         }
     }
+
+    /**
+     * 작업자가 SOS를 누르거나([open] 참) 취소했다(9단계). 결과를 [callback]으로 준다(되면 null, 안 되면 문구).
+     *
+     * - 열기: SOS 사유를 열고 그 보고를 outbox 맨 뒤에 넣어 바로 보낸다. 근무 단계와 상관없이 열 수 있다(서버도 받는다).
+     *   이미 열려 있으면 다시 보내지 않는다. 그다음 위치를 찾아 따로 보낸다.
+     * - 취소: SOS 사유를 닫고 취소 표시(`sosCancelled`)를 실어 보낸다. 관리자가 먼저 대응 완료했으면 서버가 취소를 받지 않는다
+     *   (먼저 닫은 쪽이 남음). 관리자에게는 서버가 '작업자가 취소함'을 보낸다.
+     */
+    fun sosAction(context: Context, open: Boolean, callback: (String?) -> Unit) {
+        appContext = context.applicationContext
+        handler.post {
+            val error = try {
+                if (open) openSos() else cancelSos()
+            } catch (e: Exception) {
+                Log.w(TAG, "sos action failed", e)
+                "기록하지 못했습니다: ${e.message ?: e.javaClass.simpleName}"
+            }
+            callback(error)
+        }
+    }
+
+    /** SOS를 연다. 이 객체의 스레드에서 부른다. */
+    private fun openSos(): String? {
+        val userId = currentUserId() ?: return "작업자로 로그인되어 있지 않습니다"
+        loadPhase(userId)
+        val now = System.currentTimeMillis()
+        val current = StatusStore.reasons(appContext, userId)
+        if (current.any { it.reason == Reasons.SOS }) return null
+        val eventId = UUID.randomUUID().toString()
+        val record = SosRecord(eventId, now, SosStage.SENDING, SosLocation.LOCATING, now)
+        commitIfChanged(
+            userId, current, current + StatusStore.ActiveReason(Reasons.SOS, now, false), now,
+            eventId = eventId, sos = record,
+        )
+        VitalsLog.write(appContext, "sos opened")
+        SosLocator.locate(appContext) { location ->
+            handler.post { guarded("sos location") { onSosLocation(userId, eventId, location?.latitude, location?.longitude) } }
+        }
+        return null
+    }
+
+    /** SOS를 취소한다. 이 객체의 스레드에서 부른다. */
+    private fun cancelSos(): String? {
+        val userId = currentUserId() ?: return "작업자로 로그인되어 있지 않습니다"
+        loadPhase(userId)
+        val now = System.currentTimeMillis()
+        val current = StatusStore.reasons(appContext, userId)
+        if (current.none { it.reason == Reasons.SOS }) return "진행 중인 SOS가 없습니다"
+        val record = StatusStore.sos(appContext, userId)
+        commitIfChanged(
+            userId, current, current.filter { it.reason != Reasons.SOS }, now,
+            sosCancelled = true,
+            sos = record?.copy(stage = SosStage.CANCELLED, changedAt = now),
+        )
+        VitalsLog.write(appContext, "sos cancelled by worker")
+        return null
+    }
+
+    /**
+     * SOS [eventId]의 위치를 찾았다(못 찾았으면 둘 다 null). 그 SOS가 아직 이 계정의 마지막 SOS면 위치 보고를 outbox에 넣는다.
+     * 그사이 취소·해제됐어도 보낸다(관리자가 처리 기록에서 어디서 눌렀는지 본다). 서버는 처음 온 위치만 남긴다.
+     */
+    private fun onSosLocation(userId: Long, eventId: String, latitude: Double?, longitude: Double?) {
+        val record = StatusStore.sos(appContext, userId)?.takeIf { it.clientEventId == eventId } ?: return
+        val now = System.currentTimeMillis()
+        if (latitude == null || longitude == null || !SosRules.validLocation(latitude, longitude)) {
+            StatusStore.saveSos(appContext, userId, record.copy(location = SosLocation.UNAVAILABLE))
+            VitalsLog.write(appContext, "sos location unavailable")
+            return
+        }
+        val report = StatusStore.OutboxItem("PUT", PATH_SOS_LOCATION, SosRules.locationBody(eventId, latitude, longitude))
+        StatusStore.saveSosLocation(appContext, userId, record.copy(location = SosLocation.QUEUED), report, now)
+        VitalsLog.write(appContext, "sos location queued")
+        flushOutbox()
+    }
+
+    /**
+     * 위치를 보내지 못한 마지막 SOS의 위치를 다시 찾는다(9단계). 위치 권한을 나중에 허용했거나 위치 서비스를 켠 뒤 SOS 화면에서
+     * 부른다. 이미 위치를 보냈거나 찾는 중이면 아무것도 하지 않는다. 결과를 [callback]으로 준다(되면 null, 안 되면 문구).
+     */
+    fun retrySosLocation(context: Context, callback: (String?) -> Unit) {
+        appContext = context.applicationContext
+        handler.post {
+            val error = try {
+                val userId = currentUserId() ?: throw IllegalStateException("작업자로 로그인되어 있지 않습니다")
+                val record = StatusStore.sos(appContext, userId) ?: throw IllegalStateException("보낸 SOS가 없습니다")
+                if (record.location == SosLocation.UNAVAILABLE) {
+                    StatusStore.saveSos(appContext, userId, record.copy(location = SosLocation.LOCATING))
+                    val eventId = record.clientEventId
+                    SosLocator.locate(appContext) { location ->
+                        handler.post { guarded("sos location") { onSosLocation(userId, eventId, location?.latitude, location?.longitude) } }
+                    }
+                }
+                null
+            } catch (e: Exception) {
+                e.message ?: e.javaClass.simpleName
+            }
+            callback(error)
+        }
+    }
+
+    /** SOS를 연 보고 [body]가 서버에 닿았으면 '서버 접수'로 바꾼다. 이 객체의 스레드에서 부른다. */
+    private fun markSosReceived(userId: Long, body: String) {
+        val record = StatusStore.sos(appContext, userId) ?: return
+        if (!SosRules.opensRecord(body, record)) return
+        StatusStore.saveSos(appContext, userId, record.copy(stage = SosStage.RECEIVED, changedAt = System.currentTimeMillis()))
+        VitalsLog.write(appContext, "sos received by server")
+    }
+
+    /**
+     * 작업자 폰으로 온 SOS 확인·해제 푸시(9단계). [SafeShiftMessagingService]가 FCM 작업 스레드에서 부르고, 처리는 이 객체의
+     * 스레드에서 한다. 작업자로 로그인해 있지 않으면(로그아웃 뒤 늦게 온 푸시) 무시한다.
+     */
+    fun onSosPush(context: Context, push: SosPush) {
+        appContext = context.applicationContext
+        handler.post {
+            guarded("sos push") {
+                val userId = currentUserId() ?: return@guarded
+                val status = if (push.resolved) SosRules.SERVER_RESOLVED else SosRules.SERVER_ACKNOWLEDGED
+                applyServerSos(userId, push.clientEventId, status, "push")
+            }
+        }
+    }
+
+    /**
+     * 서버의 SOS 상태 [status]를 이 계정의 마지막 SOS에 반영한다(푸시·하트비트 공통). 다른 SOS면 무시한다([SosRules.onServer]).
+     * 관리자 확인·해제를 처음 반영할 때만 작업자 알림을 띄워, 푸시와 하트비트가 겹쳐도 한 번만 울린다. 이 객체의 스레드에서 부른다.
+     */
+    private fun applyServerSos(userId: Long, eventId: String?, status: String?, source: String) {
+        if (currentUserId() != userId) return
+        val record = StatusStore.sos(appContext, userId) ?: return
+        val now = System.currentTimeMillis()
+        when (SosRules.onServer(record, eventId, status)) {
+            SosServerAction.NONE -> return
+            SosServerAction.MARK_RECEIVED ->
+                StatusStore.saveSos(appContext, userId, record.copy(stage = SosStage.RECEIVED, changedAt = now))
+            SosServerAction.MARK_ACKNOWLEDGED -> {
+                StatusStore.saveSos(appContext, userId, record.copy(stage = SosStage.ACKNOWLEDGED, changedAt = now))
+                SosNotice.showAcknowledged(appContext)
+            }
+            SosServerAction.CLOSE_RESOLVED -> {
+                loadPhase(userId)
+                val resolved = record.copy(stage = SosStage.RESOLVED, changedAt = now)
+                val current = StatusStore.reasons(appContext, userId)
+                if (current.any { it.reason == Reasons.SOS }) {
+                    // 취소가 아니므로 표시 없이 닫는다. 서버 알림은 이미 대응 완료라 그대로 남는다.
+                    commitIfChanged(userId, current, current.filter { it.reason != Reasons.SOS }, now, sos = resolved)
+                } else {
+                    StatusStore.saveSos(appContext, userId, resolved)
+                }
+                SosNotice.showResolved(appContext)
+            }
+        }
+        VitalsLog.write(appContext, "sos server $status ($source)")
+    }
+
+    /** 화면에 보여 줄 마지막 SOS. 없으면 null이다. 키는 lib/common/watch/watch_link.dart `SosInfo`와 같다. */
+    private fun sosMap(userId: Long): Map<String, Any?>? {
+        val record = StatusStore.sos(appContext, userId) ?: return null
+        return mapOf(
+            "clientEventId" to record.clientEventId,
+            "openedAt" to record.openedAt,
+            "stage" to record.stage.name,
+            "location" to record.location.name,
+            "changedAt" to record.changedAt,
+            // 아직 보내지 못한 SOS 보고의 실패 횟수. 0보다 크면 화면이 전송 실패를 크게 알린다.
+            "sendAttempts" to if (record.stage == SosStage.SENDING) {
+                StatusStore.outboxAttempts(appContext, userId, PATH_STATUS, record.clientEventId)
+            } else {
+                null
+            },
+        )
+    }
+
 
     /** [userId] 계정의 근무 단계를 아직 읽지 않았으면 마지막 근무 기록에서 읽는다. */
     private fun loadPhase(userId: Long) {

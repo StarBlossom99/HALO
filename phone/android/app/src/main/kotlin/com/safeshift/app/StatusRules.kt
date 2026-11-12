@@ -48,6 +48,12 @@ object Reasons {
     const val WATCH_DISCONNECTED = "WATCH_DISCONNECTED"
     const val VITAL_ANOMALY = "VITAL_ANOMALY"
 
+    /**
+     * 작업자가 누른 SOS(9단계). 규칙이 닫지 않고 근무 종료로도 닫히지 않는다. 작업자 취소나 관리자 대응 완료로만 닫는다
+     * (2026-11-12 팀 결정). 디버그 메뉴에도 넣지 않는다(취소 표시 없이 닫혀 관리자 알림이 열린 채 남기 때문).
+     */
+    const val SOS = "SOS"
+
     /** 이 단계의 규칙이 열고 닫는 사유. */
     val RULED = setOf(LOW_BATTERY, OFF_WRIST, WATCH_DISCONNECTED)
 

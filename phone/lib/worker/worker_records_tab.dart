@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../common/theme/app_colors.dart';
 import '../common/theme/app_text_styles.dart';
 import '../common/watch/watch_link.dart';
+import 'sos_screen.dart';
 
 /// 그래프에서 점 사이가 이보다 멀면 선을 끊는다. 미착용·연결 끊김 구간을 이어 그려 값이 있던 것처럼 보이지 않게 한다.
 /// 피부 온도는 약 2분마다 오므로 그보다 넉넉하게 둔다.
@@ -73,7 +74,8 @@ class _WorkerRecordsTabState extends State<WorkerRecordsTab> {
       child: ListView(
         // 내용이 짧아도 당겨서 새로고침이 되도록 항상 스크롤되게 한다.
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(16),
+        // 아래 가운데 SOS 버튼(9단계)이 마지막 줄을 가리지 않게 아래를 더 띄운다.
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, sosButtonClearance),
         children: [
           const Text('오늘 기록', style: AppTextStyles.headlineSm),
           const SizedBox(height: 4),

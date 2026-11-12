@@ -6,6 +6,7 @@ import '../common/theme/app_colors.dart';
 import '../common/theme/app_text_styles.dart';
 import '../common/watch/watch_link.dart';
 import 'setup/watch_register_screen.dart';
+import 'sos_screen.dart';
 import 'work_card.dart';
 import 'worker_vitals_controller.dart';
 
@@ -145,7 +146,8 @@ class _WorkerStatusTabState extends State<WorkerStatusTab> {
         final now = DateTime.now();
         final problem = problemOf(vitals, now);
         return ListView(
-          padding: const EdgeInsets.all(16),
+          // 아래 가운데 SOS 버튼(9단계)이 마지막 줄을 가리지 않게 아래를 더 띄운다.
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, sosButtonClearance),
           children: [
             if (controller.unregisteredWatch case final watch?) _unregisteredWarning(watch),
             // 근무 단계·상태와 근무·휴게 버튼(6단계).

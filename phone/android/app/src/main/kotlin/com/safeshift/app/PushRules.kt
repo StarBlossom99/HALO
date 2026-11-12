@@ -18,12 +18,25 @@ data class AlertPush(
 )
 
 /**
+ * 작업자 폰으로 오는 SOS 처리 푸시(9단계). 키는 서버 `push/SosPushService.workerPayload`와 같다.
+ * 폰은 [clientEventId]로 자기가 연 SOS인지 맞춰 본다(같은 작업자가 SOS를 다시 눌렀을 때 앞 SOS의 해제가 새 SOS를 닫지 않게).
+ *
+ * @param resolved 참이면 대응 완료(SOS_RESOLVED), 거짓이면 관리자 확인(SOS_ACKNOWLEDGED)
+ */
+data class SosPush(val alertId: Long, val clientEventId: String, val resolved: Boolean)
+
+/**
  * 푸시 처리 규칙(8단계). Android API를 쓰지 않아 JVM 단위 테스트로 검사한다.
  * 실제 수신·알림·보고는 [SafeShiftMessagingService]와 [AlertNotifier]가 한다.
  */
 object PushRules {
     /** 알림 푸시의 종류 값. 서버 `AlertPushService.TYPE_ALERT`와 같다. */
     const val TYPE_ALERT = "ALERT"
+
+    /** SOS 처리 푸시의 종류 값(9단계). 서버 `SosPushService.TYPE_*`와 같다. */
+    const val TYPE_SOS_ACKNOWLEDGED = "SOS_ACKNOWLEDGED"
+    const val TYPE_SOS_RESOLVED = "SOS_RESOLVED"
+    const val TYPE_SOS_CANCELLED = "SOS_CANCELLED"
 
     // 같은 알림을 두 번 울리지 않으려고 기억하는 최근 알림 번호 수. 알림 하나는 5분 재알림 억제가 있어 넉넉하다.
     const val RECENT_LIMIT = 100
@@ -33,9 +46,35 @@ object PushRules {
     val VIBRATE_NORMAL = longArrayOf(0, 400, 200, 400)
     val VIBRATE_URGENT = longArrayOf(0, 800, 300, 800, 300, 800, 300, 800, 300, 800)
 
-    /** 데이터 메시지 [data]를 알림 푸시로 읽는다. 종류가 다르거나 알림 번호·사유가 없으면 null이다(다른 종류는 9단계). */
+    /** 데이터 메시지 [data]를 알림 푸시로 읽는다. 종류가 다르거나 알림 번호·사유가 없으면 null이다(SOS 처리는 [parseSos]). */
     fun parse(data: Map<String, String>): AlertPush? {
         if (data["type"] != TYPE_ALERT) return null
+        return alertFields(data)
+    }
+
+    /**
+     * 관리자 폰으로 오는 '작업자가 SOS를 취소함' 푸시(9단계)를 읽는다. 키가 일반 알림과 같아 같은 모양으로 읽는다.
+     * 긴급이 아니다(서버가 urgent=false로 보냄). 종류가 다르거나 알림 번호가 없으면 null이다.
+     */
+    fun parseCancelled(data: Map<String, String>): AlertPush? {
+        if (data["type"] != TYPE_SOS_CANCELLED) return null
+        return alertFields(data)?.copy(urgent = false)
+    }
+
+    /** 작업자 폰으로 오는 SOS 확인·해제 푸시를 읽는다. 종류가 다르거나 알림 번호·보고 번호가 없으면 null이다. */
+    fun parseSos(data: Map<String, String>): SosPush? {
+        val resolved = when (data["type"]) {
+            TYPE_SOS_RESOLVED -> true
+            TYPE_SOS_ACKNOWLEDGED -> false
+            else -> return null
+        }
+        val alertId = data["alertId"]?.toLongOrNull() ?: return null
+        val eventId = data["clientEventId"]?.takeIf { it.isNotBlank() } ?: return null
+        return SosPush(alertId, eventId, resolved)
+    }
+
+    /** 일반 알림과 취소 푸시가 같이 쓰는 키를 읽는다. 알림 번호·사유가 없으면 null이다. */
+    private fun alertFields(data: Map<String, String>): AlertPush? {
         val alertId = data["alertId"]?.toLongOrNull() ?: return null
         val reason = data["reasonCode"]?.takeIf { it.isNotBlank() } ?: return null
         return AlertPush(

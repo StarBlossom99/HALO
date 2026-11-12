@@ -7,6 +7,9 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -21,6 +24,9 @@ class MainActivity : FlutterActivity() {
 
     // 알림 권한 창(관리자, 8단계)의 결과를 기다리는 Flutter 호출.
     private var pendingNotificationResult: MethodChannel.Result? = null
+
+    // 위치 권한 창(9단계 SOS)의 결과를 기다리는 Flutter 호출.
+    private var pendingLocationResult: MethodChannel.Result? = null
 
     // 푸시 알림을 눌러 앱을 열었을 때의 알림 번호. Flutter가 시작하며 한 번 가져간다(8단계).
     private var launchAlertId: Long? = null
@@ -233,6 +239,25 @@ class MainActivity : FlutterActivity() {
                             StatusEngine.forceReason(applicationContext, reason, open) { runOnUiThread { result.success(it) } }
                         }
                     }
+                    // 9단계 SOS. open이 참이면 SOS를 열고, 거짓이면 작업자 취소로 닫는다. 되면 null, 안 되면 문구를 돌려준다.
+                    "sosAction" -> {
+                        val open = call.argument<Boolean>("open")
+                        if (open == null) {
+                            result.error("bad_args", "open이 없습니다", null)
+                        } else {
+                            StatusEngine.sosAction(applicationContext, open) { runOnUiThread { result.success(it) } }
+                        }
+                    }
+                    // 위치를 보내지 못한 마지막 SOS의 위치를 다시 찾는다(9단계, 권한을 나중에 허용한 경우).
+                    "retrySosLocation" -> StatusEngine.retrySosLocation(applicationContext) { runOnUiThread { result.success(it) } }
+                    // SOS 위치 권한(9단계). SOS 화면을 열 때 미리 요청한다. 정밀·대략 중 하나라도 있으면 true다.
+                    "requestLocationPermission" -> requestLocationPermission(result)
+                    // 짧은 진동(9단계 SOS 버튼). Flutter HapticFeedback은 기기의 '터치 진동' 설정이 꺼져 있으면 울리지 않아
+                    // (예전 앱 utils/haptics.dart 기록) 진동 서비스를 직접 부른다.
+                    "vibrate" -> {
+                        vibrate(call.argument<Int>("ms") ?: 20, call.argument<Int>("amplitude") ?: VibrationEffect.DEFAULT_AMPLITUDE)
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -280,6 +305,33 @@ class MainActivity : FlutterActivity() {
         requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_REQUEST_CODE)
     }
 
+    /** SOS 위치 권한을 요청한다(9단계). 이미 있으면 창을 띄우지 않고 true다. 거부하면 SOS는 위치 없이 간다. */
+    private fun requestLocationPermission(result: MethodChannel.Result) {
+        if (SosLocator.hasPermission(this)) {
+            result.success(true)
+            return
+        }
+        pendingLocationResult?.success(false)
+        pendingLocationResult = result
+        requestPermissions(
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+            LOCATION_REQUEST_CODE,
+        )
+    }
+
+    /** [ms]만큼 [amplitude](1~255) 세기로 진동한다. 진동기가 없으면 아무것도 하지 않는다. */
+    private fun vibrate(ms: Int, amplitude: Int) {
+        val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            getSystemService(VibratorManager::class.java)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(Vibrator::class.java)
+        } ?: return
+        if (!vibrator.hasVibrator()) return
+        val strength = if (amplitude == VibrationEffect.DEFAULT_AMPLITUDE) amplitude else amplitude.coerceIn(1, 255)
+        vibrator.vibrate(VibrationEffect.createOneShot(ms.toLong().coerceIn(1, 1_000), strength))
+    }
+
     /** 블루투스 연결과 알림 권한을 요청한다. 이미 있으면 창을 띄우지 않는다. */
     private fun requestWatchPermissions(result: MethodChannel.Result) {
         val needed = buildList {
@@ -299,6 +351,11 @@ class MainActivity : FlutterActivity() {
     /** 권한 창의 결과를 기다리던 Flutter 호출에 돌려준다. */
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == LOCATION_REQUEST_CODE) {
+            pendingLocationResult?.success(SosLocator.hasPermission(this))
+            pendingLocationResult = null
+            return
+        }
         if (requestCode == NOTIFICATION_REQUEST_CODE) {
             pendingNotificationResult?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
             pendingNotificationResult = null
@@ -398,6 +455,9 @@ class MainActivity : FlutterActivity() {
 
         // 관리자 알림 권한 요청 번호(8단계).
         const val NOTIFICATION_REQUEST_CODE = 3104
+
+        // SOS 위치 권한 요청 번호(9단계).
+        const val LOCATION_REQUEST_CODE = 3105
 
         // 관리자 푸시 채널 이름(8단계). lib/manager/manager_push.dart와 같아야 한다.
         const val PUSH_CHANNEL = "com.safeshift.app/push"

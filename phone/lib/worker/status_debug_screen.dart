@@ -44,7 +44,8 @@ class StatusDebugScreen extends StatelessWidget {
               const Divider(height: 32),
               const Text('사유 강제 열기·닫기', style: AppTextStyles.headlineSm),
               const Text('강제로 연 사유는 규칙이 닫지 않습니다. 근무 종료 때는 미착용·연결 끊김이 닫힙니다.'),
-              for (final entry in reasonLabels.entries)
+              // SOS는 강제로 열고 닫지 않는다(9단계). 취소 표시 없이 닫혀 관리자 알림이 열린 채 남기 때문이다. SOS 버튼으로 시험한다.
+              for (final entry in reasonLabels.entries.where((e) => e.key != 'SOS'))
                 SwitchListTile(
                   title: Text(entry.value),
                   subtitle: Text(switch (open[entry.key]) {
