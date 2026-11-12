@@ -104,6 +104,7 @@ DEFAULTS = {
         "hr_1min_s": 60,
         "hr_1min_halfwidth_s": 5,
         "recovered_fraction": 0.5,  # 회복 소요 = 최고 HR 에서 (최고 − 기준선)의 이 비율만큼 내려온 시점
+        "frac_min_rise_bpm": 10,  # 1분 회복분율 = HRR60 ÷ (출발 − 기준선). 상승폭이 이보다 작으면 빈칸 (11-12)
         "hr_smooth_samples": 5,
         # 회복 시작(C안, 11-10): 휴식 버튼 대신 가속도로 찾은 '걷기가 멈춘 시각'. 버튼은 위치만 알려 줌
         "rest_anchor": "accel",  # accel = 걷기 멈춘 시각, button = 휴식 버튼 시각 (예전 방식)

@@ -752,6 +752,36 @@ def test_hr_drop_1_to_3_min(synth, tmp_path):
     assert {"load_peak_source", "load_peak_hr_watch", "load_peak_hr_ibi", "recovery_3min_hr", "hr_drop_1to3min"} <= set(analyze.SUMMARY_COLS)
 
 
+def test_hrr60_fraction_and_ibi_hr(synth, tmp_path):
+    # 11-12: 회복분율 = HRR60 ÷ (출발 − 기준선). IBI 심박 기준선·1분은 워치 HR 과 같은 창의 유효 박동으로 계산
+    cfg = load_config(write_config(tmp_path))
+    _, m = _metrics(load_csv(synth).rows, cfg)
+    rise = m["load_peak_hr"] - m["baseline_hr"]
+    assert m["hrr60_frac"] == pytest.approx((m["load_peak_hr"] - m["recovery_1min_hr"]) / rise)
+    assert 0 < m["hrr60_frac"] < 1
+    # 합성 데이터는 IBI 와 워치 HR 이 같은 곡선에서 나온다 → IBI 심박이 워치 HR 과 몇 bpm 안
+    assert m["baseline_hr_ibi"] == pytest.approx(m["baseline_hr"], abs=3)
+    assert m["recovery_1min_hr_ibi"] == pytest.approx(m["recovery_1min_hr"], abs=3)
+    assert {"baseline_hr_ibi", "recovery_1min_hr_ibi", "hrr60_frac"} <= set(analyze.SUMMARY_COLS)
+
+
+def test_hrr60_fraction_blank_when_rise_is_small(synth, tmp_path):
+    # 상승폭이 frac_min_rise_bpm 보다 작으면 나눗셈이 흔들리므로 빈칸 + 안내
+    cfg = load_config(write_config(tmp_path, "windows:\n  frac_min_rise_bpm: 200\n"))
+    _, m = _metrics(load_csv(synth).rows, cfg)
+    assert np.isnan(m["hrr60_frac"])
+    assert "회복분율 빈칸" in m["notes"]
+
+
+def test_ibi_hr_blank_without_beats(synth, tmp_path):
+    cfg = load_config(write_config(tmp_path))
+    rows = load_csv(synth).rows
+    rows["ibi_list"] = ""
+    _, m = _metrics(rows, cfg)
+    assert np.isnan(m["baseline_hr_ibi"]) and np.isnan(m["recovery_1min_hr_ibi"])
+    assert not np.isnan(m["hrr60_frac"])  # 워치 HR 만으로 계산되는 지표는 그대로
+
+
 def test_peak_stays_watch_hr_when_it_arrives_in_time_even_if_ibi_is_higher(synth, tmp_path):
     # 합성 IBI 는 박동마다 흔들려 IBI 심박 최고가 워치 HR 보다 높다. 워치 HR 이 제때 있으면 그대로 워치 HR
     cfg = load_config(write_config(tmp_path))
