@@ -7,11 +7,15 @@ import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import com.safeshift.server.common.ApiException;
 import com.safeshift.server.status.Alert;
 import com.safeshift.server.status.AlertRepository;
 import com.safeshift.server.status.ReasonCode;
+import com.safeshift.server.status.SosEvent;
 import com.safeshift.server.status.WorkPhase;
 import com.safeshift.server.status.WorkShift;
 import com.safeshift.server.status.WorkShiftRepository;
@@ -22,6 +26,7 @@ import com.safeshift.server.user.User;
 import com.safeshift.server.user.UserRepository;
 import com.safeshift.server.zone.Zone;
 import com.safeshift.server.zone.ZoneRepository;
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -30,6 +35,7 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -43,6 +49,8 @@ class ManagerServiceTest {
     private final WorkShiftRepository shifts = mock(WorkShiftRepository.class);
     private final ZoneRepository zones = mock(ZoneRepository.class);
     private final AlertRepository alerts = mock(AlertRepository.class);
+    // SOS 처리 이벤트(9단계). 실제 발송은 push/SosPushService가 커밋 뒤에 한다.
+    private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
     private ManagerService service;
 
     // 작업자 셋: w1은 A동에서 근무 중(미착용 경고), w2는 B동에서 휴게 중(정상), w3은 상태 행이 없음(근무 전).
@@ -69,7 +77,7 @@ class ManagerServiceTest {
         given(alerts.countByAlertStatus(Alert.AlertStatus.OPEN)).willReturn(4L);
         // 확인 전 알림이 있는 작업자는 w1과 w2(같은 사람의 여러 건은 저장소가 하나로 준다).
         given(alerts.findUserIdsByAlertStatus(Alert.AlertStatus.OPEN)).willReturn(List.of(1L, 2L));
-        service = new ManagerService(users, statuses, shifts, zones, alerts, Clock.fixed(NOW, ZoneOffset.UTC));
+        service = new ManagerService(users, statuses, shifts, zones, alerts, events, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     /** 번호가 매겨진 진행 중인 근무. */
@@ -285,5 +293,55 @@ class ManagerServiceTest {
     void hugePageIsBadRequestNotServerError() {
         // PR #46 리뷰 7: 오프셋이 int를 넘는 쪽 번호는 400.
         assertFails(HttpStatus.BAD_REQUEST, () -> service.shifts(null, null, null, null, 20_000_000, 200));
+    }
+
+    // ---- 9단계 SOS: 관리자 처리 때 작업자 폰에 알림, 작업자가 취소한 SOS ----
+
+    /** 처리 전(OPEN) SOS 알림. */
+    private Alert openSos(long id) {
+        Alert alert = new Alert(1L, "00000000-0000-0000-0000-000000000002", ReasonCode.SOS, NOW, NOW);
+        ReflectionTestUtils.setField(alert, "id", id);
+        given(alerts.findForUpdate(id)).willReturn(Optional.of(alert));
+        return alert;
+    }
+
+    @Test
+    void sosAcknowledgeAndResolveTellTheWorkerOnceEach() {
+        openSos(6L);
+
+        service.updateAlert(9L, 6L, Alert.AlertStatus.ACKNOWLEDGED, null, null);
+        // 이미 확인한 알림을 다시 확인하면 아무것도 바꾸지 않으므로 다시 보내지 않는다.
+        service.updateAlert(8L, 6L, Alert.AlertStatus.ACKNOWLEDGED, null, null);
+        service.updateAlert(9L, 6L, Alert.AlertStatus.RESOLVED, Alert.ResolutionResult.FALSE_ALARM, "잘못 누름 확인");
+
+        verify(events, times(1)).publishEvent(new SosEvent(6L, SosEvent.Kind.ACKNOWLEDGED));
+        verify(events, times(1)).publishEvent(new SosEvent(6L, SosEvent.Kind.RESOLVED));
+    }
+
+    @Test
+    void nonSosAlertSendsNothingToWorker() {
+        Alert alert = openAlert(5L);
+        given(alerts.findForUpdate(5L)).willReturn(Optional.of(alert));
+
+        service.updateAlert(9L, 5L, Alert.AlertStatus.RESOLVED, Alert.ResolutionResult.REST_CHECKED, "휴식 후 정상");
+
+        verify(events, never()).publishEvent(any(SosEvent.class));
+    }
+
+    @Test
+    void cancelledSosCannotBeHandledAndShowsCancelTime() {
+        Alert sos = openSos(6L);
+        sos.locate(new BigDecimal("35.159501"), new BigDecimal("126.852610"));
+        sos.cancel(NOW);
+        given(alerts.findById(6L)).willReturn(Optional.of(sos));
+
+        assertFails(HttpStatus.CONFLICT, () -> service.updateAlert(9L, 6L, Alert.AlertStatus.ACKNOWLEDGED, null, null));
+        var view = service.alert(6L);
+
+        assertThat(view.alertStatus()).isEqualTo(Alert.AlertStatus.CANCELLED);
+        assertThat(view.cancelledAt()).isEqualTo(NOW);
+        assertThat(view.latitude()).isEqualByComparingTo("35.159501");
+        assertThat(view.longitude()).isEqualByComparingTo("126.852610");
+        verify(events, never()).publishEvent(any(SosEvent.class));
     }
 }

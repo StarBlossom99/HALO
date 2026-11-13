@@ -62,7 +62,10 @@ enum AlertState {
   open('OPEN', '확인 필요'),
   acknowledged('ACKNOWLEDGED', '대응 중'),
   resolved('RESOLVED', '대응 완료'),
-  autoCleared('AUTO_CLEARED', '자동 해제');
+  autoCleared('AUTO_CLEARED', '자동 해제'),
+
+  /// 작업자가 SOS를 직접 취소했다(9단계, V8). 관리자가 처리할 수 없다(서버 409).
+  cancelled('CANCELLED', '작업자 취소');
 
   const AlertState(this.code, this.label);
 
@@ -72,7 +75,7 @@ enum AlertState {
   static AlertState of(String? code) => values.firstWhere((s) => s.code == code, orElse: () => open);
 
   /// 대응이 끝나 더 처리할 수 없는지.
-  bool get isClosed => this == resolved || this == autoCleared;
+  bool get isClosed => this == resolved || this == autoCleared || this == cancelled;
 }
 
 /// 대응 완료 때 고르는 처리 결과(V6). 값은 서버 `ResolutionResult`와 같다.
@@ -290,6 +293,9 @@ class AlertItem {
     this.resolvedByName,
     this.resolution,
     this.note,
+    this.latitude,
+    this.longitude,
+    this.cancelledAt,
   });
 
   factory AlertItem.fromJson(Map<String, dynamic> json) => AlertItem(
@@ -308,6 +314,9 @@ class AlertItem {
         resolvedByName: json['resolvedByName'] as String?,
         resolution: Resolution.of(json['resolutionResult'] as String?),
         note: json['resolutionNote'] as String?,
+        latitude: (json['latitude'] as num?)?.toDouble(),
+        longitude: (json['longitude'] as num?)?.toDouble(),
+        cancelledAt: _time(json['cancelledAt']),
       );
 
   final int id;
@@ -333,6 +342,17 @@ class AlertItem {
 
   /// 관리자 처리 메모.
   final String? note;
+
+  /// SOS를 누른 때의 위치(9단계, V8). SOS가 아니거나 위치를 받지 못했으면 null이다. 위치는 SOS보다 몇 초 늦게 오므로
+  /// 알림을 받자마자 열면 비어 있을 수 있다(새로고침하면 보임).
+  final double? latitude;
+  final double? longitude;
+
+  /// 작업자가 SOS를 취소한 시각(9단계). 취소하지 않았으면 null이다.
+  final DateTime? cancelledAt;
+
+  /// 위치가 있는지.
+  bool get hasLocation => latitude != null && longitude != null;
 }
 
 /// 알림 목록 한 쪽. [nextCursor]가 null이면 마지막 쪽이다.

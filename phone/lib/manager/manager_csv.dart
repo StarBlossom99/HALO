@@ -72,7 +72,7 @@ Future<String> saveAlertsCsv({required DateTime from, required DateTime to}) asy
     cursor = page.nextCursor;
   } while (cursor != null);
   final text = _csv(
-    ['알림 번호', '작업자', '사유', '구분', '발생(작업자 폰)', '수신(서버)', '처리 단계', '확인 시각', '확인자', '완료 시각', '완료자', '처리 결과', '처리 메모'],
+    ['알림 번호', '작업자', '사유', '구분', '발생(작업자 폰)', '수신(서버)', '처리 단계', '확인 시각', '확인자', '완료 시각', '완료자', '처리 결과', '처리 메모', '작업자 취소 시각', '위도', '경도'],
     items.map((alert) => [
           alert.id,
           alert.workerName,
@@ -87,6 +87,10 @@ Future<String> saveAlertsCsv({required DateTime from, required DateTime to}) asy
           alert.resolvedByName ?? '',
           alert.resolution?.label ?? '',
           alert.note ?? '',
+          // 9단계 SOS: 작업자 취소 시각과 누른 때의 위치(위도·경도, 소수 6자리).
+          _when(alert.cancelledAt),
+          alert.latitude?.toStringAsFixed(6) ?? '',
+          alert.longitude?.toStringAsFixed(6) ?? '',
         ]),
   );
   return _save('safeshift_alerts_${_rangeName(from, to)}.csv', text);

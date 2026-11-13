@@ -13,6 +13,8 @@ import android.database.sqlite.SQLiteDatabase
  * - `daily_surveys`(7단계): 근무 시작 설문 응답. 근무 시작 1건에 1건이며 `work_event_id`로 `work_events`의 WORK_START를 가리킨다.
  *   서버로 보내지 않는다(구역만 근무 시작 보고에 실어 보냄). 관리자는 보지 않는다.
  * - `pvt_results`(7단계): 반응 검사(PVT-B) 결과. 서버로 보내지 않고 판정·분석에 쓰지 않는다.
+ * - `sos_state`(9단계): 계정마다 마지막 SOS 하나([SosRecord]). SOS를 연 보고 번호로 서버 푸시·하트비트와 맞춰 보고,
+ *   작업자 화면의 진행 단계(보내는 중 → 서버 접수 → 관리자 확인)를 보여 준다.
  *
  * 새 테이블은 `CREATE TABLE IF NOT EXISTS`로 만들어 기존 설치 폰에도 그대로 생긴다(DB 버전 올림 없음, guide.md "근무 시작 설문").
  *
@@ -128,6 +130,18 @@ object StatusStore {
             )
             """.trimIndent(),
         )
+        opened.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS sos_state(
+              user_id INTEGER PRIMARY KEY,
+              client_event_id TEXT NOT NULL,
+              opened_at INTEGER NOT NULL,
+              stage TEXT NOT NULL,
+              location TEXT NOT NULL,
+              changed_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
         db = opened
         return opened
     }
@@ -147,10 +161,19 @@ object StatusStore {
      * 열린 사유를 [next]로 바꾸고 [report]를 outbox에 넣는다. 둘을 한 트랜잭션으로 써서 보고가 빠지지 않게 한다.
      * 서버에 보낼 변화가 없으면 [report]가 null이다.
      */
-    fun replaceReasons(context: Context, userId: Long, next: List<ActiveReason>, report: OutboxItem?, now: Long) {
+    fun replaceReasons(
+        context: Context,
+        userId: Long,
+        next: List<ActiveReason>,
+        report: OutboxItem?,
+        now: Long,
+        sos: SosRecord? = null,
+    ) {
         val database = database(context)
         database.beginTransaction()
         try {
+            // SOS를 열거나 닫는 보고는 SOS 기록도 같은 트랜잭션으로 바꾼다(9단계). 사유만 바뀌고 기록이 빠지면 해제 푸시를 맞춰 볼 수 없다.
+            if (sos != null) writeSos(database, userId, sos)
             database.delete("active_reasons", "user_id = ?", arrayOf(userId.toString()))
             next.forEach { reason ->
                 database.insert("active_reasons", null, ContentValues().apply {
@@ -324,6 +347,62 @@ object StatusStore {
         database(context).rawQuery("SELECT COUNT(*) FROM outbox WHERE user_id = ?", arrayOf(userId.toString())).use { cursor ->
             if (cursor.moveToFirst()) cursor.getInt(0) else 0
         }
+
+    /** [userId] 계정의 마지막 SOS. 한 번도 누르지 않았으면 null이다(9단계). */
+    fun sos(context: Context, userId: Long): SosRecord? =
+        database(context).rawQuery(
+            "SELECT client_event_id, opened_at, stage, location, changed_at FROM sos_state WHERE user_id = ?",
+            arrayOf(userId.toString()),
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) return null
+            val stage = runCatching { SosStage.valueOf(cursor.getString(2)) }.getOrNull() ?: return null
+            val location = runCatching { SosLocation.valueOf(cursor.getString(3)) }.getOrDefault(SosLocation.UNAVAILABLE)
+            SosRecord(cursor.getString(0), cursor.getLong(1), stage, location, cursor.getLong(4))
+        }
+
+    /** SOS 기록만 바꾼다(서버 접수·관리자 확인 표시, 위치 상태). 사유를 바꾸는 일은 [replaceReasons]의 [sos]로 한다. */
+    fun saveSos(context: Context, userId: Long, record: SosRecord) {
+        writeSos(database(context), userId, record)
+    }
+
+    /** SOS 위치 상태를 [location]으로 바꾸고, 위치 보고 [report]가 있으면 outbox에 넣는다. 둘을 한 트랜잭션으로 쓴다. */
+    fun saveSosLocation(context: Context, userId: Long, record: SosRecord, report: OutboxItem?, now: Long) {
+        val database = database(context)
+        database.beginTransaction()
+        try {
+            writeSos(database, userId, record)
+            if (report != null) insertOutbox(database, userId, report, now)
+            database.setTransactionSuccessful()
+        } finally {
+            database.endTransaction()
+        }
+    }
+
+    /**
+     * [userId] 계정의 outbox에 남은 [path] 보고 중 본문의 보고 번호가 [clientEventId]인 행의 실패 횟수. 없으면(이미 보냄) null이다.
+     * 작업자 SOS 화면이 "전송 실패 · 다시 시도 중"을 크게 보여 줄 때 쓴다(step-plan 9단계 "전송 실패").
+     */
+    fun outboxAttempts(context: Context, userId: Long, path: String, clientEventId: String): Int? =
+        database(context).rawQuery(
+            "SELECT attempts, body FROM outbox WHERE user_id = ? AND path = ? ORDER BY id",
+            arrayOf(userId.toString(), path),
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                if (SosRules.eventIdOf(cursor.getString(1)) == clientEventId) return cursor.getInt(0)
+            }
+            null
+        }
+
+    private fun writeSos(database: SQLiteDatabase, userId: Long, record: SosRecord) {
+        database.insertWithOnConflict("sos_state", null, ContentValues().apply {
+            put("user_id", userId)
+            put("client_event_id", record.clientEventId)
+            put("opened_at", record.openedAt)
+            put("stage", record.stage.name)
+            put("location", record.location.name)
+            put("changed_at", record.changedAt)
+        }, SQLiteDatabase.CONFLICT_REPLACE)
+    }
 
     private fun insertOutbox(database: SQLiteDatabase, userId: Long, item: OutboxItem, now: Long) {
         database.insert("outbox", null, ContentValues().apply {

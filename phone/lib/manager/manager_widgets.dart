@@ -55,11 +55,11 @@ class Pill extends StatelessWidget {
 Pill statusPill(bool warning) =>
     warning ? const Pill('경고', color: AppColors.error) : const Pill('정상', color: AppColors.primary);
 
-/// 알림 처리 단계 배지(확인 필요 / 대응 중 / 대응 완료).
+/// 알림 처리 단계 배지(확인 필요 / 대응 중 / 대응 완료 / 작업자 취소).
 Pill alertStatePill(AlertState state) => switch (state) {
   AlertState.open => Pill(state.label, color: AppColors.error),
   AlertState.acknowledged => Pill(state.label, color: AppColors.secondary),
-  AlertState.resolved || AlertState.autoCleared => Pill(state.label, color: AppColors.outline),
+  AlertState.resolved || AlertState.autoCleared || AlertState.cancelled => Pill(state.label, color: AppColors.outline),
 };
 
 /// 화면 위의 '지금 보는 구역' 막대. 누르면 담당 구역·전체·다른 구역 중에서 고른다(step-plan 7단계).

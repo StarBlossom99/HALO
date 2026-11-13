@@ -8,10 +8,21 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.math.BigDecimal;
 import java.time.Instant;
+import org.hibernate.annotations.DynamicUpdate;
 
-/** 새로 열린 사유 하나의 알림 기록. 관리자 처리(확인·대응 완료·처리 결과·메모)는 7단계, 발송·수신 시각은 8단계(V7)다. */
+/**
+ * 새로 열린 사유 하나의 알림 기록. 관리자 처리(확인·대응 완료·처리 결과·메모)는 7단계, 발송·수신 시각은 8단계(V7),
+ * SOS 위치와 작업자 취소는 9단계(V8)다.
+ *
+ * 바뀐 열만 UPDATE한다([DynamicUpdate], 9단계). 알림 한 줄을 여러 요청이 거의 동시에 고치기 때문이다. 푸시 발송
+ * (`AlertPushService`, 별도 스레드)이 알림을 읽고 FCM을 보내는 0.4초쯤 사이에 SOS 위치가 들어오면, 기본 설정(모든 열 UPDATE)에서는
+ * 발송 시각을 저장하면서 읽어 둔 빈 위치로 덮어썼다(2026-11-12 실기기, 위치가 SOS 0.1초 뒤에 옴). 수신 시각(delivered_at)과 관리자
+ * 확인도 같은 경합에 놓인다. 같은 열을 동시에 고치는 처리(확인·완료·취소)는 [AlertRepository.findForUpdate] 잠금으로 막는다.
+ */
 @Entity
+@DynamicUpdate
 @Table(name = "alerts")
 public class Alert {
 
@@ -20,7 +31,9 @@ public class Alert {
         OPEN,
         ACKNOWLEDGED,
         RESOLVED,
-        AUTO_CLEARED
+        AUTO_CLEARED,
+        // 작업자가 SOS를 직접 취소함(9단계, V8). SOS만 이 상태가 된다.
+        CANCELLED
     }
 
     @Id
@@ -82,6 +95,17 @@ public class Alert {
     @Column(name = "delivered_at")
     private Instant deliveredAt;
 
+    // SOS를 누른 때의 위치(V8, 위도·경도만, 2026-11-12 팀 결정). 폰이 SOS를 먼저 보내고 위치는 따로 보내므로 처음에는 null이다.
+    @Column(precision = 9, scale = 6)
+    private BigDecimal latitude;
+
+    @Column(precision = 9, scale = 6)
+    private BigDecimal longitude;
+
+    // 작업자가 SOS를 취소한 시각(V8, 서버 시계).
+    @Column(name = "cancelled_at")
+    private Instant cancelledAt;
+
     /** 대응 완료 때 고르는 처리 결과. 값은 V6 CHECK 제약과 같아야 한다. */
     public enum ResolutionResult {
         // 휴식 후 상태 확인
@@ -123,9 +147,45 @@ public class Alert {
         }
     }
 
-    /** 대응이 끝났거나 자동으로 닫혀 더 처리할 수 없는지. */
+    /** 대응이 끝났거나 자동으로 닫혔거나 작업자가 취소해 더 처리할 수 없는지. */
     public boolean isClosed() {
-        return alertStatus == AlertStatus.RESOLVED || alertStatus == AlertStatus.AUTO_CLEARED;
+        return alertStatus == AlertStatus.RESOLVED || alertStatus == AlertStatus.AUTO_CLEARED
+                || alertStatus == AlertStatus.CANCELLED;
+    }
+
+    /**
+     * 작업자가 [at]에 SOS를 취소했다고 남기고 남겼으면 참이다(9단계). 이미 닫힌 알림(관리자가 먼저 대응 완료함)은 바꾸지 않는다.
+     * 먼저 닫은 쪽이 남는다(docs/step-plan.md 9단계 설계).
+     */
+    public boolean cancel(Instant at) {
+        if (isClosed()) {
+            return false;
+        }
+        this.alertStatus = AlertStatus.CANCELLED;
+        this.cancelledAt = at;
+        return true;
+    }
+
+    /** SOS 위치를 남기고 남겼으면 참이다(9단계). 처음 온 위치만 남긴다. */
+    public boolean locate(BigDecimal latitude, BigDecimal longitude) {
+        if (this.latitude != null) {
+            return false;
+        }
+        this.latitude = latitude;
+        this.longitude = longitude;
+        return true;
+    }
+
+    public BigDecimal getLatitude() {
+        return latitude;
+    }
+
+    public BigDecimal getLongitude() {
+        return longitude;
+    }
+
+    public Instant getCancelledAt() {
+        return cancelledAt;
     }
 
     public String getMessage() {

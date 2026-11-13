@@ -182,7 +182,86 @@ const Map<String, String> reasonLabels = {
   'OFF_WRIST': '워치 미착용',
   'WATCH_DISCONNECTED': '워치 연결 끊김',
   'VITAL_ANOMALY': '생체 이상',
+  'SOS': 'SOS 요청',
 };
+
+/// 작업자 폰이 보는 SOS 진행 단계(9단계). 이름은 네이티브 `SosStage`와 같다.
+enum SosStage {
+  sending('SENDING', '보내는 중'),
+  received('RECEIVED', '서버 접수'),
+  acknowledged('ACKNOWLEDGED', '관리자 확인'),
+  resolved('RESOLVED', '대응 완료'),
+  cancelled('CANCELLED', '취소함');
+
+  const SosStage(this.code, this.label);
+
+  /// 네이티브 이름.
+  final String code;
+
+  /// 화면 문구.
+  final String label;
+
+  /// 네이티브 이름으로 찾는다. 모르는 값이면 보내는 중으로 본다.
+  static SosStage of(String? code) => values.firstWhere((s) => s.code == code, orElse: () => sending);
+
+  /// SOS가 끝났는지(대응 완료·취소).
+  bool get closed => this == resolved || this == cancelled;
+}
+
+/// SOS 위치를 어디까지 보냈는지(9단계). 이름은 네이티브 `SosLocation`과 같다.
+enum SosLocationState {
+  locating('LOCATING', '위치 찾는 중'),
+  queued('QUEUED', '위치 보냄'),
+  unavailable('UNAVAILABLE', '위치 없음');
+
+  const SosLocationState(this.code, this.label);
+
+  final String code;
+  final String label;
+
+  static SosLocationState of(String? code) => values.firstWhere((s) => s.code == code, orElse: () => unavailable);
+}
+
+/// 이 계정의 마지막 SOS(9단계, 네이티브 `status.db`의 `sos_state`).
+class SosInfo {
+  const SosInfo({
+    required this.clientEventId,
+    required this.openedAt,
+    required this.stage,
+    required this.location,
+    required this.changedAt,
+    this.sendAttempts,
+  });
+
+  /// SOS를 연 보고 번호.
+  final String clientEventId;
+
+  /// SOS를 누른 시각과 마지막으로 단계가 바뀐 시각.
+  final DateTime openedAt;
+  final DateTime changedAt;
+  final SosStage stage;
+  final SosLocationState location;
+
+  /// 아직 보내지 못한 SOS 보고의 실패 횟수. 0보다 크면 전송이 실패해 다시 시도 중이다.
+  final int? sendAttempts;
+
+  /// 서버에 닿지 못해 다시 시도 중인지.
+  bool get failing => stage == SosStage.sending && (sendAttempts ?? 0) > 0;
+
+  /// 네이티브가 돌려준 Map을 읽는다. 없으면 null이다.
+  static SosInfo? fromMap(Object? raw) {
+    if (raw is! Map) return null;
+    DateTime time(Object? value) => DateTime.fromMillisecondsSinceEpoch((value as num).toInt());
+    return SosInfo(
+      clientEventId: raw['clientEventId'] as String,
+      openedAt: time(raw['openedAt']),
+      changedAt: time(raw['changedAt']),
+      stage: SosStage.of(raw['stage'] as String?),
+      location: SosLocationState.of(raw['location'] as String?),
+      sendAttempts: (raw['sendAttempts'] as num?)?.toInt(),
+    );
+  }
+}
 
 /// 열린 사유 하나.
 class ActiveReason {
@@ -223,6 +302,7 @@ class WorkState {
     this.outboxPending = 0,
     this.lastSend,
     this.workEvents = const [],
+    this.sos,
   });
 
   /// 작업자로 로그인돼 있는지.
@@ -247,6 +327,12 @@ class WorkState {
   /// 최근 24시간의 근무 버튼 기록.
   final List<WorkEvent> workEvents;
 
+  /// 마지막 SOS(9단계). 한 번도 누르지 않았으면 null이다.
+  final SosInfo? sos;
+
+  /// SOS가 진행 중인지(누른 뒤 대응 완료·취소 전).
+  bool get sosActive => sos != null && !sos!.stage.closed;
+
   /// 경고 상태인지.
   bool get warning => reasons.isNotEmpty;
 
@@ -270,6 +356,7 @@ class WorkState {
       outboxPending: (map['outboxPending'] as num?)?.toInt() ?? 0,
       lastSend: map['lastSend'] as String?,
       workEvents: events,
+      sos: SosInfo.fromMap(map['sos']),
     );
   }
 }
@@ -428,6 +515,23 @@ class WatchLink {
 
   /// 근무 구역 목록 캐시를 바꾼다.
   Future<void> setZoneCache(String json) => _channel.invokeMethod<void>('setZoneCache', {'json': json});
+
+  /// SOS를 연다(9단계). 되면 null, 안 되면 이유를 돌려준다. 위치는 네이티브가 따로 찾아 보낸다.
+  Future<String?> openSos() => _channel.invokeMethod<String>('sosAction', {'open': true});
+
+  /// 진행 중인 SOS를 작업자 취소로 닫는다(9단계). 관리자에게 '작업자가 취소함'이 간다.
+  Future<String?> cancelSos() => _channel.invokeMethod<String>('sosAction', {'open': false});
+
+  /// 위치를 보내지 못한 마지막 SOS의 위치를 다시 찾아 보낸다(9단계). 되면 null, 안 되면 이유를 돌려준다.
+  Future<String?> retrySosLocation() => _channel.invokeMethod<String>('retrySosLocation');
+
+  /// SOS 위치 권한을 요청한다(9단계). 있으면 true다. 거부해도 SOS는 위치 없이 간다.
+  Future<bool> requestLocationPermission() async =>
+      await _channel.invokeMethod<bool>('requestLocationPermission') ?? false;
+
+  /// [ms]만큼 [amplitude](1~255) 세기로 진동한다(SOS 버튼). 기기 '터치 진동' 설정과 상관없이 울린다.
+  Future<void> vibrate({required int ms, required int amplitude}) =>
+      _channel.invokeMethod<void>('vibrate', {'ms': ms, 'amplitude': amplitude});
 
   /// 디버그: 사유 [code]를 강제로 열거나 닫는다. 실패하면 이유를, 되면 null을 돌려준다.
   Future<String?> forceReason(String code, {required bool open}) =>

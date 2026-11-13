@@ -29,6 +29,38 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
   late AlertItem _alert = widget.alert;
   bool _busy = false;
 
+  @override
+  void initState() {
+    super.initState();
+    // 목록에서 받은 값은 조금 전 것이라 열 때 한 번 다시 읽는다. 관리자 화면이 새로 읽힐 때(푸시가 왔을 때·60초마다)도 다시 읽어,
+    // SOS보다 늦게 온 위치와 작업자 취소가 열린 상세에도 보이게 한다(9단계).
+    _reload();
+    ManagerController.instance.addListener(_reload);
+  }
+
+  @override
+  void dispose() {
+    ManagerController.instance.removeListener(_reload);
+    super.dispose();
+  }
+
+  // 다시 읽는 중인지. 겹쳐 부르지 않는다.
+  bool _reloading = false;
+
+  /// 이 알림을 서버에서 다시 읽는다. 실패하면 지금 값을 그대로 둔다(다음 새로고침 때 다시 읽음).
+  Future<void> _reload() async {
+    if (_reloading || _busy) return;
+    _reloading = true;
+    try {
+      final fresh = await ManagerApi.instance.alert(_alert.id);
+      if (mounted) setState(() => _alert = fresh);
+    } on ApiException {
+      // 통신 실패면 지금 값을 둔다.
+    } finally {
+      _reloading = false;
+    }
+  }
+
   /// 처리 요청을 보내고 결과로 화면을 바꾼다. 실패하면 이유를 알린다(예: 다른 관리자가 먼저 완료함).
   Future<void> _update(AlertState state, {Resolution? resolution, String? note}) async {
     setState(() => _busy = true);
@@ -62,7 +94,10 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
   Widget build(BuildContext context) {
     final alert = _alert;
     return Scaffold(
-      appBar: AppBar(title: const Text('알림 상세')),
+      appBar: AppBar(
+        title: const Text('알림 상세'),
+        actions: [IconButton(tooltip: '새로고침', icon: const Icon(Icons.refresh), onPressed: _reload)],
+      ),
       body: ListView(
         // 맨 아래 확인·대응 완료 버튼이 시스템 내비게이션 바에 가려지지 않게 그 높이만큼 더 띄운다.
         padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.paddingOf(context).bottom),
@@ -89,6 +124,11 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
                 InfoRow('구분', alert.urgent ? '긴급' : '일반'),
                 InfoRow('발생', '${dayHm(alert.occurredAt)} (작업자 폰 기준)'),
                 InfoRow('수신', '${dayHm(alert.receivedAt)} (서버 기준)'),
+                // SOS를 누른 때의 위치(9단계, 위도·경도만). 위치는 SOS보다 늦게 와서 처음엔 비어 있을 수 있다.
+                if (alert.reasonCode == Reason.sos.code)
+                  InfoRow('위치', alert.hasLocation
+                      ? '${alert.latitude!.toStringAsFixed(6)}, ${alert.longitude!.toStringAsFixed(6)}'
+                      : '아직 받지 못함'),
               ],
             ),
           ),
@@ -104,10 +144,17 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
                     : '${dayHm(alert.resolvedAt!)} · ${alert.resolvedByName ?? '-'}'),
                 InfoRow('처리 결과', alert.resolution?.label ?? '-'),
                 InfoRow('메모', (alert.note?.isNotEmpty ?? false) ? alert.note! : '-'),
+                if (alert.cancelledAt != null) InfoRow('작업자 취소', dayHm(alert.cancelledAt!)),
               ],
             ),
           ),
-          Text('확인·대응 완료는 알림 기록만 닫습니다. 작업자의 상태(미착용 등)는 원인이 풀리면 작업자 폰이 정상으로 바꿉니다.',
+          Text(
+              switch ((alert.reasonCode == Reason.sos.code, alert.state)) {
+                (_, AlertState.cancelled) => '작업자가 SOS를 직접 취소했습니다. 잘못 누른 요청이라 더 처리하지 않습니다.',
+                // SOS는 작업자가 취소하지 않으면 대응 완료로만 닫힌다(2026-11-12 팀 결정).
+                (true, _) => '대응 완료를 누르면 작업자 폰의 SOS가 해제됩니다. 확인을 누르면 작업자 폰에 \'관리자 확인\'이 뜹니다.',
+                _ => '확인·대응 완료는 알림 기록만 닫습니다. 작업자의 상태(미착용 등)는 원인이 풀리면 작업자 폰이 정상으로 바꿉니다.',
+              },
               style: AppTextStyles.labelSm),
           const SizedBox(height: 16),
           if (!alert.state.isClosed)
