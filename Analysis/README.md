@@ -167,6 +167,31 @@ P1은 매일 아침(7:45 전) 실내 자전거 5km를 타고, 계단 세트와 �
 - 2026-11-12 실측 CSV(4명)는 사람·날짜마다 쓸 수 있는 1분 구간이 수십 개뿐이라 모델이 거의 만들어지지 않는다. 8시간 수집 데이터가 쌓이면 다시 돌린다
 - 이때 확인한 점: 정지 구간에 "안정 앉음"(심박 SD 4~5)과 "부하 직후 휴식"(평균 10~15bpm 높음)이 섞여 심박 SD가 약 10으로 커진다. 휴게 구간은 경과 시간대별로 나눠 학습해야 한다. 또 회복 지연(심박↑·RMSSD↓)은 평소 두 신호가 함께 움직이는 방향이라 두 모델 모두 덜 민감하다
 
+### 실기기 테스트 (2026-11-13)
+
+위 Kotlin 테스트는 PC의 JVM에서 돈다. [AnomalyDeviceTest.kt](../phone/android/app/src/androidTest/kotlin/com/safeshift/app/analysis/AnomalyDeviceTest.kt)는 폰(ART)에서 두 가지를 본다.
+
+- 같은 기준값으로 폰에서도 Python과 같은 값이 나오는지
+- 가상 10근무일(8시간 × 10일, 공백 25% 제외 약 3,600분)로 근무 종료 뒤 재학습 1회(마할라노비스 3개 + IF 2개)와 1분 추론에 걸리는 시간, IF 크기
+
+**주의:** `am instrument`는 실행 중인 SAFE SHIFT 앱 프로세스를 끝내므로 워치 수신이 멈춘다. 근무·수집 중이 아닐 때 돌리고, 끝나면 앱을 다시 연다. `gradlew connectedDebugAndroidTest`는 끝나고 앱을 지워 폰 DB(측정값·로그인)가 사라지므로 쓰지 않는다. 테스트는 앱 APK 안의 분석 코드를 쓰므로, 이 브랜치로 빌드한 앱을 `-r`(데이터 유지)로 먼저 깐다.
+
+macOS (저장소 맨 위 폴더에서):
+
+```
+cd phone; flutter build apk --debug; adb install -r build/app/outputs/flutter-apk/app-debug.apk
+cd android; ./gradlew :app:assembleDebugAndroidTest
+adb install -r -t ../build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w -e class com.safeshift.app.analysis.AnomalyDeviceTest com.safeshift.app.test/androidx.test.runner.AndroidJUnitRunner
+adb uninstall com.safeshift.app.test
+```
+
+Windows (PowerShell): 같은 순서로, 두 번째 줄만 `cd android; .\gradlew.bat :app:assembleDebugAndroidTest`, 경로 구분자는 `\`로 바꾼다.
+
+- 결과는 `am instrument` 출력과 `adb logcat -s AnomalyDevice`에 `[AnomalyDevice]`로 찍힌다(기기 이름, 재학습 첫 회·이후 중앙값, 부분별 시간, 1분 추론 시간, IF 노드 수)
+- 재학습이 30초를 넘거나 1분 추론이 50ms를 넘으면 실패한다(근무 종료 뒤 한 번에 끝나고 수신 서비스를 막지 않는지만 보는 넉넉한 기준)
+- 입력은 모두 고정 시드 가상 데이터다
+
 ## 테스트
 
 ```

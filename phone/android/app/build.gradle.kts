@@ -42,7 +42,12 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // 실기기 테스트(src/androidTest). 실행은 Analysis/README.md "실기기 테스트" — connectedAndroidTest는 앱을 지우므로 쓰지 않는다.
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+
+    // 13단계 분석기 실기기 테스트도 JVM 단위 테스트와 같은 기준값(anomaly/anomaly_fixture.json)을 읽는다.
+    sourceSets.getByName("androidTest").resources.srcDir("src/test/resources")
 
     // The phone and watch apps must be signed with the same key for the Wear Data Layer, and
     // installed builds only update over the same signature -- so every build uses the team key.
@@ -84,4 +89,8 @@ dependencies {
     // org.json은 Android에 들어 있지만 JVM 테스트에서는 빈 껍데기라 실제 구현을 따로 넣는다.
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+
+    // 실기기 테스트(src/androidTest). 13단계 분석기 모델의 폰 학습·추론 시간을 잰다. org.json은 기기에 들어 있다.
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
