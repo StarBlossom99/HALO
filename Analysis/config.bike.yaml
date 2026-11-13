@@ -12,6 +12,7 @@ days:
   "2026-11-10": B1
   "2026-11-11": B2
   "2026-11-12": B3
+  "2026-11-13": B4
 
 participants:
   P1: ["4ad4965f"]   # Galaxy Watch8 (RETT)
