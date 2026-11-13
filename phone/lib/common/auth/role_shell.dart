@@ -22,13 +22,17 @@ class RoleTab {
 
 /// 작업자·관리자 화면의 공통 뼈대. 하단 탭, 계정 메뉴, 세션 만료 처리를 맡는다.
 class RoleShell extends StatefulWidget {
-  const RoleShell({super.key, required this.tabs, this.accountItems = const []});
+  const RoleShell({super.key, required this.tabs, this.accountItems = const [], this.centerAction});
 
   /// 하단 탭 목록. 내용은 이후 단계에서 채운다.
   final List<RoleTab> tabs;
 
   /// 계정 메뉴의 로그아웃 위에 넣을 항목.
   final List<Widget> accountItems;
+
+  /// 하단 탭 위 가운데에 띄울 버튼. 작업자 화면의 SOS 버튼(9단계, 시안 v6의 하단 가운데 SOS)이고 관리자는 없다.
+  /// 어느 탭에서든 바로 누를 수 있게 탭 내용이 아니라 뼈대에 둔다.
+  final Widget? centerAction;
 
   @override
   State<RoleShell> createState() => RoleShellState();
@@ -121,6 +125,8 @@ class RoleShellState extends State<RoleShell> {
             tab.child ?? Center(child: Text('${tab.label} 준비 중', style: AppTextStyles.bodyLg)),
         ],
       ),
+      floatingActionButton: widget.centerAction,
+      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tabIndex,
         onDestinationSelected: (index) => setState(() => _tabIndex = index),

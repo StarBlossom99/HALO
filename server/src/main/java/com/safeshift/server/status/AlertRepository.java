@@ -43,6 +43,24 @@ public interface AlertRepository extends JpaRepository<Alert, Long> {
     @Query("select distinct a.userId from Alert a where a.alertStatus = :status")
     List<Long> findUserIdsByAlertStatus(@Param("status") Alert.AlertStatus status);
 
+    /**
+     * 작업자 [userId]의 [reasonCode] 알림 중 가장 최근 것(9단계, SOS). 하트비트 응답의 SOS 상태와 작업자 취소에 쓴다.
+     * 번호(alert_id)가 클수록 나중에 만든 알림이다.
+     */
+    Optional<Alert> findFirstByUserIdAndReasonCodeOrderByIdDesc(Long userId, ReasonCode reasonCode);
+
+    /**
+     * 작업자 [userId]가 보고 [clientEventId]로 연 [reasonCode] 알림을 잠그고 읽는다(9단계, SOS 위치). 한 보고는 사유마다
+     * 알림을 하나만 만든다(uq_alerts_event_reason).
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select a from Alert a
+            where a.userId = :userId and a.clientEventId = :clientEventId and a.reasonCode = :reasonCode
+            """)
+    Optional<Alert> findForUpdateByEvent(@Param("userId") Long userId, @Param("clientEventId") String clientEventId,
+            @Param("reasonCode") ReasonCode reasonCode);
+
     /** 알림을 잠그고 읽는다. 관리자 두 명이 동시에 처리해도 한 번씩만 반영되게 한다. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from Alert a where a.id = :id")

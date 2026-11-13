@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../common/theme/app_colors.dart';
 import '../common/theme/app_text_styles.dart';
 import '../common/watch/watch_link.dart';
+import 'sos_screen.dart';
 import 'work_controller.dart';
 import 'work_start_screen.dart';
 
@@ -131,6 +132,15 @@ class WorkCard extends StatelessWidget {
                 state.warning ? '경고: ${state.reasons.map((r) => r.label).join(', ')}' : '정상',
                 style: AppTextStyles.bodyMd.copyWith(color: state.warning ? AppColors.onErrorContainer : null),
               ),
+              // SOS가 진행 중이면 진행 화면으로 가는 버튼(9단계). 아래 SOS 버튼을 눌러도 같은 화면이 열린다.
+              if (state.sosActive)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () => openSosScreen(context),
+                    child: Text('SOS ${state.sos!.stage.label} · 진행 상황 보기'),
+                  ),
+                ),
               if (!state.consent && !state.phase.isOnDuty)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
