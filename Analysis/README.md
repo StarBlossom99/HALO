@@ -7,7 +7,7 @@
 ## 환경
 
 - **Python 3.14.7** (2026-11-06 확인, Windows 11)
-- 패키지는 [requirements.txt](requirements.txt)에 버전을 고정했다 (pandas 3.1, numpy 2.5, matplotlib 3.11, openpyxl 3.1, PyYAML 6.0, pytest 9.2)
+- 패키지는 [requirements.txt](requirements.txt)에 버전을 고정했다 (pandas 3.1, numpy 2.5, matplotlib 3.11, openpyxl 3.1, PyYAML 6.0, pytest 9.2, scikit-learn 1.9 — 주말 시범의 Isolation Forest용, 11-14 추가. 받은 뒤 `pip install -r requirements.txt`를 다시 한다)
 - 개발은 이 `Analysis/` 폴더 안에서만, 가상환경 `.venv/`를 쓴다
 
 | 할 일 | Windows (PowerShell) | macOS |
@@ -42,6 +42,14 @@ PowerShell에서 활성화가 막히면 `Set-ExecutionPolicy -Scope CurrentUser 
 - 양식에는 본 수집 32세트(5~36행)만 있으므로, `excel.main_days`(기본 D1~D3) 밖 일차의 세트는 `세트기록` 맨 아래에 행을 새로 만든다. 조건(D열)은 `매일`, 서식·수식·입력 검증·조건부 서식은 마지막 행에서 이어 붙인다
 - 새 행도 평소 대비(D1_1)와 회복 판정 수식이 돈다. `현황판` 시트 집계(5~36행)에는 섞이지 않는다
 - `excel.skip_days`의 세트는 현황판 세트기록에 쓰지 않는다. 지금 값은 D0(11-09)·T1(11-10)·T2(11-11 오전)·R1(11-11 오후 새 방식 리허설) 시범이고, 값은 현황판 `시범_11-09`·`시범_11-10~11` 시트에 정리했다. 세트 ID 일차는 대문자 1개 + 숫자(`D1`, `T1`, `R1` …)
+
+## 주말 평상시 기록 시범 (11-14·15)
+
+블록 버튼 없이 105s/15s로 5시간 이상 찬 주말 기록을 13단계 측정 사양(1분 요약, 활동 등급, 등급별 Isolation Forest, 맥박 소실)대로 돌려 본다. 계단 분석·현황판과 별개다. 결과와 해석은 [주말평상시기록_시범결과.md](../docs/분석관련문서/주말평상시기록_시범결과.md)에 모은다.
+
+- CSV는 `data/weekend/<날짜>/`, 기록표는 같은 폴더에 `활동기록_<P>.md`(`| 13:05 | 식사 |` 꼴 줄, 첫 시각 ~ `종료`만 분석)
+- 실행: `.\.venv\Scripts\python weekend_pilot.py data/weekend` → `reports/weekend/요약.csv`(참가자·날짜마다 1행), `<P>_<날짜>_1분요약.csv`
+- 하루를 0시부터 뽑은 CSV를 그대로 넣으면 아침 블록 라벨이 섞인다. 기록 시작 시각부터 내보내거나, 기록표의 첫 시각이 분석 구간을 자른다
 
 ## P1 아침 실내 자전거 (11-10~, 보조 자료)
 
