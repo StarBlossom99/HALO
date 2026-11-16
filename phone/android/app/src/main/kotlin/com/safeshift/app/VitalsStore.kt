@@ -175,7 +175,6 @@ object VitalsStore {
         }
     }
 
-    /** 메타 정보 [key]를 [value]로 남긴다. 마지막 값과 같으면 쓰지 않는다. */
     /**
      * [sinceMs] 이후 마지막으로 측정이 끝난(상태 2, 값 > 0) SpO2의 (값, 측정 시각). 없으면 null(10단계 10-5).
      * 앱이 다시 켜져도 '내 상태' SpO2 카드가 다음 휴식까지 비지 않게 한다. 실패하면 null이다.
@@ -191,6 +190,7 @@ object VitalsStore {
         null
     }
 
+    /** 메타 정보 [key]를 [value]로 남긴다. 마지막 값과 같으면 쓰지 않는다. */
     fun logMeta(context: Context, key: String, value: String) {
         try {
             val database = database(context)

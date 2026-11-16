@@ -13,7 +13,8 @@ CREATE TABLE work_schedules (
     work_date     DATE        NOT NULL,
     -- 구역. NULL이면 전체 값이고, 그날 구역 값이 없는 작업자가 쓴다.
     zone_id       BIGINT      NULL,
-    -- 작업 n분(30~105, 15분 단위)과 휴식 m분(10~30). 범위는 서버가 먼저 막고 CHECK로 한 번 더 막는다.
+    -- 작업 n분(30~110, 10분 단위)과 휴식 m분(10~30). 범위는 서버가 먼저 막고 CHECK로 한 번 더 막는다.
+    -- 2026-11-16 PR #76 리뷰로 15분 단위에서 바꿨다(기본값 50분을 입력할 수 있게). 공용 DB 적용 전이라 V9를 고쳤다.
     work_minutes  INT         NOT NULL,
     break_minutes INT         NOT NULL,
     -- 입력한 관리자와 입력 시각(서버 시계, UTC).
@@ -21,7 +22,7 @@ CREATE TABLE work_schedules (
     created_at    DATETIME(3) NOT NULL,
     CONSTRAINT fk_work_schedules_zone FOREIGN KEY (zone_id) REFERENCES zones (zone_id),
     CONSTRAINT fk_work_schedules_created_by FOREIGN KEY (created_by) REFERENCES users (user_id),
-    CONSTRAINT ck_work_schedules_work CHECK (work_minutes BETWEEN 30 AND 105 AND work_minutes % 15 = 0),
+    CONSTRAINT ck_work_schedules_work CHECK (work_minutes BETWEEN 30 AND 110 AND work_minutes % 10 = 0),
     CONSTRAINT ck_work_schedules_break CHECK (break_minutes BETWEEN 10 AND 30),
     -- 날짜·구역별 최신 값과 "그날 이전 가장 최근 날짜" 찾기에 쓴다.
     INDEX idx_work_schedules_zone_date (zone_id, work_date, schedule_id),

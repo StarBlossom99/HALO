@@ -262,15 +262,15 @@ object WatchLink {
         sendToNearbyWatch(context, PATH_SET_SCHEDULE, scheduleJson("measure-${SystemClock.elapsedRealtime()}"), callback)
     }
 
-    /**
-     * 운영 일정을 워치에 보낸다. 내용이 항상 같아 다시 보내도 워치가 돌던 주기를 처음부터 시작하지 않는다.
-     * 전송 성공 여부를 [callback]으로 알려 준다.
-     */
     /** 근무 중 하루 시간표 [json]([DayPlan.json])을 워치에 보낸다(10단계 10-6). 같은 근무면 워치가 이어서 돈다. */
     fun sendDayPlan(context: Context, json: String, callback: (Boolean) -> Unit) {
         sendToNearbyWatch(context, PATH_SET_DAY_PLAN, json, callback)
     }
 
+    /**
+     * 운영 일정을 워치에 보낸다. 내용이 항상 같아 다시 보내도 워치가 돌던 주기를 처음부터 시작하지 않는다.
+     * 전송 성공 여부를 [callback]으로 알려 준다.
+     */
     fun sendOperatingSchedule(context: Context, callback: (Boolean) -> Unit) {
         sendToNearbyWatch(context, PATH_SET_SCHEDULE, scheduleJson("measure"), callback)
     }

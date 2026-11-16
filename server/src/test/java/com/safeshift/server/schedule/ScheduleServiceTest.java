@@ -98,7 +98,7 @@ class ScheduleServiceTest {
 
     @Test
     void noZoneUsesAllValue() {
-        stored(null, row(4, TODAY, null, 45, 10));
+        stored(null, row(4, TODAY, null, 40, 10));
         ScheduleService.WorkerScheduleView view = service.forWorker(null);
         assertThat(view.scheduleId()).isEqualTo(4L);
         verify(schedules, never()).findFirstByZoneIdAndWorkDateLessThanEqualOrderByWorkDateDescIdDesc(any(), any());
@@ -107,11 +107,16 @@ class ScheduleServiceTest {
     @Test
     void putValidatesRangeDateAndZone() {
         assertFails(HttpStatus.BAD_REQUEST, () -> service.put(2L, TODAY.minusDays(1), null, 60, 15));
-        assertFails(HttpStatus.BAD_REQUEST, () -> service.put(2L, TODAY, null, 50, 15));
+        // 10분 단위가 아니면(55분), 2시간 미만을 넘으면(120분) 거절한다.
+        assertFails(HttpStatus.BAD_REQUEST, () -> service.put(2L, TODAY, null, 55, 15));
         assertFails(HttpStatus.BAD_REQUEST, () -> service.put(2L, TODAY, null, 120, 15));
         assertFails(HttpStatus.BAD_REQUEST, () -> service.put(2L, TODAY, null, 60, 31));
         assertFails(HttpStatus.NOT_FOUND, () -> service.put(2L, TODAY, 9L, 60, 15));
-        ScheduleService.ManagerScheduleView saved = service.put(2L, TODAY, 1L, 75, 20);
+        // 기본값 50분 / 10분과 최대 110분도 관리자가 입력할 수 있다(PR #76 리뷰).
+        service.put(2L, TODAY, null, 50, 10);
+        service.put(2L, TODAY, null, 110, 10);
+        // 이 과제의 현장 시간표(1시간 40분 / 20분).
+        ScheduleService.ManagerScheduleView saved = service.put(2L, TODAY, 1L, 100, 20);
         assertThat(saved.scheduleId()).isEqualTo(100L);
         assertThat(saved.createdByName()).isEqualTo("관리자");
     }
@@ -119,7 +124,7 @@ class ScheduleServiceTest {
     @Test
     void managerListKeepsLatestPerDateAndZone() {
         given(schedules.findByWorkDateBetweenOrderByWorkDateAscIdAsc(TODAY, TODAY.plusDays(1))).willReturn(List.of(
-                row(1, TODAY, null, 60, 15), row(2, TODAY, 1L, 45, 10), row(3, TODAY, null, 90, 20),
+                row(1, TODAY, null, 60, 15), row(2, TODAY, 1L, 40, 10), row(3, TODAY, null, 90, 20),
                 row(4, TODAY.plusDays(1), 2L, 30, 10)));
         List<ScheduleService.ManagerScheduleView> all = service.forManager(TODAY, TODAY.plusDays(1), null);
         assertThat(all).extracting(ScheduleService.ManagerScheduleView::scheduleId).containsExactly(3L, 2L, 4L);

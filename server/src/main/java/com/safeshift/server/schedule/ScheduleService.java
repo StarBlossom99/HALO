@@ -38,15 +38,15 @@ public class ScheduleService {
     /** 근무 날짜를 정하는 시간대. 근무 날짜 = 근무 시작 날짜(한국)다. */
     public static final ZoneId KOREA = ZoneId.of("Asia/Seoul");
 
-    // 한 번도 입력하지 않았을 때의 기본값(50분 / 10분). 2026-11-16 1시간 45분 / 15분에서 바꿨다.
-    // 관리자 입력 단위(15분)와 맞지 않아도 되는 값이다(입력 범위 검사는 관리자 입력에만 한다).
+    // 한 번도 입력하지 않았을 때의 기본값(50분 / 10분). 아무것도 입력하지 않은 초기값이고, 이 과제의 현장 시간표
+    // (팀원의 공장 경험으로 정한 1시간 40분 / 20분)는 관리자가 입력한다(2026-11-16). 관리자도 이 값을 다시 입력할 수 있다.
     static final int DEFAULT_WORK_MINUTES = 50;
     static final int DEFAULT_BREAK_MINUTES = 10;
 
-    // 입력 범위. 작업은 15분 단위로 2시간 미만(2026-11-13 4차 결정).
+    // 입력 범위. 작업은 10분 단위로 2시간 미만(2026-11-13 4차 결정, 2026-11-16 15분 단위에서 10분 단위로 바꿈).
     static final int MIN_WORK = 30;
-    static final int MAX_WORK = 105;
-    static final int WORK_STEP = 15;
+    static final int MAX_WORK = 110;
+    static final int WORK_STEP = 10;
     static final int MIN_BREAK = 10;
     static final int MAX_BREAK = 30;
 
@@ -169,7 +169,7 @@ public class ScheduleService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "오늘이나 앞으로의 날짜만 입력할 수 있습니다");
         }
         if (workMinutes < MIN_WORK || workMinutes > MAX_WORK || workMinutes % WORK_STEP != 0) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "작업 시간은 30~105분, 15분 단위로 입력합니다");
+            throw new ApiException(HttpStatus.BAD_REQUEST, "작업 시간은 30~110분, 10분 단위로 입력합니다");
         }
         if (breakMinutes < MIN_BREAK || breakMinutes > MAX_BREAK) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "휴식 시간은 10~30분으로 입력합니다");

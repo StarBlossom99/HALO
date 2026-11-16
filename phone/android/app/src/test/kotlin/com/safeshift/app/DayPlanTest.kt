@@ -36,10 +36,11 @@ class DayPlanTest {
     }
 
     @Test
-    fun oldDefaultHundredFiveHasFourRestsInNineHours() {
-        // 1시간 45분 / 15분이면 9시간 안 휴식은 1:45·3:45·6:45·8:45의 4번이다(step-plan 13단계).
-        val w = windows(DayPlan.Params(105, 15)).filter { it < 9 * 60 }
-        assertEquals(listOf(103L, 223L, 403L, 523L), w)
+    fun siteScheduleHundredTwentyHasFourRestsInNineHours() {
+        // 이 과제의 현장 시간표 1시간 40분 / 20분이면 9시간 안 휴식은 1:40·3:40·6:40·8:40의 4번이다(창은 T − 2분부터).
+        // 3:40 휴식은 창 끝(3:47)이 점심 시작(4:00) 전이라 들어간다.
+        val w = windows(DayPlan.Params(100, 20)).filter { it < 9 * 60 }
+        assertEquals(listOf(98L, 218L, 398L, 518L), w)
     }
 
     @Test
