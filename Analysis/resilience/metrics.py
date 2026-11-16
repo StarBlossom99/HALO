@@ -193,10 +193,17 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
         bb = bb[bb["label"] == s.baseline.label]
         m["baseline_rmssd"], m["baseline_rmssd_pairs"] = rmssd(bb, cfg.ibi["min_pairs"])
         m["baseline_ibi_ratio_valid"] = ratios(bb)["ratio_valid"]
+        # IBI 심박 기준선 (11-12): RMSSD 와 같은 유효 박동(±20% 통과)으로 구한 평균 심박 = 60000 / 평균 IBI.
+        # 워치 HR 은 삼성 알고리즘이 다듬은 값이라, 같은 박동으로 RMSSD·심박을 같이 보려고 따로 남긴다 (판정엔 아직 안 씀)
+        # 계산이 recovery_1min_hr_ibi(박동별 심박의 중앙값)와 다른 이유: 기준선은 90초 창의 "평균 심박"이라
+        # 창 안 박동 수 ÷ 시간과 같은 60000/평균 IBI 를 쓴다. 회복 1분은 ±5초 "한 지점 값"이라 박동 몇 개 중
+        # 튀는 1개에 덜 흔들리는 중앙값을 쓴다. 둘을 서로 빼서 비교 지표로 쓰려면 한쪽으로 맞춘 뒤 쓴다 (PR #72 리뷰)
+        vb = bb[bb["valid"]]
+        m["baseline_hr_ibi"] = 60000.0 / vb["ibi"].mean() if len(vb) >= 3 else np.nan
         accw = acc[(acc.index >= a) & (acc.index < b)]
         m["baseline_acc10s_std_median"] = accw.median() if len(accw) else np.nan
     else:
-        m["baseline_hr"] = m["baseline_rmssd"] = m["baseline_ibi_ratio_valid"] = np.nan
+        m["baseline_hr"] = m["baseline_rmssd"] = m["baseline_ibi_ratio_valid"] = m["baseline_hr_ibi"] = np.nan
         m["baseline_rmssd_pairs"] = 0
         m["baseline_acc10s_std_median"] = np.nan
 
@@ -253,7 +260,7 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
 
     # 회복
     m["recovery_1min_hr"] = m["recovery_rmssd"] = m["recovery_time_s"] = m["recovery_target_hr"] = np.nan
-    m["recovery_3min_hr"] = np.nan
+    m["recovery_3min_hr"] = m["recovery_1min_hr_ibi"] = np.nan
     m["recovery_ibi_ratio"] = m["recovery_ibi_ratio_valid"] = np.nan
     m["recovery_rmssd_pairs"] = 0
     m["recovery_start"] = s.recovery_win[0].strftime("%H:%M:%S") if s.recovery_win else ""
@@ -280,6 +287,11 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
 
         # 회복 구간 박동은 시각으로만 고른다. 버튼보다 먼저 멈췄으면 버튼 전 박동(부하 라벨)도 회복이다
         bb = _between(beats, ra, rb)
+        # IBI 심박 1분 (11-12): 워치 HR 과 같은 창(+60초 ±5초)의 유효 박동 60000/IBI 중앙값. 박동 3개 미만이면 빈칸
+        # (baseline_hr_ibi 는 90초 평균이라 60000/평균 IBI. 계산이 다른 이유는 그쪽 주석)
+        ob = _between(bb, c - h, c + h)
+        ob = ob[ob["valid"]]
+        m["recovery_1min_hr_ibi"] = float((60000.0 / ob["ibi"]).median()) if len(ob) >= 3 else np.nan
         r = ratios(bb)
         m["recovery_ibi_ratio"] = r["ratio_status_range"]  # L열 정의: status=0 & 300~2000ms
         m["recovery_ibi_ratio_valid"] = r["ratio_valid"]  # ±20% 까지 통과한 비율 (참고)
@@ -320,5 +332,15 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
             notes.append(f"{name} RMSSD 계산 불가 (이웃 유효 박동 쌍 {m[k + '_pairs']}개 < {cfg.ibi['min_pairs']})")
 
     m["hr_drop_1to3min"] = m["recovery_1min_hr"] - m["recovery_3min_hr"]
+    # 1분 회복분율 (11-12): HRR60 ÷ (출발 심박 − 기준선). HRR60 은 심박이 높이 오를수록 저절로 커진다
+    # (25세트: HRR60–상승폭 r 0.67, 같은 사람 안 0.56 → 회복분율은 0.17, −0.19). 덜 힘들게 오른 날이 "회복 나쁨"으로
+    # 보이지 않게 올라간 폭으로 나눈다. 상승폭이 frac_min_rise_bpm 보다 작으면 나눗셈이 흔들려 빈칸
+    m["hrr60_frac"] = np.nan
+    rise = m["load_peak_hr"] - m["baseline_hr"]
+    if not np.isnan(rise) and not np.isnan(m["recovery_1min_hr"]):
+        if rise >= W["frac_min_rise_bpm"]:
+            m["hrr60_frac"] = (m["load_peak_hr"] - m["recovery_1min_hr"]) / rise
+        else:
+            notes.append(f"출발 심박 − 기준선 {rise:.0f}bpm < {W['frac_min_rise_bpm']} → 회복분율 빈칸")
     m["notes"] = " / ".join(notes)
     return m
