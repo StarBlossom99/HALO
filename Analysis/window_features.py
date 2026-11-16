@@ -1,0 +1,141 @@
+"""1분 구간 요약(window_features) 실행 — step-plan 13단계 3번.
+
+원시 CSV를 참가자·날짜마다 1분 = 1행으로 요약한다. 정의는 anomaly/features.py, 모드·칸 규칙은 anomaly/schedule.py.
+계단 세트 분석(analyze.py)·현황판과 별개이고, 결과는 reports/window_features/ 에만 쓴다.
+
+모드(segment)를 정하는 두 방법:
+  - 라벨 (기본): 수집 데이터에는 시간표가 없으므로 블록 라벨을 모드로 바꾼다.
+    '안정 앉음' → BASELINE, 부하 라벨 → WORK, '휴식' → REST_WINDOW. 칸(slot)은 비우고, 1분 칸은 시계 분이다
+  - 시간표 (--shift-start): 근무 시작 시각과 작업 n·휴식 m 으로 하루 시간표를 만든다 (제품과 같은 방식).
+    1분 칸은 근무 시작부터 세고, 근무 시작 전 줄은 쓰지 않는다
+
+실행 (Analysis 폴더에서):
+  .\\.venv\\Scripts\\python window_features.py data/2026-11-12
+  .\\.venv\\Scripts\\python window_features.py data/weekend/2026-11-15 --shift-start 09:00 --shift-end 18:00
+  (macOS: .venv/bin/python …)
+
+%HRR 은 config.yaml birth_years 의 생년으로 계산한다 (최대 심박 = 208 − 0.7 × 나이, Tanaka).
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+import pandas as pd
+
+from analyze import collect_csvs, split_by_day
+from anomaly.features import WindowSettings, window_features
+from anomaly.schedule import SEGMENTS, day_schedule, rest_times, segments_from_labels
+from resilience.config import find_participant, load_config
+from resilience.loader import Recording, load_csv, merge_recordings
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+
+
+def _hm(date: str, hm: str) -> pd.Timestamp:
+    return pd.Timestamp(f"{date} {hm}")
+
+
+def apply_label_fixes(rows: pd.DataFrame, cfg, pid: str | None, date: str) -> pd.DataFrame:
+    fixes = [f for f in cfg.label_fixes if pid and f.pid == pid and f.date == date]
+    if not fixes:
+        return rows
+    rows = rows.copy()
+    for f in fixes:
+        sel = (rows["t"] >= f.start) & (rows["t"] < f.end)
+        rows.loc[sel, "label_block"] = f.label
+        print(f"  [라벨 보정] {f.start:%H:%M:%S}–{f.end:%H:%M:%S} → '{f.label}' ({int(sel.sum()):,}줄)")
+    return rows
+
+
+def report(w: pd.DataFrame) -> None:
+    n = len(w)
+    print(f"  1분 행 {n} · 사용 가능 {int(w['usable'].sum())} ({w['usable'].mean():.0%}) · "
+          f"HR 있는 분 {(w['hr_n'] > 0).mean():.0%} · RMSSD 나온 분 {w['rmssd'].notna().mean():.0%} · "
+          f"피부 온도 있는 분 {(w['temp_n'] > 0).mean():.0%}")
+    reasons = w["reason"].str.split(";").explode()
+    reasons = reasons[reasons != ""].value_counts()
+    if len(reasons):
+        print("  [제외 사유, 분] " + " · ".join(f"{k} {v}" for k, v in reasons.items()))
+    seg = w.assign(segment=w["segment"].replace("", "(없음)")).groupby("segment", sort=False)
+    t = pd.DataFrame({"분": seg.size(), "사용": seg["usable"].sum(), "HR중앙": seg["hr_mean"].median().round(1),
+                      "%HRR중앙": seg["hrr_pct"].median().round(1), "RMSSD중앙": seg["rmssd"].median().round(1)})
+    t = t.reindex([s for s in SEGMENTS + ["(없음)"] if s in t.index])
+    print("  [모드별]\n" + t.to_string().replace("\n", "\n    ").join(["    ", ""]))
+    rest = w["hr_rest"].dropna().unique()
+    if len(rest):
+        print(f"  안정 심박 {', '.join(f'{v:.0f}' for v in rest)} · 최대 심박 {w['hr_max'].dropna().iloc[0]:.1f}"
+              if w["hr_max"].notna().any() else f"  안정 심박 {', '.join(f'{v:.0f}' for v in rest)} · 생년 없음 → %HRR 빈칸")
+    else:
+        print("  [참고] BASELINE 구간의 유효 HR 이 없어 %HRR 빈칸")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="갤럭시워치 CSV → 1분 구간 요약 (13단계 window_features)")
+    ap.add_argument("inputs", nargs="+", help="CSV 파일 또는 폴더 (하위 폴더 포함)")
+    ap.add_argument("--config", default=str(Path(__file__).with_name("config.yaml")))
+    ap.add_argument("--shift-start", help="근무 시작 HH:MM[:SS]. 주면 라벨 대신 시간표로 모드를 정함")
+    ap.add_argument("--shift-end", help="근무 종료 HH:MM[:SS] (시간표 방식, 없으면 그날 자정)")
+    ap.add_argument("--work-min", type=int, default=105, help="작업 n 분 (기본 105)")
+    ap.add_argument("--rest-min", type=int, default=15, help="휴식 m 분 (기본 15)")
+    ap.add_argument("--out", help="출력 폴더 (기본 <reports_dir>/window_features)")
+    args = ap.parse_args(argv)
+
+    cfg = load_config(args.config)
+    files = collect_csvs(args.inputs)
+    if not files:
+        print("처리할 CSV 없음")
+        return 1
+    out = Path(args.out) if args.out else cfg.reports_dir / "window_features"
+    out.mkdir(parents=True, exist_ok=True)
+
+    groups: dict[tuple[str, str], list[Recording]] = defaultdict(list)
+    who_pid: dict[str, str | None] = {}
+    for f in files:
+        rec = load_csv(f)
+        pid = find_participant(cfg, rec.meta, f.name)
+        who = pid or rec.meta.get("device_id") or f.stem
+        who_pid[who] = pid
+        if pid is None:
+            print(f"[경고] {f.name}: 참가자 매핑 없음 (device_id='{rec.meta.get('device_id', '')}') → config participants 확인")
+        for day, part in split_by_day(rec).items():
+            groups[(who, day)].append(part)
+
+    ws = WindowSettings()
+    for (who, date), recs in sorted(groups.items()):
+        rec = merge_recordings(recs)
+        pid = who_pid[who]
+        rows = apply_label_fixes(rec.rows, cfg, pid, date)
+        by = cfg.birth_years.get(pid) if pid else None
+        print(f"\n=== {who} · {date} · {len(rows):,}줄 · 측정 {rec.meta.get('measure_times', '?')}")
+        if args.shift_start:
+            start = _hm(date, args.shift_start)
+            end = _hm(date, args.shift_end) if args.shift_end else None
+            intervals = day_schedule(start, args.work_min, args.rest_min, end)
+            if end is not None:
+                rows = rows[rows["t"] < end]
+            print(f"  시간표: 근무 {start:%H:%M}–{(end or start.normalize() + pd.Timedelta(days=1)):%H:%M} · "
+                  f"n {args.work_min}분 / m {args.rest_min}분 · 휴식 {', '.join(f'{t:%H:%M}' for t in rest_times(intervals))}")
+            origin = start
+        else:
+            intervals = segments_from_labels(rows, cfg.labels, cfg.quality.get("label_break_s", 60))
+            print(f"  라벨로 모드 정함: 구간 {len(intervals)}개")
+            origin = None
+        if by is None:
+            print("  [경고] 생년 없음 (config birth_years) → %HRR 빈칸")
+        w = window_features(rows, cfg.ibi, cfg.accel, ws, intervals=intervals, birth_year=by, origin=origin)
+        if w.empty:
+            print("  [경고] 1분 행 없음")
+            continue
+        report(w)
+        path = out / f"{pid or who}_{date}_1분요약.csv"
+        w.to_csv(path, index=False, encoding="utf-8-sig")
+        print(f"  저장: {path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

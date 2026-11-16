@@ -75,6 +75,7 @@ class Config:
     reports_dir: Path
     days: dict[str, str] = field(default_factory=dict)  # "2026-11-10" -> "D1"
     participants: dict[str, list[str]] = field(default_factory=dict)  # "P1" -> ["4ad4965f"]
+    birth_years: dict[str, int] = field(default_factory=dict)  # "P1" -> 1989 (1분 요약 %HRR 의 나이, 11-16)
     day_overrides: dict[str, dict[str, str]] = field(default_factory=dict)  # "P2" -> {"2026-11-10": "D1"}
     set_overrides: list[SetOverride] = field(default_factory=list)
     label_fixes: list[LabelFix] = field(default_factory=list)
@@ -150,6 +151,11 @@ def load_config(path: str | Path) -> Config:
             continue
         participants[str(pid)] = [str(k) for k in (keys if isinstance(keys, list) else [keys])]
 
+    birth_years = {str(pid): int(y) for pid, y in (raw.get("birth_years") or {}).items() if y is not None}
+    for pid in birth_years:
+        if participants and pid not in participants:
+            raise ValueError(f"birth_years: 참가자 {pid} 가 participants 에 없음")
+
     day_overrides = {str(pid): {str(k): str(v) for k, v in (d or {}).items()}
                      for pid, d in (raw.get("day_overrides") or {}).items()}
     set_overrides = [parse_set_override(t) for t in (raw.get("set_overrides") or [])]
@@ -167,6 +173,7 @@ def load_config(path: str | Path) -> Config:
         reports_dir=base / raw.get("reports_dir", "reports"),
         days={str(k): str(v) for k, v in (raw.get("days") or {}).items()},
         participants=participants,
+        birth_years=birth_years,
         day_overrides=day_overrides,
         set_overrides=set_overrides,
         label_fixes=label_fixes,

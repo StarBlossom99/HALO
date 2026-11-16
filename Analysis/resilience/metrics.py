@@ -24,13 +24,14 @@ def hr_series(rows: pd.DataFrame) -> pd.DataFrame:
     return hr
 
 
-def acc_std_bins(rows: pd.DataFrame, bin_s: int, min_samples: int) -> pd.Series:
-    """bin_s 초 단위 가속도 크기 표준편차 (index = 구간 시작 시각)."""
+def acc_std_bins(rows: pd.DataFrame, bin_s: int, min_samples: int, origin: pd.Timestamp | None = None) -> pd.Series:
+    """bin_s 초 단위 가속도 크기 표준편차 (index = 구간 시작 시각).
+    origin 을 주면 칸을 그 시각부터 나눈다 (1분 요약을 근무 시작 기준으로 자를 때). 없으면 0시 기준."""
     acc = rows[rows["acc_x"].notna() & rows["acc_y"].notna() & rows["acc_z"].notna()]
     if acc.empty:
         return pd.Series(dtype=float)
     mag = pd.Series(np.sqrt(acc["acc_x"] ** 2 + acc["acc_y"] ** 2 + acc["acc_z"] ** 2).to_numpy(), index=acc["t"])
-    g = mag.resample(f"{bin_s}s")
+    g = mag.resample(f"{bin_s}s", origin=origin if origin is not None else "start_day")
     std, cnt = g.std(), g.count()
     return std[cnt >= min_samples]
 

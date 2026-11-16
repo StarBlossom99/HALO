@@ -51,6 +51,26 @@ PowerShell에서 활성화가 막히면 `Set-ExecutionPolicy -Scope CurrentUser 
 - 실행: `.\.venv\Scripts\python weekend_pilot.py data/weekend` → `reports/weekend/요약.csv`(참가자·날짜마다 1행), `<P>_<날짜>_1분요약.csv`
 - 하루를 0시부터 뽑은 CSV를 그대로 넣으면 아침 블록 라벨이 섞인다. 기록 시작 시각부터 내보내거나, 기록표의 첫 시각이 분석 구간을 자른다
 
+## 1분 구간 요약 (13단계 `window_features`, 11-16~)
+
+step-plan 13단계 3번 "구간 요약"의 Python 버전이다. 원시 CSV를 참가자·날짜마다 1분 = 1행으로 요약하고, 폰 Kotlin 이식의 기준이 된다. 계단 세트 분석·현황판과 별개다. 열 정의는 [anomaly/features.py](anomaly/features.py) 맨 위, 모드·칸 규칙은 [anomaly/schedule.py](anomaly/schedule.py) 맨 위에 있다.
+
+- 열: 모드(`segment`), 시간대 칸(`slot`), HR 평균·개수, 안정 심박·최대 심박·%HRR, RMSSD·유효 IBI 비율, 10초 가속도 SD 중앙값·활동 등급(정지 < 60 ≤ 가벼움 < 300 ≤ 활동), 피부 온도, 1분 중 잰 초(`measured_s`), 제외 사유(`reason`)와 `usable`
+- 모드는 두 방법으로 정한다
+  - **라벨(기본):** 수집 데이터에는 시간표가 없어서 `안정 앉음` → `BASELINE`, 부하 라벨 → `WORK`, `휴식` → `REST_WINDOW`로 바꾼다. 칸은 비우고 1분 칸은 시계 분이다. `label_fixes`도 적용한다
+  - **시간표(`--shift-start`):** 근무 시작 시각과 n·m(기본 105 / 15분)으로 제품과 같은 하루 시간표를 만든다. 시작 기준선 2분, 휴식 창 T − 2 ~ T + 7분, 휴식 후반, 점심(근무 시작 + 4시간부터 1시간), 칸 `AM` / `POST_LUNCH` / `PM`. 1분 칸은 근무 시작부터 센다
+- **%HRR** = (HR − 안정 심박) ÷ (최대 심박 − 안정 심박) × 100. 최대 심박은 Tanaka 공식 208 − 0.7 × 나이(11-16 결정), 나이는 측정한 해 − [config.yaml](config.yaml) `birth_years`의 생년이다. 안정 심박은 그 분 이전 가장 최근 `BASELINE` 구간 마지막 90초의 유효 HR 중앙값이다(측정 사양의 "기준선 2분 중 뒤 90초"). 계단 세트에서는 `안정 앉음` 블록의 마지막 90초가 되어, 세트 분석 기준선(마지막 3분)과 값이 조금 다를 수 있다
+- 피부 온도는 `temp_status` 0만 평균한다. 105/15에서는 약 2분에 한 번 들어와 절반쯤의 분이 빈칸이고, 앞 값으로 채우지 않는다. 기록만 하고 `usable`·판정에 쓰지 않는다
+- 제외 사유: `off_wrist`(그 분 HR 줄의 절반 이상이 미착용 −3), `acc_few`, `hr_few`(유효 HR 20개 미만), 정지 분의 `rmssd_na`·`ibi_low`(유효 IBI 70% 미만). 움직이는 분은 IBI가 모두 무효여도 사용 가능으로 남는다(11-15 달리기처럼 RMSSD만 빈칸)
+- 실행 (결과는 `reports/window_features/<P>_<날짜>_1분요약.csv`):
+
+  ```powershell
+  .\.venv\Scripts\python window_features.py data/2026-11-12
+  .\.venv\Scripts\python window_features.py data/weekend/2026-11-15 --shift-start 09:00 --shift-end 18:00
+  ```
+
+  `--work-min`·`--rest-min`으로 n·m을 바꾼다. 콘솔에 제외 사유별 분 수와 모드별 HR·%HRR·RMSSD 중앙값이 나온다
+
 ## P1 아침 실내 자전거 (11-10~, 보조 자료)
 
 P1은 매일 아침(7:45 전) 실내 자전거 5km를 타고, 계단 세트와 같은 순서(`안정 앉음` 3분 → `기타` + 메모 `실내자전거` → `휴식` 5분)로 라벨을 누른다. 부하가 매일 같아서 그날 몸 상태에 따른 회복 변동을 보는 보조 자료로 쓴다 (한 사람 데이터라 직업군 기준선 13-A에는 쓰지 않음).
