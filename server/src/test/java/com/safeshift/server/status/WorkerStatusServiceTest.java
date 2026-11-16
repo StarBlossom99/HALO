@@ -10,6 +10,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import com.safeshift.server.common.ApiException;
+import com.safeshift.server.schedule.WorkScheduleRepository;
 import com.safeshift.server.status.WorkerStatus.Status;
 import com.safeshift.server.user.MeService;
 import com.safeshift.server.user.Role;
@@ -43,6 +44,7 @@ class WorkerStatusServiceTest {
     private final MeService meService = mock(MeService.class);
     private final WorkShiftRepository shifts = mock(WorkShiftRepository.class);
     private final ZoneRepository zones = mock(ZoneRepository.class);
+    private final WorkScheduleRepository schedules = mock(WorkScheduleRepository.class);
     // 새 알림 발송 이벤트(8단계). 실제 발송은 push/AlertPushService가 커밋 뒤에 한다.
     private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
     // 저장소 대신 근무 이력을 들고 있는 맵. save가 번호를 매기고 findById가 꺼낸다.
@@ -67,7 +69,8 @@ class WorkerStatusServiceTest {
         given(shifts.existsByStartEventId(any())).willAnswer(call -> savedShifts.values().stream()
                 .anyMatch(s -> s.getStartEventId().equals(call.getArgument(0))));
         given(zones.existsById(1L)).willReturn(true);
-        service = new WorkerStatusService(statuses, alerts, shifts, zones, meService, events,
+        given(schedules.existsById(5L)).willReturn(true);
+        service = new WorkerStatusService(statuses, alerts, shifts, zones, schedules, meService, events,
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
@@ -84,7 +87,18 @@ class WorkerStatusServiceTest {
 
     /** 버튼 값과 함께 근무 단계를 보고한다. [n]은 clientEventId 번호다. */
     private boolean phase(WorkPhase phase, WorkEvent event, Long zoneId, Instant at, int n) {
-        return service.reportPhase(7L, phase, event, zoneId, at, id(n));
+        return service.reportPhase(7L, phase, event, zoneId, null, at, id(n));
+    }
+
+    /** 10단계: 근무 시작 보고의 시간표 번호를 근무 기록에 남기고, 모르는 번호는 거절하지 않고 비운다. */
+    @Test
+    void workStartRecordsKnownScheduleOnly() {
+        user.agreeConsent(T1);
+        service.reportPhase(7L, WorkPhase.WORKING, WorkEvent.WORK_START, 1L, 5L, NOW.minusSeconds(7200), id(1));
+        service.reportPhase(7L, WorkPhase.WORKING, WorkEvent.WORK_START, 1L, 99L, NOW, id(2));
+
+        assertThat(savedShifts.get(1L).getScheduleId()).isEqualTo(5L);
+        assertThat(savedShifts.get(2L).getScheduleId()).isNull();
     }
 
     @Test

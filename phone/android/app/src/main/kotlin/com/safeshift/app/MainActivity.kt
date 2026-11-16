@@ -71,6 +71,15 @@ class MainActivity : FlutterActivity() {
                     }
                     // 테스트 메시지 1회 왕복. 받은 쪽별 시간을 Map으로 돌려준다.
                     "sendTest" -> WatchLink.sendTest(applicationContext) { result.success(it) }
+                    // 10단계 워치 알림 시험. remainMs가 있으면 작업자 알림, 없으면 관리자 알림처럼 뜬다.
+                    // 워치 ack까지 걸린 시간을 Map으로 돌려준다.
+                    "watchAlertTest" -> {
+                        WatchLink.ensureListening(applicationContext)
+                        val remainMs = call.argument<Number>("remainMs")?.toLong()
+                        WatchAlerts.sendTest(applicationContext, remainMs) { runOnUiThread { result.success(it) } }
+                    }
+                    // 워치 알림 시험 기록(최근 20줄).
+                    "watchAlertEvents" -> result.success(WatchAlerts.recentEvents())
                     // 워치에 측정·휴식 일정 전송. 성공 여부를 돌려준다.
                     "sendRestSchedule" -> WatchLink.sendRestSchedule(applicationContext) { result.success(it) }
                     // 수신에 필요한 권한 요청. 서비스를 켤 수 있으면 true를 돌려준다.

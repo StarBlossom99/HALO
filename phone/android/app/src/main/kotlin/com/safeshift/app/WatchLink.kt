@@ -41,6 +41,8 @@ object WatchLink {
     private const val PATH_TEST_REPLY = "/psafety/test_reply"
     private const val PATH_SET_SCHEDULE = "/psafety/samsung/set_schedule"
     private const val PATH_SET_INTERVAL = "/psafety/samsung/set_interval"
+    // 10단계 하루 시간표(DayPlan.json). 워치 0.1.14부터 받는다(watch_info의 dayPlan).
+    private const val PATH_SET_DAY_PLAN = "/psafety/samsung/set_day_plan"
 
     // 워치에 보내는 측정 일정의 길이. 설계 기본값인 측정 105초 + 휴식 15초다.
     private const val SCHEDULE_MEASURE_MS = 105_000L
@@ -82,6 +84,9 @@ object WatchLink {
     // 리스너를 한 번만 등록하기 위한 표시.
     private var listening = false
 
+    // 리스너에서 알림 회신을 처리할 때 쓰는 앱 컨텍스트. ensureListening에서 넣는다.
+    private var appContext: Context? = null
+
     // 결과를 기다리는 연결 확인의 콜백. 없으면 null이다.
     private var pendingCheck: ((Reachability) -> Unit)? = null
 
@@ -101,7 +106,13 @@ object WatchLink {
         when (event.path) {
             PATH_PONG -> finishCheck(Reachability.REACHABLE)
             PATH_TEST_REPLY -> onTestReply(String(event.data, Charsets.UTF_8))
-            else -> WatchVitals.onMessage(event.path, event.sourceNodeId, event.data)
+            else -> {
+                // 10단계 알림 회신(ack·cancel)은 WatchAlerts가, 나머지는 생체 신호로 넘긴다.
+                val context = appContext
+                if (context == null || !WatchAlerts.onMessage(context, event.path, event.data)) {
+                    WatchVitals.onMessage(event.path, event.sourceNodeId, event.data)
+                }
+            }
         }
     }
 
@@ -109,6 +120,7 @@ object WatchLink {
     fun ensureListening(context: Context) {
         if (listening) return
         listening = true
+        appContext = context.applicationContext
         WatchVitals.init(context)
         Wearable.getMessageClient(context.applicationContext).addListener(messageListener)
         Log.i(TAG, "MessageClient listener registered")
@@ -250,6 +262,11 @@ object WatchLink {
         sendToNearbyWatch(context, PATH_SET_SCHEDULE, scheduleJson("measure-${SystemClock.elapsedRealtime()}"), callback)
     }
 
+    /** 근무 중 하루 시간표 [json]([DayPlan.json])을 워치에 보낸다(10단계 10-6). 같은 근무면 워치가 이어서 돈다. */
+    fun sendDayPlan(context: Context, json: String, callback: (Boolean) -> Unit) {
+        sendToNearbyWatch(context, PATH_SET_DAY_PLAN, json, callback)
+    }
+
     /**
      * 운영 일정을 워치에 보낸다. 내용이 항상 같아 다시 보내도 워치가 돌던 주기를 처음부터 시작하지 않는다.
      * 전송 성공 여부를 [callback]으로 알려 준다.
@@ -280,7 +297,7 @@ object WatchLink {
     }
 
     /** 직접 연결된 워치 하나에 메시지를 보내고 전송 성공 여부를 [callback]으로 알려 준다. */
-    private fun sendToNearbyWatch(context: Context, path: String, payload: String, callback: (Boolean) -> Unit) {
+    fun sendToNearbyWatch(context: Context, path: String, payload: String, callback: (Boolean) -> Unit) {
         val appContext = context.applicationContext
         Wearable.getNodeClient(appContext).connectedNodes
             .addOnSuccessListener { nodes ->

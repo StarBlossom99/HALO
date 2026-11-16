@@ -26,6 +26,7 @@ class WorkerVitals {
     this.hr,
     this.temperature,
     this.ibi,
+    this.spo2,
     this.batteryPercent,
     this.charging,
     this.worn,
@@ -38,6 +39,7 @@ class WorkerVitals {
       hr: _reading(map, 'hr'),
       temperature: _reading(map, 'temperature'),
       ibi: _reading(map, 'ibi'),
+      spo2: _lastSuccess(map, 'spo2'),
       batteryPercent: (map['battery'] as num?)?.toInt(),
       charging: map['charging'] as bool?,
       worn: map['worn'] as bool?,
@@ -57,6 +59,14 @@ class WorkerVitals {
     );
   }
 
+  /// 실시간이 아닌 신호(SpO2)의 마지막 성공 값과 측정 시각. 성공한 적이 없으면 null이다.
+  static VitalReading? _lastSuccess(Map<Object?, Object?> map, String name) {
+    final measuredAt = _time(map['${name}At']);
+    final value = (map[name] as num?)?.toDouble();
+    if (measuredAt == null || value == null) return null;
+    return VitalReading(value: value, measuredAt: measuredAt, valid: true);
+  }
+
   /// epoch 밀리초를 시각으로 바꾼다.
   static DateTime? _time(Object? value) {
     final ms = (value as num?)?.toInt();
@@ -71,6 +81,9 @@ class WorkerVitals {
 
   /// 마지막 박동 간격(IBI, ms). 워치 HR 묶음에 함께 온다.
   final VitalReading? ibi;
+
+  /// SpO2(%). 휴식마다 T + 7분에 한 번 재는 값 중 마지막 성공 값이다(10단계). 실시간 값이 아니다.
+  final VitalReading? spo2;
 
   /// 워치 배터리(%).
   final int? batteryPercent;

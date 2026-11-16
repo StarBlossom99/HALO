@@ -7,8 +7,8 @@ import android.content.Context
  * survives the process being killed. [SamsungTrackingService.isRunning] only says whether the
  * service is alive right now -- when the OS kills the process that flips to false while the user's
  * intent is still "on", and every recovery path (e.g. [SamsungTrackingService.startIfEnabled])
- * needs this to know it should bring the service back. (Nothing writes it yet -- the Activity
- * toggle, boot receiver and phone-message wake-up that will use it are not wired up.)
+ * needs this to know it should bring the service back. 10단계(10-4)부터 '연동 시작'과 서비스 시작이
+ * 켜고, 앱 열기·재부팅·폰 메시지가 이 값을 보고 서비스를 되살린다.
  * Only an explicit "연동 해제" tap clears it.
  */
 object TrackingPrefs {

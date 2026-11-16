@@ -37,6 +37,10 @@ public class WorkShift {
     @Column(name = "ended_at")
     private Instant endedAt;
 
+    // 이 근무에 쓴 근무 시간표(V9). 옛 앱·기본값·오프라인 근무 시작·모르는 번호는 null이다.
+    @Column(name = "schedule_id")
+    private Long scheduleId;
+
     // 휴게 합계(초).
     @Column(name = "break_seconds", nullable = false)
     private int breakSeconds;
@@ -45,10 +49,16 @@ public class WorkShift {
     protected WorkShift() {
     }
 
-    /** 근무 시작 보고로 만드는 새 근무. */
+    /** 근무 시작 보고로 만드는 새 근무(시간표 없음). */
     public WorkShift(Long userId, Long zoneId, String startEventId, Instant startedAt) {
+        this(userId, zoneId, null, startEventId, startedAt);
+    }
+
+    /** 근무 시작 보고로 만드는 새 근무. [scheduleId]는 폰이 근무 시작 때 받은 근무 시간표다(10단계, V9). */
+    public WorkShift(Long userId, Long zoneId, Long scheduleId, String startEventId, Instant startedAt) {
         this.userId = userId;
         this.zoneId = zoneId;
+        this.scheduleId = scheduleId;
         this.startEventId = startEventId;
         this.startedAt = startedAt;
     }
@@ -64,6 +74,10 @@ public class WorkShift {
     /** 근무를 [at] 시각으로 닫는다. */
     public void end(Instant at) {
         this.endedAt = at;
+    }
+
+    public Long getScheduleId() {
+        return scheduleId;
     }
 
     public Long getId() {

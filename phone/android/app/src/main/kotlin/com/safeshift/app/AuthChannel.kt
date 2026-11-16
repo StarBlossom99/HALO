@@ -68,6 +68,8 @@ object AuthChannel {
         "restore" -> {
             call.argument<String>("baseUrl")?.let(auth::configure)
             FcmToken.sync(context)
+            // 10단계: 워치에 지금 역할을 알린다(관리자 워치는 센서를 끔).
+            ManagerWatchRelay.syncRole(context)
             snapshot(auth)
         }
         // 예전 버전이 Flutter에 저장한 세션을 옮긴다.
@@ -84,6 +86,8 @@ object AuthChannel {
             )
             // 로그인했으면 이 폰의 FCM 토큰을 그 계정에 등록한다(8단계). 서버가 같은 토큰을 가진 앞 계정 값은 지운다.
             if (login.session != null) FcmToken.sync(context)
+            // 10단계: 로그인한 역할을 워치에 알린다.
+            if (login.session != null) ManagerWatchRelay.syncRole(context)
             mapOf("session" to login.session?.toMap(), "message" to login.message)
         }
         "refresh" -> {
@@ -94,6 +98,8 @@ object AuthChannel {
             // 서버 로그아웃이 서버의 FCM 토큰도 지운다. 폰의 토큰도 지워, 서버 호출이 실패했어도 이 폰에 알림이 계속 가지 않게 한다.
             auth.logout()
             FcmToken.forget()
+            // 10단계: 로그아웃하면 워치 역할도 비운다.
+            ManagerWatchRelay.sendRole(context, "NONE")
             null
         }
         else -> NOT_IMPLEMENTED
