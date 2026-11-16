@@ -5,10 +5,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from anomaly.features import COLUMNS, assign_intervals, tanaka_hr_max, window_features
-from anomaly.schedule import (AM, BASELINE, LUNCH, PM, POST_LUNCH, REST_LATE, REST_WINDOW, WORK, Interval,
-                              day_schedule, rest_times, segments_from_labels)
-from resilience.config import DEFAULTS
+from anomaly.features import COLUMNS, WindowSettings, assign_intervals, tanaka_hr_max, window_features
+from anomaly.schedule import (AM, BASELINE, LUNCH, PM, POST_LUNCH, REST_LATE, REST_WINDOW, SPO2, WORK, Interval,
+                              ScheduleSettings, day_schedule, rest_times, segments_from_labels)
+from resilience.config import DEFAULTS, apply_label_fixes, load_config, parse_label_fix
+from resilience.ibi import minute_rmssd
 from resilience.loader import load_csv
 from tests.synth import make_csv
 
@@ -36,9 +37,12 @@ def test_default_schedule_rest_times_and_lunch():
 def test_rest_window_and_late_bounds():
     iv = day_schedule(ts("08:00"), 105, 15, ts("18:00"))
     first_rw = next(i for i in iv if i.segment == REST_WINDOW)
+    first_sp = next(i for i in iv if i.segment == SPO2)
     first_rl = next(i for i in iv if i.segment == REST_LATE)
     assert (first_rw.start, first_rw.end) == (ts("09:43"), ts("09:52"))   # T − 2분 ~ T + 7분
-    assert (first_rl.start, first_rl.end) == (ts("09:52"), ts("10:00"))   # ~ T + m
+    # 폰 DayPlan.kt 처럼 T + 7분부터 45초 SpO2, 휴식 후반은 T + 7:45 ~ T + m
+    assert (first_sp.start, first_sp.end) == (ts("09:52"), ts("09:52:45"))
+    assert (first_rl.start, first_rl.end) == (ts("09:52:45"), ts("10:00"))
 
 
 def test_slots_after_lunch():
@@ -47,7 +51,7 @@ def test_slots_after_lunch():
     assert [i.slot for i in rw] == [AM, AM, POST_LUNCH, PM]
     # 점심 뒤 첫 휴식 끝까지는 POST_LUNCH, 그 뒤 작업은 PM
     after = [i for i in iv if i.start >= ts("13:00")]
-    assert [i.slot for i in after if i.end <= ts("15:00")] == [POST_LUNCH] * 3
+    assert [i.slot for i in after if i.end <= ts("15:00")] == [POST_LUNCH] * 4   # 작업·휴식 창·SpO2·휴식 후반
     assert all(i.slot == PM for i in after if i.start >= ts("15:00"))
 
 
@@ -66,7 +70,7 @@ def test_rest_late_clipped_at_lunch():
     iv = day_schedule(ts("08:00"), 105, 20, ts("13:30"))
     late = [i for i in iv if i.segment == REST_LATE]
     assert [f"{t:%H:%M}" for t in rest_times(iv)][:2] == ["09:45", "11:50"]
-    assert (late[1].start, late[1].end) == (ts("11:57"), ts("12:00"))
+    assert (late[1].start, late[1].end) == (ts("11:57:45"), ts("12:00"))
 
 
 def test_schedule_rejects_too_short_rest():
@@ -74,9 +78,24 @@ def test_schedule_rejects_too_short_rest():
         day_schedule(ts("08:00"), 105, 5)
 
 
-def test_schedule_until_midnight_without_end():
-    iv = day_schedule(ts("08:00"))
-    assert iv[-1].end == pd.Timestamp("2026-11-18 00:00")
+def test_schedule_horizon_12h_like_dayplan():
+    # 끝을 안 주면 폰 DayPlan.HORIZON_MIN 처럼 근무 시작 + 12시간까지, 끝을 더 늦게 줘도 12시간에서 자름
+    assert day_schedule(ts("08:00"))[-1].end == ts("20:00")
+    assert day_schedule(ts("08:00"), shift_end=ts("23:00"))[-1].end == ts("20:00")
+    # 휴식 창 시작이 12시간을 넘는 휴식은 만들지 않음 (DayPlan: t − 2 >= HORIZON 이면 멈춤)
+    assert all(t - pd.Timedelta(minutes=2) < ts("20:00") for t in rest_times(day_schedule(ts("08:00"))))
+
+
+def test_schedule_rejects_end_before_start():
+    with pytest.raises(ValueError):
+        day_schedule(ts("09:00"), shift_end=ts("08:00"))
+
+
+def test_rest_times_follow_custom_settings():
+    # 휴식 창 앞쪽을 3분으로 바꿔도 T 는 그대로 (전에는 기본 설정 2분으로 되돌려 계산해 1분 일렀음)
+    iv = day_schedule(ts("08:00"), 105, 15, ts("12:00"), settings=ScheduleSettings(window_before_s=180))
+    assert [f"{t:%H:%M}" for t in rest_times(iv)] == ["09:45", "11:45"]
+    assert next(i for i in iv if i.segment == REST_WINDOW).start == ts("09:42")
 
 
 # ---------------------------------------------------------------- 1분 칸에 모드 붙이기
@@ -175,3 +194,80 @@ def test_skin_temperature_only_status_zero():
     no_temp = window_features(_still_rows(), DEFAULTS["ibi"], DEFAULTS["accel"])
     assert no_temp["temp_mean"].isna().all() and no_temp["temp_n"].iloc[0] == 0
     assert w["reason"].iloc[0] == no_temp["reason"].iloc[0]
+
+
+# ---------------------------------------------------------------- 라벨 구간 (PR #77 리뷰)
+
+def test_label_segments_end_at_last_labeled_row(tmp_path):
+    # 휴식 블록 뒤 라벨이 꺼진 시간은 REST_WINDOW 가 아니다 (전에는 다음 라벨 시작까지 늘어남)
+    rec = load_csv(make_csv(tmp_path / "s.csv", starts=("09:00:00", "15:00:00")))
+    iv = segments_from_labels(rec.rows, DEFAULTS["labels"])
+    rests = [i for i in iv if i.segment == REST_WINDOW]
+    assert len(rests) == 2
+    assert rests[0].end < pd.Timestamp("2026-11-10 09:11:01")          # 휴식 330초 끝 ≈ 09:11:00
+    rows = rec.rows
+    last_rest = rows.loc[(rows["label_block"] == "휴식") & (rows["t"] < pd.Timestamp("2026-11-10 12:00")), "t"].max()
+    assert rests[0].end == last_rest + pd.Timedelta(milliseconds=1)
+
+
+def test_label_segments_follow_skip_memos(tmp_path):
+    # 아침 실내 자전거(skip_memos)는 세트 분석처럼 빠지고, 그 앞 기준선·뒤 휴식도 모드를 받지 않는다
+    rec = load_csv(make_csv(tmp_path / "s.csv", starts=("07:00:00", "09:00:00"), memos={0: "실내 자전거"}))
+    labels = {**DEFAULTS["labels"], "skip_memos": ["실내자전거"]}
+    iv = segments_from_labels(rec.rows, labels)
+    assert [i.segment for i in iv] == [BASELINE, WORK, REST_WINDOW]
+    assert all(i.start >= pd.Timestamp("2026-11-10 09:00") for i in iv)
+    w = window_features(rec.rows, DEFAULTS["ibi"], DEFAULTS["accel"], intervals=iv)
+    bike = w[w["minute"] < pd.Timestamp("2026-11-10 08:00")]
+    assert (bike["segment"] == "").all() and bike["hr_rest"].isna().all()
+
+
+def test_apply_label_fixes_shared_helper():
+    t = pd.date_range("2026-11-12 09:00", periods=10, freq="1s")
+    rows = pd.DataFrame({"t": t, "label_block": "안정 앉음"})
+    fix = parse_label_fix("P1 2026-11-12 09:00:03 09:00:06 기타")
+    out = apply_label_fixes(rows, [fix], "P1", "2026-11-12")
+    assert list(out["label_block"].iloc[2:7]) == ["안정 앉음", "기타", "기타", "기타", "안정 앉음"]
+    assert apply_label_fixes(rows, [fix], "P2", "2026-11-12") is rows    # 다른 참가자 보정은 안 씀
+
+
+# ---------------------------------------------------------------- 1분 격자·no_data (PR #77 리뷰)
+
+def test_minute_grid_has_no_holes():
+    a, b = _still_rows(), _still_rows()
+    b["t"] = b["t"] + pd.Timedelta(minutes=3)                         # 09:01~09:02 는 줄이 하나도 없음
+    extra = pd.DataFrame({"t": [pd.Timestamp("2026-11-12 09:01:30")], "battery": [80.0],   # 배터리 줄만 온 분
+                          "ibi_list": [""], "ibi_status_list": [""], "label_block": [""]})
+    rows = pd.concat([a, extra, b], ignore_index=True)
+    w = window_features(rows, DEFAULTS["ibi"], DEFAULTS["accel"])
+    assert list(w["minute"].dt.strftime("%H:%M")) == ["09:00", "09:01", "09:02", "09:03"]
+    assert list(w["reason"].iloc[1:3]) == ["no_data", "no_data"] and not w["usable"].iloc[1:3].any()
+    assert w["measured_s"].iloc[1] == 0
+
+
+# ---------------------------------------------------------------- 설정 (PR #77 리뷰)
+
+def test_grade_edges_from_config():
+    ws = WindowSettings.from_config({**DEFAULTS["accel"], "grade_edges": [10, 20]})
+    assert ws.grade_edges == (10.0, 20.0)
+    w = window_features(_still_rows(), DEFAULTS["ibi"], DEFAULTS["accel"], ws)
+    assert w["grade"].iloc[0] == 1     # 정지 흔들림 SD ≈ 10 이상 → 경계를 낮추면 가벼움
+
+
+def test_birth_years_from_local_config(tmp_path):
+    (tmp_path / "config.yaml").write_text("participants:\n  P1: ['abcd1234']\n", encoding="utf-8")
+    assert load_config(tmp_path / "config.yaml").birth_years == {}
+    (tmp_path / "config.local.yaml").write_text("birth_years:\n  P1: 1990\n", encoding="utf-8")
+    assert load_config(tmp_path / "config.yaml").birth_years == {"P1": 1990}
+
+
+def test_minute_rmssd_origin_and_boundary_pairs():
+    # 박동 800/820 번갈아 → RMSSD 20. 분 경계를 넘는 쌍도 뒤 박동의 분에 들어간다
+    n = 150
+    ibis = np.array([800, 820] * (n // 2), float)
+    t = pd.Timestamp("2026-11-12 09:00:20") + pd.to_timedelta(np.cumsum(ibis), unit="ms")
+    beats = pd.DataFrame({"t": t, "ibi": ibis, "seq": np.arange(n), "seg": 0, "valid": True})
+    clock = minute_rmssd(beats, 10)
+    shifted = minute_rmssd(beats, 10, origin=pd.Timestamp("2026-11-12 09:00:20"))
+    assert np.allclose(clock.to_numpy(), 20.0) and (clock.index.second == 0).all()
+    assert (shifted.index.second == 20).all()

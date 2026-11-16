@@ -7,7 +7,8 @@ step-plan 13단계 '측정 사양'의 하루 시간표를 구간 목록으로 �
   BASELINE     ① 시작 기준선: 근무 시작 직후 앉아서 2분
   WORK         ② 작업 (105/15)
   REST_WINDOW  ③ 휴식 창: 휴식 시각 T − 2분 ~ T + 7분 (연속, 원시 PPG)
-  REST_LATE    ④ 휴식 후반: T + 7분 ~ 휴식 끝 (T + m)
+  SPO2         SpO2 한 번: T + 7분 ~ T + 7분 45초 (PPG 꺼짐, 폰 DayPlan.kt 의 spo2 구간)
+  REST_LATE    ④ 휴식 후반: T + 7분 45초 ~ 휴식 끝 (T + m)
   LUNCH        ⑤ 점심: 근무 시작 + 4시간부터 1시간
 
 시간대 칸 (`slot`): 개인 기준선의 칸별 δ용
@@ -21,11 +22,15 @@ step-plan 13단계 '측정 사양'의 하루 시간표를 구간 목록으로 �
   - 휴식 끝(T + m)부터 다시 n 뒤가 다음 휴식
   - 휴식 창 끝(T + 7분)이 점심 시작을 넘는 휴식은 건너뛴다. 휴식 후반이 점심에 걸리면 점심 시작에서 자른다
   - 점심 뒤 n 주기를 새로 시작한다 (점심 끝 + n 이 첫 휴식)
-  - 근무 종료까지 반복한다. 자정을 넘는 야간 근무는 다루지 않는다 (끝을 안 주면 그날 자정까지)
+  - 근무 종료까지 반복하되 근무 시작 + 12시간을 넘지 않는다 (폰 DayPlan.HORIZON_MIN, 그 뒤는 워치 센서 꺼짐).
+    끝을 안 주면 근무 시작 + 12시간까지
   - 기본값 n 105분 / m 15분이면 휴식은 1:45 · 3:45 (오전), 6:45 (점심 직후), 8:45 (오후)
 
-이미 모은 수집 데이터에는 시간표가 없으므로, segments_from_labels 가 블록 라벨을 모드로 바꿔 대신 쓴다
-('안정 앉음' → BASELINE, 부하 라벨 → WORK, '휴식' → REST_WINDOW). 이때 칸은 비워 둔다.
+구간 경계는 폰 phone/android/app/src/main/kotlin/com/safeshift/app/DayPlan.kt 와 같다 (PR #77 리뷰).
+폰은 마지막에 센서 없는 'end' 구간을 붙이지만, 여기서는 그 시간을 구간에 넣지 않는다 (어느 모드에도 안 걸린 분은 빈칸).
+
+이미 모은 수집 데이터에는 시간표가 없으므로, segments_from_labels 가 계단 세트(find_sets)의 블록을 모드로 바꿔 대신 쓴다
+('안정 앉음' → BASELINE, 부하 → WORK, '휴식' → REST_WINDOW). 이때 칸은 비워 둔다.
 """
 from __future__ import annotations
 
@@ -33,21 +38,23 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from resilience.sets import find_blocks
+from resilience.config import DEFAULTS
+from resilience.sets import find_blocks, find_sets
 
-BASELINE, WORK, REST_WINDOW, REST_LATE, LUNCH = "BASELINE", "WORK", "REST_WINDOW", "REST_LATE", "LUNCH"
-SEGMENTS = [BASELINE, WORK, REST_WINDOW, REST_LATE, LUNCH]
+BASELINE, WORK, REST_WINDOW, SPO2, REST_LATE, LUNCH = "BASELINE", "WORK", "REST_WINDOW", "SPO2", "REST_LATE", "LUNCH"
+SEGMENTS = [BASELINE, WORK, REST_WINDOW, SPO2, REST_LATE, LUNCH]
 AM, POST_LUNCH, PM = "AM", "POST_LUNCH", "PM"
 SLOTS = [AM, POST_LUNCH, PM]
 
 
 @dataclass(frozen=True)
 class Interval:
-    """[start, end) 구간 하나."""
+    """[start, end) 구간 하나. rest_at 은 시간표 REST_WINDOW 의 휴식 시각 T (그 밖은 None)."""
     start: pd.Timestamp
     end: pd.Timestamp
     segment: str
     slot: str = ""
+    rest_at: pd.Timestamp | None = None
 
 
 @dataclass(frozen=True)
@@ -57,6 +64,8 @@ class ScheduleSettings:
     lunch_min: int = 60            # 점심 1시간 고정
     window_before_s: int = 120     # 휴식 창 = T − 2분 ~
     window_after_s: int = 420      # ~ T + 7분
+    spo2_s: int = 45               # T + 7분부터 SpO2 한 번 (DayPlan.SPO2_SECONDS)
+    horizon_min: int = 12 * 60     # 근무 시작 + 12시간까지만 (DayPlan.HORIZON_MIN)
 
 
 def day_schedule(shift_start: pd.Timestamp, work_min: int = 105, rest_min: int = 15,
@@ -66,21 +75,31 @@ def day_schedule(shift_start: pd.Timestamp, work_min: int = 105, rest_min: int =
     s = pd.Timestamp(shift_start)
     n, m = pd.Timedelta(minutes=work_min), pd.Timedelta(minutes=rest_min)
     wb, wa = pd.Timedelta(seconds=st.window_before_s), pd.Timedelta(seconds=st.window_after_s)
-    base = pd.Timedelta(seconds=st.baseline_s)
-    if m < wa:
-        raise ValueError(f"휴식 {rest_min}분이 휴식 창 뒤쪽 {st.window_after_s // 60}분보다 짧음 (m 은 10~30분)")
+    base, spo2 = pd.Timedelta(seconds=st.baseline_s), pd.Timedelta(seconds=st.spo2_s)
+    if m < wa + spo2:
+        raise ValueError(f"휴식 {rest_min}분이 휴식 창 뒤쪽 + SpO2 ({(st.window_after_s + st.spo2_s) / 60:g}분)보다 짧음 (m 은 10~30분)")
     if n < wb + base:
-        raise ValueError(f"작업 {work_min}분이 시작 기준선 + 휴식 창 앞쪽보다 짧음 (n 은 30~105분)")
-    end = pd.Timestamp(shift_end) if shift_end is not None else s.normalize() + pd.Timedelta(days=1)
+        raise ValueError(f"작업 {work_min}분이 시작 기준선 + 휴식 창 앞쪽보다 짧음 (n 은 30~110분)")
+    end = s + pd.Timedelta(minutes=st.horizon_min)
+    if shift_end is not None:
+        if pd.Timestamp(shift_end) <= s:
+            raise ValueError(f"근무 종료 {pd.Timestamp(shift_end):%H:%M} 가 근무 시작 {s:%H:%M} 보다 늦어야 함 (야간 근무는 다루지 않음)")
+        end = min(end, pd.Timestamp(shift_end))
     lunch_start = s + pd.Timedelta(minutes=st.lunch_after_min)
     lunch_end = lunch_start + pd.Timedelta(minutes=st.lunch_min)
 
     out: list[Interval] = []
 
-    def add(a, b, seg, slot):
+    def add(a, b, seg, slot, rest_at=None):
         a, b = max(a, s), min(b, end)
         if b > a:
-            out.append(Interval(a, b, seg, slot))
+            out.append(Interval(a, b, seg, slot, rest_at))
+
+    def rest(t, late_end, slot):
+        """휴식 하나: 창 T−2 ~ T+7, SpO2 ~ T+7:45, 후반 ~ late_end."""
+        add(t - wb, t + wa, REST_WINDOW, slot, t)
+        add(t + wa, min(t + wa + spo2, late_end), SPO2, slot)
+        add(t + wa + spo2, late_end, REST_LATE, slot)
 
     add(s, s + base, BASELINE, AM)
     cur = s + base
@@ -88,8 +107,7 @@ def day_schedule(shift_start: pd.Timestamp, work_min: int = 105, rest_min: int =
     while t + wa <= lunch_start:              # 휴식 창 끝이 점심을 넘으면 그 휴식은 건너뜀
         late_end = min(t + m, lunch_start)
         add(cur, t - wb, WORK, AM)
-        add(t - wb, t + wa, REST_WINDOW, AM)
-        add(t + wa, late_end, REST_LATE, AM)
+        rest(t, late_end, AM)
         cur = late_end
         t = late_end + n
     add(cur, lunch_start, WORK, AM)
@@ -98,23 +116,35 @@ def day_schedule(shift_start: pd.Timestamp, work_min: int = 105, rest_min: int =
     cur, t, slot = lunch_end, lunch_end + n, POST_LUNCH
     while t - wb < end:
         add(cur, t - wb, WORK, slot)
-        add(t - wb, t + wa, REST_WINDOW, slot)
-        add(t + wa, t + m, REST_LATE, slot)
+        rest(t, t + m, slot)
         cur, t, slot = t + m, t + m + n, PM
     add(cur, end, WORK, slot)
     return out
 
 
 def rest_times(intervals: list[Interval]) -> list[pd.Timestamp]:
-    """휴식 시각 T 목록 (휴식 창 시작 + 2분)."""
-    st = ScheduleSettings()
-    return [iv.start + pd.Timedelta(seconds=st.window_before_s) for iv in intervals if iv.segment == REST_WINDOW]
+    """휴식 시각 T 목록. 시간표를 만들 때 REST_WINDOW 에 담아 둔 값이라 settings 를 바꿔도 맞다 (PR #77 리뷰)."""
+    return [iv.rest_at for iv in intervals if iv.segment == REST_WINDOW and iv.rest_at is not None]
 
 
-def segments_from_labels(rows: pd.DataFrame, labels: dict, break_s: float = 60) -> list[Interval]:
-    """수집 데이터용: 블록 라벨을 모드로 바꾼다. 모드로 바꿀 수 없는 라벨(자세·기타 활동 등)의 블록은 넣지 않는다."""
-    load = labels.get("load", [])
-    load = [load] if isinstance(load, str) else list(load)
-    to_seg = {labels.get("baseline", "안정 앉음"): BASELINE, labels.get("rest", "휴식"): REST_WINDOW,
-              **{lab: WORK for lab in load}}
-    return [Interval(b.start, b.end, to_seg[b.label]) for b in find_blocks(rows, break_s) if b.label in to_seg]
+def segments_from_labels(rows: pd.DataFrame, labels: dict, windows: dict | None = None,
+                         break_s: float = 60) -> list[Interval]:
+    """수집 데이터용: 계단 세트(resilience.sets.find_sets)의 블록을 모드로 바꾼다.
+
+    - 세트 분석과 같은 규칙을 쓴다: labels.skip_memos·only_memos·load_memo 로 뺀 부하 블록(P1 아침 실내 자전거 등)과
+      그 앞뒤 기준선·휴식, 세트에 들지 않은 블록은 넣지 않는다 (PR #77 리뷰)
+    - 구간 끝은 그 블록 마지막 줄 시각 + 1ms 다. 다음 라벨 블록 시작까지 늘리지 않으므로 라벨을 끈 시간은 빈칸으로 남는다
+    - 연속 세트가 이어받은 기준선은 한 번만 넣는다
+    """
+    win = {**DEFAULTS["windows"], **(windows or {})}
+    sets, _ = find_sets(find_blocks(rows, break_s), labels, win)
+    out: list[Interval] = []
+    seen: set[int] = set()
+    one_ms = pd.Timedelta(milliseconds=1)
+    for sw in sets:
+        for blk, seg in ((sw.baseline, BASELINE), (sw.load, WORK), (sw.rest, REST_WINDOW)):
+            if blk is None or id(blk) in seen:
+                continue
+            seen.add(id(blk))
+            out.append(Interval(blk.start, blk.last_row + one_ms, seg))
+    return sorted(out, key=lambda iv: iv.start)

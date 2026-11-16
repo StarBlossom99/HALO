@@ -26,13 +26,10 @@ participants:
   P3: ["3f219f5e"]   # Galaxy Watch6 (H24T)
   P4: ["b3a41319"]   # Galaxy Watch6 (V2MH), 11-10부터 참여 (11-09 시범 불참)
 
-# 참가자 생년. 1분 요약(window_features.py)의 %HRR 에 쓴다: 최대 심박 = 208 − 0.7 × 나이 (Tanaka, 11-16 결정)
-# 나이 = 측정한 해 − 생년. 비우면 그 참가자의 %HRR 은 빈칸
-birth_years:
-  P1: 1989
-  P2: 1992
-  P3: 2001
-  P4: 1997
+# 참가자 생년(1분 요약 %HRR 용)은 개인정보라 여기 두지 않는다. git 에서 빠지는 config.local.yaml 에 적는다 (PR #77 리뷰)
+#   birth_years:
+#     P1: 19xx
+# config.local.yaml 의 키는 이 파일의 같은 키를 덮어쓴다. 비우면 그 참가자의 %HRR 은 빈칸
 
 # ---- 재수집이 생겼을 때만 채운다 (평소에는 비워 둠) ----
 # 참가자별 날짜 → 일차 예외. 한 사람만 일정이 밀렸을 때 (위 days 보다 우선)

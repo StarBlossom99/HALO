@@ -14,7 +14,10 @@
   .\\.venv\\Scripts\\python window_features.py data/weekend/2026-11-15 --shift-start 09:00 --shift-end 18:00
   (macOS: .venv/bin/python …)
 
-%HRR 은 config.yaml birth_years 의 생년으로 계산한다 (최대 심박 = 208 − 0.7 × 나이, Tanaka).
+%HRR 은 config.local.yaml(git 제외) birth_years 의 생년으로 계산한다 (최대 심박 = 208 − 0.7 × 나이, Tanaka).
+  예) Analysis/config.local.yaml
+      birth_years:
+        P1: 19xx
 """
 from __future__ import annotations
 
@@ -28,7 +31,7 @@ import pandas as pd
 from analyze import collect_csvs, split_by_day
 from anomaly.features import WindowSettings, window_features
 from anomaly.schedule import SEGMENTS, day_schedule, rest_times, segments_from_labels
-from resilience.config import find_participant, load_config
+from resilience.config import apply_label_fixes, find_participant, load_config
 from resilience.loader import Recording, load_csv, merge_recordings
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -39,21 +42,11 @@ def _hm(date: str, hm: str) -> pd.Timestamp:
     return pd.Timestamp(f"{date} {hm}")
 
 
-def apply_label_fixes(rows: pd.DataFrame, cfg, pid: str | None, date: str) -> pd.DataFrame:
-    fixes = [f for f in cfg.label_fixes if pid and f.pid == pid and f.date == date]
-    if not fixes:
-        return rows
-    rows = rows.copy()
-    for f in fixes:
-        sel = (rows["t"] >= f.start) & (rows["t"] < f.end)
-        rows.loc[sel, "label_block"] = f.label
-        print(f"  [라벨 보정] {f.start:%H:%M:%S}–{f.end:%H:%M:%S} → '{f.label}' ({int(sel.sum()):,}줄)")
-    return rows
-
-
 def report(w: pd.DataFrame) -> None:
     n = len(w)
-    print(f"  1분 행 {n} · 사용 가능 {int(w['usable'].sum())} ({w['usable'].mean():.0%}) · "
+    has = w["reason"] != "no_data"
+    print(f"  1분 행 {n} (센서 줄 없는 분 {int((~has).sum())}) · 사용 가능 {int(w['usable'].sum())} "
+          f"({w['usable'].mean():.0%}, 센서 줄 있는 분 중 {w.loc[has, 'usable'].mean():.0%}) · "
           f"HR 있는 분 {(w['hr_n'] > 0).mean():.0%} · RMSSD 나온 분 {w['rmssd'].notna().mean():.0%} · "
           f"피부 온도 있는 분 {(w['temp_n'] > 0).mean():.0%}")
     reasons = w["reason"].str.split(";").explode()
@@ -78,11 +71,21 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("inputs", nargs="+", help="CSV 파일 또는 폴더 (하위 폴더 포함)")
     ap.add_argument("--config", default=str(Path(__file__).with_name("config.yaml")))
     ap.add_argument("--shift-start", help="근무 시작 HH:MM[:SS]. 주면 라벨 대신 시간표로 모드를 정함")
-    ap.add_argument("--shift-end", help="근무 종료 HH:MM[:SS] (시간표 방식, 없으면 그날 자정)")
+    ap.add_argument("--shift-end", help="근무 종료 HH:MM[:SS] (시간표 방식, 없으면 근무 시작 + 12시간)")
     ap.add_argument("--work-min", type=int, default=105, help="작업 n 분 (기본 105)")
     ap.add_argument("--rest-min", type=int, default=15, help="휴식 m 분 (기본 15)")
     ap.add_argument("--out", help="출력 폴더 (기본 <reports_dir>/window_features)")
     args = ap.parse_args(argv)
+    # 시간표 옵션은 CSV 를 읽기 전에 한 번 검사한다 (PR #77 리뷰: 다 읽은 뒤 traceback 이 나던 문제)
+    if args.shift_end and not args.shift_start:
+        ap.error("--shift-end 는 --shift-start 와 같이 써야 함")
+    if args.shift_start:
+        try:
+            probe = "2000-01-01"
+            day_schedule(_hm(probe, args.shift_start), args.work_min, args.rest_min,
+                         _hm(probe, args.shift_end) if args.shift_end else None)
+        except ValueError as e:
+            ap.error(f"시간표 옵션: {e}")
 
     cfg = load_config(args.config)
     files = collect_csvs(args.inputs)
@@ -104,11 +107,11 @@ def main(argv: list[str] | None = None) -> int:
         for day, part in split_by_day(rec).items():
             groups[(who, day)].append(part)
 
-    ws = WindowSettings()
+    ws = WindowSettings.from_config(cfg.accel)
     for (who, date), recs in sorted(groups.items()):
         rec = merge_recordings(recs)
         pid = who_pid[who]
-        rows = apply_label_fixes(rec.rows, cfg, pid, date)
+        rows = apply_label_fixes(rec.rows, cfg.label_fixes, pid, date)
         by = cfg.birth_years.get(pid) if pid else None
         print(f"\n=== {who} · {date} · {len(rows):,}줄 · 측정 {rec.meta.get('measure_times', '?')}")
         if args.shift_start:
@@ -117,15 +120,15 @@ def main(argv: list[str] | None = None) -> int:
             intervals = day_schedule(start, args.work_min, args.rest_min, end)
             if end is not None:
                 rows = rows[rows["t"] < end]
-            print(f"  시간표: 근무 {start:%H:%M}–{(end or start.normalize() + pd.Timedelta(days=1)):%H:%M} · "
+            print(f"  시간표: 근무 {start:%H:%M}–{intervals[-1].end:%H:%M} · "
                   f"n {args.work_min}분 / m {args.rest_min}분 · 휴식 {', '.join(f'{t:%H:%M}' for t in rest_times(intervals))}")
             origin = start
         else:
-            intervals = segments_from_labels(rows, cfg.labels, cfg.quality.get("label_break_s", 60))
+            intervals = segments_from_labels(rows, cfg.labels, cfg.windows, cfg.quality.get("label_break_s", 60))
             print(f"  라벨로 모드 정함: 구간 {len(intervals)}개")
             origin = None
         if by is None:
-            print("  [경고] 생년 없음 (config birth_years) → %HRR 빈칸")
+            print("  [경고] 생년 없음 (config.local.yaml birth_years) → %HRR 빈칸")
         w = window_features(rows, cfg.ibi, cfg.accel, ws, intervals=intervals, birth_year=by, origin=origin)
         if w.empty:
             print("  [경고] 1분 행 없음")

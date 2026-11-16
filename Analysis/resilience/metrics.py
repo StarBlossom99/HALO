@@ -12,6 +12,10 @@ from .sets import Block, SetWindow
 
 SENSOR_COLS = ["acc_x", "ppg_green", "hr_device"]
 OFF_BODY_STATUS = -3
+# 활동 강도 등급 경계: 10초 칸 가속도 크기 SD 의 1분 중앙값. 왼쪽 닫힘 [0, 60) 정지 / [60, 300) 가벼움 / [300, ∞) 활동.
+# 1분 구간 요약(anomaly/features.py)과 주말 시범(weekend_pilot.py)이 함께 쓴다. config accel.grade_edges 로 바꿀 수 있다.
+# windows.walk_std(300)는 2초 SD 걷기 기준이라 값은 같아도 다른 설정이다 (PR #77 리뷰)
+ACC_GRADE_EDGES = (60.0, 300.0)
 
 
 def _between(df: pd.DataFrame, a, b, col: str = "t") -> pd.DataFrame:

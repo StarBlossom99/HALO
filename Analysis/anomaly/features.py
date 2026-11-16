@@ -4,8 +4,9 @@ step-plan 13단계 3번 '구간 요약'의 Python 버전이다. 원시 CSV → 1
 IBI 필터·가속도 SD 는 회복 지표 분석(resilience)과 같은 함수·설정을 쓴다. 폰 Kotlin 이식의 기준이다.
 
 열:
-  minute         구간 시작 시각. origin(근무 시작)을 주면 그 시각부터 1분씩, 없으면 시계 분
-  segment        측정 모드 BASELINE / WORK / REST_WINDOW / REST_LATE / LUNCH (schedule.py). 그 분과 가장 많이
+  minute         구간 시작 시각. origin(근무 시작)을 주면 그 시각부터 1분씩, 없으면 시계 분.
+                 센서 줄이 있는 첫 분 ~ 마지막 분을 빠짐없이 1분 간격으로 깐다 (줄이 없는 분도 no_data 행으로 남음)
+  segment        측정 모드 BASELINE / WORK / REST_WINDOW / SPO2 / REST_LATE / LUNCH (schedule.py). 그 분과 가장 많이
                  겹치는 구간의 모드이고, 어느 구간에도 걸리지 않으면 빈 문자열
   slot           시간대 칸 AM / POST_LUNCH / PM (schedule.py). 점심·라벨로 만든 구간은 빈 문자열
   hr_mean, hr_n  워치 HR(status 1, > 0) 평균과 개수
@@ -14,17 +15,19 @@ IBI 필터·가속도 SD 는 회복 지표 분석(resilience)과 같은 함수·
   hr_max         예측 최대 심박 = 208 − 0.7 × 나이 (Tanaka 2001, 2026-11-16 팀 결정). 나이 = 그 분의 연도 − 생년
   hrr_pct        %HRR = (hr_mean − hr_rest) ÷ (hr_max − hr_rest) × 100. 생년이나 안정 심박이 없으면 빈칸.
                  0 아래·100 위로 나올 수 있고 자르지 않는다
-  rmssd          구간 안 유효 IBI 로 계산한 RMSSD (이웃 유효 쌍 min_pairs 이상)
+  rmssd          1분 RMSSD (resilience.ibi.minute_rmssd: 이웃 유효 쌍을 뒤 박동의 분에 넣음, 쌍 min_pairs 이상)
   ibi_n, ibi_valid_ratio
   acc_sd, acc_bins  10초 칸 가속도 크기 SD 의 중앙값과 칸 수
   acc_log        ln(1 + acc_sd). 마할라노비스가 한 덩어리 분포를 가정하므로 꼬리가 긴 SD 를 눌러 준다
-  grade          활동 강도 등급 0 정지 / 1 가벼움 / 2 활동 (acc_sd < 60 / < 300 / 그 이상), 칸이 모자라면 −1
+  grade          활동 강도 등급 0 정지 / 1 가벼움 / 2 활동 (acc_sd < 60 / < 300 / 그 이상, config accel.grade_edges),
+                 칸이 모자라면 −1
   feature_set    STATIC(정지) / MOVING(가벼움·활동)
   temp_mean, temp_n  피부 온도(temp_object, temp_status 0) 평균과 개수. 105/15 에서는 약 2분에 한 번 들어와
                  절반쯤의 분이 빈칸이다 (앞 값으로 채우지 않음). 기록만 하고 판정·usable 에 쓰지 않는다
   measured_s     그 분 안에서 PPG 줄이 들어온 초 수 (측정 휴식 15초·끊김을 가린다)
   label          구간에서 가장 많은 label_block (참고용, 판정에 쓰지 않음)
   reason         분석 제외 사유(';' 구분). 빈 문자열이면 사용 가능
+                   no_data    그 분에 센서 줄(가속도·PPG·HR)이 하나도 없음 (연결 끊김·배터리 같은 부가 줄만 옴). 다른 사유는 안 붙임
                    off_wrist  그 분 HR 줄의 절반 이상이 status −3(미착용)
                    acc_few    10초 가속도 칸이 모자라 등급을 정할 수 없음
                    hr_few     유효 HR 이 hr_min_samples 개 미만
@@ -40,8 +43,8 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from resilience.ibi import apply_filters, extract_beats, rmssd
-from resilience.metrics import OFF_BODY_STATUS, acc_std_bins, hr_series
+from resilience.ibi import apply_filters, extract_beats, minute_rmssd
+from resilience.metrics import ACC_GRADE_EDGES, OFF_BODY_STATUS, acc_std_bins, hr_series
 
 from .schedule import BASELINE, Interval
 
@@ -54,11 +57,17 @@ COLUMNS = ["minute", "segment", "slot", "hr_mean", "hr_n", "hr_rest", "hr_max", 
 class WindowSettings:
     hr_min_samples: int = 20          # 1분에 유효 HR 이 이보다 적으면 제외 (105초 측정 + 15초 휴식이면 최대 약 52~60개)
     acc_min_bins: int = 2             # 10초 칸이 이보다 적으면 활동 등급을 정할 수 없음
-    grade_edges: tuple[float, float] = (60.0, 300.0)  # 10초 SD: 정지 < 60 ≤ 가벼움 < 300 ≤ 활동 (accel.movement_std, windows.walk_std)
+    grade_edges: tuple[float, float] = ACC_GRADE_EDGES  # 10초 SD 중앙값: 정지 < 60 ≤ 가벼움 < 300 ≤ 활동 (from_config 는 accel.grade_edges)
     ibi_min_valid_ratio: float = 0.7  # 정지 구간 RMSSD 를 믿으려면 유효 IBI 70% 이상 (분석설계 7절)
     rest_tail_s: int = 90             # 안정 심박 = 기준선 구간 마지막 90초 (측정 사양: 기준선 2분 중 뒤 90초)
     off_wrist_ratio: float = 0.5      # 그 분 HR 줄 중 status −3 이 이 비율 이상이면 미착용
     temp_ok_status: int = 0           # 피부 온도 유효 상태 코드 (step-plan 13단계 신호 품질)
+
+    @classmethod
+    def from_config(cls, accel_cfg: dict, **kw) -> "WindowSettings":
+        """config accel.grade_edges 를 읽는다 (없으면 기본 경계)."""
+        edges = accel_cfg.get("grade_edges") or ACC_GRADE_EDGES
+        return cls(grade_edges=(float(edges[0]), float(edges[1])), **kw)
 
 
 def tanaka_hr_max(age: float) -> float:
@@ -136,12 +145,12 @@ def window_features(rows: pd.DataFrame, ibi_cfg: dict, accel_cfg: dict,
         acc_g = pd.DataFrame(columns=["acc_sd", "acc_bins"])
 
     beats = apply_filters(extract_beats(rows), **ibi_cfg)
-    ibi_rows = []
     if len(beats):
-        for m, b in beats.groupby(_floor(beats["t"], origin)):
-            value, _ = rmssd(b, ibi_cfg.get("min_pairs", 10))
-            ibi_rows.append({"minute": m, "rmssd": value, "ibi_n": len(b), "ibi_valid_ratio": float(b["valid"].mean())})
-    ibi_g = pd.DataFrame(ibi_rows, columns=["minute", "rmssd", "ibi_n", "ibi_valid_ratio"]).set_index("minute")
+        ibi_g = beats.groupby(_floor(beats["t"], origin)).agg(ibi_n=("valid", "size"), ibi_valid_ratio=("valid", "mean"))
+        ibi_g["ibi_valid_ratio"] = ibi_g["ibi_valid_ratio"].astype(float)
+        ibi_g = ibi_g.join(minute_rmssd(beats, ibi_cfg.get("min_pairs", 10), origin).rename("rmssd"), how="outer")
+    else:
+        ibi_g = pd.DataFrame(columns=["rmssd", "ibi_n", "ibi_valid_ratio"])
 
     temp_obj = pd.to_numeric(rows["temp_object"], errors="coerce") if "temp_object" in rows else pd.Series(np.nan, index=rows.index)
     temp_st = pd.to_numeric(rows["temp_status"], errors="coerce") if "temp_status" in rows else pd.Series(np.nan, index=rows.index)
@@ -153,7 +162,15 @@ def window_features(rows: pd.DataFrame, ibi_cfg: dict, accel_cfg: dict,
     measured = ppg_sec.groupby(_floor(ppg_sec, origin)).count().rename("measured_s") if len(ppg_sec) else pd.Series(dtype=int, name="measured_s")
 
     row_min = _floor(rows["t"], origin)
-    minutes = pd.DatetimeIndex(row_min.unique()).sort_values()
+    # 센서 줄이 있는 첫 분 ~ 마지막 분을 빠짐없이 깐다. 줄이 없는 분(연결 끊김)도 행으로 남겨 "5분 중 3분" 같은
+    # 지속 규칙이 빠진 분을 건너뛰지 않게 한다 (PR #77 리뷰)
+    sensor_cols = [c for c in ("acc_x", "ppg_green", "ppg_green_status", "hr_device", "hr_device_status") if c in rows]
+    has_sensor = rows[sensor_cols].notna().any(axis=1)
+    if not has_sensor.any():
+        return pd.DataFrame(columns=COLUMNS)
+    sensor_min = row_min[has_sensor]
+    minutes = pd.date_range(sensor_min.min(), sensor_min.max(), freq="1min")
+    no_data = minutes.difference(pd.DatetimeIndex(sensor_min.unique()))
     w = (pd.DataFrame(index=minutes).join(hr_g).join(off).join(acc_g).join(ibi_g).join(temp_g).join(measured))
     w.index.name = "minute"
     w = w.reset_index()
@@ -180,7 +197,11 @@ def window_features(rows: pd.DataFrame, ibi_cfg: dict, accel_cfg: dict,
     w["hrr_pct"] = (w["hr_mean"] - w["hr_rest"]) / (w["hr_max"] - w["hr_rest"]) * 100
 
     reasons = []
+    empty = set(no_data)
     for r in w.itertuples(index=False):
+        if r.minute in empty:
+            reasons.append("no_data")
+            continue
         why = []
         if r.off_ratio >= st.off_wrist_ratio:
             why.append("off_wrist")

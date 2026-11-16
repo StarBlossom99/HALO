@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from resilience.config import SetOverride, find_participant, load_config
+from resilience.config import SetOverride, apply_label_fixes, find_participant, load_config
 from resilience.excel import write_sets
 from resilience.ibi import apply_filters, extract_beats
 from resilience.loader import Recording, load_csv, merge_recordings
@@ -153,12 +153,7 @@ def main(argv=None) -> int:
         if day is None:
             print(f"  [경고] 날짜 {date} 의 일차 매핑 없음 → config days 확인")
         fixes = [f for f in cfg.label_fixes if pid and f.pid == pid and f.date == date]
-        if fixes:
-            rows = rows.copy()
-            for f in fixes:
-                sel = (rows["t"] >= f.start) & (rows["t"] < f.end)
-                rows.loc[sel, "label_block"] = f.label
-                print(f"  [라벨 보정] {f.start:%H:%M:%S}–{f.end:%H:%M:%S} → '{f.label}' ({int(sel.sum()):,}줄, config label_fixes)")
+        rows = apply_label_fixes(rows, fixes, pid, date)
 
         beats = apply_filters(extract_beats(rows), **cfg.ibi)
         hr = hr_series(rows)

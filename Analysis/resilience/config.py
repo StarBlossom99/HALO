@@ -8,6 +8,8 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
+from .metrics import ACC_GRADE_EDGES
+
 EXCLUDE = "제외"
 
 
@@ -126,7 +128,8 @@ DEFAULTS = {
         "label_break_s": 60,  # 라벨 빈 줄이 이만큼 이어지면 같은 라벨이라도 블록을 나눔
         "battery_gap_s": 60,  # 마지막 배터리 값 ~ 세트 시작 사이에 이보다 긴 데이터 공백이 있으면 그 값은 버림
     },
-    "accel": {"bin_s": 10, "min_samples": 25, "movement_std": 60},
+    # grade_edges: 1분 구간 요약의 활동 등급 경계 (10초 SD 중앙값, resilience.metrics.ACC_GRADE_EDGES)
+    "accel": {"bin_s": 10, "min_samples": 25, "movement_std": 60, "grade_edges": list(ACC_GRADE_EDGES)},
     # main_days: 양식에 행이 미리 있는 본 수집 일차. 그 밖 일차(매일 한 세트)는 맨 아래에 행을 만듦
     # skip_days: 현황판에 쓰지 않는 일차 (D0 = 11-09 시범)
     "excel": {"sheet": "세트기록", "header_row": 4, "first_row": 5,
@@ -140,10 +143,19 @@ def _merge(defaults: dict, given: dict | None) -> dict:
     return out
 
 
+def local_path(path: Path) -> Path:
+    """config 옆의 개인 설정 파일 (config.yaml → config.local.yaml). .gitignore 의 *.local.yaml 이라 저장소에 안 올라간다."""
+    return path.with_name(f"{path.stem}.local{path.suffix}")
+
+
 def load_config(path: str | Path) -> Config:
     path = Path(path).resolve()
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     base = path.parent
+    # 참가자 생년 같은 개인정보는 config.local.yaml 에만 둔다 (PR #77 리뷰, CONTRIBUTING 6절). 같은 키는 로컬 값이 이긴다
+    local = local_path(path)
+    if local.exists():
+        raw.update(yaml.safe_load(local.read_text(encoding="utf-8")) or {})
 
     participants: dict[str, list[str]] = {}
     for pid, keys in (raw.get("participants") or {}).items():
@@ -184,6 +196,20 @@ def load_config(path: str | Path) -> Config:
         accel=_merge(DEFAULTS["accel"], raw.get("accel")),
         excel=_merge(DEFAULTS["excel"], raw.get("excel")),
     )
+
+
+def apply_label_fixes(rows: pd.DataFrame, fixes: list[LabelFix], pid: str | None, date: str) -> pd.DataFrame:
+    """config label_fixes 중 이 참가자·날짜 것만 [시작, 끝) 줄의 label_block 에 적용한다. 세트 분석(analyze.py)과
+    1분 구간 요약(window_features.py)이 같이 쓴다 (PR #77 리뷰: 한쪽만 고치면 같은 줄을 다른 라벨로 봄)."""
+    mine = [f for f in fixes if pid and f.pid == pid and f.date == date]
+    if not mine:
+        return rows
+    rows = rows.copy()
+    for f in mine:
+        sel = (rows["t"] >= f.start) & (rows["t"] < f.end)
+        rows.loc[sel, "label_block"] = f.label
+        print(f"  [라벨 보정] {f.start:%H:%M:%S}–{f.end:%H:%M:%S} → '{f.label}' ({int(sel.sum()):,}줄, config label_fixes)")
+    return rows
 
 
 def find_participant(cfg: Config, meta: dict, filename: str) -> str | None:
