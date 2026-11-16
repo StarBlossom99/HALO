@@ -54,6 +54,16 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT"/>
             </intent-filter>
         </service>
+        <!-- 10단계 관리자 워치 '확인' 수신(AlertReplyListenerService.kt). 관리자 폰은 상시 서비스가 없어 이 경로 하나만
+             매니페스트로 받는다. 센서 데이터는 지금처럼 실행 중 리스너(WatchLink)로 받는다. -->
+        <service
+            android:name=".AlertReplyListenerService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED"/>
+                <data android:host="*" android:path="/psafety/alert/cancel" android:scheme="wear"/>
+            </intent-filter>
+        </service>
         <receiver
             android:name=".BootReceiver"
             android:exported="true">

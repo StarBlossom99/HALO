@@ -66,9 +66,11 @@ public class WorkerStatusController {
 
     /**
      * PUT /api/worker/phase 요청. workEvent(누른 버튼)와 zoneId(근무 시작 설문의 구역)는 7단계부터 보내며 생략할 수 있다.
-     * 모르는 zoneId는 거절하지 않고 구역 없이 기록한다.
+     * 모르는 zoneId는 거절하지 않고 구역 없이 기록한다. scheduleId(근무 시작 때 받은 근무 시간표)는 10단계부터 근무 시작에
+     * 보내며, 모르는 번호도 거절하지 않고 시간표 없이 기록한다.
      */
-    record PhaseRequest(@NotNull WorkPhase phase, WorkEvent workEvent, Long zoneId, @NotNull Instant changedAt,
+    record PhaseRequest(@NotNull WorkPhase phase, WorkEvent workEvent, Long zoneId, Long scheduleId,
+            @NotNull Instant changedAt,
             @NotNull @Pattern(regexp = UUID_PATTERN) String clientEventId) {
     }
 
@@ -118,7 +120,8 @@ public class WorkerStatusController {
     public ApiResponse<PhaseResponse> reportPhase(@AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody PhaseRequest request) {
         boolean applied = service.reportPhase(Long.parseLong(jwt.getSubject()), request.phase(),
-                request.workEvent(), request.zoneId(), request.changedAt(), request.clientEventId());
+                request.workEvent(), request.zoneId(), request.scheduleId(), request.changedAt(),
+                request.clientEventId());
         return ApiResponse.ok(new PhaseResponse(applied));
     }
 

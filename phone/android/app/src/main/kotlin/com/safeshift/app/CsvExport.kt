@@ -38,6 +38,8 @@ object CsvExport {
         "hr_device" to "bpm", "hr_device_status" to "code",
         "ibi_list" to "ms", "ibi_status_list" to "code",
         "temp_object" to "degC", "temp_ambient" to "degC", "temp_status" to "code",
+        // 10단계 10-5 SpO2. 기존 앱 CSV와 같은 이름이다(CLAUDE.md "수집 생체 신호와 CSV 형식").
+        "spo2" to "%", "spo2_hr" to "bpm", "spo2_status" to "code",
         "battery" to "%", "charging" to "flag", "wear" to "flag",
         // '수집 기록' 화면의 라벨(CollectLabelStore). 기존 앱과 같은 이름이라 `Analysis/` 스크립트가 그대로 읽는다.
         "label_block" to "", "label_posture" to "", "memo" to "", "wrist" to "",
@@ -225,6 +227,7 @@ object CsvExport {
                         line["temp_ambient"] = c.number(3)
                         line["temp_status"] = status
                     }
+                    "spo2" -> { line["spo2"] = v1; line["spo2_hr"] = c.number(3); line["spo2_status"] = status }
                     "battery" -> { line["battery"] = v1; line["charging"] = c.number(3) }
                     "wear" -> line["wear"] = v1
                 }

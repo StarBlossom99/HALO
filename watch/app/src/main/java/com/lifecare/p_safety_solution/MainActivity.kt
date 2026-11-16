@@ -98,6 +98,8 @@ class MainActivity : AppCompatActivity(), SamsungHealthSensorManager.Listener {
         findViewById<TextView>(R.id.version_text).text =
             runCatching { "v${packageManager.getPackageInfo(packageName, 0).versionName}" }.getOrDefault("")
         logPermissionState()
+        // 10-4: 사용자가 측정을 켜 둔 채 서비스가 죽어 있으면(프로세스 종료 등) 앱을 여는 것만으로 되살린다.
+        if (SamsungTrackingService.startIfEnabled(this, "activity open")) renderToggle(forceRunning = true)
 
         toggleBtn.setOnClickListener {
             if (SamsungTrackingService.isRunning) {
@@ -129,12 +131,16 @@ class MainActivity : AppCompatActivity(), SamsungHealthSensorManager.Listener {
 
     private fun startTrackingService() {
         autoPermissionRetryUsed = false
+        // 10-4: '연동 시작'을 눌렀다는 의사를 남겨, 재부팅·프로세스 종료 뒤 되살리는 근거로 쓴다.
+        TrackingPrefs.setEnabled(this, true)
         ContextCompat.startForegroundService(this, Intent(this, SamsungTrackingService::class.java))
         statusText.text = "연동 중\n데이터 송신"
         renderToggle(forceRunning = true)
     }
 
     private fun stopTrackingService() {
+        // 10-4: '연동 해제'만 측정 의사를 지운다. 지운 뒤에는 재부팅·폰 메시지로 다시 켜지지 않는다.
+        TrackingPrefs.setEnabled(this, false)
         stopService(Intent(this, SamsungTrackingService::class.java))
         statusText.text = "연동 해제됨\n센서 중지"
         renderToggle(forceRunning = false)

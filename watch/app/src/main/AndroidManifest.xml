@@ -27,6 +27,11 @@
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_HEALTH" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 10단계 10-4: 재부팅 뒤 측정 서비스를 다시 켜는 BootReceiver용. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 10단계 10-1: 알림 진동과, 화면이 꺼져 있어도 켜지는 전체 화면 알림. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
     <application
         android:allowBackup="true"
@@ -68,5 +73,43 @@
                     android:scheme="wear" />
             </intent-filter>
         </service>
+
+        <!-- 10단계 폰 메시지 리스너. 측정 서비스가 죽어 있어도 폰의 ping·set_interval을 받아
+             측정을 되살린다(10-4). 경로는 정확히 일치하는 것만 받는다(pathPrefix로 하면
+             /psafety/samsung/set_interval_xxx 같은 다른 경로까지 받는다). -->
+        <service
+            android:name=".PhoneMessageListenerService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data android:host="*" android:path="/psafety/samsung/ping" android:scheme="wear" />
+                <data android:host="*" android:path="/psafety/samsung/set_interval" android:scheme="wear" />
+                <!-- 10-1: 알림 표시·닫기 -->
+                <data android:host="*" android:path="/psafety/alert/show" android:scheme="wear" />
+                <data android:host="*" android:path="/psafety/alert/dismiss" android:scheme="wear" />
+                <!-- 10-3: 로그인 역할 -->
+                <data android:host="*" android:path="/psafety/role" android:scheme="wear" />
+            </intent-filter>
+        </service>
+
+        <!-- 10-1: 전체 화면 알림 화면. 알림으로만 열리므로 외부에 열지 않고, 최근 앱 목록에도 남기지 않는다. -->
+        <activity
+            android:name=".AlertActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:turnScreenOn="true" />
+
+        <!-- 10단계 10-4: 재부팅·앱 업데이트 뒤 측정 서비스를 다시 켠다(사용자가 측정을 켜 둔 경우만). -->
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>
