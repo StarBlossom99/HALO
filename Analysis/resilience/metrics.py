@@ -195,6 +195,9 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
         m["baseline_ibi_ratio_valid"] = ratios(bb)["ratio_valid"]
         # IBI 심박 기준선 (11-12): RMSSD 와 같은 유효 박동(±20% 통과)으로 구한 평균 심박 = 60000 / 평균 IBI.
         # 워치 HR 은 삼성 알고리즘이 다듬은 값이라, 같은 박동으로 RMSSD·심박을 같이 보려고 따로 남긴다 (판정엔 아직 안 씀)
+        # 계산이 recovery_1min_hr_ibi(박동별 심박의 중앙값)와 다른 이유: 기준선은 90초 창의 "평균 심박"이라
+        # 창 안 박동 수 ÷ 시간과 같은 60000/평균 IBI 를 쓴다. 회복 1분은 ±5초 "한 지점 값"이라 박동 몇 개 중
+        # 튀는 1개에 덜 흔들리는 중앙값을 쓴다. 둘을 서로 빼서 비교 지표로 쓰려면 한쪽으로 맞춘 뒤 쓴다 (PR #72 리뷰)
         vb = bb[bb["valid"]]
         m["baseline_hr_ibi"] = 60000.0 / vb["ibi"].mean() if len(vb) >= 3 else np.nan
         accw = acc[(acc.index >= a) & (acc.index < b)]
@@ -285,6 +288,7 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
         # 회복 구간 박동은 시각으로만 고른다. 버튼보다 먼저 멈췄으면 버튼 전 박동(부하 라벨)도 회복이다
         bb = _between(beats, ra, rb)
         # IBI 심박 1분 (11-12): 워치 HR 과 같은 창(+60초 ±5초)의 유효 박동 60000/IBI 중앙값. 박동 3개 미만이면 빈칸
+        # (baseline_hr_ibi 는 90초 평균이라 60000/평균 IBI. 계산이 다른 이유는 그쪽 주석)
         ob = _between(bb, c - h, c + h)
         ob = ob[ob["valid"]]
         m["recovery_1min_hr_ibi"] = float((60000.0 / ob["ibi"]).median()) if len(ob) >= 3 else np.nan
