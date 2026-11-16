@@ -12,7 +12,7 @@ Future<void> exportVitalsCsv(BuildContext context) async {
   final day = await showDatePicker(
     context: context,
     initialDate: today,
-    // 폰 DB 보관 기간(임시 7일)보다 넉넉하게 고를 수 있게 둔다. 지워진 날은 '데이터 없음'으로 나온다.
+    // 폰 DB 보관 기간(3일)보다 넉넉하게 고를 수 있게 둔다. 지워진 날은 '데이터 없음'으로 나온다.
     firstDate: today.subtract(const Duration(days: 30)),
     lastDate: today,
     helpText: '내보낼 날짜',

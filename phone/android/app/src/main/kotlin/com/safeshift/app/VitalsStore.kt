@@ -47,8 +47,8 @@ object VitalsStore {
     /** 메타 키: 워치에 보낸 측정·휴식 일정. */
     const val KEY_SCHEDULE = "schedule"
 
-    // 보관 기간 7일(2026-11-10). 동의서(assets/consent/collection_consent.txt)에 같은 기간을 적었으므로 바꾸면 함께 고친다.
-    private const val RETENTION_MS = 7L * 24 * 60 * 60 * 1000
+    // 보관 기간 3일(2026-11-13 팀 결정, 2026-11-10 7일에서 줄임). 동의서(assets/consent/collection_consent.txt)에 같은 기간을 적었으므로 바꾸면 함께 고친다.
+    private const val RETENTION_MS = 3L * 24 * 60 * 60 * 1000
 
     // 청크 번호를 남기는 기간. 워치 보관 기간(12시간)보다 넉넉하게 둔다.
     private const val CHUNK_RETENTION_MS = 2L * 24 * 60 * 60 * 1000
