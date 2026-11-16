@@ -130,13 +130,15 @@ def rest_times(intervals: list[Interval]) -> list[pd.Timestamp]:
 
 
 def segments_from_labels(rows: pd.DataFrame, labels: dict, windows: dict | None = None,
-                         break_s: float = 60) -> list[Interval]:
+                         break_s: float = 60, exclude_at: list[pd.Timestamp] = ()) -> list[Interval]:
     """수집 데이터용: 계단 세트(resilience.sets.find_sets)의 블록을 모드로 바꾼다.
 
     - 세트 분석과 같은 규칙을 쓴다: labels.skip_memos·only_memos·load_memo 로 뺀 부하 블록(P1 아침 실내 자전거 등)과
       그 앞뒤 기준선·휴식, 세트에 들지 않은 블록은 넣지 않는다 (PR #77 리뷰)
     - 구간 끝은 그 블록 마지막 줄 시각 + 1ms 다. 다음 라벨 블록 시작까지 늘리지 않으므로 라벨을 끈 시간은 빈칸으로 남는다
     - 연속 세트가 이어받은 기준선은 한 번만 넣는다
+    - exclude_at: config set_overrides 의 '제외' 시각. 세트 분석과 같은 규칙(SetWindow.covers)으로 그 세트를 빼서,
+      불량 기준선이 뒤 분의 안정 심박이 되지 않게 한다 (PR #77 2차 리뷰)
     """
     win = {**DEFAULTS["windows"], **(windows or {})}
     sets, _ = find_sets(find_blocks(rows, break_s), labels, win)
@@ -144,6 +146,8 @@ def segments_from_labels(rows: pd.DataFrame, labels: dict, windows: dict | None 
     seen: set[int] = set()
     one_ms = pd.Timedelta(milliseconds=1)
     for sw in sets:
+        if any(sw.covers(at) for at in exclude_at):
+            continue
         for blk, seg in ((sw.baseline, BASELINE), (sw.load, WORK), (sw.rest, REST_WINDOW)):
             if blk is None or id(blk) in seen:
                 continue

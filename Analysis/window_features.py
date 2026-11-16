@@ -14,10 +14,10 @@
   .\\.venv\\Scripts\\python window_features.py data/weekend/2026-11-15 --shift-start 09:00 --shift-end 18:00
   (macOS: .venv/bin/python …)
 
-%HRR 은 config.local.yaml(git 제외) birth_years 의 생년으로 계산한다 (최대 심박 = 208 − 0.7 × 나이, Tanaka).
+%HRR 은 config local_config(config.local.yaml, git 제외)의 birth_years 의 생년으로 계산한다 (최대 심박 = 208 − 0.7 × 나이, Tanaka).
   예) Analysis/config.local.yaml
       birth_years:
-        P1: 19xx
+        P1: 2000   (예시 값)
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ import pandas as pd
 
 from analyze import collect_csvs, split_by_day
 from anomaly.features import WindowSettings, window_features
-from anomaly.schedule import SEGMENTS, day_schedule, rest_times, segments_from_labels
+from anomaly.schedule import SEGMENTS, ScheduleSettings, day_schedule, rest_times, segments_from_labels
 from resilience.config import apply_label_fixes, find_participant, load_config
 from resilience.loader import Recording, load_csv, merge_recordings
 
@@ -86,6 +86,11 @@ def main(argv: list[str] | None = None) -> int:
                          _hm(probe, args.shift_end) if args.shift_end else None)
         except ValueError as e:
             ap.error(f"시간표 옵션: {e}")
+        if args.shift_end:
+            span = _hm(probe, args.shift_end) - _hm(probe, args.shift_start)
+            if span > pd.Timedelta(minutes=ScheduleSettings().horizon_min):
+                ap.error(f"시간표 옵션: 근무 {args.shift_start}–{args.shift_end} 가 12시간을 넘음 "
+                         "(폰 DayPlan 은 근무 시작 + 12시간까지만 측정, PR #77 2차 리뷰)")
 
     cfg = load_config(args.config)
     files = collect_csvs(args.inputs)
@@ -111,7 +116,9 @@ def main(argv: list[str] | None = None) -> int:
     for (who, date), recs in sorted(groups.items()):
         rec = merge_recordings(recs)
         pid = who_pid[who]
-        rows = apply_label_fixes(rec.rows, cfg.label_fixes, pid, date)
+        rows, applied = apply_label_fixes(rec.rows, cfg.label_fixes, pid, date)
+        for f, n in applied:
+            print(f"  [라벨 보정] {f.start:%H:%M:%S}–{f.end:%H:%M:%S} → '{f.label}' ({n:,}줄, config label_fixes)")
         by = cfg.birth_years.get(pid) if pid else None
         print(f"\n=== {who} · {date} · {len(rows):,}줄 · 측정 {rec.meta.get('measure_times', '?')}")
         if args.shift_start:
@@ -124,11 +131,12 @@ def main(argv: list[str] | None = None) -> int:
                   f"n {args.work_min}분 / m {args.rest_min}분 · 휴식 {', '.join(f'{t:%H:%M}' for t in rest_times(intervals))}")
             origin = start
         else:
-            intervals = segments_from_labels(rows, cfg.labels, cfg.windows, cfg.quality.get("label_break_s", 60))
-            print(f"  라벨로 모드 정함: 구간 {len(intervals)}개")
+            excl = [o.at for o in cfg.set_overrides if pid and o.pid == pid and o.date == date and o.exclude]
+            intervals = segments_from_labels(rows, cfg.labels, cfg.windows, cfg.quality.get("label_break_s", 60), excl)
+            print(f"  라벨로 모드 정함: 구간 {len(intervals)}개" + (f" (set_overrides 제외 세트 {len(excl)}개 뺌)" if excl else ""))
             origin = None
         if by is None:
-            print("  [경고] 생년 없음 (config.local.yaml birth_years) → %HRR 빈칸")
+            print("  [경고] 생년 없음 (config local_config 의 birth_years) → %HRR 빈칸")
         w = window_features(rows, cfg.ibi, cfg.accel, ws, intervals=intervals, birth_year=by, origin=origin)
         if w.empty:
             print("  [경고] 1분 행 없음")

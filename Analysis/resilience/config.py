@@ -77,7 +77,8 @@ class Config:
     reports_dir: Path
     days: dict[str, str] = field(default_factory=dict)  # "2026-11-10" -> "D1"
     participants: dict[str, list[str]] = field(default_factory=dict)  # "P1" -> ["4ad4965f"]
-    birth_years: dict[str, int] = field(default_factory=dict)  # "P1" -> 1989 (1분 요약 %HRR 의 나이, 11-16)
+    # 참가자 → 출생연도. %HRR(HRmax = 208 − 0.7 × 나이) 계산용. 개인정보라 git 에서 빠지는 local_config 에 둔다
+    birth_years: dict[str, int] = field(default_factory=dict)
     day_overrides: dict[str, dict[str, str]] = field(default_factory=dict)  # "P2" -> {"2026-11-10": "D1"}
     set_overrides: list[SetOverride] = field(default_factory=list)
     label_fixes: list[LabelFix] = field(default_factory=list)
@@ -143,19 +144,34 @@ def _merge(defaults: dict, given: dict | None) -> dict:
     return out
 
 
-def local_path(path: Path) -> Path:
-    """config 옆의 개인 설정 파일 (config.yaml → config.local.yaml). .gitignore 의 *.local.yaml 이라 저장소에 안 올라간다."""
-    return path.with_name(f"{path.stem}.local{path.suffix}")
+def _birth_years(raw: dict, base: Path, participants: dict[str, list[str]]) -> dict[str, int]:
+    """config 의 birth_years 에 local_config 파일(있으면)의 birth_years 를 덮어 합친다.
+    local_config 는 config 폴더 기준 경로이고, 파일이 없으면 출생연도 없이 진행한다 (%HRR 빈칸)."""
+    given = dict(raw.get("birth_years") or {})
+    local = raw.get("local_config")
+    if local:
+        lp = base / str(local)
+        if lp.exists():
+            given.update((yaml.safe_load(lp.read_text(encoding="utf-8")) or {}).get("birth_years") or {})
+    out: dict[str, int] = {}
+    for pid, y in given.items():
+        pid = str(pid)
+        try:
+            year = int(y)
+        except (TypeError, ValueError):
+            raise ValueError(f"birth_years {pid}: '{y}' — 출생연도는 2000 처럼 숫자로") from None
+        if not 1900 <= year <= 2100:
+            raise ValueError(f"birth_years {pid}: {year} — 출생연도 범위 밖")
+        if participants and pid not in participants:
+            raise ValueError(f"birth_years: 참가자 {pid} 가 participants 에 없음")
+        out[pid] = year
+    return out
 
 
 def load_config(path: str | Path) -> Config:
     path = Path(path).resolve()
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     base = path.parent
-    # 참가자 생년 같은 개인정보는 config.local.yaml 에만 둔다 (PR #77 리뷰, CONTRIBUTING 6절). 같은 키는 로컬 값이 이긴다
-    local = local_path(path)
-    if local.exists():
-        raw.update(yaml.safe_load(local.read_text(encoding="utf-8")) or {})
 
     participants: dict[str, list[str]] = {}
     for pid, keys in (raw.get("participants") or {}).items():
@@ -163,10 +179,8 @@ def load_config(path: str | Path) -> Config:
             continue
         participants[str(pid)] = [str(k) for k in (keys if isinstance(keys, list) else [keys])]
 
-    birth_years = {str(pid): int(y) for pid, y in (raw.get("birth_years") or {}).items() if y is not None}
-    for pid in birth_years:
-        if participants and pid not in participants:
-            raise ValueError(f"birth_years: 참가자 {pid} 가 participants 에 없음")
+    # 출생연도는 local_config(git 제외)의 birth_years 만 합친다. 다른 키는 읽지 않는다 (PR #77 2차 리뷰)
+    birth_years = _birth_years(raw, base, participants)
 
     day_overrides = {str(pid): {str(k): str(v) for k, v in (d or {}).items()}
                      for pid, d in (raw.get("day_overrides") or {}).items()}
@@ -198,18 +212,21 @@ def load_config(path: str | Path) -> Config:
     )
 
 
-def apply_label_fixes(rows: pd.DataFrame, fixes: list[LabelFix], pid: str | None, date: str) -> pd.DataFrame:
+def apply_label_fixes(rows: pd.DataFrame, fixes: list[LabelFix], pid: str | None,
+                      date: str) -> tuple[pd.DataFrame, list[tuple[LabelFix, int]]]:
     """config label_fixes 중 이 참가자·날짜 것만 [시작, 끝) 줄의 label_block 에 적용한다. 세트 분석(analyze.py)과
-    1분 구간 요약(window_features.py)이 같이 쓴다 (PR #77 리뷰: 한쪽만 고치면 같은 줄을 다른 라벨로 봄)."""
+    1분 구간 요약(window_features.py)이 같이 쓴다 (PR #77 리뷰). 고르는 규칙은 여기 한 곳에만 둔다.
+    돌려주는 값: (보정한 줄, [(적용한 보정, 바뀐 줄 수)]). 출력은 부르는 쪽이 한다."""
     mine = [f for f in fixes if pid and f.pid == pid and f.date == date]
     if not mine:
-        return rows
+        return rows, []
     rows = rows.copy()
+    applied = []
     for f in mine:
         sel = (rows["t"] >= f.start) & (rows["t"] < f.end)
         rows.loc[sel, "label_block"] = f.label
-        print(f"  [라벨 보정] {f.start:%H:%M:%S}–{f.end:%H:%M:%S} → '{f.label}' ({int(sel.sum()):,}줄, config label_fixes)")
-    return rows
+        applied.append((f, int(sel.sum())))
+    return rows, applied
 
 
 def find_participant(cfg: Config, meta: dict, filename: str) -> str | None:

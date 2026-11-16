@@ -234,9 +234,20 @@ def test_apply_label_fixes_shared_helper():
     t = pd.date_range("2026-11-12 09:00", periods=10, freq="1s")
     rows = pd.DataFrame({"t": t, "label_block": "안정 앉음"})
     fix = parse_label_fix("P1 2026-11-12 09:00:03 09:00:06 기타")
-    out = apply_label_fixes(rows, [fix], "P1", "2026-11-12")
+    other = parse_label_fix("P2 2026-11-12 09:00:03 09:00:06 기타")
+    out, applied = apply_label_fixes(rows, [fix, other], "P1", "2026-11-12")
     assert list(out["label_block"].iloc[2:7]) == ["안정 앉음", "기타", "기타", "기타", "안정 앉음"]
-    assert apply_label_fixes(rows, [fix], "P2", "2026-11-12") is rows    # 다른 참가자 보정은 안 씀
+    assert applied == [(fix, 3)]                                         # 고른 보정과 바뀐 줄 수를 돌려줌
+    same, none = apply_label_fixes(rows, [fix], "P2", "2026-11-12")
+    assert same is rows and none == []                                   # 다른 참가자 보정은 안 씀
+
+
+def test_label_segments_skip_excluded_sets(tmp_path):
+    # set_overrides '제외' 세트는 세트 분석처럼 모드를 받지 않아, 그 기준선이 뒤 분의 안정 심박이 되지 않는다
+    rec = load_csv(make_csv(tmp_path / "s.csv", starts=("09:00:00", "11:00:00")))
+    iv = segments_from_labels(rec.rows, DEFAULTS["labels"], exclude_at=[pd.Timestamp("2026-11-10 09:05")])
+    assert [i.segment for i in iv] == [BASELINE, WORK, REST_WINDOW]
+    assert all(i.start >= pd.Timestamp("2026-11-10 11:00") for i in iv)
 
 
 # ---------------------------------------------------------------- 1분 격자·no_data (PR #77 리뷰)
@@ -256,17 +267,56 @@ def test_minute_grid_has_no_holes():
 # ---------------------------------------------------------------- 설정 (PR #77 리뷰)
 
 def test_grade_edges_from_config():
-    ws = WindowSettings.from_config({**DEFAULTS["accel"], "grade_edges": [10, 20]})
+    accel = {**DEFAULTS["accel"], "grade_edges": [10, 20]}
+    ws = WindowSettings.from_config(accel)
     assert ws.grade_edges == (10.0, 20.0)
     w = window_features(_still_rows(), DEFAULTS["ibi"], DEFAULTS["accel"], ws)
     assert w["grade"].iloc[0] == 1     # 정지 흔들림 SD ≈ 10 이상 → 경계를 낮추면 가벼움
+    # settings 를 생략해도 accel_cfg 의 경계를 따른다
+    assert window_features(_still_rows(), DEFAULTS["ibi"], accel)["grade"].iloc[0] == 1
+
+
+@pytest.mark.parametrize("edges", [[300, 60], [60], [60, 60]])
+def test_grade_edges_rejects_bad_values(edges):
+    with pytest.raises(ValueError):
+        WindowSettings.from_config({**DEFAULTS["accel"], "grade_edges": edges})
+
+
+def test_temperature_only_minute_is_not_no_data():
+    a = _still_rows()
+    t = pd.DataFrame({"t": [pd.Timestamp("2026-11-12 09:01:20")], "temp_object": ["33.0"], "temp_status": ["0"],
+                      "ibi_list": [""], "ibi_status_list": [""], "label_block": [""]})
+    b = _still_rows()
+    b["t"] = b["t"] + pd.Timedelta(minutes=2)
+    w = window_features(pd.concat([a, t, b], ignore_index=True), DEFAULTS["ibi"], DEFAULTS["accel"])
+    row = w[w["minute"] == pd.Timestamp("2026-11-12 09:01")].iloc[0]
+    assert row["reason"] != "no_data" and row["temp_n"] == 1
+
+
+def test_all_invalid_ibi_keeps_ibi_columns():
+    # 유효 IBI 가 0개여도 빈 RMSSD 가 시각 인덱스라 ibi_n·ibi_valid_ratio 가 분 격자에 붙는다
+    rows = _still_rows()
+    sec = rows["t"].dt.microsecond == 0
+    rows.loc[sec, "ibi_list"] = "800;820;800;820"
+    rows.loc[sec, "ibi_status_list"] = "-1;-1;-1;-1"
+    assert isinstance(minute_rmssd(pd.DataFrame({"t": [], "ibi": [], "seq": [], "seg": [], "valid": []}).astype(
+        {"valid": bool}), 10).index, pd.DatetimeIndex)
+    w = window_features(rows, DEFAULTS["ibi"], DEFAULTS["accel"])
+    assert w["ibi_n"].iloc[0] > 0 and w["ibi_valid_ratio"].iloc[0] == 0 and pd.isna(w["rmssd"].iloc[0])
 
 
 def test_birth_years_from_local_config(tmp_path):
-    (tmp_path / "config.yaml").write_text("participants:\n  P1: ['abcd1234']\n", encoding="utf-8")
-    assert load_config(tmp_path / "config.yaml").birth_years == {}
-    (tmp_path / "config.local.yaml").write_text("birth_years:\n  P1: 1990\n", encoding="utf-8")
-    assert load_config(tmp_path / "config.yaml").birth_years == {"P1": 1990}
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("participants:\n  P1: ['abcd1234']\nlocal_config: config.local.yaml\n", encoding="utf-8")
+    assert load_config(cfg).birth_years == {}
+    local = tmp_path / "config.local.yaml"
+    # 로컬 파일에서는 birth_years 만 읽는다: 다른 키(labels 등)는 무시
+    local.write_text("birth_years:\n  P1: 1990\nlabels:\n  skip_memos: [계단]\n", encoding="utf-8")
+    got = load_config(cfg)
+    assert got.birth_years == {"P1": 1990} and got.labels["skip_memos"] == []
+    local.write_text("birth_years:\n  P1: 19xx\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="숫자"):
+        load_config(cfg)
 
 
 def test_minute_rmssd_origin_and_boundary_pairs():

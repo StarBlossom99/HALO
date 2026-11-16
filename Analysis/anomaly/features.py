@@ -27,7 +27,7 @@ IBI 필터·가속도 SD 는 회복 지표 분석(resilience)과 같은 함수·
   measured_s     그 분 안에서 PPG 줄이 들어온 초 수 (측정 휴식 15초·끊김을 가린다)
   label          구간에서 가장 많은 label_block (참고용, 판정에 쓰지 않음)
   reason         분석 제외 사유(';' 구분). 빈 문자열이면 사용 가능
-                   no_data    그 분에 센서 줄(가속도·PPG·HR)이 하나도 없음 (연결 끊김·배터리 같은 부가 줄만 옴). 다른 사유는 안 붙임
+                   no_data    그 분에 센서 줄(가속도·PPG·HR·피부 온도)이 하나도 없음 (연결 끊김·배터리 같은 부가 줄만 옴). 다른 사유는 안 붙임
                    off_wrist  그 분 HR 줄의 절반 이상이 status −3(미착용)
                    acc_few    10초 가속도 칸이 모자라 등급을 정할 수 없음
                    hr_few     유효 HR 이 hr_min_samples 개 미만
@@ -63,11 +63,16 @@ class WindowSettings:
     off_wrist_ratio: float = 0.5      # 그 분 HR 줄 중 status −3 이 이 비율 이상이면 미착용
     temp_ok_status: int = 0           # 피부 온도 유효 상태 코드 (step-plan 13단계 신호 품질)
 
+    def __post_init__(self):
+        e = self.grade_edges
+        if len(e) != 2 or not float(e[0]) < float(e[1]):
+            raise ValueError(f"grade_edges {list(e)}: [정지 상한, 가벼움 상한] 두 값이고 앞 값 < 뒤 값이어야 함 (예: [60, 300])")
+        self.grade_edges = (float(e[0]), float(e[1]))
+
     @classmethod
     def from_config(cls, accel_cfg: dict, **kw) -> "WindowSettings":
         """config accel.grade_edges 를 읽는다 (없으면 기본 경계)."""
-        edges = accel_cfg.get("grade_edges") or ACC_GRADE_EDGES
-        return cls(grade_edges=(float(edges[0]), float(edges[1])), **kw)
+        return cls(grade_edges=tuple(accel_cfg.get("grade_edges") or ACC_GRADE_EDGES), **kw)
 
 
 def tanaka_hr_max(age: float) -> float:
@@ -126,7 +131,7 @@ def window_features(rows: pd.DataFrame, ibi_cfg: dict, accel_cfg: dict,
     birth_year: 생년. 없으면 hr_max·hrr_pct 가 빈칸
     origin: 1분 칸을 나누는 기준 시각 (근무 시작). 없으면 시계 분. origin 이전 줄은 쓰지 않는다
     """
-    st = settings or WindowSettings()
+    st = settings or WindowSettings.from_config(accel_cfg)   # settings 를 안 주면 accel_cfg 의 grade_edges
     if origin is not None:
         origin = pd.Timestamp(origin)
         rows = rows[rows["t"] >= origin]
@@ -164,8 +169,9 @@ def window_features(rows: pd.DataFrame, ibi_cfg: dict, accel_cfg: dict,
     row_min = _floor(rows["t"], origin)
     # 센서 줄이 있는 첫 분 ~ 마지막 분을 빠짐없이 깐다. 줄이 없는 분(연결 끊김)도 행으로 남겨 "5분 중 3분" 같은
     # 지속 규칙이 빠진 분을 건너뛰지 않게 한다 (PR #77 리뷰)
+    # 피부 온도 줄만 온 분(측정 쉼)도 센서 줄이 있는 분이다 (PR #77 2차 리뷰)
     sensor_cols = [c for c in ("acc_x", "ppg_green", "ppg_green_status", "hr_device", "hr_device_status") if c in rows]
-    has_sensor = rows[sensor_cols].notna().any(axis=1)
+    has_sensor = rows[sensor_cols].notna().any(axis=1) | temp_obj.notna()
     if not has_sensor.any():
         return pd.DataFrame(columns=COLUMNS)
     sensor_min = row_min[has_sensor]

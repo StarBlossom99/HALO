@@ -60,6 +60,11 @@ class SetWindow:
     def end(self) -> pd.Timestamp:
         return self.recovery_win[1] if self.recovery_win else self.load_win[1]
 
+    def covers(self, at: pd.Timestamp) -> bool:
+        """config set_overrides 의 시각(분까지)이 이 세트 시작 ~ 끝 안인가. 세트 분석(analyze.assign_ids)과
+        1분 요약(anomaly.schedule.segments_from_labels)이 같은 규칙으로 세트를 고른다."""
+        return self.start.floor("min") <= at <= self.end
+
 
 def find_blocks(rows: pd.DataFrame, break_s: float = 60) -> list[Block]:
     """라벨이 빈 줄은 건너뛰되, 빈 줄이 break_s 초 이상 이어지면(라벨을 끈 것) 같은 라벨이라도 블록을 나눈다.

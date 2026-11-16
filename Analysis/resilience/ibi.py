@@ -104,14 +104,15 @@ def minute_rmssd(beats: pd.DataFrame, min_pairs: int, origin: pd.Timestamp | Non
     """1분 칸마다 RMSSD (index = 칸 시작). 같은 연속 구간 안에서 원래 순서상 이웃한 유효 박동 쌍을 쓰고,
     쌍은 뒤 박동 시각의 칸에 넣는다 (분 경계에 걸친 쌍도 버리지 않음). 쌍이 min_pairs 미만인 칸은 뺀다.
     origin 을 주면 그 시각부터 1분씩, 없으면 시계 분. 1분 구간 요약·주말 시범이 같이 쓴다 (PR #77 리뷰)."""
+    empty = pd.Series(dtype=float, index=pd.DatetimeIndex([]))   # 빈 결과도 시각 인덱스 (분 격자 join 용, PR #77 2차 리뷰)
     v = beats[beats["valid"]].sort_values("seq")
     if v.empty:
-        return pd.Series(dtype=float)
+        return empty
     d = v["ibi"].diff()
     adjacent = (v["seq"].diff() == 1) & (v["seg"].diff() == 0)
     pairs = pd.Series(d[adjacent].to_numpy() ** 2, index=pd.DatetimeIndex(v.loc[adjacent, "t"].to_numpy()))
     if pairs.empty:
-        return pd.Series(dtype=float)
+        return empty
     g = pairs.sort_index().resample("1min", origin=origin if origin is not None else "start_day")
     out = np.sqrt(g.mean())
     return out[g.count() >= min_pairs]
