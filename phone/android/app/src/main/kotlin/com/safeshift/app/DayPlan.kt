@@ -11,7 +11,8 @@ import org.json.JSONObject
  * - 기준선: S ~ S+2, 연속 측정 + 원시 PPG
  * - 작업: 측정 105초 / 쉼 15초 반복, 원시 PPG 보내지 않음(센서는 켬)
  * - 휴식 창: 휴식 예정 시각 T(= 주기 시작 + n)의 T−2 ~ T+7, 연속 측정 + 원시 PPG
- * - 휴식 후반: T+7 ~ T+m, 작업과 같은 측정(10-5에서 T+7에 SpO2를 넣음)
+ * - SpO2: T+7부터 45초, SpO2 온디맨드 한 번(10-5, 워치가 손목이 정지해 있을 때만 재고 실패해도 다시 재지 않음)
+ * - 휴식 후반: T+7:45 ~ T+m, 작업과 같은 측정
  * - 점심: S+240부터 60분, 작업과 같은 측정(차고 있으면 최소 안전선 감시). 점심 뒤 n 주기를 새로 시작한다.
  *   휴식 창 끝(T+7)이 점심 시작을 넘는 휴식은 건너뛴다.
  * - 끝: S+12시간부터 센서 없음. 근무 종료를 누르면 폰이 센서 없는 set_schedule을 보내 그 전에 멈춘다.
@@ -30,6 +31,9 @@ object DayPlan {
     const val WINDOW_BEFORE_MIN = 2
     const val WINDOW_AFTER_MIN = 7
     const val HORIZON_MIN = 12 * 60
+
+    // SpO2 구간 길이(초). SDK 온디맨드 측정은 약 30초 걸린다(CLAUDE.md "Sensor SDK 참고 사항").
+    const val SPO2_SECONDS = 45
 
     // 워치가 켜는 센서 목록. 워치 SamsungTrackingService.KNOWN_SENSORS 안의 이름이다.
     private val SENSORS = listOf("ppg", "temp_c", "acc", "hr")
@@ -55,8 +59,10 @@ object DayPlan {
         val lunchStart = params.lunchStartMinutes
         val lunchEnd = lunchStart + params.lunchMinutes
         val out = mutableListOf<Pair<Int, Segment>>()
-        fun add(minute: Int, name: String, mode: String, raw: Boolean) {
-            out += minute to Segment(startMs + minute * minuteMs, name, mode, raw)
+        // [seconds]는 그 분에서 더 지난 실제 초다(SpO2 45초 뒤 휴식 후반). SpO2 측정 시간은 줄일 수 없어 압축 시험에서도
+        // 줄이지 않는다(실제 시간표에서는 같은 값).
+        fun add(minute: Int, name: String, mode: String, raw: Boolean, seconds: Int = 0) {
+            out += minute to Segment(startMs + minute * minuteMs + seconds * 1000L, name, mode, raw)
         }
         add(0, "baseline", "cont", true)
         add(BASELINE_MIN, "work", "oper", false)
@@ -74,7 +80,8 @@ object DayPlan {
             }
             if (t - WINDOW_BEFORE_MIN >= HORIZON_MIN) break
             add(t - WINDOW_BEFORE_MIN, "restWindow", "cont", true)
-            add(t + WINDOW_AFTER_MIN, "restLate", "oper", false)
+            add(t + WINDOW_AFTER_MIN, "spo2", "spo2", false)
+            add(t + WINDOW_AFTER_MIN, "restLate", "oper", false, SPO2_SECONDS)
             val next = t + m
             // 휴식이 점심 시작 무렵에 끝나면 다음 작업 대신 점심이 온다.
             if (!lunchDone && next >= lunchStart) {
@@ -116,6 +123,8 @@ object DayPlan {
             .put("oper", JSONArray().put(step("measure", MEASURE_MS, SENSORS)).put(step("rest", REST_MS, emptyList())))
             .put("cont", JSONArray().put(step("window", MINUTE, SENSORS)))
             .put("idle", JSONArray().put(step("idle", MINUTE, emptyList())))
+            // SpO2: 광학 센서끼리 간섭하므로 PPG는 끄고 가속도·HR만 함께 켠다.
+            .put("spo2", JSONArray().put(step("spo2", SPO2_SECONDS * 1000L, listOf("spo2", "acc", "hr"))))
     }
 
     /** CSV 첫 줄 등에 남길 요약. 예: `day plan 50/10` */

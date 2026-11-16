@@ -176,6 +176,21 @@ object VitalsStore {
     }
 
     /** 메타 정보 [key]를 [value]로 남긴다. 마지막 값과 같으면 쓰지 않는다. */
+    /**
+     * [sinceMs] 이후 마지막으로 측정이 끝난(상태 2, 값 > 0) SpO2의 (값, 측정 시각). 없으면 null(10단계 10-5).
+     * 앱이 다시 켜져도 '내 상태' SpO2 카드가 다음 휴식까지 비지 않게 한다. 실패하면 null이다.
+     */
+    fun lastSpo2Success(context: Context, sinceMs: Long): Pair<Double, Long>? = try {
+        database(context).rawQuery(
+            "SELECT v1, measured_at FROM $TABLE WHERE type = 'spo2' AND status = 2 AND v1 > 0 AND measured_at >= ? " +
+                "ORDER BY measured_at DESC LIMIT 1",
+            arrayOf(sinceMs.toString()),
+        ).use { c -> if (c.moveToFirst()) c.getDouble(0) to c.getLong(1) else null }
+    } catch (e: Exception) {
+        Log.w(TAG, "last spo2 read failed", e)
+        null
+    }
+
     fun logMeta(context: Context, key: String, value: String) {
         try {
             val database = database(context)

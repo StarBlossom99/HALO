@@ -67,6 +67,17 @@ class DayPlanTest {
     }
 
     @Test
+    fun spo2SegmentStartsAtRestPlusSevenForFortyFiveSeconds() {
+        // 10-5: 휴식 T + 7분에 SpO2 45초, 그 뒤 휴식 후반. 50/10의 첫 휴식 T = 0:50 → SpO2 0:57:00, 휴식 후반 0:57:45.
+        val segs = DayPlan.segments(start, DayPlan.Params(50, 10))
+        val spo2 = segs.first { it.name == "spo2" }
+        val late = segs.first { it.name == "restLate" }
+        assertEquals(start + 57 * 60_000L, spo2.at)
+        assertEquals(spo2.at + 45_000L, late.at)
+        assertEquals("spo2", spo2.mode)
+    }
+
+    @Test
     fun jsonHasModesAndSameIdForSameShift() {
         val p = DayPlan.Params(60, 15)
         val json = JSONObject(DayPlan.json(start, p))

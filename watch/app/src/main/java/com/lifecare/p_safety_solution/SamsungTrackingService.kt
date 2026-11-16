@@ -507,7 +507,19 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         if (index < 0) return (plan.segments.first().at - now).coerceAtLeast(MIN_SEGMENT_WAIT_MS)
         if (index != segmentIndex) {
             val segment = plan.segments[index]
-            val json = plan.stepsJson(segment)
+            finishSpo2Attempt()
+            var json = plan.stepsJson(segment)
+            // 10-5: SpO2는 손목이 정지해 있을 때만 잰다. 움직이면 이번 휴식은 건너뛰고 다시 시도하지 않는다
+            // (2026-11-13 결정). 건너뛴 구간은 SpO2 대신 연속 측정(원시 PPG는 보내지 않음)이다.
+            if (segment.mode == MODE_SPO2) {
+                if (isStill()) {
+                    spo2Attempt = Spo2Attempt()
+                    WatchLifecycleLog.log(applicationContext, "SPO2_START")
+                } else {
+                    json = SPO2_SKIP_STEPS
+                    WatchLifecycleLog.log(applicationContext, "SPO2_SKIPPED moving")
+                }
+            }
             val steps = json?.let { parseSchedule(it) }
             if (json != null && steps != null) {
                 segmentIndex = index
@@ -518,6 +530,26 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         }
         val next = plan.segments.getOrNull(index + 1) ?: return HOURLY_CHECK_MS
         return (next.at - now).coerceAtLeast(MIN_SEGMENT_WAIT_MS)
+    }
+
+    /** SpO2 한 번의 결과. 값은 남기지 않고 표본 수·마지막 상태·성공 여부만 센다(성공률 기록용). */
+    private class Spo2Attempt {
+        var samples = 0
+        var lastStatus: Int? = null
+        var success = false
+        // 성공해서 SpO2 센서를 일찍 껐는지. 한 번만 끈다.
+        var stopped = false
+    }
+
+    // 지금 재고 있는 SpO2. SpO2 구간이 끝나 다음 구간으로 넘어갈 때 결과를 남기고 비운다.
+    @Volatile
+    private var spo2Attempt: Spo2Attempt? = null
+
+    /** SpO2 구간이 끝났으면 결과를 남긴다. 성공은 측정 완료(상태 2)이고 값이 있는 표본이 하나라도 있는 것이다. */
+    private fun finishSpo2Attempt() {
+        val attempt = spo2Attempt ?: return
+        spo2Attempt = null
+        WatchLifecycleLog.log(applicationContext, "SPO2_RESULT success=${attempt.success} samples=${attempt.samples} lastStatus=${attempt.lastStatus}")
     }
 
     /** 폰이 보낸 하루 시간표. 같은 id면(재연결 때 다시 보냄) 이어서 돌고, 다르면 저장하고 지금 구간부터 시작한다. */
@@ -546,6 +578,7 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
     /** 하루 시간표를 끝낸다(근무 종료의 set_schedule). 원시 PPG는 예전처럼 늘 보낸다. */
     private fun clearDayPlan(reason: String) {
         if (dayPlan == null) return
+        finishSpo2Attempt()
         WatchLifecycleLog.log(applicationContext, "DAY_PLAN_CLEARED ${dayPlan?.id} reason=$reason")
         dayPlan = null
         segmentIndex = -1
@@ -796,6 +829,25 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
      * trigger a 10s ANR ("Input dispatching timed out"). Buffering collapses the whole burst into
      * one message per [FLUSH_INTERVAL_MS], same as the other high-frequency streams. */
     override fun onSpo2Batch(samples: List<SamsungHealthSensorManager.Spo2Sample>) {
+        // 10-5: 하루 시간표의 SpO2 시도 결과를 센다(값은 남기지 않음).
+        spo2Attempt?.let { attempt ->
+            attempt.samples += samples.size
+            samples.lastOrNull()?.let { attempt.lastStatus = it.status }
+            if (samples.any { it.status == SPO2_STATUS_COMPLETED && it.spo2 > 0 }) attempt.success = true
+            // 측정이 끝났으면 남은 구간 동안 SpO2를 켜 두지 않는다(2026-11-16 실기기: 끝난 뒤에도 초당 약 77개 표본이
+            // 계속 나와 폰 저장량·배터리를 썼다). 남은 시간은 SpO2를 뺀 연속 측정이다.
+            if (attempt.success && !attempt.stopped) {
+                attempt.stopped = true
+                handler.post {
+                    guarded("spo2 done") {
+                        if (spo2Attempt === attempt) {
+                            parseSchedule(SPO2_SKIP_STEPS)?.let { startSchedule(SPO2_SKIP_STEPS, it) }
+                            WatchLifecycleLog.log(applicationContext, "SPO2_DONE samples=${attempt.samples}")
+                        }
+                    }
+                }
+            }
+        }
         buffer(spo2Buffer, samples)
     }
 
@@ -890,6 +942,11 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         // 10단계 하루 시간표 저장 키와 구간 대기 시간.
         private const val KEY_DAY_PLAN = "day_plan_json"
         private const val MIN_SEGMENT_WAIT_MS = 1_000L
+        // 10-5 SpO2 구간 이름과, 움직여서 건너뛸 때 대신 쓰는 연속 측정. 측정 완료 상태는 SDK SpO2Set.STATUS 2다.
+        private const val MODE_SPO2 = "spo2"
+        private const val SPO2_STATUS_COMPLETED = 2
+        private const val SPO2_SKIP_STEPS =
+            "{\"steps\":[{\"name\":\"spo2_skip\",\"ms\":45000,\"sensors\":[\"ppg\",\"temp_c\",\"acc\",\"hr\"]}]}"
         private const val HOURLY_CHECK_MS = 60 * 60_000L
         private const val ACTION_REST_END = "com.lifecare.p_safety_solution.REST_END"
         private const val REST_RELEASE_DELAY_MS = 3_000L

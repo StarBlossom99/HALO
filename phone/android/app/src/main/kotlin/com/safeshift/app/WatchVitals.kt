@@ -32,6 +32,8 @@ object WatchVitals {
     private const val PATH_ACC = "/psafety/samsung/acc"
     private const val PATH_HR_DEVICE = "/psafety/samsung/hr_device"
     private const val PATH_TEMPERATURE = "/psafety/samsung/temperature"
+    // 10단계 10-5: 휴식마다 한 번 재는 SpO2(워치 SamsungHealthSensorManager.Spo2Sample).
+    private const val PATH_SPO2 = "/psafety/samsung/spo2"
     private const val PATH_BATTERY = "/psafety/samsung/battery"
     private const val PATH_WEAR = "/psafety/samsung/wear"
     private const val PATH_WATCH_INFO = "/psafety/samsung/watch_info"
@@ -41,6 +43,8 @@ object WatchVitals {
     internal const val HR_STATUS_VALID = 1
     internal const val TEMP_STATUS_VALID = 0
     private const val IBI_STATUS_VALID = 0
+    // SpO2 측정 완료 상태(SDK SpO2Set.STATUS 2). 0은 계산 중, 음수는 움직임·신호 약함 등 실패다.
+    private const val SPO2_STATUS_VALID = 2
 
     // 이 범위 밖의 IBI(ms)는 상태 코드가 유효해도 버린다. Analysis/config.yaml의 `ibi`와 같은 값이다.
     private const val IBI_MIN_MS = 300.0
@@ -88,6 +92,14 @@ object WatchVitals {
         val shownAt: Long?
             get() = if (valid) validAt else sampleAt
 
+        /** 저장해 둔 마지막 유효 값을 되살린다(앱이 다시 켜졌을 때). 이미 더 새 값이 있으면 그대로 둔다. */
+        fun restore(savedValue: Double, measuredAt: Long) {
+            if ((validAt ?: Long.MIN_VALUE) >= measuredAt) return
+            value = savedValue
+            validAt = measuredAt
+            if ((sampleAt ?: Long.MIN_VALUE) < measuredAt) sampleAt = measuredAt
+        }
+
         /** 값을 모두 지운다. */
         fun clear() {
             value = null
@@ -116,6 +128,8 @@ object WatchVitals {
     private val hr = Signal(HR_STATUS_VALID)
     private val temperature = Signal(TEMP_STATUS_VALID)
     private val ibi = Signal(IBI_STATUS_VALID)
+    // SpO2는 실시간 신호가 아니라 마지막 성공 값과 그 시각만 보여 준다(10-5).
+    private val spo2 = Signal(SPO2_STATUS_VALID)
     // 아래 넷은 상태 엔진(StatusEngine)이 자기 스레드에서 읽으므로 @Volatile이다. 쓰기는 이 객체의 스레드에서만 한다.
     @Volatile
     internal var batteryPercent: Int? = null
@@ -173,6 +187,13 @@ object WatchVitals {
                 val info = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
                 VitalsStore.logMeta(appContext, VitalsStore.KEY_APP_VERSION, "${info.versionName}+${info.longVersionCode}")
             }.onFailure { Log.w(TAG, "app version lookup failed", it) }
+            // 10-5: SpO2는 휴식 때만 재므로, 앱이 다시 켜져도 오늘 마지막 성공 값을 카드에 다시 보여 준다.
+            // 1인 1폰이라 폰 DB에 계정 구분이 없어 오늘 값만 읽는다. 작업자 수신 서비스가 켤 때만 불린다.
+            val todayStart = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            VitalsStore.lastSpo2Success(appContext, todayStart)?.let { (value, at) ->
+                spo2.restore(value, at)
+                schedulePublish()
+            }
         }
     }
 
@@ -193,6 +214,7 @@ object WatchVitals {
             hr.clear()
             temperature.clear()
             ibi.clear()
+            spo2.clear()
             batteryPercent = null
             charging = null
             batteryReceivedAt = null
@@ -319,6 +341,26 @@ object WatchVitals {
                             s.getLong("t"), "temperature",
                             v1 = s.getDouble("objectTemp"), v2 = s.optDouble("ambientTemp").takeUnless { it.isNaN() },
                             status = s.getInt("status"),
+                        ),
+                    )
+                }
+            }
+            PATH_SPO2 -> {
+                val samples = JSONArray(json)
+                // 측정 완료(상태 2)이고 값이 있는 것만 성공으로 본다. 실패 표본도 상태와 함께 저장한다.
+                for (index in 0 until samples.length()) {
+                    val s = samples.getJSONObject(index)
+                    val value = s.getInt("spo2")
+                    val status = if (value > 0) s.getInt("status") else Int.MIN_VALUE
+                    spo2.add(value.toDouble(), s.getLong("t"), status)
+                    countStatus("spo2", s.getInt("status"))
+                }
+                logBatch("spo2", samples)
+                store(samples, rows) { s ->
+                    listOf(
+                        VitalsStore.Row(
+                            s.getLong("t"), "spo2",
+                            v1 = s.getDouble("spo2"), v2 = s.getDouble("hr"), status = s.getInt("status"),
                         ),
                     )
                 }
@@ -519,6 +561,9 @@ object WatchVitals {
         "ibi" to ibi.value,
         "ibiAt" to ibi.shownAt,
         "ibiValid" to ibi.valid,
+        // SpO2는 마지막 성공 값과 그 측정 시각(없으면 null). 오래돼도 지우지 않는다.
+        "spo2" to spo2.value,
+        "spo2At" to spo2.validAt,
         "battery" to batteryPercent,
         "charging" to charging,
         "worn" to worn,
