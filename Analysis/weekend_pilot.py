@@ -40,7 +40,9 @@ IF_CONTAMINATION = 0.05
 IF_MIN_ROWS = 30
 CAUTION_WINDOW, CAUTION_MIN = 5, 3   # IF '주의': 5분 중 3분
 AFTER_ACTIVE_MIN = 3       # 걸린 분 앞 3분 안에 '활동' 등급이 있었는지
-RMSSD_MIN_PAIRS = 8        # 1분 RMSSD 에 필요한 이웃 유효 박동 쌍
+NO_LOG = "(기록 없음)"
+OFF_ACT = "워치 벗음·충전"
+RMSSD_MIN_PAIRS = 8       # 1분 RMSSD 에 필요한 이웃 유효 박동 쌍
 REPORTS = Path("reports/weekend")
 LOG_LINE = re.compile(r"^\|\s*(\d{1,2}:\d{2})\s*\|\s*([^|]+?)\s*\|")
 
@@ -123,6 +125,18 @@ def analyse(path: Path, cfg) -> dict | None:
     m["ibi_ratio"] = m["ibi_valid"] / m["ibi_all"].replace(0, np.nan)
     m["grade"] = pd.cut(m["acc_sd10_med"], GRADE_EDGES, labels=GRADES)
     m["activity"] = label_minutes(m.index, log) if log else ""
+    m.loc[m["activity"] == "", "activity"] = NO_LOG
+    # 미착용·충전: 기록표가 '워치 벗음·충전'이거나, 그 분 HR 상태의 절반 이상이 −3(미착용)
+    off_ratio = hr.set_index("t")["hr_device_status"].eq(-3).resample("1min").mean()
+    # 데이터 없음: 가속도도 PPG도 한 줄도 없는 분 (워치 꺼짐·충전대·측정 멈춤). 쉼 중 가속도를 켜 둔
+    # 기록(rest_keep=acc)은 재는 동안 가속도가 늘 들어오므로, 둘 다 없으면 측정하지 않은 시간이다
+    m["no_data"] = m["acc_sd10_med"].isna() & m["measured_s"].fillna(0).eq(0)
+    m["off_wrist"] = (m["activity"] == OFF_ACT) | (off_ratio.reindex(m.index).fillna(0) >= 0.5) | m["no_data"]
+    full = m
+    m = full[~full["off_wrist"]].copy()
+    if full["off_wrist"].any():
+        print(f"  미착용·충전·데이터 없음 {int(full['off_wrist'].sum())}분은 아래 계산에서 뺌"
+              f" (그중 데이터 없음 {int(full['no_data'].sum())}분)")
 
     # 등급별
     g = m.groupby("grade", observed=False)
@@ -165,6 +179,8 @@ def analyse(path: Path, cfg) -> dict | None:
         wall = (b - a).total_seconds()
         if wall < PULSE_GAP_S:
             continue
+        if full.loc[(full.index >= a.floor("min")) & (full.index <= b.floor("min")), "off_wrist"].any():
+            continue  # 미착용·충전과 겹치는 간격은 맥박 소실이 아님
         acc = sd10[(sd10.index >= a) & (sd10.index < b)].median()
         measured = int(ppg_sec[(ppg_sec.index >= a.floor("s")) & (ppg_sec.index < b.floor("s"))].sum())
         gaps.append((a, wall, measured, acc))
@@ -174,20 +190,28 @@ def analyse(path: Path, cfg) -> dict | None:
     n_meas30 = int((still["measured_s"] >= PULSE_GAP_S).sum()) if len(still) else 0
     print(f"  [맥박 소실] 움직임 없이 HR·IBI 둘 다 {PULSE_GAP_S}초+ 없음: 벽시계 기준 {n_wall30}건 (60초+ {n_wall60}건) · "
           f"잰 시간만 세면 {n_meas30}건 (최대 {int(still['measured_s'].max()) if len(still) else 0}초)")
+    for _, gr in (still[still["measured_s"] >= PULSE_GAP_S].iterrows() if len(still) else []):
+        print(f"    {gr['start']:%H:%M:%S}부터 벽시계 {gr['wall_s']:.0f}초 · 잰 시간 {gr['measured_s']}초 · 가속도 {gr['acc']:.0f}")
 
+    # 배터리: 착용한 분 안에서 줄어든 양만 더해 착용 시간으로 나눈다 (충전 중 오른 값은 안 셈)
     bat = rows[rows["battery"].notna()].set_index("t")["battery"]
-    hours = (bat.index[-1] - bat.index[0]).total_seconds() / 3600 if len(bat) > 1 else np.nan
+    worn_min = full.index[~full["off_wrist"]]
+    drop = bat.diff()
+    drop = drop[(drop < 0) & drop.index.floor("min").isin(worn_min)]
+    worn_h = len(worn_min) / 60
+    per_h = float(-drop.sum() / worn_h) if len(bat) > 1 and worn_h else np.nan
     charged = bool((bat.diff() > 0).any())
-    per_h = (bat.iloc[0] - bat.iloc[-1]) / hours if hours and not charged else np.nan
-    print(f"  [배터리] {bat.iloc[0]:.0f} → {bat.iloc[-1]:.0f}% ({hours:.1f}시간){' · 중간에 오름(충전) → %/h 안 셈' if charged else f' · {per_h:.1f}%/h'}")
+    print(f"  [배터리] {bat.iloc[0]:.0f} → {bat.iloc[-1]:.0f}% · 착용 {worn_h:.1f}시간 동안 {-drop.sum():.0f}% 줄어 {per_h:.1f}%/h"
+          f"{' · 중간에 충전함' if charged else ''}")
 
     reports = REPORTS
     reports.mkdir(parents=True, exist_ok=True)
-    m.to_csv(reports / f"{pid}_{day:%Y-%m-%d}_1분요약.csv", encoding="utf-8-sig", index_label="minute")
+    full = full.join(m[["if_flag", "after_active", "if_caution"]])
+    full.to_csv(reports / f"{pid}_{day:%Y-%m-%d}_1분요약.csv", encoding="utf-8-sig", index_label="minute")
 
     row = {"participant": pid, "date": f"{day:%Y-%m-%d}", "device": rec.meta.get("device_id", ""),
            "measure_times": rec.meta.get("measure_times", ""), "window": f"{t0:%H:%M}-{t1:%H:%M}",
-           "minutes": len(m), "hr_minute_ratio": round(m["hr"].notna().mean(), 2),
+           "minutes": len(m), "off_wrist_min": int(full["off_wrist"].sum()), "hr_minute_ratio": round(m["hr"].notna().mean(), 2),
            "rmssd_minute_ratio": round(m["rmssd"].notna().mean(), 2), "measured_s_median": m["measured_s"].median()}
     for gname in GRADES:
         r = by_grade.loc[gname]
