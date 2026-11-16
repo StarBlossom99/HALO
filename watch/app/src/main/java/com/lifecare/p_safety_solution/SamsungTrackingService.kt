@@ -40,9 +40,10 @@ import kotlin.math.sqrt
  * Staying alive / coming back (added after an overnight incident where the process was killed,
  * the service stayed dead for hours -- Android delays a background app's START_STICKY restart
  * until the app is next in the foreground -- and only came back when the watch screen was woken):
- *  - [TrackingPrefs] can remember the user wants tracking on, so a recovery path can restart a
- *    dead service via [startIfEnabled]. (Not wired up yet: no caller sets it, and there is no
- *    boot receiver or phone-message wake-up; only the OS's own START_STICKY restart exists.)
+ *  - [TrackingPrefs] remembers the user wants tracking on, so a recovery path can restart a
+ *    dead service via [startIfEnabled]. 10단계(10-4)에서 연결했다: 화면의 '연동 시작'·'연동 해제'와
+ *    서비스 시작이 값을 쓰고, 앱 열기([MainActivity]), 재부팅·업데이트([BootReceiver]), 폰의
+ *    ping·set_interval([PhoneMessageListenerService])이 되살린다. OS의 START_STICKY 재시작도 그대로 있다.
  *  - Every timer loop below is exception-proof and always re-posts itself: one failing call used
  *    to either kill the process (uncaught on the main thread) or silently end that loop forever.
  *  - [watchdogRunnable] drives [SamsungHealthSensorManager.checkHealth] (SDK reconnect, tracker
@@ -232,8 +233,8 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
     // SamsungHealthSensorManager's class doc).
     //
     // The mirror image of SamsungManager.kt's own ensureListening -- a runtime MessageClient
-    // listener, not a manifest-declared service, for the same reason documented there. (A
-    // manifest-declared wake-up service to revive a dead service does not exist yet.)
+    // listener, not a manifest-declared service, for the same reason documented there. 서비스가
+    // 죽어 있을 때 되살리는 일은 매니페스트 등록 [PhoneMessageListenerService]가 맡는다(10단계 10-4).
     private val incomingMessageListener = com.google.android.gms.wearable.MessageClient.OnMessageReceivedListener { event: MessageEvent ->
         guarded("incoming ${event.path}") {
             relay.rememberPhone(event.sourceNodeId)
@@ -554,6 +555,9 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
             return
         }
         isRunning = true
+        // 10-4: 서비스가 떴다는 것은 사용자가 측정을 켰거나(화면) 켜 둔 것을 되살린 것이다. 0.1.13 이하에서
+        // 업데이트한 워치는 이 값이 비어 있으므로, 여기서도 남겨 다음 재부팅부터 자동 재시작이 되게 한다.
+        TrackingPrefs.setEnabled(app, true)
         WatchLifecycleLog.log(app, "SERVICE_ONCREATE bodySensorsBackground=${hasBackgroundSensorsPermission(app)}")
         WatchLifecycleLog.logPreviousExitReasons(app)
         wakeLock = getSystemService(PowerManager::class.java)
@@ -739,6 +743,11 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         fun startIfEnabled(context: Context, reason: String): Boolean {
             val app = context.applicationContext
             if (isRunning || !TrackingPrefs.isEnabled(app)) return false
+            // 10-3: 관리자 워치는 측정하지 않는다(알림만 받음).
+            if (WatchRole.isManager(app)) {
+                WatchLifecycleLog.log(app, "SERVICE_START_SKIPPED reason=$reason (manager watch)")
+                return false
+            }
             if (app.checkSelfPermission(Manifest.permission.BODY_SENSORS) != PackageManager.PERMISSION_GRANTED) {
                 WatchLifecycleLog.log(app, "SERVICE_START_SKIPPED reason=$reason (BODY_SENSORS not granted)")
                 return false

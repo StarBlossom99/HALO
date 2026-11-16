@@ -82,6 +82,9 @@ object WatchLink {
     // 리스너를 한 번만 등록하기 위한 표시.
     private var listening = false
 
+    // 리스너에서 알림 회신을 처리할 때 쓰는 앱 컨텍스트. ensureListening에서 넣는다.
+    private var appContext: Context? = null
+
     // 결과를 기다리는 연결 확인의 콜백. 없으면 null이다.
     private var pendingCheck: ((Reachability) -> Unit)? = null
 
@@ -101,7 +104,13 @@ object WatchLink {
         when (event.path) {
             PATH_PONG -> finishCheck(Reachability.REACHABLE)
             PATH_TEST_REPLY -> onTestReply(String(event.data, Charsets.UTF_8))
-            else -> WatchVitals.onMessage(event.path, event.sourceNodeId, event.data)
+            else -> {
+                // 10단계 알림 회신(ack·cancel)은 WatchAlerts가, 나머지는 생체 신호로 넘긴다.
+                val context = appContext
+                if (context == null || !WatchAlerts.onMessage(context, event.path, event.data)) {
+                    WatchVitals.onMessage(event.path, event.sourceNodeId, event.data)
+                }
+            }
         }
     }
 
@@ -109,6 +118,7 @@ object WatchLink {
     fun ensureListening(context: Context) {
         if (listening) return
         listening = true
+        appContext = context.applicationContext
         WatchVitals.init(context)
         Wearable.getMessageClient(context.applicationContext).addListener(messageListener)
         Log.i(TAG, "MessageClient listener registered")
@@ -280,7 +290,7 @@ object WatchLink {
     }
 
     /** 직접 연결된 워치 하나에 메시지를 보내고 전송 성공 여부를 [callback]으로 알려 준다. */
-    private fun sendToNearbyWatch(context: Context, path: String, payload: String, callback: (Boolean) -> Unit) {
+    fun sendToNearbyWatch(context: Context, path: String, payload: String, callback: (Boolean) -> Unit) {
         val appContext = context.applicationContext
         Wearable.getNodeClient(appContext).connectedNodes
             .addOnSuccessListener { nodes ->

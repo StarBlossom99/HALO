@@ -319,6 +319,16 @@ class WatchDataRelay(private val context: Context) {
         // the phone's SamsungManager.PATH_SET_SCHEDULE.
         const val PATH_SET_SCHEDULE = "/psafety/samsung/set_schedule"
 
+        // 10단계 알림 경로. 폰 WatchAlerts.kt와 문자열이 같아야 하므로 함께 바꾼다. 내용은 AlertPresenter 주석.
+        // show·dismiss는 폰 → 워치, ack·cancel은 워치 → 폰이다.
+        const val PATH_ALERT_SHOW = "/psafety/alert/show"
+        const val PATH_ALERT_ACK = "/psafety/alert/ack"
+        const val PATH_ALERT_CANCEL = "/psafety/alert/cancel"
+        const val PATH_ALERT_DISMISS = "/psafety/alert/dismiss"
+
+        // 10-3: 폰 → 워치 로그인 역할 {"role":"WORKER"|"MANAGER"|"NONE"}. 폰 ManagerWatchRelay.kt와 같아야 한다.
+        const val PATH_ROLE = "/psafety/role"
+
         // Watch -> phone: {"version": "0.1.6", "schedule": 1}, see sendWatchInfo.
         const val PATH_WATCH_INFO = "/psafety/samsung/watch_info"
 

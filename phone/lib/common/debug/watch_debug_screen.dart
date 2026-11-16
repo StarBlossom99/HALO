@@ -5,6 +5,7 @@ import '../watch/watch_link.dart';
 /// 1단계 워치 통신 확인용 디버그 화면.
 ///
 /// 연결 상태 확인, 왕복 시간 10회 측정, 휴식 단계 왕복 시간 측정을 버튼으로 실행한다.
+/// 10단계부터 워치 알림 시험(작업자·관리자 알림을 띄우고 워치 ack까지의 시간)도 여기서 한다.
 /// 작업자 화면의 계정 메뉴에서 "워치 디버그"로 들어온다.
 class WatchDebugScreen extends StatefulWidget {
   const WatchDebugScreen({super.key});
@@ -28,6 +29,92 @@ class _WatchDebugScreenState extends State<WatchDebugScreen> {
 
   // 화면에 보여 주는 왕복 측정 진행 상황과 결과.
   String _test = '아직 측정하지 않음';
+
+  // 10단계 워치 알림 시험의 마지막 결과와 최근 기록.
+  String _alert = '아직 보내지 않음';
+  List<String> _alertEvents = const [];
+
+  // 작업자 알림 시험의 남은 시간. 11단계 취소 마감과 같은 10초다.
+  static const int _workerAlertRemainMs = 10000;
+
+  /// 워치 알림 시험 버튼. [worker]면 남은 초가 있는 작업자 알림, 아니면 관리자 알림을 보낸다.
+  Future<void> _sendAlert({required bool worker}) async {
+    setState(() {
+      _busy = true;
+      _alert = '보내는 중...';
+    });
+    String summary;
+    try {
+      final r = await WatchLink.instance.watchAlertTest(
+        remainMs: worker ? _workerAlertRemainMs : null,
+      );
+      final ack = r['ackMs'];
+      summary = r['sent'] == false
+          ? '전송 실패(직접 연결된 워치 없음)'
+          : (ack == null ? 'ack 없음(10초)' : 'ack ${ack}ms');
+    } catch (e) {
+      summary = '오류: $e';
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _alert = summary;
+    });
+    await _refreshAlertEvents();
+  }
+
+  // 반복 시험: 측정·휴식 단계에 고루 걸리도록 15초 간격으로 12번(약 3분) 보낸다.
+  // 측정 일정(105초 + 휴식 15초)의 휴식에도 몇 번은 걸린다. 화면이 빨리 닫히게 남은 시간은 5초로 한다.
+  static const int _repeatCount = 12;
+  static const Duration _repeatInterval = Duration(seconds: 15);
+  static const int _repeatRemainMs = 5000;
+
+  /// 반복 시험 버튼. 워치 ack까지의 시간을 모아 요약한다. 어느 단계에서 받았는지는 워치 로그로 본다.
+  Future<void> _repeatAlerts() async {
+    setState(() => _busy = true);
+    final acks = <int>[];
+    var missing = 0;
+    for (var i = 1; i <= _repeatCount; i++) {
+      if (!mounted) return;
+      setState(() => _alert = '반복 시험 중... $i/$_repeatCount');
+      final started = DateTime.now();
+      try {
+        final r = await WatchLink.instance.watchAlertTest(
+          remainMs: _repeatRemainMs,
+        );
+        final ack = r['ackMs'];
+        if (ack is int) {
+          acks.add(ack);
+        } else {
+          missing++;
+        }
+      } catch (_) {
+        missing++;
+      }
+      // 보낸 시각부터 15초 간격을 맞춘다(마지막 회는 기다리지 않음).
+      final left = _repeatInterval - DateTime.now().difference(started);
+      if (i < _repeatCount && left > Duration.zero) {
+        await Future<void>.delayed(left);
+      }
+    }
+    acks.sort();
+    final summary = acks.isEmpty
+        ? '반복 시험: ack 없음 $missing회'
+        : '반복 시험: ack ${acks.length}/$_repeatCount회, '
+              '중앙값 ${acks[acks.length ~/ 2]}ms, 최댓값 ${acks.last}ms, 없음 $missing회';
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _alert = summary;
+    });
+    await _refreshAlertEvents();
+  }
+
+  /// 워치 알림 시험 기록을 다시 읽는다(워치에서 누른 취소는 버튼과 상관없이 나중에 오므로).
+  Future<void> _refreshAlertEvents() async {
+    final events = await WatchLink.instance.watchAlertEvents();
+    if (mounted) setState(() => _alertEvents = events);
+  }
 
   /// 연결 확인 버튼. 워치 상태를 물어보고 결과를 화면에 표시한다.
   Future<void> _checkConnection() async {
@@ -126,37 +213,62 @@ class _WatchDebugScreenState extends State<WatchDebugScreen> {
     final textTheme = Theme.of(context).textTheme;
     return Scaffold(
       appBar: AppBar(title: const Text('SAFE SHIFT')),
-      body: Padding(
+      // 10단계 알림 시험 영역이 늘어 화면을 넘을 수 있으므로 스크롤되게 한다.
+      body: ListView(
         padding: const EdgeInsets.all(24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // 연결 확인 영역.
-            Text('워치 연결', style: textTheme.titleMedium),
-            const SizedBox(height: 8),
-            Text(_connection, style: textTheme.headlineSmall),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: _busy ? null : _checkConnection,
-              child: const Text('연결 확인'),
-            ),
-            const SizedBox(height: 32),
-            // 왕복 시간 측정 영역.
-            Text('테스트 메시지 왕복 시간', style: textTheme.titleMedium),
-            const SizedBox(height: 8),
-            Text(_test, style: textTheme.bodyLarge),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: _busy ? null : _measureRoundTrips,
-              child: const Text('왕복 $_testRounds회 측정'),
-            ),
-            const SizedBox(height: 8),
-            OutlinedButton(
-              onPressed: _busy ? null : _measureDuringRest,
-              child: const Text('휴식 단계에서 측정'),
-            ),
-          ],
-        ),
+        children: [
+          // 연결 확인 영역.
+          Text('워치 연결', style: textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Text(_connection, style: textTheme.headlineSmall),
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: _busy ? null : _checkConnection,
+            child: const Text('연결 확인'),
+          ),
+          const SizedBox(height: 32),
+          // 왕복 시간 측정 영역.
+          Text('테스트 메시지 왕복 시간', style: textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Text(_test, style: textTheme.bodyLarge),
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: _busy ? null : _measureRoundTrips,
+            child: const Text('왕복 $_testRounds회 측정'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            onPressed: _busy ? null : _measureDuringRest,
+            child: const Text('휴식 단계에서 측정'),
+          ),
+          const SizedBox(height: 32),
+          // 10단계 워치 알림 시험 영역.
+          Text('워치 알림 시험(10단계)', style: textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Text(_alert, style: textTheme.bodyLarge),
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: _busy ? null : () => _sendAlert(worker: true),
+            child: const Text('작업자 알림(10초) 보내기'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            onPressed: _busy ? null : () => _sendAlert(worker: false),
+            child: const Text('관리자 알림 보내기'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            onPressed: _busy ? null : _repeatAlerts,
+            child: const Text('반복 시험(15초 간격 12회)'),
+          ),
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: _refreshAlertEvents,
+            child: const Text('기록 새로고침'),
+          ),
+          for (final line in _alertEvents.reversed)
+            Text(line, style: textTheme.bodySmall),
+        ],
       ),
     );
   }

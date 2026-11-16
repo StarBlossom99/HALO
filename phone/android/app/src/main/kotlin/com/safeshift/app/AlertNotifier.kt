@@ -80,6 +80,13 @@ object AlertNotifier {
         )
         main.post { flutterListener?.invoke("alertPushed", mapOf("alertId" to push.alertId)) }
         reporter.execute { reportDelivered(auth, session.userId, push.alertId, receivedAtMs) }
+        // 10단계: 관리자 워치에도 띄운다(워치가 없거나 끊겨 있으면 아무 일도 없음).
+        ManagerWatchRelay.forward(context, push)
+    }
+
+    /** 관리자 워치에서 확인한 뒤처럼, 앱이 열려 있으면 관리자 화면을 새로 읽게 한다(10단계). */
+    fun refreshFlutter(alertId: Long) {
+        main.post { flutterListener?.invoke("alertPushed", mapOf("alertId" to alertId)) }
     }
 
     /**
@@ -99,6 +106,8 @@ object AlertNotifier {
         }
         val shown = show(context, push)
         Log.i(TAG, "sos ${push.alertId} cancelled by the worker, shown=$shown serverSent=${push.sentAt}")
+        // 10단계: 관리자 워치에 그 SOS가 떠 있으면 닫는다.
+        ManagerWatchRelay.dismiss(context, push.alertId)
         main.post { flutterListener?.invoke("alertPushed", mapOf("alertId" to push.alertId)) }
     }
 
