@@ -301,6 +301,9 @@ object StatusEngine {
             return "수집 동의 후 근무를 시작할 수 있습니다"
         }
         val events = StatusRules.eventsFor(phase, action) ?: return "지금은 할 수 없는 동작입니다"
+        // 10단계 10-6: 근무 시작 때 고른 구역의 오늘 근무 시간표를 받는다(최대 약 3초, 실패하면 마지막 값·기본값).
+        // 근무 시작 시각은 받은 뒤로 잡아 워치 하루 시간표의 기준선이 실제 시작과 맞게 한다.
+        val fetched = if (action == WorkAction.START_WORK) ShiftSchedule.fetch(appContext, userId, survey?.zoneId) else null
         val now = System.currentTimeMillis()
         val wasCollecting = phase.collecting
         val nextPhase = events.last().phaseAfter
@@ -313,6 +316,8 @@ object StatusEngine {
             .put("clientEventId", UUID.randomUUID().toString())
         val zoneId = survey?.zoneId
         if (action == WorkAction.START_WORK && zoneId != null) body.put("zoneId", zoneId)
+        // 이 근무에 쓴 시간표 번호(10단계). 기본값이면 보내지 않는다.
+        fetched?.scheduleId?.let { body.put("scheduleId", it) }
         val report = StatusStore.OutboxItem("PUT", PATH_PHASE, body.toString())
         if (action == WorkAction.START_WORK && survey != null) {
             // 근무 시작 기록·설문·보고를 한 트랜잭션으로 남긴다(guide.md "근무 시작 설문"). 반응 검사는 그 근무 시작에 잇는다.
@@ -326,6 +331,9 @@ object StatusEngine {
         phase = nextPhase
         phaseSince = now
         if (action == WorkAction.START_WORK) dutySince = now
+        // 10단계: 워치에 보낼 하루 시간표의 기준(근무 시작 시각·시간표)을 남기고, 근무가 끝나면 지운다.
+        if (fetched != null) ShiftSchedule.start(appContext, now, fetched)
+        if (action == WorkAction.END_WORK) ShiftSchedule.clear(appContext)
         VitalsLog.write(appContext, "work $action -> $nextPhase")
 
         // 근무 종료면 배터리·미착용·연결 끊김 사유를 닫는다. 디버그로 강제로 연 것도 닫는다. 나머지는 규칙대로 다시 정한다.

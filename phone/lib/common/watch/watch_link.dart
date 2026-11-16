@@ -538,6 +538,18 @@ class WatchLink {
       _channel.invokeMethod<String>('forceReason', {'reason': code, 'open': open});
 
   /// 테스트 메시지를 1회 보내고 받은 쪽별 왕복 시간을 돌려준다.
+  /// 10단계 워치 알림 시험. [remainMs]가 있으면 작업자 알림(남은 초·'오알림 취소'), 없으면
+  /// 관리자 알림('확인')처럼 뜬다. 결과는 `alertId`, `sent`(전송 성공), `ackMs`(워치 ack까지 ms, 없으면 null).
+  Future<Map<String, Object?>> watchAlertTest({int? remainMs}) async =>
+      await _channel.invokeMapMethod<String, Object?>('watchAlertTest', {
+        'remainMs': remainMs,
+      }) ??
+      const {};
+
+  /// 워치 알림 시험의 최근 기록(보냄·ack·취소·닫기, 오래된 것부터).
+  Future<List<String>> watchAlertEvents() async =>
+      (await _channel.invokeListMethod<String>('watchAlertEvents')) ?? const [];
+
   Future<WatchTestResult> sendTest() async {
     final result = await _channel.invokeMapMethod<String, Object?>('sendTest');
     if (result == null) throw StateError('테스트 결과가 비어 있음');

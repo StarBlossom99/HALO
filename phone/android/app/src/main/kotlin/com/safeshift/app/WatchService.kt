@@ -53,6 +53,8 @@ class WatchService : Service() {
                 acquire()
             }
         WatchLink.ensureListening(applicationContext)
+        // 10단계 시험용: debug 빌드에서만 adb로 워치 알림 시험을 보낼 수 있게 한다(release는 아무 일도 없음).
+        WatchAlerts.registerDebugTrigger(applicationContext)
         // 상태 엔진(6단계)도 화면과 상관없이 이 서비스가 도는 동안 판정하고 서버에 보낸다.
         StatusEngine.start(applicationContext)
         VitalsLog.write(applicationContext, "service created")
