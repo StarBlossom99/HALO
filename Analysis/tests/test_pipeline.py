@@ -830,3 +830,74 @@ def test_set_override_accepts_pilot_day_tags():
         parse_set_override("P2 2026-11-11 16:00 P2_r1_1")
     with pytest.raises(ValueError):
         parse_set_override("P2 2026-11-11 16:00 P3_R1_1")  # 다른 참가자 ID
+
+
+# ---------- 출발 %HRR (11-16, 출생연도는 git 제외 local_config) ----------
+
+def test_load_hrr_pct_formula():
+    from resilience.metrics import load_hrr_pct
+    # 2000년생(예시), 2026년 세트 → 나이 26, HRmax 208 − 18.2 = 189.8 → (164 − 74) ÷ (189.8 − 74) = 77.7%
+    assert load_hrr_pct(164, 74, 2000, 2026) == pytest.approx(77.72, abs=0.01)
+    assert np.isnan(load_hrr_pct(164, 74, None, 2026))
+    assert np.isnan(load_hrr_pct(np.nan, 74, 2000, 2026))
+    assert np.isnan(load_hrr_pct(195, 190, 2000, 2026))  # HRmax 189.8 ≤ 기준선 → 빈칸
+
+
+def test_birth_years_from_local_config(tmp_path):
+    (tmp_path / "config.local.yaml").write_text("birth_years:\n  P2: 1995\n", encoding="utf-8")
+    cfg = load_config(write_config(tmp_path, "local_config: config.local.yaml\n"))
+    assert cfg.birth_years == {"P2": 1995}
+    # 파일이 없으면 출생연도 없이 진행
+    (tmp_path / "config.local.yaml").unlink()
+    assert load_config(write_config(tmp_path, "local_config: config.local.yaml\n")).birth_years == {}
+    # 모르는 참가자·숫자가 아닌 값은 막음
+    (tmp_path / "config.local.yaml").write_text("birth_years:\n  P9: 1995\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="P9"):
+        load_config(write_config(tmp_path, "local_config: config.local.yaml\n"))
+    (tmp_path / "config.local.yaml").write_text("birth_years:\n  P2: 구이년\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="숫자"):
+        load_config(write_config(tmp_path, "local_config: config.local.yaml\n"))
+
+
+def test_summary_has_load_hrr_pct(tmp_path):
+    csv = make_csv(tmp_path / "s.csv")
+    (tmp_path / "config.local.yaml").write_text("birth_years:\n  P2: 1995\n", encoding="utf-8")
+    cfg_path = write_config(tmp_path, "local_config: config.local.yaml\n")
+    assert analyze.main([str(csv), "--config", str(cfg_path), "--no-plots"]) == 0
+    r = _summary(tmp_path).iloc[0]
+    hrmax = 208 - 0.7 * (2026 - 1995)
+    want = 100 * (float(r["load_peak_hr"]) - float(r["baseline_hr"])) / (hrmax - float(r["baseline_hr"]))
+    assert float(r["load_hrr_pct"]) == pytest.approx(want, abs=0.05)
+
+
+# ---------- 워치 HR 이상 때 IBI 로 대신 (11-16 P2_D3_2) ----------
+
+def test_baseline_uses_ibi_when_watch_hr_missing(synth, tmp_path):
+    # 기준선 3분 내내 워치 HR 상태 −5 (IBI 는 정상) → 기준선 HR 은 IBI 심박(≈70)
+    cfg = load_config(write_config(tmp_path))
+    rows = load_csv(synth).rows
+    base0 = REST0 - pd.Timedelta(seconds=330)
+    hit = rows["hr_device"].notna() & (rows["t"] >= base0) & (rows["t"] < base0 + pd.Timedelta(seconds=180))
+    rows.loc[hit, "hr_device_status"] = -5
+    _, m = _metrics(rows, cfg)
+    assert m["baseline_hr_source"] == "ibi"
+    assert m["baseline_hr"] == pytest.approx(70, abs=1)
+    assert not np.isnan(m["recovery_time_s"])  # 기준선이 있어 절반 회복도 계산됨
+    _, m2 = _metrics(load_csv(synth).rows, cfg)
+    assert m2["baseline_hr_source"] == "hr"
+
+
+def test_peak_uses_ibi_when_watch_value_far_below(synth, tmp_path):
+    # 멈추기 전 10초 워치 HR 무효, 멈춘 직후 1~2초만 '유효'로 87, 그 뒤 38초 무효 → 워치 최고 87 vs IBI 최고 ≈130
+    cfg = load_config(write_config(tmp_path))
+    rows = load_csv(synth).rows
+    h = rows["hr_device"].notna()
+    bad = h & (rows["t"] >= REST0 - pd.Timedelta(seconds=10)) & (rows["t"] < REST0 + pd.Timedelta(seconds=38))
+    rows.loc[bad, "hr_device_status"] = -10
+    early = h & (rows["t"] >= REST0) & (rows["t"] < REST0 + pd.Timedelta(seconds=2))
+    rows.loc[early, ["hr_device", "hr_device_status"]] = [87, 1]
+    _, m = _metrics(rows, cfg)
+    assert m["load_peak_hr_watch"] == pytest.approx(87, abs=0.5)
+    assert m["load_peak_source"] == "ibi"
+    assert m["load_peak_hr"] == pytest.approx(130, abs=6)  # IBI 흔들림(±10ms)만큼 오차
+    assert "IBI 심박 최고" in m["notes"]

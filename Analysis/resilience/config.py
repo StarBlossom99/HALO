@@ -84,6 +84,8 @@ class Config:
     quality: dict = field(default_factory=dict)
     accel: dict = field(default_factory=dict)
     excel: dict = field(default_factory=dict)
+    # 참가자 → 출생연도. 출발 %HRR(HRmax = 208 − 0.7 × 나이) 계산용. 개인정보라 git 에서 빠지는 local_config 에 둔다
+    birth_years: dict[str, int] = field(default_factory=dict)
 
     def day_for(self, pid: str | None, date: str) -> str | None:
         """참가자별 예외(day_overrides)가 있으면 그것, 없으면 공통 days."""
@@ -116,6 +118,8 @@ DEFAULTS = {
         "peak_after_s": 30,
         "peak_use_ibi": True,  # 워치 HR 이 늦게 잡힌 세트는 출발 심박을 IBI 심박(5박 중앙값 최고)으로 (11-11)
         "peak_hr_late_s": 10,  # 멈춘 뒤 이 초 안에 유효 워치 HR 이 없으면 '늦게 잡힘'
+        "peak_watch_low_bpm": 25,  # 워치 최고가 같은 창 IBI 심박 최고보다 이만큼 넘게 낮으면 IBI (11-16 P2_D3_2)
+        "baseline_hr_min_ratio": 0.5,  # 기준선 유효 워치 HR 비율이 이보다 낮으면 IBI 심박 기준선 (11-16 P2 오후)
         "hr_3min_s": 180,  # 회복 3분 HR (1분 → 3분 심박 하강 = 최고점이 필요 없는 보조 지표, 11-11)
         "chain_max_gap_s": 900,  # 연속 세트: 앞 휴식 끝 ~ 다음 부하 시작이 이 안이면 앞 세트 기준선을 이어받음
     },
@@ -136,6 +140,30 @@ DEFAULTS = {
 def _merge(defaults: dict, given: dict | None) -> dict:
     out = dict(defaults)
     out.update(given or {})
+    return out
+
+
+def _birth_years(raw: dict, base: Path, participants: dict[str, list[str]]) -> dict[str, int]:
+    """config 의 birth_years 에 local_config 파일(있으면)의 birth_years 를 덮어 합친다.
+    local_config 는 config 폴더 기준 경로이고, 파일이 없으면 출생연도 없이 진행한다 (%HRR 빈칸)."""
+    given = dict(raw.get("birth_years") or {})
+    local = raw.get("local_config")
+    if local:
+        lp = base / str(local)
+        if lp.exists():
+            given.update((yaml.safe_load(lp.read_text(encoding="utf-8")) or {}).get("birth_years") or {})
+    out: dict[str, int] = {}
+    for pid, y in given.items():
+        pid = str(pid)
+        try:
+            year = int(y)
+        except (TypeError, ValueError):
+            raise ValueError(f"birth_years {pid}: '{y}' — 출생연도는 2000 처럼 숫자로") from None
+        if not 1900 <= year <= 2100:
+            raise ValueError(f"birth_years {pid}: {year} — 출생연도 범위 밖")
+        if participants and pid not in participants:
+            raise ValueError(f"birth_years: 참가자 {pid} 가 participants 에 없음")
+        out[pid] = year
     return out
 
 
@@ -176,6 +204,7 @@ def load_config(path: str | Path) -> Config:
         quality=_merge(DEFAULTS["quality"], raw.get("quality")),
         accel=_merge(DEFAULTS["accel"], raw.get("accel")),
         excel=_merge(DEFAULTS["excel"], raw.get("excel")),
+        birth_years=_birth_years(raw, base, participants),
     )
 
 

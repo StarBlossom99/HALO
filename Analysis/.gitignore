@@ -1,5 +1,7 @@
 # 가상환경·캐시
 .venv/
+# 스마트 앱 컨트롤이 .venv 의 pandas 3.1.1 을 막을 때 쓰는 pandas 3.1.0 환경 (11-16)
+.venv-pd310/
 __pycache__/
 .pytest_cache/
 
