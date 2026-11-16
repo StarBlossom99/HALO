@@ -231,7 +231,8 @@ class WatchDataRelay(private val context: Context) {
      * [PATH_SET_SCHEDULE]) from an older one (legacy measure times only). Sent on every phone
      * (re)connect, like the battery. [edaSupported]가 null이면 아직 모르는 것이므로 "eda" 키를 뺀다. */
     fun sendWatchInfo(versionName: String, edaSupported: Boolean?) {
-        val info = JSONObject().put("version", versionName).put("schedule", 1)
+        // dayPlan: 하루 시간표(set_day_plan)를 안다(0.1.14+, 10단계). 폰은 이 값이 있을 때만 하루 시간표를 보낸다.
+        val info = JSONObject().put("version", versionName).put("schedule", 1).put("dayPlan", 1)
         if (edaSupported != null) info.put("eda", edaSupported)
         sendDirect(PATH_WATCH_INFO, info.toString())
     }
@@ -318,6 +319,9 @@ class WatchDataRelay(private val context: Context) {
         // order and repeated. Replaces SET_MEASURE_TIMES' fixed chain once received. Must match
         // the phone's SamsungManager.PATH_SET_SCHEDULE.
         const val PATH_SET_SCHEDULE = "/psafety/samsung/set_schedule"
+
+        // 10단계 하루 시간표(WatchDayPlan). 폰 WatchLink.kt와 같아야 한다. watch_info의 dayPlan으로 지원을 알린다.
+        const val PATH_SET_DAY_PLAN = "/psafety/samsung/set_day_plan"
 
         // 10단계 알림 경로. 폰 WatchAlerts.kt와 문자열이 같아야 하므로 함께 바꾼다. 내용은 AlertPresenter 주석.
         // show·dismiss는 폰 → 워치, ack·cancel은 워치 → 폰이다.

@@ -41,6 +41,8 @@ object WatchLink {
     private const val PATH_TEST_REPLY = "/psafety/test_reply"
     private const val PATH_SET_SCHEDULE = "/psafety/samsung/set_schedule"
     private const val PATH_SET_INTERVAL = "/psafety/samsung/set_interval"
+    // 10단계 하루 시간표(DayPlan.json). 워치 0.1.14부터 받는다(watch_info의 dayPlan).
+    private const val PATH_SET_DAY_PLAN = "/psafety/samsung/set_day_plan"
 
     // 워치에 보내는 측정 일정의 길이. 설계 기본값인 측정 105초 + 휴식 15초다.
     private const val SCHEDULE_MEASURE_MS = 105_000L
@@ -264,6 +266,11 @@ object WatchLink {
      * 운영 일정을 워치에 보낸다. 내용이 항상 같아 다시 보내도 워치가 돌던 주기를 처음부터 시작하지 않는다.
      * 전송 성공 여부를 [callback]으로 알려 준다.
      */
+    /** 근무 중 하루 시간표 [json]([DayPlan.json])을 워치에 보낸다(10단계 10-6). 같은 근무면 워치가 이어서 돈다. */
+    fun sendDayPlan(context: Context, json: String, callback: (Boolean) -> Unit) {
+        sendToNearbyWatch(context, PATH_SET_DAY_PLAN, json, callback)
+    }
+
     fun sendOperatingSchedule(context: Context, callback: (Boolean) -> Unit) {
         sendToNearbyWatch(context, PATH_SET_SCHEDULE, scheduleJson("measure"), callback)
     }

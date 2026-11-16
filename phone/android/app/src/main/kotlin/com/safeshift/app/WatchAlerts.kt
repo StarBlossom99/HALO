@@ -87,6 +87,7 @@ object WatchAlerts {
     // 예: adb shell am broadcast -a com.safeshift.app.DEBUG_WATCH_ALERT --el remainMs 5000
     // (remainMs를 빼면 관리자 알림처럼 뜬다.) 결과는 logcat의 WatchAlerts 태그(ALERT_SEND·ALERT_ACK)로 본다.
     private const val ACTION_DEBUG_ALERT = "com.safeshift.app.DEBUG_WATCH_ALERT"
+    private const val ACTION_DEBUG_DAY_PLAN = "com.safeshift.app.DEBUG_DAY_PLAN"
     private var debugTriggerRegistered = false
 
     /**
@@ -104,6 +105,19 @@ object WatchAlerts {
                 sendTest(app, remainMs) { Log.i(TAG, "DEBUG_ALERT_RESULT $it") }
             }
         }
+        // 10단계 10-6 시험: 1분을 minuteMs로 줄인 하루 시간표를 지금 시각부터 워치에 보낸다(연결 끊김 중 구간 바꾸기 확인).
+        // 예: adb shell am broadcast -a com.safeshift.app.DEBUG_DAY_PLAN --el minuteMs 5000 --ei work 50 --ei rest 10
+        val planReceiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: android.content.Intent) {
+                val minuteMs = intent.getLongExtra("minuteMs", 5_000L)
+                val params = DayPlan.Params(intent.getIntExtra("work", 50), intent.getIntExtra("rest", 10))
+                val json = DayPlan.json(System.currentTimeMillis(), params, minuteMs)
+                WatchLink.sendDayPlan(app, json) { ok -> Log.i(TAG, "DEBUG_DAY_PLAN sent=$ok minuteMs=$minuteMs bytes=${json.length}") }
+            }
+        }
+        androidx.core.content.ContextCompat.registerReceiver(
+            app, planReceiver, android.content.IntentFilter(ACTION_DEBUG_DAY_PLAN), androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
+        )
         // adb shell의 방송을 받아야 하므로 EXPORTED로 등록한다(debug 빌드 한정).
         androidx.core.content.ContextCompat.registerReceiver(
             app, receiver, android.content.IntentFilter(ACTION_DEBUG_ALERT), androidx.core.content.ContextCompat.RECEIVER_EXPORTED,

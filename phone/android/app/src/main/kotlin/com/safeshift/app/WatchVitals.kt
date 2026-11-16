@@ -155,6 +155,9 @@ object WatchVitals {
     // 워치 앱이 응답한 뒤 운영 일정을 보냈는지.
     private var scheduleSent = false
 
+    // 워치가 하루 시간표(set_day_plan)를 아는지. watch_info의 dayPlan(0.1.14+)으로 안다(10단계).
+    private var watchDayPlan = false
+
     private val flushAcks = Runnable { sendAcks() }
     private val publish = Runnable {
         publishScheduled = false
@@ -197,6 +200,7 @@ object WatchVitals {
             watchVersion = null
             lastReceivedAt = null
             scheduleSent = false
+            watchDayPlan = false
             schedulePublish()
         }
     }
@@ -450,9 +454,13 @@ object WatchVitals {
     /** 워치 앱 정보를 기억한다. 이 메시지는 측정 서비스가 돌 때만 오므로 이때 운영 일정을 보낸다. */
     private fun onWatchInfo(info: JSONObject) {
         watchVersion = info.optString("version")
+        val knewDayPlan = watchDayPlan
+        watchDayPlan = info.optInt("dayPlan", 0) >= 1
         VitalsLog.write(appContext, "watchInfo version=$watchVersion")
         watchVersion?.takeIf { it.isNotEmpty() }?.let { VitalsStore.logMeta(appContext, VitalsStore.KEY_WATCH_APP_VERSION, it) }
-        if (scheduleSent) return
+        // 10단계: 근무 중에 옛 운영 일정을 보낸 뒤에야 워치가 하루 시간표를 안다는 것을 알았으면(앱이 막 켜진 직후 근무 시작)
+        // 하루 시간표로 다시 보낸다. 그러지 않으면 그 근무 내내 휴식 창 측정이 빠진다.
+        if (scheduleSent && !(watchDayPlan && !knewDayPlan && StatusEngine.phase.collecting)) return
         sendSchedule()
     }
 
@@ -463,18 +471,29 @@ object WatchVitals {
     private fun sendSchedule() {
         scheduleSent = true
         val collecting = StatusEngine.phase.collecting
+        // 10단계: 근무 중이고 워치가 하루 시간표를 알면 하루 시간표를 보낸다. 모르는 옛 워치나 이 기능 전에 시작한 근무는
+        // 지금처럼 운영 일정(105초/15초 반복)이다.
+        val plan = if (collecting && watchDayPlan) ShiftSchedule.active(appContext) else null
         val done: (Boolean) -> Unit = { sent ->
             VitalsLog.write(appContext, "schedule sent=$sent collecting=$collecting")
             worker.post {
                 if (sent) {
-                    val summary = if (collecting) WatchLink.scheduleSummary() else WatchLink.IDLE_SCHEDULE_SUMMARY
+                    val summary = when {
+                        plan != null -> DayPlan.summary(plan.params)
+                        collecting -> WatchLink.scheduleSummary()
+                        else -> WatchLink.IDLE_SCHEDULE_SUMMARY
+                    }
                     VitalsStore.logMeta(appContext, VitalsStore.KEY_SCHEDULE, summary)
                 } else {
                     scheduleSent = false
                 }
             }
         }
-        if (collecting) WatchLink.sendOperatingSchedule(appContext, done) else WatchLink.sendIdleSchedule(appContext, done)
+        when {
+            plan != null -> WatchLink.sendDayPlan(appContext, DayPlan.json(plan.startMs, plan.params), done)
+            collecting -> WatchLink.sendOperatingSchedule(appContext, done)
+            else -> WatchLink.sendIdleSchedule(appContext, done)
+        }
     }
 
     /** 근무 시작·종료로 일정이 바뀌었을 때 [StatusEngine]이 부른다. 바로 보내고, 실패하면 다음 `watch_info` 때 보낸다. */
