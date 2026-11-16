@@ -24,7 +24,9 @@ step-plan 13단계 '측정 사양'의 하루 시간표를 구간 목록으로 �
   - 점심 뒤 n 주기를 새로 시작한다 (점심 끝 + n 이 첫 휴식)
   - 근무 종료까지 반복하되 근무 시작 + 12시간을 넘지 않는다 (폰 DayPlan.HORIZON_MIN, 그 뒤는 워치 센서 꺼짐).
     끝을 안 주면 근무 시작 + 12시간까지
-  - 기본값 n 105분 / m 15분이면 휴식은 1:45 · 3:45 (오전), 6:45 (점심 직후), 8:45 (오후)
+  - 기본값(관리자가 아무것도 입력하지 않은 초기값, 2026-11-16) n 50분 / m 10분이면 휴식은 0:50 · 1:50 · 2:50 · 3:50 (오전),
+    5:50 (점심 직후), 6:50 · 7:50 · 8:50 … (오후). 이 과제의 현장 시간표 n 1시간 40분 / m 20분이면 1:40 · 3:40 (오전),
+    6:40 (점심 직후), 8:40 (오후). 입력 범위는 n 30~110분(10분 단위), m 10~30분
 
 구간 경계는 폰 phone/android/app/src/main/kotlin/com/safeshift/app/DayPlan.kt 와 같다 (PR #77 리뷰).
 폰은 마지막에 센서 없는 'end' 구간을 붙이지만, 여기서는 그 시간을 구간에 넣지 않는다 (어느 모드에도 안 걸린 분은 빈칸).
@@ -68,7 +70,7 @@ class ScheduleSettings:
     horizon_min: int = 12 * 60     # 근무 시작 + 12시간까지만 (DayPlan.HORIZON_MIN)
 
 
-def day_schedule(shift_start: pd.Timestamp, work_min: int = 105, rest_min: int = 15,
+def day_schedule(shift_start: pd.Timestamp, work_min: int = 50, rest_min: int = 10,
                  shift_end: pd.Timestamp | None = None, settings: ScheduleSettings | None = None) -> list[Interval]:
     """근무 시작 시각과 작업 n·휴식 m(분)으로 하루 구간 목록을 만든다. 구간은 시간 순서이고 겹치지 않는다."""
     st = settings or ScheduleSettings()

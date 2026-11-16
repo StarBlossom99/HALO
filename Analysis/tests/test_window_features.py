@@ -23,15 +23,23 @@ def ts(hm: str) -> pd.Timestamp:
 # ---------------------------------------------------------------- 하루 시간표
 
 def test_default_schedule_rest_times_and_lunch():
-    iv = day_schedule(ts("08:00"), 105, 15, ts("18:00"))
-    # 기본값: 근무 시작 기준 1:45 · 3:45 (오전), 6:45 (점심 직후), 8:45 (오후)
-    assert [f"{t:%H:%M}" for t in rest_times(iv)] == ["09:45", "11:45", "14:45", "16:45"]
+    iv = day_schedule(ts("08:00"), shift_end=ts("18:00"))
+    # 기본값 50분 / 10분(관리자 입력 전 초기값, 2026-11-16): 오전 4번, 점심(12:00~13:00) 뒤 13:50부터 한 시간마다
+    assert [f"{t:%H:%M}" for t in rest_times(iv)] == ["08:50", "09:50", "10:50", "11:50",
+                                                      "13:50", "14:50", "15:50", "16:50", "17:50"]
+    assert [i.slot for i in iv if i.segment == REST_WINDOW][3:6] == [AM, POST_LUNCH, PM]
     lunch = [i for i in iv if i.segment == LUNCH]
     assert len(lunch) == 1 and (lunch[0].start, lunch[0].end) == (ts("12:00"), ts("13:00"))
     assert iv[0] == Interval(ts("08:00"), ts("08:02"), BASELINE, AM)
     # 이어 붙인 구간이 빈틈·겹침 없이 근무 시작 ~ 끝을 덮는다
     assert all(a.end == b.start for a, b in zip(iv, iv[1:]))
     assert iv[-1].end == ts("18:00")
+
+
+def test_field_schedule_100_20():
+    # 이 과제의 현장 시간표 1시간 40분 / 20분 (팀원의 공장 경험, 2026-11-16): 1:40 · 3:40 (오전), 6:40, 8:40
+    iv = day_schedule(ts("08:00"), 100, 20, ts("18:00"))
+    assert [f"{t:%H:%M}" for t in rest_times(iv)] == ["09:40", "11:40", "14:40", "16:40"]
 
 
 def test_rest_window_and_late_bounds():
