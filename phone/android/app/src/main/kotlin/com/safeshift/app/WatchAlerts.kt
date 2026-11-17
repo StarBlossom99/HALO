@@ -14,10 +14,10 @@ import org.json.JSONObject
  * - `/psafety/alert/show` 폰 → 워치 `{"alertId","reason","text","remainMs"}`: 알림 띄우기. 관리자 알림은 `remainMs` 없음
  * - `/psafety/alert/ack` 워치 → 폰 `{"alertId"}`: 워치가 알림을 띄움
  * - `/psafety/alert/cancel` 워치 → 폰 `{"alertId"}`: 작업자 '오알림 취소' 또는 관리자 '확인'
- * - `/psafety/alert/dismiss` 폰 → 워치 `{"alertId"}`: 워치 화면 닫기
+ * - `/psafety/alert/dismiss` 폰 → 워치 `{"alertId","result"}`: 워치 화면 닫기. `result`(11단계)는 CANCELLED·SENT·없음
  *
- * 이번 단계에서는 디버그 화면의 시험 알림만 보낸다. 생체 이상 후보의 10초 취소 흐름은 11단계,
- * 관리자 폰이 푸시를 받아 관리자 워치로 넘기는 것은 10-3에서 이 객체를 쓴다.
+ * 디버그 화면의 시험 알림(번호가 `test-`로 시작)은 여기서 처리한다. 생체 이상 후보의 10초 취소 흐름(11단계)은
+ * [StatusEngine]이 이 객체로 보내고, 워치의 ack·취소는 엔진으로 넘긴다. 관리자 워치로 넘기는 것은 10-3([ManagerWatchRelay]).
  */
 object WatchAlerts {
     private const val TAG = "WatchAlerts"
@@ -74,11 +74,16 @@ object WatchAlerts {
         }
     }
 
-    /** 워치 화면을 닫으라고 보낸다. */
-    fun sendDismiss(context: Context, alertId: String, callback: (Boolean) -> Unit = {}) {
-        val body = JSONObject().put("alertId", alertId).toString()
+    /**
+     * 워치 화면을 닫으라고 보낸다. [result]가 있으면(11단계, CANCELLED·SENT) 워치가 "취소했습니다"·"이미 관리자에게 전송됨"을
+     * 잠깐 보여 준 뒤 닫는다. 없으면 바로 닫는다(0.1.14 이하 워치는 result를 무시하고 닫음).
+     */
+    fun sendDismiss(context: Context, alertId: String, result: String? = null, callback: (Boolean) -> Unit = {}) {
+        val json = JSONObject().put("alertId", alertId)
+        if (result != null) json.put("result", result)
+        val body = json.toString()
         WatchLink.sendToNearbyWatch(context, PATH_DISMISS, body) { ok ->
-            handler.post { record("닫기 $alertId ${if (ok) "성공" else "실패"}") }
+            handler.post { record("닫기 $alertId ${result ?: ""} ${if (ok) "성공" else "실패"}") }
             callback(ok)
         }
     }
@@ -88,6 +93,7 @@ object WatchAlerts {
     // (remainMs를 빼면 관리자 알림처럼 뜬다.) 결과는 logcat의 WatchAlerts 태그(ALERT_SEND·ALERT_ACK)로 본다.
     private const val ACTION_DEBUG_ALERT = "com.safeshift.app.DEBUG_WATCH_ALERT"
     private const val ACTION_DEBUG_DAY_PLAN = "com.safeshift.app.DEBUG_DAY_PLAN"
+    private const val ACTION_DEBUG_ANOMALY = "com.safeshift.app.DEBUG_ANOMALY"
     private var debugTriggerRegistered = false
 
     /**
@@ -118,6 +124,39 @@ object WatchAlerts {
         androidx.core.content.ContextCompat.registerReceiver(
             app, planReceiver, android.content.IntentFilter(ACTION_DEBUG_DAY_PLAN), androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
         )
+        // 11단계 시험: 생체 이상 후보를 만든다. 반복 시험을 위해 쿨다운을 넘기고(skipCooldown), 열린 VITAL_ANOMALY를 먼저
+        // 닫고(closeFirst), 만든 뒤 cancelAfterMs에 취소를 보낼 수 있다(마감 9.9초 무렵 취소 20회 시험).
+        // 예: adb shell am broadcast -a com.safeshift.app.DEBUG_ANOMALY --ez skipCooldown true --ez closeFirst true --el cancelAfterMs 9900
+        // 결과는 logcat StatusEngine 태그의 ALERT_RAISED·ALERT_CANCEL·ALERT_RESOLVED로 본다.
+        val anomalyReceiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: android.content.Intent) {
+                val skipCooldown = intent.getBooleanExtra("skipCooldown", false)
+                val cancelAfterMs = intent.getLongExtra("cancelAfterMs", -1L)
+                val raise = {
+                    StatusEngine.raiseAnomalyCandidate(
+                        app, StatusEngine.SOURCE_DEBUG, null, null, skipCooldown,
+                        callback = { error -> if (error != null) Log.i(TAG, "DEBUG_ANOMALY blocked: $error") },
+                        onRaised = { key ->
+                            // 취소는 워치에서 온 것처럼 메인 스레드에서 엔진으로 넣는다(엔진 스레드의 마감 처리와 겨루게).
+                            if (cancelAfterMs >= 0) {
+                                handler.postDelayed(
+                                    { StatusEngine.cancelAnomalyAlert(app, key, StatusEngine.CANCEL_FROM_DEBUG) { Log.i(TAG, "DEBUG_ANOMALY_CANCEL key=$key result=$it") } },
+                                    cancelAfterMs,
+                                )
+                            }
+                        },
+                    )
+                }
+                if (intent.getBooleanExtra("closeFirst", false)) {
+                    StatusEngine.forceReason(app, Reasons.VITAL_ANOMALY, false) { raise() }
+                } else {
+                    raise()
+                }
+            }
+        }
+        androidx.core.content.ContextCompat.registerReceiver(
+            app, anomalyReceiver, android.content.IntentFilter(ACTION_DEBUG_ANOMALY), androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
+        )
         // adb shell의 방송을 받아야 하므로 EXPORTED로 등록한다(debug 빌드 한정).
         androidx.core.content.ContextCompat.registerReceiver(
             app, receiver, android.content.IntentFilter(ACTION_DEBUG_ALERT), androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
@@ -139,6 +178,15 @@ object WatchAlerts {
         }
         val now = SystemClock.elapsedRealtime()
         Log.i(TAG, "${if (path == PATH_ACK) "ALERT_ACK" else "ALERT_CANCEL"} id=$alertId wall=${System.currentTimeMillis()}")
+        // 11단계: 시험 알림이 아니면 상태 엔진의 생체 이상 알림이다. 취소·ack 처리는 엔진 한 곳에서 한다.
+        // 관리자 워치의 '확인'(숫자 번호)도 여기로 오지만 엔진이 모르는 번호라 아무 일도 하지 않는다(관리자 처리는 AlertReplyListenerService).
+        if (!alertId.startsWith(TEST_PREFIX) && alertId.isNotEmpty()) {
+            if (path == PATH_ACK) {
+                StatusEngine.onAlertAck(context, alertId)
+            } else {
+                StatusEngine.cancelAnomalyAlert(context, alertId, StatusEngine.CANCEL_FROM_WATCH, null)
+            }
+        }
         handler.post {
             val test = pending
             val sinceSend = if (test != null && test.alertId == alertId) "${now - test.sentAt}ms" else "-"

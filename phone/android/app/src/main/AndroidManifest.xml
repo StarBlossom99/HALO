@@ -16,6 +16,8 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
+    <!-- 11단계: 워치가 생체 이상 알림을 띄우지 못하면 폰 화면이 꺼져 있어도 취소 화면을 띄운다(CancelNotice.kt). -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
     <application
         android:label="SAFE SHIFT"
         android:name="${applicationName}"
@@ -64,6 +66,20 @@
                 <data android:host="*" android:path="/psafety/alert/cancel" android:scheme="wear"/>
             </intent-filter>
         </service>
+        <!-- 11단계 생체 이상 10초 취소: 폰 전체 화면 취소 화면과 알림의 '오알림 취소' 버튼(CancelAlertActivity.kt, CancelNotice.kt).
+             앱 화면(MainActivity)과 다른 작업으로 떠서 취소 뒤 앱이 앞으로 나오지 않게 한다. -->
+        <activity
+            android:name=".CancelAlertActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:taskAffinity="com.safeshift.app.cancel"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"/>
+        <receiver
+            android:name=".CancelActionReceiver"
+            android:exported="false"/>
         <receiver
             android:name=".BootReceiver"
             android:exported="true">

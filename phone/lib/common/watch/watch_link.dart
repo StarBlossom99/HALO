@@ -407,6 +407,14 @@ class WatchLink {
     await _channel.invokeMethod<void>('stopVitalsService');
   }
 
+  /// 11단계: 생체 이상 취소 화면을 전체 화면으로 띄울 수 있는지. Android 14부터는 사용자가 설정에서 켜야 한다.
+  Future<bool> fullScreenAlertAllowed() async =>
+      await _channel.invokeMethod<bool>('fullScreenAlertAllowed') ?? true;
+
+  /// 11단계: 이 앱의 전체 화면 알림 허용 설정 화면을 연다.
+  Future<void> openFullScreenAlertSettings() =>
+      _channel.invokeMethod<void>('openFullScreenAlertSettings');
+
   /// 배터리 최적화 제외를 요청한다. 이미 제외돼 있으면 창이 뜨지 않는다.
   Future<void> requestBatteryExemption() async {
     await _channel.invokeMethod<void>('requestBatteryExemption');
@@ -536,6 +544,17 @@ class WatchLink {
   /// 디버그: 사유 [code]를 강제로 열거나 닫는다. 실패하면 이유를, 되면 null을 돌려준다.
   Future<String?> forceReason(String code, {required bool open}) =>
       _channel.invokeMethod<String>('forceReason', {'reason': code, 'open': open});
+
+  /// 11단계 디버그: 생체 이상 후보를 만들어 10초 취소 흐름을 시작한다. 되면 null, 알릴 수 없으면(근무 밖·대기 중·
+  /// 이미 열림·쿨다운) 이유를 돌려준다. [skipCooldown]이면 취소 뒤 3분 쿨다운을 넘긴다(반복 시험용).
+  Future<String?> anomalyCandidate({bool skipCooldown = false}) =>
+      _channel.invokeMethod<String>('anomalyCandidate', {'skipCooldown': skipCooldown});
+
+  /// 11단계 디버그: 최근 생체 이상 알림(폰 내부 DB `local_alerts`) 10개, 새것부터. 시각은 epoch ms다.
+  Future<List<Map<String, Object?>>> recentAnomalyAlerts() async {
+    final rows = await _channel.invokeListMethod<Object?>('recentAnomalyAlerts') ?? const [];
+    return [for (final row in rows) Map<String, Object?>.from(row as Map)];
+  }
 
   /// 테스트 메시지를 1회 보내고 받은 쪽별 왕복 시간을 돌려준다.
   /// 10단계 워치 알림 시험. [remainMs]가 있으면 작업자 알림(남은 초·'오알림 취소'), 없으면

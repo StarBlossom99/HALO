@@ -1,0 +1,168 @@
+package com.safeshift.app
+
+import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Color
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.core.content.ContextCompat
+
+/**
+ * 작업자 폰의 전체 화면 취소 화면(11단계). 워치가 알림을 띄우지 못했을 때 [CancelNotice]가 띄운다.
+ *
+ * 문구, 남은 초, 큰 '오알림 취소' 버튼을 보여 준다. 버튼은 [StatusEngine.cancelAnomalyAlert]를 부르고, 결과에 따라
+ * "취소했습니다" 또는 "이미 관리자에게 전송됨"을 2초 보여 준 뒤 닫는다. 남은 시간은 폰 시각 마감으로 센다(타이머는 폰에만 있음).
+ * Flutter 엔진과 상관없이 뜨도록 네이티브 화면으로 만든다.
+ */
+class CancelAlertActivity : Activity() {
+    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var title: TextView
+    private lateinit var countdown: TextView
+    private lateinit var button: Button
+    private var key: String? = null
+    private var deadlineAt = 0L
+    private var finishing = false
+
+    // 취소·마감으로 끝났다는 방송. 같은 알림이면 결과를 보여 주고 닫는다.
+    private val closeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.getStringExtra(CancelNotice.EXTRA_KEY) != key) return
+            showResult(intent.getStringExtra(CancelNotice.EXTRA_RESULT))
+        }
+    }
+
+    // 250ms마다 남은 초를 고친다. 마감이 지나면 '전송됨'을 보여 주고, 닫기 방송이 오지 않아도 3초 뒤 닫는다.
+    private val tick = object : Runnable {
+        override fun run() {
+            if (finishing) return
+            val leftMs = deadlineAt - System.currentTimeMillis()
+            if (leftMs <= 0) {
+                countdown.text = "전송됨"
+                button.isEnabled = false
+                handler.postDelayed({ finish() }, AUTO_CLOSE_MS)
+                return
+            }
+            countdown.text = "${(leftMs + 999) / 1000}초"
+            handler.postDelayed(this, 250)
+        }
+    }
+
+    /** 잠금 화면 위에 띄우고 화면을 켠 뒤 내용을 그린다. */
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        setContentView(buildLayout())
+        ContextCompat.registerReceiver(this, closeReceiver, IntentFilter(CancelNotice.ACTION_CLOSE), ContextCompat.RECEIVER_NOT_EXPORTED)
+        bind(intent)
+    }
+
+    /** 화면이 떠 있는 동안 새 알림이 오면 내용을 바꾼다. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        bind(intent)
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        unregisterReceiver(closeReceiver)
+        super.onDestroy()
+    }
+
+    /** 알림 번호와 마감을 읽어 화면을 맞춘다. 값이 없으면 닫는다. */
+    private fun bind(intent: Intent) {
+        val id = intent.getStringExtra(CancelNotice.EXTRA_KEY)
+        val deadline = intent.getLongExtra(CancelNotice.EXTRA_DEADLINE, 0L)
+        if (id == null || deadline <= 0L) {
+            finish()
+            return
+        }
+        key = id
+        deadlineAt = deadline
+        finishing = false
+        title.text = CancelNotice.TEXT
+        button.text = "오알림 취소"
+        button.isEnabled = true
+        handler.removeCallbacksAndMessages(null)
+        handler.post(tick)
+    }
+
+    /** 버튼: 상태 엔진에 취소를 보내고 결과를 보여 준다. */
+    private fun onCancelPressed() {
+        val id = key ?: return
+        button.isEnabled = false
+        button.text = "취소 보내는 중"
+        StatusEngine.cancelAnomalyAlert(this, id, StatusEngine.CANCEL_FROM_PHONE) { result ->
+            runOnUiThread { showResult(result) }
+        }
+    }
+
+    /** 결과 [result](CANCELLED·SENT·그 밖)를 보여 주고 잠시 뒤 닫는다. 여러 번 와도 한 번만 닫는다. */
+    private fun showResult(result: String?) {
+        if (finishing) return
+        finishing = true
+        handler.removeCallbacks(tick)
+        button.isEnabled = false
+        countdown.text = ""
+        title.text = when (result) {
+            CancelRules.DismissResult.CANCELLED -> "취소했습니다"
+            CancelRules.DismissResult.SENT -> "이미 관리자에게 전송됨"
+            else -> "알림을 찾지 못했습니다"
+        }
+        button.text = "닫는 중"
+        handler.postDelayed({ finish() }, RESULT_SHOW_MS)
+    }
+
+    /** 문구·남은 초·버튼을 세로로 놓는다. 장갑 낀 손으로 누를 수 있게 버튼을 크게 둔다. */
+    private fun buildLayout(): LinearLayout {
+        val pad = dp(24)
+        title = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+            gravity = Gravity.CENTER
+        }
+        countdown = TextView(this).apply {
+            setTextColor(Color.rgb(0xFF, 0x6B, 0x6B))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 64f)
+            gravity = Gravity.CENTER
+        }
+        button = Button(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            setOnClickListener { onCancelPressed() }
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.rgb(0x1A, 0x1A, 0x1A))
+            setPadding(pad, pad, pad, pad)
+            addView(title)
+            addView(countdown, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(16)
+                bottomMargin = dp(16)
+            })
+            addView(button, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(96)))
+        }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    companion object {
+        // 결과 문구를 보여 주는 시간.
+        private const val RESULT_SHOW_MS = 2_000L
+
+        // 마감 뒤 닫기 방송이 오지 않을 때 스스로 닫기까지 기다리는 시간.
+        private const val AUTO_CLOSE_MS = 3_000L
+    }
+}

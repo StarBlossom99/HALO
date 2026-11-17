@@ -28,6 +28,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - SOS(9단계): [sosAction]이 SOS 사유를 열거나(작업자가 누름) 취소 표시와 함께 닫는다. 위치는 SOS를 붙잡지 않고 찾는 대로
  *   outbox로 따로 보낸다. 관리자 확인·대응 완료는 FCM([onSosPush])과 하트비트 응답의 `sos`로 받아 반영한다. 대응 완료면
  *   SOS 사유를 닫아 보고한다(docs/step-plan.md 9단계 설계).
+ * - 생체 이상 10초 취소(11단계): [raiseAnomalyCandidate]가 `local_alerts`에 대기로 적고 워치에 알림을 보낸다. 워치 ack가
+ *   2초 안에 없으면 폰에도 취소 화면을 띄운다. 취소([cancelAnomalyAlert])가 마감 전에 오면 취소로 남기고 서버에 보내지 않는다.
+ *   마감이 지나면 VITAL_ANOMALY 사유를 열어 보고한다. 둘 다 이 스레드에서만 바꾸고, 지금 시각이 마감 전인지로만 가르므로
+ *   하나만 남는다([CancelRules]).
  *
  * 화면이 없어도 돌아야 하므로 [WatchService]가 켜고 끈다. 판정과 DB 쓰기는 이 객체의 스레드 하나에서만 하고,
  * 서버 호출은 전송 스레드에서 한다(최대 20초 기다리므로 판정을 막지 않게).
@@ -115,6 +119,8 @@ object StatusEngine {
             startedAt = System.currentTimeMillis()
             lastHeartbeatAt = 0L
             guarded("start") { StatusStore.retryOutboxNow(appContext) }
+            // 앱이 죽은 사이 대기 중이던 생체 이상 알림(11단계)을 이어서 처리한다.
+            guarded("recover alerts") { recoverAlerts() }
             guarded("network callback") { listenNetwork() }
             tick.run()
         }
@@ -390,6 +396,7 @@ object StatusEngine {
         eventId: String = UUID.randomUUID().toString(),
         sosCancelled: Boolean = false,
         sos: SosRecord? = null,
+        alert: StatusStore.AlertResolution? = null,
     ) {
         if (current.map { it.reason to it.forced }.toSet() == next.map { it.reason to it.forced }.toSet()) return
         val before = current.map { it.reason }.toSet()
@@ -406,7 +413,7 @@ object StatusEngine {
             .put("clientEventId", eventId)
         // 취소 표시는 작업자가 취소 버튼을 누른 보고에만 싣는다. 서버는 표시 없이 SOS가 빠진 보고를 취소로 보지 않는다.
         if (sosCancelled) body.put("sosCancelled", true)
-        StatusStore.replaceReasons(appContext, userId, next, StatusStore.OutboxItem("PUT", PATH_STATUS, body.toString()), now, sos)
+        StatusStore.replaceReasons(appContext, userId, next, StatusStore.OutboxItem("PUT", PATH_STATUS, body.toString()), now, sos, alert)
         VitalsLog.write(appContext, "status ${body.getString("status")} reasons=$after (was $before)")
         flushOutbox()
     }
@@ -718,6 +725,265 @@ object StatusEngine {
             }
         }
         VitalsLog.write(appContext, "sos server $status ($source)")
+    }
+
+    // ---------------------------------------------------------------- 11단계: 생체 이상 10초 취소
+
+    /** 취소가 온 곳. `local_alerts.cancel_source`에 남는다. */
+    const val CANCEL_FROM_WATCH = "WATCH"
+    const val CANCEL_FROM_PHONE = "PHONE"
+    const val CANCEL_FROM_DEBUG = "DEBUG"
+
+    /** 후보를 만든 곳. 13단계 분석기가 붙기 전에는 디버그뿐이다. */
+    const val SOURCE_DEBUG = "DEBUG"
+
+    // 워치에 보낼 알림 문구.
+    private const val ANOMALY_TEXT = "생체 신호 이상이 감지됐습니다"
+
+    /**
+     * 생체 이상 후보를 알린다. 알릴 수 없으면([CancelRules.raiseBlock]) 이유를, 알렸으면 null을 [callback]으로 준다.
+     * [onRaised]는 알렸을 때 알림 번호를 받는다(디버그 반복 시험이 취소를 보낼 때 씀). [evidence]는 판정 근거 JSON이다.
+     */
+    fun raiseAnomalyCandidate(
+        context: Context,
+        source: String,
+        evidence: String?,
+        baselineVersion: String?,
+        skipCooldown: Boolean,
+        callback: (String?) -> Unit,
+        onRaised: (String) -> Unit = {},
+    ) {
+        appContext = context.applicationContext
+        handler.post {
+            val error = try {
+                raiseNow(source, evidence, baselineVersion, skipCooldown, onRaised)
+            } catch (e: Exception) {
+                Log.w(TAG, "raise anomaly failed", e)
+                "기록하지 못했습니다: ${e.message ?: e.javaClass.simpleName}"
+            }
+            callback(error)
+        }
+    }
+
+    /** 후보를 대기로 적고 워치에 보내고 타이머를 건다. 이 객체의 스레드에서 부른다. */
+    private fun raiseNow(
+        source: String,
+        evidence: String?,
+        baselineVersion: String?,
+        skipCooldown: Boolean,
+        onRaised: (String) -> Unit,
+    ): String? {
+        val userId = currentUserId() ?: return "작업자로 로그인되어 있지 않습니다"
+        loadPhase(userId)
+        val now = System.currentTimeMillis()
+        val block = CancelRules.raiseBlock(
+            onDuty = phase.onDuty,
+            pending = StatusStore.pendingAlerts(appContext).any { it.userId == userId },
+            reasonOpen = StatusStore.reasons(appContext, userId).any { it.reason == Reasons.VITAL_ANOMALY },
+            lastCancelledAt = StatusStore.lastCancelledAt(appContext, userId, Reasons.VITAL_ANOMALY),
+            now = now,
+            skipCooldown = skipCooldown,
+        )
+        if (block != null) {
+            VitalsLog.write(appContext, "anomaly candidate skipped: $block")
+            return block
+        }
+        val key = UUID.randomUUID().toString()
+        val deadlineAt = now + CancelRules.DEADLINE_MS
+        StatusStore.addAlert(appContext, userId, key, Reasons.VITAL_ANOMALY, source, evidence, baselineVersion, now, deadlineAt)
+        scheduleAlertTimers(key, now, now + CancelRules.ACK_WAIT_MS, deadlineAt)
+        Log.i(TAG, "ALERT_RAISED key=$key source=$source wall=$now")
+        VitalsLog.write(appContext, "anomaly alert raised $key ($source)")
+        // 마감은 시각이 아니라 남은 ms로 보낸다(워치와 폰 시계가 다를 수 있음, guide.md "워치·폰 메시지").
+        val body = JSONObject()
+            .put("alertId", key)
+            .put("reason", Reasons.VITAL_ANOMALY)
+            .put("text", ANOMALY_TEXT)
+            .put("remainMs", CancelRules.DEADLINE_MS)
+            .toString()
+        WatchLink.sendToNearbyWatch(appContext, WatchAlerts.PATH_SHOW, body) { ok ->
+            handler.post {
+                guarded("alert sent") {
+                    if (ok) {
+                        StatusStore.markAlert(appContext, key, "watch_sent", 1L)
+                    } else {
+                        // 워치에 보내지 못했다(연결 끊김). ack를 기다리지 않고 바로 폰에 띄운다.
+                        Log.i(TAG, "ALERT_WATCH_SEND_FAILED key=$key")
+                        promptOnPhone(key)
+                    }
+                }
+            }
+        }
+        onRaised(key)
+        return null
+    }
+
+    /** 알림 [key]의 ack 확인(2초)과 마감 타이머를 건다. 알림 번호를 토큰으로 써서 끝나면 한꺼번에 지운다. */
+    private fun scheduleAlertTimers(key: String, now: Long, ackCheckAt: Long, deadlineAt: Long) {
+        val base = android.os.SystemClock.uptimeMillis()
+        handler.postAtTime({ guarded("alert ack check") { onAckCheck(key) } }, key, base + (ackCheckAt - now).coerceAtLeast(0L))
+        handler.postAtTime({ guarded("alert deadline") { onAlertDeadline(key) } }, key, base + CancelRules.remainingMs(deadlineAt, now))
+    }
+
+    /** 2초가 지났는데 워치 ack가 없으면 폰에 취소 화면을 띄운다. */
+    private fun onAckCheck(key: String) {
+        val alert = StatusStore.alert(appContext, key) ?: return
+        if (CancelRules.needsPhonePrompt(alert.state, alert.watchAckAt != null, alert.phonePromptAt != null)) {
+            Log.i(TAG, "ALERT_NO_ACK key=$key")
+            promptOnPhone(key)
+        }
+    }
+
+    /** 폰 취소 화면을 띄우고 그 시각을 남긴다. 대기 중이 아니거나 이미 띄웠으면 아무 일도 없다. */
+    private fun promptOnPhone(key: String) {
+        val alert = StatusStore.alert(appContext, key) ?: return
+        if (alert.state != CancelRules.State.PENDING || alert.phonePromptAt != null) return
+        StatusStore.markAlert(appContext, key, "phone_prompt_at", System.currentTimeMillis())
+        val shown = CancelNotice.show(appContext, key, alert.deadlineAt)
+        VitalsLog.write(appContext, "anomaly alert $key phone prompt shown=$shown")
+    }
+
+    /** 마감 타이머. 아직 대기 중이면 관리자에게 보낸다. 폰 시계가 조금 빨리 깨웠으면 남은 만큼 다시 기다린다. */
+    private fun onAlertDeadline(key: String) {
+        val alert = StatusStore.alert(appContext, key) ?: return
+        if (!CancelRules.sendsAtDeadline(alert.state)) return
+        val now = System.currentTimeMillis()
+        if (now < alert.deadlineAt) {
+            handler.postAtTime(
+                { guarded("alert deadline") { onAlertDeadline(key) } }, key,
+                android.os.SystemClock.uptimeMillis() + CancelRules.remainingMs(alert.deadlineAt, now),
+            )
+            return
+        }
+        sendToManager(alert, now)
+    }
+
+    /**
+     * 대기 중인 알림 [alert]을 관리자에게 보낸다: VITAL_ANOMALY 사유를 열고(보고 번호 = 알림 번호) 알림 상태를 SENT로 같은
+     * 트랜잭션에서 바꾼다. 사유가 이미 열려 있으면(디버그로 강제로 연 경우) 새 보고 없이 상태만 바꾼다. 워치·폰 화면에 '전송됨'을 알린다.
+     */
+    private fun sendToManager(alert: StatusStore.LocalAlert, now: Long) {
+        handler.removeCallbacksAndMessages(alert.key)
+        val resolution = StatusStore.AlertResolution(alert.key, CancelRules.State.SENT, now, null)
+        val current = StatusStore.reasons(appContext, alert.userId)
+        if (current.any { it.reason == Reasons.VITAL_ANOMALY }) {
+            StatusStore.resolveAlertOnly(appContext, resolution)
+        } else {
+            commitIfChanged(
+                alert.userId, current, current + StatusStore.ActiveReason(Reasons.VITAL_ANOMALY, now, false), now,
+                eventId = alert.key, alert = resolution,
+            )
+        }
+        Log.i(TAG, "ALERT_RESOLVED key=${alert.key} state=SENT afterMs=${now - alert.createdAt} wall=$now")
+        VitalsLog.write(appContext, "anomaly alert ${alert.key} sent to manager")
+        finishAlert(alert.key, CancelRules.DismissResult.SENT)
+    }
+
+    /** 워치와 폰 화면에 알림 [key]가 끝났다고 알린다([result]: CANCELLED·SENT). */
+    private fun finishAlert(key: String, result: String) {
+        WatchAlerts.sendDismiss(appContext, key, result)
+        CancelNotice.close(appContext, key, result)
+    }
+
+    /**
+     * 워치·폰 화면·디버그에서 온 취소. 결과(CANCELLED·SENT, 모르는 알림이면 UNKNOWN)를 [callback]으로 준다.
+     * 마감 전이면 취소로 남기고 서버에 보내지 않는다. 마감이 지났으면(이미 보냈거나 마감 처리가 아직 안 돔) 보내고 '이미 전송됨'이다.
+     */
+    fun cancelAnomalyAlert(context: Context, key: String, source: String, callback: ((String) -> Unit)?) {
+        appContext = context.applicationContext
+        handler.post {
+            var result = UNKNOWN
+            guarded("cancel anomaly") { result = cancelNow(key, source) }
+            callback?.invoke(result)
+        }
+    }
+
+    // 모르는 알림 번호(관리자 워치 '확인'이 작업자 경로로 들어온 경우 등)의 취소 결과.
+    private const val UNKNOWN = "UNKNOWN"
+
+    /** 취소 처리. 이 객체의 스레드에서 부른다. */
+    private fun cancelNow(key: String, source: String): String {
+        val alert = StatusStore.alert(appContext, key) ?: return UNKNOWN
+        val now = System.currentTimeMillis()
+        val outcome = CancelRules.onCancel(alert.state, alert.deadlineAt, now)
+        Log.i(TAG, "ALERT_CANCEL key=$key source=$source outcome=$outcome afterMs=${now - alert.createdAt}")
+        return when (outcome) {
+            CancelRules.CancelOutcome.CANCEL -> {
+                handler.removeCallbacksAndMessages(key)
+                StatusStore.resolveAlertOnly(
+                    appContext, StatusStore.AlertResolution(key, CancelRules.State.CANCELLED_BY_WORKER, now, source),
+                )
+                Log.i(TAG, "ALERT_RESOLVED key=$key state=CANCELLED_BY_WORKER afterMs=${now - alert.createdAt} wall=$now")
+                VitalsLog.write(appContext, "anomaly alert $key cancelled by worker ($source)")
+                finishAlert(key, CancelRules.DismissResult.CANCELLED)
+                CancelRules.DismissResult.CANCELLED
+            }
+            CancelRules.CancelOutcome.SEND_THEN_LATE -> {
+                // 마감 처리가 아직 돌지 않았어도 마감은 지났다. 통보를 먼저 남기고 늦은 취소로 기록한다.
+                sendToManager(alert, now)
+                StatusStore.markAlert(appContext, key, "late_cancel_at", now)
+                CancelRules.DismissResult.SENT
+            }
+            CancelRules.CancelOutcome.LATE -> {
+                StatusStore.markAlert(appContext, key, "late_cancel_at", now)
+                finishAlert(key, CancelRules.DismissResult.SENT)
+                CancelRules.DismissResult.SENT
+            }
+            CancelRules.CancelOutcome.ALREADY_CANCELLED -> {
+                // 워치가 닫기를 못 받아 취소를 다시 보냈다. 닫기만 다시 보낸다.
+                finishAlert(key, CancelRules.DismissResult.CANCELLED)
+                CancelRules.DismissResult.CANCELLED
+            }
+        }
+    }
+
+    /** 워치가 알림 [key]를 띄웠다(ack). 받은 시각을 남겨 폰 화면을 띄우지 않게 한다. */
+    fun onAlertAck(context: Context, key: String) {
+        appContext = context.applicationContext
+        handler.post { guarded("alert ack") { StatusStore.markAlert(appContext, key, "watch_ack_at", System.currentTimeMillis()) } }
+    }
+
+    /** 앱이 다시 떴을 때 대기 중인 알림을 이어 처리한다. 마감이 지났으면 바로 보내고, 아니면 폰 화면을 띄우고 마감을 다시 건다. */
+    private fun recoverAlerts() {
+        val now = System.currentTimeMillis()
+        StatusStore.pendingAlerts(appContext).forEach { alert ->
+            if (now >= alert.deadlineAt) {
+                VitalsLog.write(appContext, "anomaly alert ${alert.key} recovered after deadline")
+                sendToManager(alert, now)
+            } else {
+                // ack 확인을 바로 돌려, 워치가 띄웠다는 기록이 없으면 폰에도 띄운다.
+                scheduleAlertTimers(alert.key, now, now, alert.deadlineAt)
+            }
+        }
+    }
+
+    /** 디버그 화면용 최근 생체 이상 알림 [limit]개(새것부터). */
+    fun recentAnomalyAlerts(context: Context, limit: Int, callback: (List<Map<String, Any?>>) -> Unit) {
+        appContext = context.applicationContext
+        handler.post {
+            val rows = try {
+                val userId = currentUserId()
+                if (userId == null) emptyList() else StatusStore.recentAlerts(appContext, userId, limit).map {
+                    mapOf(
+                        "key" to it.key,
+                        "source" to it.source,
+                        "createdAt" to it.createdAt,
+                        "deadlineAt" to it.deadlineAt,
+                        "watchSent" to it.watchSent,
+                        "watchAckAt" to it.watchAckAt,
+                        "phonePromptAt" to it.phonePromptAt,
+                        "state" to it.state.name,
+                        "resolvedAt" to it.resolvedAt,
+                        "cancelSource" to it.cancelSource,
+                        "lateCancelAt" to it.lateCancelAt,
+                    )
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "recent alerts failed", e)
+                emptyList()
+            }
+            callback(rows)
+        }
     }
 
     /** 화면에 보여 줄 마지막 SOS. 없으면 null이다. 키는 lib/common/watch/watch_link.dart `SosInfo`와 같다. */
