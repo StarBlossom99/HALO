@@ -73,6 +73,8 @@ class WorkerStatusServiceTest {
         given(schedules.existsById(5L)).willReturn(true);
         service = new WorkerStatusService(statuses, alerts, shifts, zones, schedules, meService, events,
                 Clock.fixed(NOW, ZoneOffset.UTC));
+        // 14단계: 서버가 켜진 지 3분이 안 되면 폰 끊김을 판정하지 않으므로, 기본은 1시간 전에 켜진 서버로 둔다.
+        service.serverStartedAt(NOW.minusSeconds(3600));
     }
 
     /** 무작위가 아닌 읽기 쉬운 UUID를 만든다. */
@@ -584,5 +586,16 @@ class WorkerStatusServiceTest {
         assertThat(result.applied()).isTrue();
         // 폰 보고가 사유 목록을 덮어써 폰 끊김도 함께 닫힌다(폰이 살아 있다는 뜻).
         assertThat(row.openReasons()).containsExactly(ReasonCode.VITAL_ANOMALY);
+    }
+
+    @Test
+    void phoneOfflineIsNotJudgedWithinThreeMinutesOfServerStart() {
+        // PR #84 리뷰 1: 배포로 서버가 꺼졌다 켜지면 서버가 꺼져 있던 시간을 폰 끊김으로 세지 않는다.
+        onDutyWithHeartbeat(java.time.Duration.ofMinutes(5));
+        service.serverStartedAt(NOW.minusSeconds(170));
+        assertThat(service.phoneOfflineCandidates()).isEmpty();
+        assertThat(service.markPhoneOffline(7L)).isNull();
+        assertThat(row.openReasons()).isEmpty();
+        verify(statuses, never()).findOfflineCandidates(any(), any(), any());
     }
 }

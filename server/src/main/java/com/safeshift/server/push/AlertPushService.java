@@ -139,10 +139,13 @@ public class AlertPushService {
                 }
             }
         }
-        if (sent > 0 && repeat == 0) {
-            alert.markSent(sentAt);
+        if (sent > 0) {
+            // sent_at은 첫 발송 시각이라 재알림은 남기지 않는다(PR #84 리뷰 2: 재알림이 성공해도 경고가 찍히던 것을 고침).
+            if (repeat == 0) {
+                alert.markSent(sentAt);
+            }
         } else {
-            log.warn("알림 {}을 어느 관리자에게도 보내지 못했습니다(sent_at 비움)", alertId);
+            log.warn("알림 {}{}을 어느 관리자에게도 보내지 못했습니다", alertId, repeat > 0 ? " 재알림 " + repeat + "회" : "(sent_at 비움)");
         }
         if (!invalid.isEmpty()) {
             users.clearFcmTokens(invalid);

@@ -59,6 +59,11 @@ public class WorkerStatusService {
     private final ApplicationEventPublisher events;
     private final Clock clock;
 
+    // 이 서버가 켜진 시각(14단계, PR #84 리뷰 1). 켜진 뒤 PHONE_OFFLINE_AFTER(3분)가 지나야 폰 끊김을 판정한다. 서버가 꺼져 있던
+    // 동안은 폰이 하트비트를 보낼 곳이 없었으므로 그 시간을 폰이 끊긴 시간으로 세면, 배포로 서버를 다시 켤 때마다 아직 첫 하트비트
+    // (60초 주기)를 못 보낸 작업자들에게 폰 끊김 알림이 잘못 나간다. 테스트는 [serverStartedAt]으로 바꾼다.
+    private Instant startedAt;
+
     @Autowired
     public WorkerStatusService(WorkerStatusRepository statuses, AlertRepository alerts, WorkShiftRepository shifts,
             ZoneRepository zones, WorkScheduleRepository schedules, MeService meService,
@@ -78,6 +83,17 @@ public class WorkerStatusService {
         this.meService = meService;
         this.events = events;
         this.clock = clock;
+        this.startedAt = clock.instant();
+    }
+
+    /** 서버가 켜진 시각을 바꾼다(테스트 전용). */
+    void serverStartedAt(Instant at) {
+        this.startedAt = at;
+    }
+
+    /** 서버가 켜진 뒤 [PHONE_OFFLINE_AFTER]가 아직 안 지났으면 참이다. 그동안은 폰 끊김을 판정하지 않는다. */
+    private boolean justStarted(Instant now) {
+        return startedAt.isAfter(now.minus(PHONE_OFFLINE_AFTER));
     }
 
     /**
@@ -347,16 +363,22 @@ public class WorkerStatusService {
         return user.isConsentAgreed();
     }
 
-    /** 폰 끊김 후보 작업자 번호(14단계). 근무 중이고 하트비트가 3분~12시간 없는 작업자다. 잠그지 않고 읽는다. */
+    /**
+     * 폰 끊김 후보 작업자 번호(14단계). 근무 중이고 하트비트가 3분~12시간 없고 아직 폰 끊김이 열리지 않은 작업자다. 잠그지 않고
+     * 읽는다. 서버가 켜진 지 3분이 안 됐으면 빈 목록이다(PR #84 리뷰 1).
+     */
     @Transactional(readOnly = true)
     public List<Long> phoneOfflineCandidates() {
         Instant now = clock.instant();
+        if (justStarted(now)) {
+            return List.of();
+        }
         return statuses.findOfflineCandidates(ON_DUTY, now.minus(PHONE_OFFLINE_AFTER), now.minus(PHONE_OFFLINE_IGNORE_OLDER));
     }
 
     /**
-     * 작업자 [userId]의 폰이 끊겼으면 PHONE_OFFLINE을 열고 알림을 만든다(14단계). 행을 잠근 뒤 조건(근무 중, 하트비트 3분~12시간
-     * 없음, 아직 안 열림)을 다시 보므로 서버가 여러 대여도 한 번만 연다. 같은 사유 5분 재알림 억제는 폰 사유와 같게 적용한다.
+     * 작업자 [userId]의 폰이 끊겼으면 PHONE_OFFLINE을 열고 알림을 만든다(14단계). 행을 잠근 뒤 조건(서버가 켜진 지 3분 지남, 근무 중,
+     * 하트비트 3분~12시간 없음, 아직 안 열림)을 다시 보므로 서버가 여러 대여도 한 번만 연다. 같은 사유 5분 재알림 억제는 폰 사유와 같게 적용한다.
      * 새로 만든 알림 번호를, 열지 않았거나 억제됐으면 null을 돌려준다. 폰이 다시 하트비트나 상태 보고를 보내면 닫힌다.
      */
     @Transactional
@@ -367,7 +389,8 @@ public class WorkerStatusService {
         }
         Instant now = clock.instant();
         Instant last = row.getLastHeartbeatAt();
-        if (last.isAfter(now.minus(PHONE_OFFLINE_AFTER)) || last.isBefore(now.minus(PHONE_OFFLINE_IGNORE_OLDER))) {
+        if (justStarted(now) || last.isAfter(now.minus(PHONE_OFFLINE_AFTER))
+                || last.isBefore(now.minus(PHONE_OFFLINE_IGNORE_OLDER))) {
             return null;
         }
         if (!row.openServerReason(ReasonCode.PHONE_OFFLINE)) {
