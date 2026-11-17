@@ -105,4 +105,20 @@ class SosPushServiceTest {
         assertThat(sent).isZero();
         verify(users).clearFcmTokens(List.of("tok-worker"));
     }
+
+    @Test
+    void vitalAnomalyResolveGoesToTheWorkerAsVitalResolved() {
+        Alert vital = new Alert(7L, EVENT_ID, ReasonCode.VITAL_ANOMALY, NOW, NOW);
+        ReflectionTestUtils.setField(vital, "id", 42L);
+        given(alerts.findById(42L)).willReturn(Optional.of(vital));
+
+        // 확인은 보내지 않는다(관리자 처리 이벤트도 대응 완료만 나오지만, 보내는 쪽에서도 한 번 더 막는다).
+        assertThat(service.push(new SosEvent(42L, SosEvent.Kind.ACKNOWLEDGED))).isZero();
+        int sent = service.push(new SosEvent(42L, SosEvent.Kind.RESOLVED));
+
+        assertThat(sent).isEqualTo(1);
+        assertThat(gateway.calls).containsExactly(List.of("tok-worker"));
+        assertThat(gateway.lastData).containsEntry("type", "VITAL_RESOLVED").containsEntry("alertId", "42")
+                .containsEntry("clientEventId", EVENT_ID);
+    }
 }

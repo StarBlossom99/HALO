@@ -38,6 +38,9 @@ object PushRules {
     const val TYPE_SOS_RESOLVED = "SOS_RESOLVED"
     const val TYPE_SOS_CANCELLED = "SOS_CANCELLED"
 
+    /** 생체 이상 대응 완료 푸시의 종류 값(11단계). 서버 `SosPushService.TYPE_VITAL_RESOLVED`와 같다. */
+    const val TYPE_VITAL_RESOLVED = "VITAL_RESOLVED"
+
     // 같은 알림을 두 번 울리지 않으려고 기억하는 최근 알림 번호 수. 알림 하나는 5분 재알림 억제가 있어 넉넉하다.
     const val RECENT_LIMIT = 100
 
@@ -71,6 +74,15 @@ object PushRules {
         val alertId = data["alertId"]?.toLongOrNull() ?: return null
         val eventId = data["clientEventId"]?.takeIf { it.isNotBlank() } ?: return null
         return SosPush(alertId, eventId, resolved)
+    }
+
+    /**
+     * 작업자 폰으로 오는 생체 이상 대응 완료 푸시(11단계)를 읽는다. 보고 번호(`clientEventId`)만 돌려준다. 폰이 보낸 알림 번호와
+     * 같다. 종류가 다르거나 보고 번호가 없으면 null이다.
+     */
+    fun parseVitalResolved(data: Map<String, String>): String? {
+        if (data["type"] != TYPE_VITAL_RESOLVED) return null
+        return data["clientEventId"]?.takeIf { it.isNotBlank() }
     }
 
     /** 일반 알림과 취소 푸시가 같이 쓰는 키를 읽는다. 알림 번호·사유가 없으면 null이다. */

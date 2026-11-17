@@ -92,8 +92,9 @@ public class WorkerStatusController {
     /**
      * 하트비트 응답. 폰은 consentAgreed가 거짓이면 저장을 멈추고 다시 동의 알림을 띄운다(7단계). sos는 그 작업자의 마지막
      * SOS 알림 상태이고 보낸 적이 없으면 null이다(9단계). FCM으로 받는 확인·해제를 놓쳐도 1분 안에 따라잡게 한다.
+     * vital은 마지막 생체 이상 알림 상태이고 없으면 null이다(11단계). 대응 완료(RESOLVED)면 폰이 생체 이상 사유를 닫는다.
      */
-    record HeartbeatResponse(boolean consentAgreed, WorkerStatusService.SosState sos) {
+    record HeartbeatResponse(boolean consentAgreed, WorkerStatusService.SosState sos, WorkerStatusService.VitalState vital) {
     }
 
     /** 사유가 열리거나 닫힐 때마다 폰이 보내는 상태. */
@@ -136,6 +137,6 @@ public class WorkerStatusController {
                         request.sentAt());
         long userId = Long.parseLong(jwt.getSubject());
         boolean consentAgreed = service.heartbeat(userId, input);
-        return ApiResponse.ok(new HeartbeatResponse(consentAgreed, service.sosState(userId)));
+        return ApiResponse.ok(new HeartbeatResponse(consentAgreed, service.sosState(userId), service.vitalState(userId)));
     }
 }

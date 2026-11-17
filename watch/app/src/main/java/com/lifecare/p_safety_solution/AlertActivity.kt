@@ -37,9 +37,42 @@ class AlertActivity : Activity() {
     private var deadline = 0L
     private var receiverRegistered = false
 
-    // 폰이 닫으라고 하면 [AlertPresenter.close]가 보내는 방송을 받아 화면을 닫는다.
+    // 폰이 닫으라고 하면 [AlertPresenter.close]가 보내는 방송을 받아 화면을 닫는다. 끝난 까닭이 있으면(11단계) 보여 준 뒤 닫는다.
     private val dismissReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = finish()
+        override fun onReceive(context: Context, intent: Intent) {
+            val result = intent.getStringExtra(AlertPresenter.EXTRA_RESULT)
+            if (result == null) finish() else showResult(result)
+        }
+    }
+
+    /** 끝난 까닭 [result]를 [RESULT_SHOW_MS] 동안 보여 주고 닫는다. 남은 초·다시 보내기는 멈춘다. */
+    private fun showResult(result: String) {
+        handler.removeCallbacksAndMessages(null)
+        countdown.visibility = TextView.GONE
+        textView.text = when (result) {
+            AlertPresenter.RESULT_CANCELLED -> "취소했습니다"
+            AlertPresenter.RESULT_SENT -> if (cancelPressed) "이미 관리자에게 전송됨" else "관리자에게 전송됨"
+            else -> "알림 끝"
+        }
+        button.isEnabled = false
+        button.text = "닫는 중"
+        handler.postDelayed({ finish() }, RESULT_SHOW_MS)
+    }
+
+    // 작업자가 '오알림 취소'를 눌렀는지. 마감 뒤 전송 결과 문구를 고르는 데 쓴다.
+    private var cancelPressed = false
+
+    // 작업자 취소를 보낸 횟수. 닫기가 오지 않으면(메시지 유실) [CANCEL_RETRY_MS]마다 다시 보낸다. 폰은 같은 취소를 한 번만 처리한다.
+    private var cancelTries = 0
+
+    private val cancelRetry = object : Runnable {
+        override fun run() {
+            val id = alertId ?: return
+            if (cancelTries >= CANCEL_MAX_TRIES) return
+            cancelTries++
+            AlertPresenter.sendCancel(this@AlertActivity, id)
+            handler.postDelayed(this, CANCEL_RETRY_MS)
+        }
     }
 
     // 1초마다 남은 초를 고친다. 마감 3초 뒤에도 떠 있으면 닫는다.
@@ -81,8 +114,7 @@ class AlertActivity : Activity() {
     }
 
     override fun onDestroy() {
-        handler.removeCallbacks(tick)
-        handler.removeCallbacks(confirmRetry)
+        handler.removeCallbacksAndMessages(null)
         if (receiverRegistered) unregisterReceiver(dismissReceiver)
         super.onDestroy()
     }
@@ -101,9 +133,10 @@ class AlertActivity : Activity() {
         button.text = if (worker) "오알림 취소" else "확인"
         button.isEnabled = true
         closeOnly = false
-        handler.removeCallbacks(confirmRetry)
+        cancelPressed = false
+        // 앞 알림의 남은 초·다시 보내기·결과 닫기를 모두 멈추고 새 알림으로 시작한다.
+        handler.removeCallbacksAndMessages(null)
         countdown.visibility = if (worker) TextView.VISIBLE else TextView.GONE
-        handler.removeCallbacks(tick)
         if (worker) handler.post(tick)
     }
 
@@ -179,7 +212,10 @@ class AlertActivity : Activity() {
             handler.removeCallbacks(confirmRetry)
             handler.post(confirmRetry)
         } else {
-            AlertPresenter.sendCancel(this, id)
+            cancelPressed = true
+            cancelTries = 0
+            handler.removeCallbacks(cancelRetry)
+            handler.post(cancelRetry)
             button.text = "취소 보냄"
         }
     }
@@ -193,5 +229,12 @@ class AlertActivity : Activity() {
         // 관리자 '확인'을 보내는 최대 횟수와 간격. 3번(0·3·6초) 보내고 9초까지 닫기가 없으면 폰에서 확인하라고 한다.
         private const val CONFIRM_MAX_TRIES = 3
         private const val CONFIRM_RETRY_MS = 3_000L
+
+        // 작업자 취소를 보내는 최대 횟수와 간격(11단계). 0·2·4·6초에 보내고, 그 뒤는 마감 처리(폰)에 맡긴다.
+        private const val CANCEL_MAX_TRIES = 4
+        private const val CANCEL_RETRY_MS = 2_000L
+
+        // 끝난 까닭(취소함·전송됨)을 보여 주는 시간.
+        private const val RESULT_SHOW_MS = 2_000L
     }
 }

@@ -888,16 +888,55 @@ def test_baseline_uses_ibi_when_watch_hr_missing(synth, tmp_path):
 
 
 def test_peak_uses_ibi_when_watch_value_far_below(synth, tmp_path):
-    # 멈추기 전 10초 워치 HR 무효, 멈춘 직후 1~2초만 '유효'로 87, 그 뒤 38초 무효 → 워치 최고 87 vs IBI 최고 ≈130
+    # 멈추기 전 10초 워치 HR 무효, 멈춘 직후 1~2초만 '유효'로 90, 그 뒤 38초 무효 → 워치 최고 90 vs IBI 최고 ≈130
     cfg = load_config(write_config(tmp_path))
     rows = load_csv(synth).rows
     h = rows["hr_device"].notna()
     bad = h & (rows["t"] >= REST0 - pd.Timedelta(seconds=10)) & (rows["t"] < REST0 + pd.Timedelta(seconds=38))
     rows.loc[bad, "hr_device_status"] = -10
     early = h & (rows["t"] >= REST0) & (rows["t"] < REST0 + pd.Timedelta(seconds=2))
-    rows.loc[early, ["hr_device", "hr_device_status"]] = [87, 1]
+    rows.loc[early, ["hr_device", "hr_device_status"]] = [90, 1]
     _, m = _metrics(rows, cfg)
-    assert m["load_peak_hr_watch"] == pytest.approx(87, abs=0.5)
+    assert m["load_peak_hr_watch"] == pytest.approx(90, abs=0.5)
     assert m["load_peak_source"] == "ibi"
     assert m["load_peak_hr"] == pytest.approx(130, abs=6)  # IBI 흔들림(±10ms)만큼 오차
     assert "IBI 심박 최고" in m["notes"]
+
+
+def _watch_far_below_rows(path):
+    """멈추기 전 10초 워치 HR 무효, 멈춘 직후 1~2초만 '유효'로 90, 그 뒤 38초 무효 (11-16 상황을 합성으로)."""
+    rows = load_csv(path).rows
+    h = rows["hr_device"].notna()
+    bad = h & (rows["t"] >= REST0 - pd.Timedelta(seconds=10)) & (rows["t"] < REST0 + pd.Timedelta(seconds=38))
+    rows.loc[bad, "hr_device_status"] = -10
+    early = h & (rows["t"] >= REST0) & (rows["t"] < REST0 + pd.Timedelta(seconds=2))
+    rows.loc[early, ["hr_device", "hr_device_status"]] = [90, 1]
+    return rows
+
+
+def test_departure_peak_direct_watch_low(synth, tmp_path):
+    # PR #80 리뷰 1: 규칙이 공용 함수 departure_peak 안에 있어 휴식 요약(anomaly/recovery.py)도 같은 출발 심박을 냄
+    from resilience.metrics import departure_peak, hr_series
+    cfg = load_config(write_config(tmp_path))
+    rows = _watch_far_below_rows(synth)
+    beats = apply_filters(extract_beats(rows), **cfg.ibi)
+    la, lb = REST0 - pd.Timedelta(seconds=10), REST0 + pd.Timedelta(seconds=30)
+    dp = departure_peak(hr_series(rows), beats, la, lb, REST0, cfg.windows)
+    assert dp["watch_peak"] == pytest.approx(90, abs=0.5)
+    assert (dp["source"], dp["why"]) == ("ibi", "low")
+    assert dp["peak"] == pytest.approx(dp["ibi_peak"])
+    # 정상 데이터는 워치 값 그대로
+    ok = departure_peak(hr_series(load_csv(synth).rows), beats, la, lb, REST0, cfg.windows)
+    assert (ok["source"], ok["why"]) == ("hr", "")
+
+
+def test_baseline_hr_or_ibi_mean_and_median():
+    # PR #80 리뷰 2: 세트요약은 평균(60000/평균 IBI), 휴식 요약은 중앙값으로 같은 규칙
+    from resilience.metrics import baseline_hr_or_ibi
+    t = pd.date_range("2026-11-16 09:00", periods=10, freq="s")
+    hw = pd.DataFrame({"t": t, "hr_device": [80.0] * 10, "usable": [True] * 4 + [False] * 6})   # 유효 40%
+    beats = pd.DataFrame({"ibi": [1000.0, 1000.0, 500.0]})                                       # 60·60·120 bpm
+    assert baseline_hr_or_ibi(hw, beats, 0.5, "mean")[:2] == (pytest.approx(60000 / (2500 / 3)), "ibi")   # 72
+    assert baseline_hr_or_ibi(hw, beats, 0.5, "median")[:2] == (pytest.approx(60), "ibi")
+    assert baseline_hr_or_ibi(hw, beats, 0.3, "mean")[:2] == (pytest.approx(80), "hr")          # 40% ≥ 30% → 워치
+    assert baseline_hr_or_ibi(hw, beats.iloc[:2], 0.5, "mean")[:2] == (pytest.approx(80), "hr")  # 박동 3개 미만 → 워치

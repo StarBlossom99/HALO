@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 
 import '../common/auth/account_setup.dart';
 import '../common/watch/watch_link.dart';
@@ -115,8 +116,29 @@ class WorkerVitalsController extends ChangeNotifier {
 
   WorkerVitals _vitals = const WorkerVitals();
   bool _permissionMissing = false;
+  bool _fullScreenMissing = false;
   ConnectedWatch? _unregisteredWatch;
   Timer? _watchCheckTimer;
+
+  // 설정 화면에서 돌아왔을 때 전체 화면 알림 권한을 다시 보기 위한 앱 상태 듣기(11단계).
+  AppLifecycleListener? _lifecycle;
+
+  /// 생체 이상 취소 화면을 전체 화면으로 띄울 권한이 꺼져 있는지(11단계, Android 14+).
+  /// 꺼져 있으면 워치가 알림을 못 띄울 때 폰 취소 화면이 위쪽 알림으로만 잠깐 뜬다.
+  bool get fullScreenMissing => _fullScreenMissing;
+
+  /// 전체 화면 알림 권한을 다시 읽고 바뀌었으면 화면에 알린다.
+  Future<void> refreshFullScreen() async {
+    try {
+      final missing = !await WatchLink.instance.fullScreenAlertAllowed();
+      if (missing != _fullScreenMissing) {
+        _fullScreenMissing = missing;
+        notifyListeners();
+      }
+    } on MissingPluginException {
+      // 네이티브가 없는 위젯 테스트.
+    }
+  }
 
   /// 신호별 최신값.
   WorkerVitals get vitals => _vitals;
@@ -144,6 +166,8 @@ class WorkerVitalsController extends ChangeNotifier {
       _permissionMissing = !started;
       notifyListeners();
       if (started) await link.requestBatteryExemption();
+      _lifecycle ??= AppLifecycleListener(onResume: refreshFullScreen);
+      await refreshFullScreen();
     } on MissingPluginException {
       // 네이티브가 없는 위젯 테스트에서는 수신 없이 화면만 그린다.
     }

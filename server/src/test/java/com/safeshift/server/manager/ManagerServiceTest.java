@@ -344,4 +344,20 @@ class ManagerServiceTest {
         assertThat(view.longitude()).isEqualByComparingTo("126.852610");
         verify(events, never()).publishEvent(any(SosEvent.class));
     }
+
+    // ---- 11단계 생체 이상: 대응 완료하면 작업자 폰이 사유를 닫도록 알림(PR #83 리뷰 1) ----
+
+    @Test
+    void vitalAnomalyResolveTellsTheWorkerButAcknowledgeDoesNot() {
+        Alert alert = new Alert(1L, "00000000-0000-0000-0000-000000000003", ReasonCode.VITAL_ANOMALY, NOW, NOW);
+        ReflectionTestUtils.setField(alert, "id", 7L);
+        given(alerts.findForUpdate(7L)).willReturn(Optional.of(alert));
+
+        // '확인'은 관리자가 보고 있다는 뜻이라 작업자 경고를 닫지 않는다(SOS와 같음).
+        service.updateAlert(9L, 7L, Alert.AlertStatus.ACKNOWLEDGED, null, null);
+        verify(events, never()).publishEvent(any(SosEvent.class));
+
+        service.updateAlert(9L, 7L, Alert.AlertStatus.RESOLVED, Alert.ResolutionResult.REST_CHECKED, "휴식 후 정상");
+        verify(events, times(1)).publishEvent(new SosEvent(7L, SosEvent.Kind.RESOLVED));
+    }
 }

@@ -29,18 +29,18 @@ import pandas as pd
 from sklearn.ensemble import IsolationForest
 
 from resilience.config import find_participant, load_config
-from resilience.ibi import apply_filters, extract_beats
+from resilience.ibi import apply_filters, extract_beats, minute_rmssd
 from resilience.loader import load_csv
-from resilience.metrics import acc_std_bins, hr_series
+from resilience.metrics import ACC_GRADE_EDGES, acc_std_bins, hr_series
 
 GRADES = ["정지", "가벼움", "활동"]
 # 10초 가속도 SD 중앙값 (step-plan 13단계 window_features). 왼쪽 닫힘: [0, 60) 정지, [60, 300) 가벼움, [300, ∞) 활동.
-# STILL_SD(< 60)와 같은 경계를 쓴다 (PR #72 리뷰)
-GRADE_EDGES = [-np.inf, 60, 300, np.inf]
+# STILL_SD(< 60)와 같은 경계를 쓴다 (PR #72 리뷰). 경계 값은 1분 구간 요약과 같은 상수 (PR #77 리뷰)
+GRADE_EDGES = [-np.inf, *ACC_GRADE_EDGES, np.inf]
 PULSE_GAP_S = 30           # 맥박 소실 후보: HR·IBI 둘 다 이 초 이상 없음 (사양 30~60초의 앞 값)
 PULSE_RULE_MEASURED_S = 60  # 제안 규칙: 워치가 잰 시간 60초
 PULSE_RULE_WALL_S = 90      # 제안 규칙의 벽시계 상한 (잰 시간 60초 또는 벽시계 90초 중 먼저)
-STILL_SD = 60              # 그 사이 가속도 SD 중앙값이 이 값 미만이면 '움직임 없음'
+STILL_SD = ACC_GRADE_EDGES[0]             # 그 사이 가속도 SD 중앙값이 이 값 미만이면 '움직임 없음'
 IF_CONTAMINATION = 0.05
 IF_MIN_ROWS = 30
 CAUTION_WINDOW, CAUTION_MIN = 5, 3   # IF '주의': 5분 중 3분
@@ -82,19 +82,6 @@ def label_minutes(index: pd.DatetimeIndex, log: list[tuple[pd.Timestamp, str]]) 
                 break
         acts.append(a)
     return acts
-
-
-def minute_rmssd(beats: pd.DataFrame, min_pairs: int) -> pd.Series:
-    """1분 칸마다, 같은 연속 구간 안에서 원래 순서상 이웃한 유효 박동 쌍으로 RMSSD."""
-    v = beats[beats["valid"]].sort_values("seq")
-    if v.empty:
-        return pd.Series(dtype=float)
-    d = v["ibi"].diff()
-    adjacent = (v["seq"].diff() == 1) & (v["seg"].diff() == 0)
-    pairs = pd.Series(d[adjacent].to_numpy() ** 2, index=v.loc[adjacent, "t"].to_numpy())
-    g = pairs.resample("1min")
-    out = np.sqrt(g.mean())
-    return out[g.count() >= min_pairs]
 
 
 def after_active(grade: pd.Series, minutes: int) -> pd.Series:
