@@ -40,6 +40,9 @@ object AlertNotifier {
     // 작업자가 취소한 SOS의 알림 번호(9단계). 취소 알림을 두 번 띄우지 않고, 취소 뒤 늦게 온 SOS 알림을 울리지 않는 데 쓴다.
     private const val KEY_CANCELLED = "cancelled_alert_ids"
 
+    // 울린 재알림(14단계). 값은 PushRules.repeatKey(알림 번호, 회차)다.
+    private const val KEY_REPEATS = "repeated_alert_keys"
+
     /** 앱이 열려 있을 때 Flutter로 알리는 통로. MainActivity가 엔진을 붙일 때 넣고 떼면 비운다. 메인 스레드에서 부른다. */
     @Volatile
     var flutterListener: ((method: String, args: Map<String, Any?>) -> Unit)? = null
@@ -66,6 +69,11 @@ object AlertNotifier {
             Log.i(TAG, "alert ${push.alertId} ignored: already cancelled by the worker")
             return
         }
+        // 14단계 미확인 재알림은 같은 알림 번호라도 회차마다 한 번씩 다시 울린다. 받은 시각 보고는 첫 알림만 한다.
+        if (push.repeat > 0) {
+            handleRepeat(context, push)
+            return
+        }
         if (!rememberOnce(context, KEY_RECENT, push.alertId)) {
             Log.i(TAG, "alert ${push.alertId} already shown")
             return
@@ -81,6 +89,21 @@ object AlertNotifier {
         main.post { flutterListener?.invoke("alertPushed", mapOf("alertId" to push.alertId)) }
         reporter.execute { reportDelivered(auth, session.userId, push.alertId, receivedAtMs) }
         // 10단계: 관리자 워치에도 띄운다(워치가 없거나 끊겨 있으면 아무 일도 없음).
+        ManagerWatchRelay.forward(context, push)
+    }
+
+    /**
+     * 미확인 재알림 [push](14단계)를 처리한다. 아무도 확인하지 않아 서버가 다시 보낸 것이라, 같은 알림 줄을 다시 띄워 진동시키고
+     * 관리자 워치에도 다시 보낸다. 같은 회차가 두 번 오면(FCM 재전송) 한 번만 울린다.
+     */
+    private fun handleRepeat(context: Context, push: AlertPush) {
+        if (!rememberOnce(context, KEY_REPEATS, PushRules.repeatKey(push.alertId, push.repeat))) {
+            Log.i(TAG, "alert ${push.alertId} repeat ${push.repeat} already shown")
+            return
+        }
+        val shown = show(context, push)
+        Log.i(TAG, "alert ${push.alertId} ${push.reasonCode} repeat=${push.repeat} shown=$shown serverSent=${push.sentAt}")
+        main.post { flutterListener?.invoke("alertPushed", mapOf("alertId" to push.alertId)) }
         ManagerWatchRelay.forward(context, push)
     }
 
@@ -156,7 +179,14 @@ object AlertNotifier {
         val notification = Notification.Builder(context, if (push.urgent) CHANNEL_URGENT else CHANNEL_NORMAL)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
             .setContentTitle(PushRules.title(push))
-            .setContentText(if (push.urgent) "긴급 · 눌러서 알림을 확인하세요" else "눌러서 알림을 확인하세요")
+            .setContentText(
+                when {
+                    // 14단계 재알림: 아직 아무도 확인하지 않았다는 것을 문구로 알린다.
+                    push.repeat > 0 -> "재알림 ${push.repeat}회 · 아직 아무도 확인하지 않았습니다"
+                    push.urgent -> "긴급 · 눌러서 알림을 확인하세요"
+                    else -> "눌러서 알림을 확인하세요"
+                },
+            )
             // 취소 알림은 같은 줄의 SOS 알림을 덮어쓰므로 시각이 바뀐 것을 보이게 한다.
             .setWhen(System.currentTimeMillis())
             .setCategory(if (push.urgent) Notification.CATEGORY_ALARM else Notification.CATEGORY_MESSAGE)
@@ -170,7 +200,7 @@ object AlertNotifier {
 
     /**
      * [key] 목록에서 이 알림을 처음 받았으면 기억하고 true, 이미 있으면 false다. 앱이 꺼졌다 켜져도 기억하도록 파일에 둔다.
-     * 목록은 울린 알림([KEY_RECENT])과 취소된 SOS([KEY_CANCELLED]) 두 개다.
+     * 목록은 울린 알림([KEY_RECENT]), 취소된 SOS([KEY_CANCELLED]), 울린 재알림([KEY_REPEATS], 14단계) 세 개다.
      */
     @Synchronized
     private fun rememberOnce(context: Context, key: String, alertId: Long): Boolean {

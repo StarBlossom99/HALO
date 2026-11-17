@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import com.safeshift.server.common.ApiException;
@@ -512,5 +513,76 @@ class WorkerStatusServiceTest {
         assertThat(state.alertId()).isEqualTo(50L);
         assertThat(state.clientEventId()).isEqualTo(id(2));
         assertThat(state.alertStatus()).isEqualTo(Alert.AlertStatus.RESOLVED);
+    }
+
+    // ---- 14단계 폰 끊김(PHONE_OFFLINE): 근무 중 하트비트 3분 없음 → 서버가 열고, 하트비트가 오면 닫는다 ----
+
+    /** 작업자를 근무 중으로 두고 마지막 하트비트를 [ago] 전으로 둔다. */
+    private void onDutyWithHeartbeat(java.time.Duration ago) {
+        row.applyPhase(WorkPhase.WORKING, T1, id(90));
+        row.heartbeat(NOW.minus(ago), true);
+    }
+
+    @Test
+    void phoneOfflineOpensAfterThreeMinutesOnDutyOnlyOnce() {
+        given(alerts.save(any(Alert.class))).willAnswer(call -> {
+            Alert a = call.getArgument(0);
+            ReflectionTestUtils.setField(a, "id", 60L);
+            return a;
+        });
+        onDutyWithHeartbeat(java.time.Duration.ofMinutes(3).plusSeconds(1));
+
+        assertThat(service.markPhoneOffline(7L)).isEqualTo(60L);
+        assertThat(row.openReasons()).containsExactly(ReasonCode.PHONE_OFFLINE);
+        assertThat(row.getStatus()).isEqualTo(Status.WARNING);
+        verify(events).publishEvent(new AlertCreatedEvent(60L));
+        // 이미 열려 있으면 다시 만들지 않는다(서버가 여러 대여도 한 번만).
+        assertThat(service.markPhoneOffline(7L)).isNull();
+        verify(alerts, times(1)).save(any(Alert.class));
+    }
+
+    @Test
+    void phoneOfflineSkipsRecentAncientOrOffDuty() {
+        // 3분이 안 됨.
+        onDutyWithHeartbeat(java.time.Duration.ofMinutes(2));
+        assertThat(service.markPhoneOffline(7L)).isNull();
+        // 12시간 넘게 없음: 근무 종료를 잊은 행으로 보고 알리지 않는다.
+        row.heartbeat(NOW.minus(java.time.Duration.ofHours(13)), true);
+        assertThat(service.markPhoneOffline(7L)).isNull();
+        // 근무 밖.
+        row.applyPhase(WorkPhase.OFF_WORK, T2, id(91));
+        row.heartbeat(NOW.minus(java.time.Duration.ofMinutes(10)), true);
+        assertThat(service.markPhoneOffline(7L)).isNull();
+        assertThat(row.openReasons()).isEmpty();
+        verify(alerts, never()).save(any(Alert.class));
+    }
+
+    @Test
+    void heartbeatClosesPhoneOfflineAndKeepsPhoneReasons() {
+        given(alerts.save(any(Alert.class))).willAnswer(call -> call.getArgument(0));
+        service.reportStatus(7L, Status.WARNING, List.of("OFF_WRIST"), T1, id(1));
+        onDutyWithHeartbeat(java.time.Duration.ofMinutes(4));
+        service.markPhoneOffline(7L);
+        assertThat(row.openReasons()).containsExactly(ReasonCode.OFF_WRIST, ReasonCode.PHONE_OFFLINE);
+
+        service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, null, null, null, null, null));
+
+        assertThat(row.openReasons()).containsExactly(ReasonCode.OFF_WRIST);
+        assertThat(row.getStatus()).isEqualTo(Status.WARNING);
+    }
+
+    @Test
+    void reportQueuedWhileOfflineIsStillAcceptedAfterServerOpenedPhoneOffline() {
+        // 서버가 연 폰 끊김은 보고 순서 판정 값을 바꾸지 않는다. 끊긴 동안 쌓인(그 전 시각) 보고가 버려지면 안 된다.
+        given(alerts.save(any(Alert.class))).willAnswer(call -> call.getArgument(0));
+        service.reportStatus(7L, Status.NORMAL, List.of(), T1, id(1));
+        onDutyWithHeartbeat(java.time.Duration.ofMinutes(4));
+        service.markPhoneOffline(7L);
+
+        var result = service.reportStatus(7L, Status.WARNING, List.of("VITAL_ANOMALY"), T2, id(2));
+
+        assertThat(result.applied()).isTrue();
+        // 폰 보고가 사유 목록을 덮어써 폰 끊김도 함께 닫힌다(폰이 살아 있다는 뜻).
+        assertThat(row.openReasons()).containsExactly(ReasonCode.VITAL_ANOMALY);
     }
 }

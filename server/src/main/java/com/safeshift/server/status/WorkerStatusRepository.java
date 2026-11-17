@@ -1,6 +1,9 @@
 package com.safeshift.server.status;
 
 import jakarta.persistence.LockModeType;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -14,4 +17,15 @@ public interface WorkerStatusRepository extends JpaRepository<WorkerStatus, Long
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select s from WorkerStatus s where s.userId = :userId")
     Optional<WorkerStatus> findForUpdate(@Param("userId") Long userId);
+
+    /**
+     * 폰 끊김 후보(14단계): [phases](근무·휴게) 중이고 마지막 하트비트가 [after]와 [before] 사이인 작업자 번호. 잠그지 않고 읽으며,
+     * 실제로 열지는 서비스가 행을 잠근 뒤 다시 본다(서버가 여러 대여도 한 번만).
+     */
+    @Query("""
+            select s.userId from WorkerStatus s
+            where s.phase in :phases and s.lastHeartbeatAt < :before and s.lastHeartbeatAt > :after
+            """)
+    List<Long> findOfflineCandidates(@Param("phases") Collection<WorkPhase> phases, @Param("before") Instant before,
+            @Param("after") Instant after);
 }

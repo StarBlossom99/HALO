@@ -106,6 +106,13 @@ public class Alert {
     @Column(name = "cancelled_at")
     private Instant cancelledAt;
 
+    // 미확인 재알림(14단계, V11): 다시 푸시한 횟수와 마지막으로 다시 보낸 시각(서버 시계). 첫 알림은 세지 않는다.
+    @Column(name = "repush_count", nullable = false)
+    private int repushCount;
+
+    @Column(name = "last_pushed_at")
+    private Instant lastPushedAt;
+
     /** 대응 완료 때 고르는 처리 결과. 값은 V6 CHECK 제약과 같아야 한다. */
     public enum ResolutionResult {
         // 휴식 후 상태 확인
@@ -118,6 +125,21 @@ public class Alert {
 
     /** JPA 전용 기본 생성자. */
     protected Alert() {
+    }
+
+    /** 다시 푸시했다고 남기고 이번 회차(1부터)를 돌려준다(14단계 미확인 재알림). 행을 잠근 뒤 부른다. */
+    public int markRepushed(Instant at) {
+        this.repushCount++;
+        this.lastPushedAt = at;
+        return repushCount;
+    }
+
+    public int getRepushCount() {
+        return repushCount;
+    }
+
+    public Instant getLastPushedAt() {
+        return lastPushedAt;
     }
 
     /** 관리자 [managerId]가 [at]에 확인했다고 남긴다. 처음 확인한 사람과 시각만 남긴다. */

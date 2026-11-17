@@ -15,6 +15,8 @@ data class AlertPush(
     // 서버가 받은 시각과 보낸 시각(ISO-8601, 서버 시계). 지연 기록용이다.
     val receivedAt: String?,
     val sentAt: String?,
+    // 미확인 재알림 회차(14단계, 1~3). 첫 알림은 0이다. 서버 `AlertPushService.payload`의 `repeat` 키.
+    val repeat: Int = 0,
 )
 
 /**
@@ -98,6 +100,7 @@ object PushRules {
             urgent = data["urgent"] == "true",
             receivedAt = data["receivedAt"],
             sentAt = data["sentAt"],
+            repeat = data["repeat"]?.toIntOrNull()?.coerceIn(0, MAX_REPEAT_KEY) ?: 0,
         )
     }
 
@@ -110,6 +113,15 @@ object PushRules {
         if (alertId in recent) return null
         return (recent + alertId).takeLast(RECENT_LIMIT)
     }
+
+    // 재알림 회차를 알림 번호와 한 숫자로 묶을 때 쓰는 자리 수(회차는 서버가 최대 3번 보냄, 한 자리면 충분).
+    private const val MAX_REPEAT_KEY = 9
+
+    /**
+     * 같은 알림의 같은 재알림 회차를 한 번만 울리기 위한 기억 값(14단계). 알림 번호 × 10 + 회차다. 첫 알림(회차 0)은 기존처럼
+     * 알림 번호 목록으로 막고, 재알림은 이 값으로 막아 같은 알림이라도 회차마다 한 번씩 울린다.
+     */
+    fun repeatKey(alertId: Long, repeat: Int): Long = alertId * (MAX_REPEAT_KEY + 1) + repeat
 
     /** 알림 제목. 예: "작업자1 · 워치 미착용". 이름이 없으면 사유 문구만 쓴다. */
     fun title(push: AlertPush): String =
