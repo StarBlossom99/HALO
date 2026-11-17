@@ -26,7 +26,8 @@ import org.json.JSONObject
  *    진동은 알림 채널이 아니라 여기서 직접 울린다(알람 용도라 방해 금지 영향을 덜 받는다).
  * 3. 알림을 올리면 폰에 `/psafety/alert/ack` `{"alertId"}`를 보낸다(11단계: 2초 안에 안 오면 폰에도 띄움).
  * 4. 화면의 버튼은 `/psafety/alert/cancel` `{"alertId"}`를 보낸다(작업자 '오알림 취소', 관리자 '확인').
- * 5. 폰 → `/psafety/alert/dismiss` `{"alertId"}`면 [dismiss]로 알림과 화면을 닫는다.
+ * 5. 폰 → `/psafety/alert/dismiss` `{"alertId","result"}`면 [dismiss]로 알림과 화면을 닫는다. 11단계부터 `result`가
+ *    CANCELLED면 "취소했습니다", SENT면 "이미 관리자에게 전송됨"을 잠깐 보여 준 뒤 닫는다.
  *
  * 마감은 시각이 아니라 남은 ms(`remainMs`)로 받는다. 워치와 폰의 시계가 다를 수 있어, 받은 순간부터
  * 워치의 [SystemClock.elapsedRealtime]으로 센다. 관리자 알림은 `remainMs`가 없다.
@@ -46,6 +47,11 @@ object AlertPresenter {
     const val EXTRA_REASON = "reason"
     const val EXTRA_DEADLINE_ELAPSED = "deadlineElapsed"
     const val ACTION_DISMISS = "com.lifecare.p_safety_solution.ALERT_DISMISS"
+
+    // 닫기 방송에 싣는 끝난 까닭(11단계). 폰 `CancelRules.DismissResult`와 값이 같아야 한다.
+    const val EXTRA_RESULT = "result"
+    const val RESULT_CANCELLED = "CANCELLED"
+    const val RESULT_SENT = "SENT"
 
     // 진동 무늬(ms): 0.6초 울림, 0.3초 쉼을 4번. 약 3.6초.
     private val VIBRATION_PATTERN = longArrayOf(0, 600, 300, 600, 300, 600, 300, 600)
@@ -125,15 +131,18 @@ object AlertPresenter {
     /** 폰이 닫으라고 한 알림이 지금 알림이면 알림과 화면을 닫는다. 다른 번호면 이미 바뀐 것이라 무시한다. */
     fun dismiss(context: Context, payload: ByteArray) {
         val app = context.applicationContext
-        val alertId = try {
-            JSONObject(String(payload, Charsets.UTF_8)).optString("alertId")
+        val json = try {
+            JSONObject(String(payload, Charsets.UTF_8))
         } catch (e: Exception) {
             Log.w(TAG, "bad dismiss payload", e)
             return
         }
-        WatchLifecycleLog.log(app, "ALERT_DISMISS id=$alertId current=$currentAlertId")
+        val alertId = json.optString("alertId")
+        // 11단계: 끝난 까닭(CANCELLED·SENT). 없으면 그냥 닫는다(관리자 확인, 시험 알림).
+        val result = json.optString("result").ifEmpty { null }
+        WatchLifecycleLog.log(app, "ALERT_DISMISS id=$alertId result=$result current=$currentAlertId")
         if (alertId != currentAlertId) return
-        close(app)
+        close(app, result)
     }
 
     /** 화면의 버튼(작업자 '오알림 취소', 관리자 '확인')을 누르면 폰에 알린다. */
@@ -142,13 +151,16 @@ object AlertPresenter {
         sendToPhone(context.applicationContext, WatchDataRelay.PATH_ALERT_CANCEL, alertId)
     }
 
-    /** 알림·진동을 멈추고 떠 있는 화면에 닫으라고 알린다. */
-    fun close(context: Context) {
+    /**
+     * 알림·진동을 멈추고 떠 있는 화면에 닫으라고 알린다. [result](11단계, CANCELLED·SENT)가 있으면 화면이 그 결과를
+     * 잠깐 보여 준 뒤 닫는다.
+     */
+    fun close(context: Context, result: String? = null) {
         val app = context.applicationContext
         currentAlertId = null
         app.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
         vibrator(app)?.cancel()
-        app.sendBroadcast(Intent(ACTION_DISMISS).setPackage(app.packageName))
+        app.sendBroadcast(Intent(ACTION_DISMISS).setPackage(app.packageName).putExtra(EXTRA_RESULT, result))
     }
 
     /** 알림 채널을 만든다(이미 있으면 그대로). 채널 진동은 끄고 [vibrate]로 직접 울린다. */

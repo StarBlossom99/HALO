@@ -62,9 +62,10 @@ object Reasons {
 
     /**
      * 근무 종료를 누르면 닫는 사유. 디버그로 강제로 연 것도 닫는다. 배터리도 넣었다(PR #37 리뷰): 낮은 배터리로 퇴근하면
-     * 퇴근한 작업자가 관리자 화면에 계속 경고로 남기 때문이다.
+     * 퇴근한 작업자가 관리자 화면에 계속 경고로 남기 때문이다. 생체 이상(11단계)도 넣었다(PR #83 리뷰 1): 규칙으로 닫는 기준(정상 복귀
+     * 조건)이 13단계 전에는 없어, 관리자가 대응 완료하지 않으면 다음 근무까지 경고로 남고 새 후보도 막히기 때문이다.
      */
-    val CLOSED_AT_WORK_END = setOf(LOW_BATTERY, OFF_WRIST, WATCH_DISCONNECTED)
+    val CLOSED_AT_WORK_END = setOf(LOW_BATTERY, OFF_WRIST, WATCH_DISCONNECTED, VITAL_ANOMALY)
 }
 
 /** 규칙 판단에 쓰는 지금 값. 워치에서 아직 받지 못한 값은 null이다. */

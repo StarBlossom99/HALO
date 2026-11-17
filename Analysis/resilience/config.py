@@ -8,6 +8,8 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
+from .metrics import ACC_GRADE_EDGES
+
 EXCLUDE = "제외"
 
 
@@ -84,6 +86,8 @@ class Config:
     quality: dict = field(default_factory=dict)
     accel: dict = field(default_factory=dict)
     excel: dict = field(default_factory=dict)
+    # 참가자 → 출생연도. 출발 %HRR(HRmax = 208 − 0.7 × 나이) 계산용. 개인정보라 git 에서 빠지는 local_config 에 둔다
+    birth_years: dict[str, int] = field(default_factory=dict)
 
     def day_for(self, pid: str | None, date: str) -> str | None:
         """참가자별 예외(day_overrides)가 있으면 그것, 없으면 공통 days."""
@@ -111,6 +115,7 @@ DEFAULTS = {
         "walk_std": 300,  # 2초 가속도 SD 가 이보다 크면 걷기 (정지 12~30, 걷기 500~1800, 11-09·11-10)
         "anchor_after_s": 60,  # 버튼 뒤 이 초까지의 걷기도 봄 (버튼을 먼저 누르고 마저 걸어온 경우)
         "walk_min_bins": 2,  # 2초 칸이 이만큼 연달아 walk_std 를 넘어야 걷기 (한 칸만 튀는 자세 고치기는 뺌, 11-11)
+        "walk_still_s": 60,  # 회복 시작 = 걷기가 끝나고 이 초 동안 다시 걷지 않은 첫 지점 (PR #79 리뷰, 휴식 중 잠깐 걷기)
         # 출발 심박(현황판 Q '부하 최고 HR'): 멈춘 시각 앞 peak_before_s ~ 뒤 peak_after_s 안 최고 (C안)
         "peak_before_s": 10,
         "peak_after_s": 30,
@@ -125,7 +130,8 @@ DEFAULTS = {
         "label_break_s": 60,  # 라벨 빈 줄이 이만큼 이어지면 같은 라벨이라도 블록을 나눔
         "battery_gap_s": 60,  # 마지막 배터리 값 ~ 세트 시작 사이에 이보다 긴 데이터 공백이 있으면 그 값은 버림
     },
-    "accel": {"bin_s": 10, "min_samples": 25, "movement_std": 60},
+    # grade_edges: 1분 구간 요약의 활동 등급 경계 (10초 SD 중앙값, resilience.metrics.ACC_GRADE_EDGES)
+    "accel": {"bin_s": 10, "min_samples": 25, "movement_std": 60, "grade_edges": list(ACC_GRADE_EDGES)},
     # main_days: 양식에 행이 미리 있는 본 수집 일차. 그 밖 일차(매일 한 세트)는 맨 아래에 행을 만듦
     # skip_days: 현황판에 쓰지 않는 일차 (D0 = 11-09 시범)
     "excel": {"sheet": "세트기록", "header_row": 4, "first_row": 5,
@@ -136,6 +142,32 @@ DEFAULTS = {
 def _merge(defaults: dict, given: dict | None) -> dict:
     out = dict(defaults)
     out.update(given or {})
+    return out
+
+
+def _birth_years(raw: dict, base: Path, participants: dict[str, list[str]]) -> dict[str, int]:
+    """config 의 birth_years 에 local_config 파일(있으면)의 birth_years 를 덮어 합친다.
+    local_config 는 config 폴더 기준 경로이고, 파일이 없으면 출생연도 없이 진행한다 (%HRR 빈칸)."""
+    given = dict(raw.get("birth_years") or {})
+    local = raw.get("local_config")
+    if local:
+        lp = base / str(local)
+        if lp.exists():
+            given.update((yaml.safe_load(lp.read_text(encoding="utf-8")) or {}).get("birth_years") or {})
+    out: dict[str, int] = {}
+    for pid, y in given.items():
+        pid = str(pid)
+        if y is None:  # 'P2:' 처럼 비워 둔 참가자는 건너뜀 (그 참가자의 %HRR 만 빈칸, PR #77 3차 리뷰)
+            continue
+        try:
+            year = int(y)
+        except (TypeError, ValueError):
+            raise ValueError(f"birth_years {pid}: '{y}' — 출생연도는 2000 처럼 숫자로") from None
+        if not 1900 <= year <= 2100:
+            raise ValueError(f"birth_years {pid}: {year} — 출생연도 범위 밖")
+        if participants and pid not in participants:
+            raise ValueError(f"birth_years: 참가자 {pid} 가 participants 에 없음")
+        out[pid] = year
     return out
 
 
@@ -176,7 +208,25 @@ def load_config(path: str | Path) -> Config:
         quality=_merge(DEFAULTS["quality"], raw.get("quality")),
         accel=_merge(DEFAULTS["accel"], raw.get("accel")),
         excel=_merge(DEFAULTS["excel"], raw.get("excel")),
+        birth_years=_birth_years(raw, base, participants),
     )
+
+
+def apply_label_fixes(rows: pd.DataFrame, fixes: list[LabelFix], pid: str | None,
+                      date: str) -> tuple[pd.DataFrame, list[tuple[LabelFix, int]]]:
+    """config label_fixes 중 이 참가자·날짜 것만 [시작, 끝) 줄의 label_block 에 적용한다. 세트 분석(analyze.py)과
+    1분 구간 요약(window_features.py)이 같이 쓴다 (PR #77 리뷰). 고르는 규칙은 여기 한 곳에만 둔다.
+    돌려주는 값: (보정한 줄, [(적용한 보정, 바뀐 줄 수)]). 출력은 부르는 쪽이 한다."""
+    mine = [f for f in fixes if pid and f.pid == pid and f.date == date]
+    if not mine:
+        return rows, []
+    rows = rows.copy()
+    applied = []
+    for f in mine:
+        sel = (rows["t"] >= f.start) & (rows["t"] < f.end)
+        rows.loc[sel, "label_block"] = f.label
+        applied.append((f, int(sel.sum())))
+    return rows, applied
 
 
 def find_participant(cfg: Config, meta: dict, filename: str) -> str | None:

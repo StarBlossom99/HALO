@@ -56,6 +56,8 @@ class StatusDebugScreen extends StatelessWidget {
                   onChanged: (value) => _force(context, entry.key, value),
                 ),
               const Divider(height: 32),
+              const _AnomalyAlertsSection(),
+              const Divider(height: 32),
               const Text('최근 24시간 근무 기록', style: AppTextStyles.headlineSm),
               if (state.workEvents.isEmpty) const Text('기록 없음'),
               for (final event in state.workEvents.reversed) Text('${_clock(event.at)}  ${event.type}'),
@@ -63,6 +65,97 @@ class StatusDebugScreen extends StatelessWidget {
           );
         },
       ),
+    );
+  }
+}
+
+/// 11단계 생체 이상 10초 취소 시험. 후보를 만들고(분석기 대신), 최근 알림의 결과(취소·전송)와 워치 전달 시각을 본다.
+class _AnomalyAlertsSection extends StatefulWidget {
+  const _AnomalyAlertsSection();
+
+  @override
+  State<_AnomalyAlertsSection> createState() => _AnomalyAlertsSectionState();
+}
+
+class _AnomalyAlertsSectionState extends State<_AnomalyAlertsSection> {
+  List<Map<String, Object?>> _alerts = const [];
+  bool _skipCooldown = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  /// 최근 알림 목록을 다시 읽는다.
+  Future<void> _reload() async {
+    final alerts = await WatchLink.instance.recentAnomalyAlerts();
+    if (mounted) setState(() => _alerts = alerts);
+  }
+
+  /// 후보를 만든다. 막히면 이유를 보여 주고, 마감(10초)이 지난 뒤 목록을 다시 읽는다.
+  Future<void> _raise() async {
+    final error = await WatchLink.instance.anomalyCandidate(skipCooldown: _skipCooldown);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(error ?? '후보를 만들었습니다. 10초 안에 워치나 폰에서 취소해 보세요.')),
+    );
+    await _reload();
+    await Future<void>.delayed(const Duration(seconds: 11));
+    await _reload();
+    await WorkController.instance.refresh();
+  }
+
+  /// 시각(epoch ms)을 HH:mm:ss.S로 적는다. 없으면 '-'.
+  static String _time(Object? ms) {
+    if (ms is! int) return '-';
+    final t = DateTime.fromMillisecondsSinceEpoch(ms);
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(t.hour)}:${two(t.minute)}:${two(t.second)}.${t.millisecond ~/ 100}';
+  }
+
+  /// 만든 시각부터 [ms]까지 걸린 초. 없으면 '-'.
+  static String _after(Map<String, Object?> alert, Object? ms) {
+    final created = alert['createdAt'];
+    if (ms is! int || created is! int) return '-';
+    return '${((ms - created) / 1000).toStringAsFixed(2)}초';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('생체 이상 10초 취소 (11단계)', style: AppTextStyles.headlineSm),
+        const Text('근무 중에만 만들 수 있습니다. 취소하면 3분 동안 다시 알리지 않습니다(쿨다운).'),
+        SwitchListTile(
+          title: const Text('쿨다운 무시 (반복 시험)'),
+          value: _skipCooldown,
+          onChanged: (v) => setState(() => _skipCooldown = v),
+        ),
+        Row(
+          children: [
+            FilledButton(onPressed: _raise, child: const Text('생체 이상 후보 만들기')),
+            const SizedBox(width: 8),
+            OutlinedButton(onPressed: _reload, child: const Text('새로고침')),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (_alerts.isEmpty) const Text('기록 없음'),
+        for (final a in _alerts)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Text(
+              '${_time(a['createdAt'])}  ${a['state']}'
+              '${a['cancelSource'] == null ? '' : ' (${a['cancelSource']})'}'
+              ' · 끝남 ${_after(a, a['resolvedAt'])}'
+              ' · 워치 ${a['watchSent'] == true ? '보냄' : '못 보냄'}, ack ${_after(a, a['watchAckAt'])}'
+              ' · 폰 화면 ${_after(a, a['phonePromptAt'])}'
+              '${a['lateCancelAt'] == null ? '' : ' · 늦은 취소 ${_after(a, a['lateCancelAt'])}'}',
+              style: AppTextStyles.bodyMd,
+            ),
+          ),
+      ],
     );
   }
 }

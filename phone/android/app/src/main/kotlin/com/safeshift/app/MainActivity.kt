@@ -44,6 +44,17 @@ class MainActivity : FlutterActivity() {
      * 앱이 이미 열려 있을 때 알림을 누르면 알림 번호를 보관하고 Flutter에 알린다. 관리자 화면이 떠 있으면 `takeLaunchAlert`로
      * 가져가 바로 열고, 아니면(로그인 화면 등) 보관된 번호를 관리자 화면이 뜰 때 연다(PR #61 리뷰 4).
      */
+    // 11단계: 앱 화면이 앞에 있는지 알린다. 앞에 있으면 생체 이상 취소 화면을 알림 없이 바로 띄울 수 있다(CancelNotice).
+    override fun onResume() {
+        super.onResume()
+        visible = true
+    }
+
+    override fun onPause() {
+        visible = false
+        super.onPause()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val alertId = alertIdOf(intent) ?: return
@@ -119,6 +130,13 @@ class MainActivity : FlutterActivity() {
                     // 배터리 최적화 제외 요청.
                     "requestBatteryExemption" -> {
                         requestBatteryExemption()
+                        result.success(null)
+                    }
+                    // 11단계: 생체 이상 취소 화면을 전체 화면으로 띄울 수 있는지. Android 14부터 사용자가 켜야 한다.
+                    "fullScreenAlertAllowed" -> result.success(fullScreenAlertAllowed())
+                    // 11단계: 전체 화면 알림 허용 설정 화면을 연다.
+                    "openFullScreenAlertSettings" -> {
+                        openFullScreenAlertSettings()
                         result.success(null)
                     }
                     // 하루치 CSV를 Download 폴더에 저장. {path, lines}를 돌려주고, 데이터가 없으면 path가 null이다.
@@ -248,6 +266,16 @@ class MainActivity : FlutterActivity() {
                             StatusEngine.forceReason(applicationContext, reason, open) { runOnUiThread { result.success(it) } }
                         }
                     }
+                    // 11단계 디버그: 생체 이상 후보를 만들어 10초 취소 흐름을 시작한다. 되면 null, 알릴 수 없으면 이유를 돌려준다.
+                    "anomalyCandidate" -> {
+                        val skipCooldown = call.argument<Boolean>("skipCooldown") ?: false
+                        StatusEngine.raiseAnomalyCandidate(
+                            applicationContext, StatusEngine.SOURCE_DEBUG, null, null, skipCooldown,
+                            callback = { runOnUiThread { result.success(it) } },
+                        )
+                    }
+                    // 11단계 디버그: 최근 생체 이상 알림(local_alerts) 10개, 새것부터.
+                    "recentAnomalyAlerts" -> StatusEngine.recentAnomalyAlerts(applicationContext, 10) { runOnUiThread { result.success(it) } }
                     // 9단계 SOS. open이 참이면 SOS를 열고, 거짓이면 작업자 취소로 닫는다. 되면 null, 안 되면 문구를 돌려준다.
                     "sosAction" -> {
                         val open = call.argument<Boolean>("open")
@@ -445,7 +473,36 @@ class MainActivity : FlutterActivity() {
         startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
     }
 
-    private companion object {
+    /**
+     * 전체 화면 알림을 쓸 수 있는지(11단계). Android 14(API 34)부터 알람·전화 앱이 아니면 기본으로 꺼져 있어
+     * 워치가 알림을 못 띄울 때 폰 취소 화면이 헤드업 알림으로만 뜬다(2026-11-17 SM-S926N에서 확인). 13 이하는 늘 참이다.
+     */
+    private fun fullScreenAlertAllowed(): Boolean {
+        if (Build.VERSION.SDK_INT < 34) return true
+        return getSystemService(android.app.NotificationManager::class.java)?.canUseFullScreenIntent() ?: false
+    }
+
+    /** 이 앱의 전체 화면 알림 허용 설정을 연다. 그 화면이 없는 기기면 앱 알림 설정을 연다. */
+    private fun openFullScreenAlertSettings() {
+        val direct = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName"))
+        val fallback = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        try {
+            if (Build.VERSION.SDK_INT >= 34) startActivity(direct) else startActivity(fallback)
+        } catch (e: Exception) {
+            android.util.Log.w("MainActivity", "full screen settings unavailable", e)
+            runCatching { startActivity(fallback) }
+        }
+    }
+
+    companion object {
+        /**
+         * 앱 화면(MainActivity)이 앞에 떠 있는지(11단계). 떠 있으면 앱이 보이는 상태라 뒤에서 화면을 여는 제한에 걸리지 않으므로
+         * [CancelNotice]가 취소 화면을 바로 연다. 화면이 켜져 있고 다른 앱을 쓰는 중이면 거짓이라 위쪽 알림으로만 뜬다.
+         */
+        @Volatile
+        var visible = false
+            private set
+
         // 워치 기능 채널 이름. lib/common/watch/watch_link.dart와 같아야 하므로 함께 바꾼다.
         const val WATCH_CHANNEL = "com.safeshift.app/watch"
 

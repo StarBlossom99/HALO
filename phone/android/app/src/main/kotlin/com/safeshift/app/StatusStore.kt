@@ -16,6 +16,9 @@ import android.database.sqlite.SQLiteDatabase
  * - `sos_state`(9단계): 계정마다 마지막 SOS 하나([SosRecord]). SOS를 연 보고 번호로 서버 푸시·하트비트와 맞춰 보고,
  *   작업자 화면의 진행 단계(보내는 중 → 서버 접수 → 관리자 확인)를 보여 준다.
  *
+ * - `local_alerts`(11단계): 생체 이상 후보와 10초 취소 결과(대기 → 작업자 취소 또는 관리자에게 보냄). 취소한 알림은 서버로
+ *   보내지 않는다. 워치 전달·ack·폰 화면·늦은 취소 시각을 남겨 오알림률과 전달 지연을 본다.
+ *
  * 새 테이블은 `CREATE TABLE IF NOT EXISTS`로 만들어 기존 설치 폰에도 그대로 생긴다(DB 버전 올림 없음, guide.md "근무 시작 설문").
  *
  * 행마다 계정 번호(`user_id`)를 둔다. 한 폰을 다른 계정으로 다시 로그인하면 앞 계정의 근무 단계를 이어 쓰거나
@@ -142,8 +145,167 @@ object StatusStore {
             )
             """.trimIndent(),
         )
+        // 11단계: 생체 이상 후보 1건 = 1행. 취소한 알림은 서버로 보내지 않고 여기에만 남는다(오알림률·기준선 보정용).
+        // 보낸 알림은 `alert_key`가 상태 보고의 clientEventId와 같아 outbox·서버 기록과 이어 볼 수 있다.
+        opened.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS local_alerts(
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              user_id INTEGER NOT NULL,
+              alert_key TEXT NOT NULL UNIQUE,
+              reason TEXT NOT NULL,
+              source TEXT NOT NULL,
+              evidence TEXT,
+              baseline_version TEXT,
+              created_at INTEGER NOT NULL,
+              deadline_at INTEGER NOT NULL,
+              watch_sent INTEGER NOT NULL DEFAULT 0,
+              watch_ack_at INTEGER,
+              phone_prompt_at INTEGER,
+              state TEXT NOT NULL,
+              resolved_at INTEGER,
+              cancel_source TEXT,
+              late_cancel_at INTEGER
+            )
+            """.trimIndent(),
+        )
+        opened.execSQL("CREATE INDEX IF NOT EXISTS idx_local_alerts_user ON local_alerts(user_id, id)")
         db = opened
         return opened
+    }
+
+    /** 폰 내부 DB `local_alerts` 한 행(11단계). 시각은 모두 폰 ms다. */
+    data class LocalAlert(
+        val userId: Long,
+        val key: String,
+        val reason: String,
+        val source: String,
+        val createdAt: Long,
+        val deadlineAt: Long,
+        val watchSent: Boolean,
+        val watchAckAt: Long?,
+        val phonePromptAt: Long?,
+        val state: CancelRules.State,
+        val resolvedAt: Long?,
+        val cancelSource: String?,
+        val lateCancelAt: Long?,
+    )
+
+    /** 상태 보고와 같은 트랜잭션으로 바꿀 알림 상태(11단계). 대기 중인 행만 바꾸고, 아니면 트랜잭션 전체를 되돌린다. */
+    data class AlertResolution(val key: String, val state: CancelRules.State, val at: Long, val cancelSource: String?)
+
+    private const val ALERT_COLUMNS = "user_id, alert_key, reason, source, created_at, deadline_at, watch_sent, " +
+        "watch_ack_at, phone_prompt_at, state, resolved_at, cancel_source, late_cancel_at"
+
+    /** 커서의 지금 행을 [LocalAlert]로 읽는다([ALERT_COLUMNS] 순서). 모르는 상태 값이면 null이다. */
+    private fun readAlert(cursor: android.database.Cursor): LocalAlert? {
+        fun longOrNull(i: Int) = if (cursor.isNull(i)) null else cursor.getLong(i)
+        val state = runCatching { CancelRules.State.valueOf(cursor.getString(9)) }.getOrNull() ?: return null
+        return LocalAlert(
+            userId = cursor.getLong(0),
+            key = cursor.getString(1),
+            reason = cursor.getString(2),
+            source = cursor.getString(3),
+            createdAt = cursor.getLong(4),
+            deadlineAt = cursor.getLong(5),
+            watchSent = cursor.getInt(6) == 1,
+            watchAckAt = longOrNull(7),
+            phonePromptAt = longOrNull(8),
+            state = state,
+            resolvedAt = longOrNull(10),
+            cancelSource = if (cursor.isNull(11)) null else cursor.getString(11),
+            lateCancelAt = longOrNull(12),
+        )
+    }
+
+    /** 새 후보를 대기(PENDING)로 남긴다. [evidence]는 판정 근거 JSON, 디버그 후보면 null이다. */
+    fun addAlert(
+        context: Context,
+        userId: Long,
+        key: String,
+        reason: String,
+        source: String,
+        evidence: String?,
+        baselineVersion: String?,
+        createdAt: Long,
+        deadlineAt: Long,
+    ) {
+        database(context).insertOrThrow("local_alerts", null, ContentValues().apply {
+            put("user_id", userId)
+            put("alert_key", key)
+            put("reason", reason)
+            put("source", source)
+            put("evidence", evidence)
+            put("baseline_version", baselineVersion)
+            put("created_at", createdAt)
+            put("deadline_at", deadlineAt)
+            put("state", CancelRules.State.PENDING.name)
+        })
+    }
+
+    /** 알림 번호 [key]의 행. 없으면 null이다. */
+    fun alert(context: Context, key: String): LocalAlert? =
+        database(context).rawQuery("SELECT $ALERT_COLUMNS FROM local_alerts WHERE alert_key = ?", arrayOf(key)).use { cursor ->
+            if (cursor.moveToFirst()) readAlert(cursor) else null
+        }
+
+    /** 모든 계정의 대기 중인 알림. 앱이 다시 떴을 때 타이머를 다시 거는 데 쓴다. */
+    fun pendingAlerts(context: Context): List<LocalAlert> =
+        database(context).rawQuery(
+            "SELECT $ALERT_COLUMNS FROM local_alerts WHERE state = ? ORDER BY id",
+            arrayOf(CancelRules.State.PENDING.name),
+        ).use { cursor -> buildList { while (cursor.moveToNext()) readAlert(cursor)?.let(::add) } }
+
+    /** [userId] 계정의 최근 알림 [limit]개(새것부터). 디버그 화면용. */
+    fun recentAlerts(context: Context, userId: Long, limit: Int): List<LocalAlert> =
+        database(context).rawQuery(
+            "SELECT $ALERT_COLUMNS FROM local_alerts WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+            arrayOf(userId.toString(), limit.toString()),
+        ).use { cursor -> buildList { while (cursor.moveToNext()) readAlert(cursor)?.let(::add) } }
+
+    /** [userId] 계정이 관리자에게 마지막으로 보낸(SENT) 알림 번호. 없으면 null이다(11단계, 대응 완료 맞춰 보기). */
+    fun latestSentAlertKey(context: Context, userId: Long): String? =
+        database(context).rawQuery(
+            "SELECT alert_key FROM local_alerts WHERE user_id = ? AND state = ? ORDER BY resolved_at DESC, id DESC LIMIT 1",
+            arrayOf(userId.toString(), CancelRules.State.SENT.name),
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+
+    /** [userId] 계정이 [reason] 알림을 마지막으로 취소한 시각. 없으면 null이다(쿨다운 계산). */
+    fun lastCancelledAt(context: Context, userId: Long, reason: String): Long? =
+        database(context).rawQuery(
+            "SELECT MAX(resolved_at) FROM local_alerts WHERE user_id = ? AND reason = ? AND state = ?",
+            arrayOf(userId.toString(), reason, CancelRules.State.CANCELLED_BY_WORKER.name),
+        ).use { cursor -> if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null }
+
+    /** 알림 [key]의 한 칸을 고친다(워치 전송·ack·폰 화면·늦은 취소 시각). 처음 값만 남긴다. */
+    fun markAlert(context: Context, key: String, column: String, value: Long) {
+        require(column in setOf("watch_sent", "watch_ack_at", "phone_prompt_at", "late_cancel_at"))
+        database(context).execSQL(
+            "UPDATE local_alerts SET $column = ? WHERE alert_key = ? AND ($column IS NULL OR $column = 0)",
+            arrayOf<Any>(value, key),
+        )
+    }
+
+    /**
+     * 대기 중인 알림을 [resolution]으로 바꾸기만 한다. 작업자 취소(서버에 보낼 것이 없음)와, 사유가 이미 열려 있어 새 보고가
+     * 없는 전송에 쓴다. 사유·outbox는 건드리지 않는다. 대기 중이 아니면(이미 바뀜) false다.
+     */
+    fun resolveAlertOnly(context: Context, resolution: AlertResolution): Boolean =
+        resolveAlert(database(context), resolution)
+
+    /** 대기 중인 행만 [resolution]으로 바꾼다. 바꾼 행이 없으면 false다. */
+    private fun resolveAlert(database: SQLiteDatabase, resolution: AlertResolution): Boolean {
+        val changed = database.compileStatement(
+            "UPDATE local_alerts SET state = ?, resolved_at = ?, cancel_source = ? WHERE alert_key = ? AND state = ?",
+        ).use { statement ->
+            statement.bindString(1, resolution.state.name)
+            statement.bindLong(2, resolution.at)
+            if (resolution.cancelSource == null) statement.bindNull(3) else statement.bindString(3, resolution.cancelSource)
+            statement.bindString(4, resolution.key)
+            statement.bindString(5, CancelRules.State.PENDING.name)
+            statement.executeUpdateDelete()
+        }
+        return changed == 1
     }
 
     /** [userId] 계정의 열린 사유. */
@@ -168,12 +330,17 @@ object StatusStore {
         report: OutboxItem?,
         now: Long,
         sos: SosRecord? = null,
+        alert: AlertResolution? = null,
     ) {
         val database = database(context)
         database.beginTransaction()
         try {
             // SOS를 열거나 닫는 보고는 SOS 기록도 같은 트랜잭션으로 바꾼다(9단계). 사유만 바뀌고 기록이 빠지면 해제 푸시를 맞춰 볼 수 없다.
             if (sos != null) writeSos(database, userId, sos)
+            // 생체 이상 알림을 보낼 때(11단계)는 알림 상태도 같은 트랜잭션으로 바꾼다. 이미 대기 중이 아니면(취소됨) 사유도 열지 않는다.
+            if (alert != null && !resolveAlert(database, alert)) {
+                throw IllegalStateException("alert ${alert.key} is no longer pending")
+            }
             database.delete("active_reasons", "user_id = ?", arrayOf(userId.toString()))
             next.forEach { reason ->
                 database.insert("active_reasons", null, ContentValues().apply {
