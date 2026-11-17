@@ -5,12 +5,15 @@
 
 휴식을 정하는 방법은 window_features.py 와 같다.
   - 라벨 (기본): '휴식' 블록 = 휴식 1회. 휴식 버튼을 T 로 보고 T − 2분 ~ min(T + 7분, 블록 끝)에서 회복 시작을 찾는다.
-    기준선은 그 앞 '안정 앉음' 블록 마지막 90초
+    기준선은 그날 첫 '안정 앉음' 블록 마지막 90초 (근무 시작 기준선). 칸은 12:00 전 오전, 뒤 첫 휴식 점심 직후, 다음 오후
   - 시간표 (--shift-start): 하루 시간표의 휴식 창마다. 기준선은 근무 시작 기준선 2분 중 뒤 90초
 
-판정의 정상/후보는 기준값이 있어야 한다. 직업군 기준선(13-A)이 아직 없으므로 --reference 로 YAML 을 준다:
-  rmssd_ratio: 0.6     # 판정 지표 → 기준값. 지표는 anomaly/recovery.py RecoverySettings.rule_metrics
-  frac_1min: 0.3
+판정의 정상/후보는 기준값이 있어야 한다. 직업군 기준선(13-A)이 아직 없으므로 --reference 로 YAML 을 준다.
+직업군 기준값도 시간대 칸별로 둔다 (PR #79 리뷰). 휴식은 자기 칸 값과만 비교하고, 그 칸 값이 없으면 판정을 비운다:
+  AM:         {rmssd_ratio: 0.60, frac_1min: 0.30}   # 지표는 anomaly/recovery.py RecoverySettings.rule_metrics
+  POST_LUNCH: {rmssd_ratio: 0.55, frac_1min: 0.27}
+  PM:         {rmssd_ratio: 0.55, frac_1min: 0.28}
+칸 없이 'rmssd_ratio: 0.6' 처럼 쓰면 모든 칸에 같은 값을 쓰고 경고를 찍는다.
 기준값이 없으면 휴식 미확인·보류·부하 미달까지만 정하고, 나머지는 verdict 를 비운다.
 
 실행 (Analysis 폴더에서):
@@ -77,9 +80,12 @@ def main(argv: list[str] | None = None) -> int:
     reference = None
     if args.reference:   # CSV 를 읽기 전에 검사한다 (PR #79 리뷰)
         try:
-            reference = check_reference(yaml.safe_load(Path(args.reference).read_text(encoding="utf-8")))
+            reference, slotted = check_reference(yaml.safe_load(Path(args.reference).read_text(encoding="utf-8")))
         except (OSError, yaml.YAMLError, ValueError) as e:
             ap.error(f"--reference: {e}")
+        if not slotted:
+            print("[경고] --reference 가 칸별 기준값이 아님 → 오전·점심 직후·오후에 같은 값을 씀 "
+                  "(오후 휴식이 오알림이 될 수 있음, AM / POST_LUNCH / PM 으로 나눠 주세요)")
 
     cfg = load_config(args.config)
     files = collect_csvs(args.inputs)
@@ -88,8 +94,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     st = RecoverySettings()
     if reference:
-        missing = [k for k in st.rule_metrics if k not in reference]
-        print(f"기준값: {reference}" + (f" · 판정 지표 중 기준값 없음 {missing}" if missing else ""))
+        for slot, ref in reference.items():
+            missing = [k for k in st.rule_metrics if k not in ref]
+            print(f"기준값 {slot}: {ref}" + (f" · 판정 지표 중 기준값 없음 {missing}" if missing else ""))
     out = Path(args.out) if args.out else cfg.reports_dir / "recovery_events"
     out.mkdir(parents=True, exist_ok=True)
 

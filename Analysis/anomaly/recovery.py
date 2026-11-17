@@ -21,12 +21,15 @@
   5. 근무 시작 기준선이 없음(기준선 구간 없음 / 유효 HR 없음) → verdict 빈칸, notes "근무 시작 기준선 없음 → 회복 판정 보류".
      품질 보류가 아니라 MEASUREMENT_POOR 로 세지 않는다. 대체 기준선(본인 최근 근무일 값)은 13-B 개인 기록이 생기면 붙인다
   6. 출발 %HRR < 30 (직전 작업이 가벼움) → '부하 미달'
-  7. 기준값(reference) 대비 판정 지표 하나라도 20% 이상 나쁨 → '후보', 아니면 '정상'.
-     기준값이 없거나 판정 지표를 하나도 못 구하면 verdict 를 비우고 notes 에 이유를 적는다
+  7. 그 휴식 시간대 칸(slot)의 기준값(reference) 대비 판정 지표 하나라도 20% 이상 나쁨 → '후보', 아니면 '정상'.
+     기준값이 없거나, 그 칸의 기준값이 없거나, 판정 지표를 하나도 못 구하면 verdict 를 비우고 notes 에 이유를 적는다.
+     다른 칸 값을 끌어다 쓰지 않는다 (PR #79 리뷰: 근무 시작 기준선과 비교하면 오후 회복 비율이 20% 가까이 낮게 나와,
+     직업군 기준값도 오전 / 점심 직후 / 오후 칸마다 둔다)
   alerted 는 앱의 10초 취소 흐름 결과다. 오프라인에서는 취소를 알 수 없으므로 후보 = '알림', 나머지 = '없음'으로 둔다
 
 열 (휴식 1행)
-  rest_no, slot            그날 몇 번째 휴식, 시간대 칸(AM / POST_LUNCH / PM, 라벨로 만든 휴식은 빈 문자열)
+  rest_no, slot            그날 몇 번째 휴식, 시간대 칸(AM / POST_LUNCH / PM). 라벨 휴식은 버튼 시각으로 정한다
+                           (label_lunch_at 12:00 전 = AM, 그 뒤 첫 휴식 = POST_LUNCH, 다음부터 = PM, rests_from_labels)
   rest_time                휴식 시각 T (시간표) / 휴식 버튼 시각 (라벨)
   recovery_start, start_offset_s   회복 시작과 T 에서 떨어진 초 (앞이면 음수)
   scored_s, partial        채점한 초, 부분 채점 여부
@@ -61,7 +64,7 @@ from resilience.metrics import (ACC_GRADE_EDGES, OFF_BODY_STATUS, _between, acc_
                                 hr_series, recovery_fraction, time_to_target, walk_stop)
 
 from .features import tanaka_hr_max
-from .schedule import BASELINE, LUNCH, REST_LATE, REST_WINDOW, SPO2, Interval
+from .schedule import AM, BASELINE, LUNCH, PM, POST_LUNCH, REST_LATE, REST_WINDOW, SLOTS, SPO2, Interval
 
 NORMAL, CANDIDATE, HOLD, LOW_LOAD, NO_REST = "정상", "후보", "보류", "부하 미달", "휴식 미확인"
 VERDICTS = [NORMAL, CANDIDATE, HOLD, LOW_LOAD, NO_REST]
@@ -110,6 +113,8 @@ class RecoverySettings:
     rule_metrics: tuple[str, ...] = ("rmssd_ratio", "frac_1min")   # 회복 규칙 판정 지표 (임시, 32세트로 정함)
     rule_drop: float = 0.20          # 기준값 대비 이만큼 나쁘면 후보 (임시값)
     spo2_ok_status: int = 2          # SDK SpO2 측정 완료 (폰 WatchVitals.SPO2_STATUS_VALID)
+    label_lunch_at: str = "12:00"    # 라벨 휴식의 칸: 이 시각 전 = 오전, 뒤 첫 휴식 = 점심 직후, 그다음 = 오후.
+                                     # 수집계획의 10:00 / 13:30 세션 (13:30 첫 휴식 = 점심 직후, 두 번째 = 오후)
 
 
 def rests_from_schedule(intervals: list[Interval]) -> list[Rest]:
@@ -128,16 +133,21 @@ def rests_from_schedule(intervals: list[Interval]) -> list[Rest]:
 
 
 def rests_from_labels(intervals: list[Interval], st: RecoverySettings | None = None) -> list[Rest]:
-    """segments_from_labels 구간에서 휴식 목록. '휴식' 버튼 시각을 T 로 보고, 창은 T − 2분 ~ min(T + 7분, 블록 끝)."""
+    """segments_from_labels 구간에서 휴식 목록. '휴식' 버튼 시각을 T 로 보고, 창은 T − 2분 ~ min(T + 7분, 블록 끝).
+    칸은 시간표 방식처럼 붙인다: label_lunch_at 전 = AM, 그 뒤 첫 휴식 = POST_LUNCH, 다음부터 = PM (PR #79 리뷰)."""
     st = st or RecoverySettings()
     out = []
-    for iv in intervals:
-        if iv.segment != REST_WINDOW:
-            continue
+    after_lunch = 0
+    for iv in sorted((iv for iv in intervals if iv.segment == REST_WINDOW), key=lambda iv: iv.start):
         t = iv.start
+        if t < pd.Timestamp(f"{t.date()} {st.label_lunch_at}"):
+            slot = AM
+        else:
+            slot = POST_LUNCH if after_lunch == 0 else PM
+            after_lunch += 1
         hi = min(t + pd.Timedelta(seconds=st.window_after_s), iv.end)
         search_hi = min(t + pd.Timedelta(seconds=st.label_search_after_s), iv.end)
-        out.append(Rest(t, t - pd.Timedelta(seconds=st.window_before_s), hi, iv.end, iv.slot, search_hi))
+        out.append(Rest(t, t - pd.Timedelta(seconds=st.window_before_s), hi, iv.end, slot, search_hi))
     return out
 
 
@@ -169,18 +179,44 @@ def baseline_before(t: pd.Timestamp, intervals: list[Interval], hr_ok: pd.DataFr
     return b
 
 
-def check_reference(ref) -> dict[str, float]:
-    """--reference YAML 내용 검사: {아는 판정 지표: 0 이 아닌 수}. 틀리면 ValueError (PR #79 리뷰: 처리 도중 TypeError)."""
+def _check_metrics(ref, where: str) -> dict[str, float]:
     if not isinstance(ref, dict) or not ref:
-        raise ValueError(f"기준값 파일은 '지표: 값' 꼴이어야 함 (예: rmssd_ratio: 0.6), 받은 것: {ref!r}")
+        raise ValueError(f"{where}: '지표: 값' 꼴이어야 함 (예: rmssd_ratio: 0.6), 받은 것: {ref!r}")
     out = {}
     for k, v in ref.items():
         if k not in DIRECTIONS:
-            raise ValueError(f"기준값 '{k}': 모르는 지표 (가능: {', '.join(DIRECTIONS)})")
+            raise ValueError(f"{where} '{k}': 모르는 지표 (가능: {', '.join(DIRECTIONS)})")
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not np.isfinite(v) or v == 0:
-            raise ValueError(f"기준값 '{k}': {v!r} — 0 이 아닌 수여야 함")
+            raise ValueError(f"{where} '{k}': {v!r} — 0 이 아닌 수여야 함")
         out[k] = float(v)
     return out
+
+
+def check_reference(ref) -> tuple[dict[str, dict[str, float]], bool]:
+    """--reference YAML 내용 검사 (PR #79 리뷰). 돌려주는 값: ({칸: {지표: 값}}, 칸별 파일인지).
+
+    칸별: {AM: {rmssd_ratio: 0.6, ...}, POST_LUNCH: {...}, PM: {...}}. 칸 이름은 AM / POST_LUNCH / PM, 일부 칸만 있어도 된다.
+    칸 없이 {지표: 값} 만 쓴 파일은 모든 칸에 같은 값을 쓴다 (부르는 쪽이 "칸별 기준값 아님" 경고를 찍는다).
+    틀리면 ValueError."""
+    if not isinstance(ref, dict) or not ref:
+        raise ValueError(f"기준값 파일은 칸별 '{SLOTS[0]}: {{지표: 값}}' 또는 '지표: 값' 꼴이어야 함, 받은 것: {ref!r}")
+    keys = set(ref)
+    if keys & set(SLOTS):
+        bad = keys - set(SLOTS)
+        if bad:
+            raise ValueError(f"기준값 파일: 칸이 아닌 키 {sorted(bad)} (칸은 {', '.join(SLOTS)}, 칸과 지표를 섞어 쓰지 않음)")
+        return {k: _check_metrics(v, f"기준값 {k}") for k, v in ref.items()}, True
+    flat = _check_metrics(ref, "기준값")
+    return {k: dict(flat) for k in SLOTS}, False
+
+
+def _by_slot(reference: dict | None) -> dict[str, dict] | None:
+    """reference 를 {칸: {지표: 값}} 으로. 이미 칸별이면 그대로, 칸 없는 {지표: 값} 이면 모든 칸에 같은 값."""
+    if not reference:
+        return None
+    if set(reference) <= set(SLOTS):
+        return reference
+    return {k: reference for k in SLOTS}
 
 
 @dataclass
@@ -221,13 +257,15 @@ def recovery_events(rows: pd.DataFrame, rests: list[Rest], intervals: list[Inter
 
     intervals: 기준선 구간을 찾는 데 쓴다 (day_schedule 또는 segments_from_labels)
     windows: config windows (walk_std, walk_still_s, peak_*, hr_1min_s 등 계단 세트 분석과 같은 값)
-    reference: 판정 지표 기준값 {지표: 값} (직업군 기준선, check_reference 로 검사). 없으면 verdict 의 정상/후보를 비운다
+    reference: 판정 지표 기준값. 칸별 {칸: {지표: 값}} (직업군 기준선, check_reference 로 검사), 또는 칸 없는 {지표: 값}
+               (모든 칸에 같은 값). 없으면 verdict 의 정상/후보를 비운다. 휴식은 자기 칸(slot)의 값과만 비교한다
     signals: day_signals 결과. 없으면 여기서 만든다 (workday_info 와 같이 쓰면 한 번만 만든다)
     accel_cfg: config accel (bin_s·min_samples·grade_edges). 휴식 가속도 기록 열에만 쓴다
     baseline_note: 기준선을 쓴 휴식의 notes 에 붙일 말 (예: 첫 세트를 '제외'로 빼서 남은 첫 기준선을 씀)
     """
     st = settings or RecoverySettings()
     W = windows
+    ref_by_slot = _by_slot(reference)
     sig = signals or day_signals(rows, ibi_cfg)
     hr, beats = sig.hr, sig.beats
     hr_ok = hr[hr["usable"]]
@@ -350,7 +388,10 @@ def recovery_events(rows: pd.DataFrame, rests: list[Rest], intervals: list[Inter
         elif row["departure_hrr_pct"] < st.min_hrr_pct:
             finish(LOW_LOAD, f"출발 %HRR {row['departure_hrr_pct']:.0f}%")
             continue
-        verdict, why = judge(row, reference, st)
+        if ref_by_slot is not None and not ref_by_slot.get(r.slot):
+            finish("", f"이 시간대({r.slot or '칸 없음'}) 기준값 없음 → 정상/후보 판정 안 함")
+            continue
+        verdict, why = judge(row, ref_by_slot.get(r.slot) if ref_by_slot else None, st)
         finish(verdict, why)
 
     return pd.DataFrame(out, columns=COLUMNS)

@@ -268,17 +268,67 @@ def test_rest_acceleration_columns(synth):
     assert r["score_acc_sd_median"] < 60 and 0 <= r["rest_active_ratio"] < 0.5   # 앉아 쉼 (휴식 창 앞쪽 2분은 부하)
 
 
-@pytest.mark.parametrize("ref", [[0.6], 0.6, {}, {"rmssd": 0.6}, {"rmssd_ratio": "0.6"}, {"rmssd_ratio": 0}, {"rmssd_ratio": True}])
+@pytest.mark.parametrize("ref", [[0.6], 0.6, {}, {"rmssd": 0.6}, {"rmssd_ratio": "0.6"}, {"rmssd_ratio": 0}, {"rmssd_ratio": True},
+                                 {"AM": {"rmssd_ratio": 0.6}, "EVENING": {"rmssd_ratio": 0.6}},     # 모르는 칸
+                                 {"AM": {"rmssd_ratio": 0.6}, "frac_1min": 0.3},                    # 칸과 지표 섞음
+                                 {"PM": 0.6}, {"PM": {}}])
 def test_check_reference_rejects_bad_files(ref):
     with pytest.raises(ValueError):
         check_reference(ref)
 
 
 def test_check_reference_ok_and_cli_error(tmp_path, capsys):
-    assert check_reference({"rmssd_ratio": 0.6, "frac_1min": 1}) == {"rmssd_ratio": 0.6, "frac_1min": 1.0}
+    flat, slotted = check_reference({"rmssd_ratio": 0.6, "frac_1min": 1})
+    assert not slotted and flat == {k: {"rmssd_ratio": 0.6, "frac_1min": 1.0} for k in ("AM", "POST_LUNCH", "PM")}
+    by, slotted = check_reference({"AM": {"rmssd_ratio": 0.6}, "PM": {"rmssd_ratio": 0.5}})
+    assert slotted and by == {"AM": {"rmssd_ratio": 0.6}, "PM": {"rmssd_ratio": 0.5}}
     from recovery_events import main
     bad = tmp_path / "ref.yaml"
     bad.write_text("- 0.6\n", encoding="utf-8")
     with pytest.raises(SystemExit) as e:
         main(["x.csv", "--reference", str(bad)])
     assert e.value.code == 2 and "--reference" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- 시간대 칸별 기준값 (PR #79 추가 리뷰)
+
+def test_label_rests_get_slots():
+    from anomaly.schedule import Interval, REST_WINDOW
+    d = "2026-11-12"
+    iv = [Interval(pd.Timestamp(f"{d} {hm}"), pd.Timestamp(f"{d} {hm}") + pd.Timedelta(minutes=5), REST_WINDOW)
+          for hm in ("13:45", "10:05", "14:40", "15:30")]
+    assert [(f"{r.t:%H:%M}", r.slot) for r in rests_from_labels(iv)] == [
+        ("10:05", "AM"), ("13:45", "POST_LUNCH"), ("14:40", "PM"), ("15:30", "PM")]
+
+
+def test_rest_compared_with_its_own_slot_reference(tmp_path):
+    # 오전·오후 세트: 오전 휴식은 AM 값, 오후 휴식은 POST_LUNCH 값과 비교 (같은 지표 값에 칸 기준만 다름)
+    rows = load_csv(make_csv(tmp_path / "s.csv", starts=("09:00:00", "14:00:00"))).rows
+    iv, _ = segments_from_labels(rows, DEFAULTS["labels"])
+    ref = {"AM": {"rmssd_ratio": 0.5, "frac_1min": 0.6}, "POST_LUNCH": {"rmssd_ratio": 0.7, "frac_1min": 0.6}}
+    ev = run(rows, iv, birth_year=1996, reference=ref)
+    assert list(ev["slot"]) == ["AM", "POST_LUNCH"]
+    assert list(ev["verdict"]) == [NORMAL, CANDIDATE]          # 0.5 / 0.7 = −29% 는 오후 칸에서만
+
+
+def test_missing_slot_reference_leaves_verdict_blank(tmp_path):
+    rows = load_csv(make_csv(tmp_path / "s.csv", starts=("09:00:00", "14:00:00"))).rows
+    iv, _ = segments_from_labels(rows, DEFAULTS["labels"])
+    ev = run(rows, iv, birth_year=1996, reference={"AM": {"rmssd_ratio": 0.5, "frac_1min": 0.6}})
+    assert ev["verdict"].iloc[0] == NORMAL
+    pm = ev.iloc[1]
+    assert pm["verdict"] == "" and pm["alerted"] == "" and "이 시간대(POST_LUNCH) 기준값 없음" in pm["notes"]
+
+
+def test_flat_reference_warns_and_applies_to_all_slots(tmp_path, capsys):
+    from recovery_events import main
+    ref = tmp_path / "ref.yaml"
+    ref.write_text("rmssd_ratio: 0.5\nfrac_1min: 0.6\n", encoding="utf-8")
+    csv = make_csv(tmp_path / "s.csv", starts=("09:00:00", "14:00:00"))
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"reports_dir: {tmp_path / 'r'}\n", encoding="utf-8")
+    assert main([str(csv), "--config", str(cfg), "--reference", str(ref), "--out", str(tmp_path / "o")]) == 0
+    out = capsys.readouterr().out
+    assert "칸별 기준값이 아님" in out
+    ev = pd.read_csv(next((tmp_path / "o").glob("*_휴식요약.csv")))
+    assert list(ev["verdict"]) == [NORMAL, NORMAL]
