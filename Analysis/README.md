@@ -51,6 +51,35 @@ PowerShell에서 활성화가 막히면 `Set-ExecutionPolicy -Scope CurrentUser 
 - 실행: `.\.venv\Scripts\python weekend_pilot.py data/weekend` → `reports/weekend/요약.csv`(참가자·날짜마다 1행), `<P>_<날짜>_1분요약.csv`
 - 하루를 0시부터 뽑은 CSV를 그대로 넣으면 아침 블록 라벨이 섞인다. 기록 시작 시각부터 내보내거나, 기록표의 첫 시각이 분석 구간을 자른다
 
+## 1분 구간 요약 (13단계 `window_features`, 11-16~)
+
+step-plan 13단계 3번 "구간 요약"의 Python 버전이다. 원시 CSV를 참가자·날짜마다 1분 = 1행으로 요약하고, 폰 Kotlin 이식의 기준이 된다. 계단 세트 분석·현황판과 별개다. 열 정의는 [anomaly/features.py](anomaly/features.py) 맨 위, 모드·칸 규칙은 [anomaly/schedule.py](anomaly/schedule.py) 맨 위에 있다.
+
+- 열: 모드(`segment`), 시간대 칸(`slot`), HR 평균·개수, 안정 심박·최대 심박·%HRR, RMSSD·유효 IBI 비율, 10초 가속도 SD 중앙값·활동 등급(정지 < 60 ≤ 가벼움 < 300 ≤ 활동, config `accel.grade_edges`, 주말 시범은 기본값 고정), 피부 온도, 1분 중 잰 초(`measured_s`), 제외 사유(`reason`)와 `usable`
+- 1분 행은 센서 줄이 있는 첫 분부터 마지막 분까지 빠짐없이 깐다. 센서 줄이 하나도 없는 분(연결 끊김, 배터리 줄만 온 분)도 `no_data` 행으로 남아서, "5분 중 3분" 같은 지속 규칙이 빠진 분을 건너뛰지 않는다
+- 1분 RMSSD는 주말 시범과 같은 `resilience.ibi.minute_rmssd`로 구한다(분 경계에 걸친 박동 쌍은 뒤 박동의 분에 넣음)
+- 모드는 두 방법으로 정한다
+  - **라벨(기본):** 수집 데이터에는 시간표가 없어서 계단 세트 분석과 같은 세트 찾기(`find_sets`)로 `안정 앉음` → `BASELINE`, 부하 → `WORK`, `휴식` → `REST_WINDOW`로 바꾼다. `skip_memos`·`only_memos`로 뺀 블록(P1 아침 실내 자전거), `set_overrides`로 '제외'한 세트(세트 분석처럼 회복 시작을 걷기 멈춘 시각으로 옮긴 세트로 판정하고, 연속 세트의 첫 세트를 빼면 뒤 세트가 이어받은 그 기준선도 빠짐. 아무 세트에도 안 걸린 '제외' 줄은 경고), 세트에 들지 않은 블록은 모드를 받지 않는다. 구간은 그 블록 마지막 줄에서 끝나서 라벨을 끈 시간은 빈칸이다. 칸은 비우고 1분 칸은 시계 분이다. `label_fixes`도 세트 분석과 같은 함수로 적용한다
+  - **시간표(`--shift-start`):** 근무 시작 시각과 n·m(기본 50 / 10분 = 관리자 입력 전 초기값, 이 과제의 현장 시간표는 `--work-min 100 --rest-min 20`)으로 폰 `DayPlan.kt`와 같은 하루 시간표를 만든다. 시작 기준선 2분, 휴식 창 T − 2 ~ T + 7분, SpO2 T + 7분부터 45초(`SPO2`), 휴식 후반 T + 7:45 ~ T + m, 점심(근무 시작 + 4시간부터 1시간), 칸 `AM` / `POST_LUNCH` / `PM`. 근무 시작 + 12시간을 넘지 않고, `--shift-end`가 없으면 12시간까지이고, 12시간을 넘는 `--shift-end`는 오류다(`day_schedule`도 같은 오류를 낸다). 1분 칸은 근무 시작부터 센다. 시간표 옵션이 틀리면 CSV를 읽기 전에 오류로 멈춘다
+- **%HRR** = (HR − 안정 심박) ÷ (최대 심박 − 안정 심박) × 100. 최대 심박은 Tanaka 공식 208 − 0.7 × 나이(11-16 결정), 나이는 측정한 해 − 생년이다. 생년은 개인정보라 [config.yaml](config.yaml)에 두지 않고, config.yaml `local_config`가 가리키는 `config.local.yaml`(git 제외, *.local.yaml)의 `birth_years`에 적는다. 로컬 파일에서는 `birth_years`만 읽고, 숫자가 아니거나 1900~2100 밖이면 읽을 때 오류가 난다. `P2:`처럼 비워 둔 참가자는 건너뛰어 그 참가자의 %HRR만 빈칸이다. 안정 심박은 그 분 이전 가장 최근 `BASELINE` 구간 마지막 90초의 유효 HR 중앙값이다(측정 사양의 "기준선 2분 중 뒤 90초"). 계단 세트에서는 `안정 앉음` 블록의 마지막 90초가 되어, 세트 분석 기준선(마지막 3분)과 값이 조금 다를 수 있다
+- 피부 온도는 `temp_status` 0만 평균한다. 105/15에서는 약 2분에 한 번 들어와 절반쯤의 분이 빈칸이고, 앞 값으로 채우지 않는다. 기록만 하고 `usable`·판정에 쓰지 않는다
+- 제외 사유: `no_data`(가속도·PPG·HR·피부 온도 줄이 하나도 없음, 다른 사유는 안 붙음), `off_wrist`(그 분 HR 줄의 절반 이상이 미착용 −3), `acc_few`, `hr_few`(유효 HR 20개 미만), 정지 분의 `rmssd_na`·`ibi_low`(유효 IBI 70% 미만). 움직이는 분은 IBI가 모두 무효여도 사용 가능으로 남는다(11-15 달리기처럼 RMSSD만 빈칸)
+- 실행 (결과는 `reports/window_features/<P>_<날짜>_1분요약.csv`):
+
+  ```powershell
+  .\.venv\Scripts\python window_features.py data/2026-11-12
+  .\.venv\Scripts\python window_features.py data/weekend/2026-11-15 --shift-start 09:00 --shift-end 18:00
+  ```
+
+  `--work-min`·`--rest-min`으로 n·m을 바꾼다. 콘솔에 사용 가능 비율(전체·센서 줄 있는 분 중), 제외 사유별 분 수, 모드별 HR·%HRR·RMSSD 중앙값이 나온다
+
+  `config.local.yaml` 예시:
+
+  ```yaml
+  birth_years:
+    P1: 2000   # 예시 값, 실제 생년으로 바꿈
+  ```
+
 ## P1 아침 실내 자전거 (11-10~, 보조 자료)
 
 P1은 매일 아침(7:45 전) 실내 자전거 5km를 타고, 계단 세트와 같은 순서(`안정 앉음` 3분 → `기타` + 메모 `실내자전거` → `휴식` 5분)로 라벨을 누른다. 부하가 매일 같아서 그날 몸 상태에 따른 회복 변동을 보는 보조 자료로 쓴다 (한 사람 데이터라 직업군 기준선 13-A에는 쓰지 않음).

@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from resilience.config import SetOverride, find_participant, load_config
+from resilience.config import SetOverride, apply_label_fixes, find_participant, load_config
 from resilience.excel import write_sets
 from resilience.ibi import apply_filters, extract_beats
 from resilience.loader import Recording, load_csv, merge_recordings
@@ -89,8 +89,7 @@ def assign_ids(sets, pid, day, tag, overrides: list[SetOverride], used: set[str]
     ids: dict[int, str | None] = {}
     n = 0
     for s in sets:
-        lo, hi = s.start.floor("min"), s.end
-        hits = [o for o in overrides if lo <= o.at <= hi]
+        hits = [o for o in overrides if s.covers(o.at)]
         if len(hits) > 1:
             raise ValueError(f"set_overrides 여러 줄이 같은 세트({s.start:%H:%M})에 걸림: {[o.text for o in hits]}")
         if hits:
@@ -152,13 +151,10 @@ def main(argv=None) -> int:
         print(f"\n=== {who} · {date} ({tag}) · {len(rows):,}줄 ===")
         if day is None:
             print(f"  [경고] 날짜 {date} 의 일차 매핑 없음 → config days 확인")
-        fixes = [f for f in cfg.label_fixes if pid and f.pid == pid and f.date == date]
-        if fixes:
-            rows = rows.copy()
-            for f in fixes:
-                sel = (rows["t"] >= f.start) & (rows["t"] < f.end)
-                rows.loc[sel, "label_block"] = f.label
-                print(f"  [라벨 보정] {f.start:%H:%M:%S}–{f.end:%H:%M:%S} → '{f.label}' ({int(sel.sum()):,}줄, config label_fixes)")
+        rows, applied = apply_label_fixes(rows, cfg.label_fixes, pid, date)
+        fixes = [f for f, _ in applied]
+        for f, n in applied:
+            print(f"  [라벨 보정] {f.start:%H:%M:%S}–{f.end:%H:%M:%S} → '{f.label}' ({n:,}줄, config label_fixes)")
 
         beats = apply_filters(extract_beats(rows), **cfg.ibi)
         hr = hr_series(rows)

@@ -12,6 +12,11 @@ from .sets import Block, SetWindow
 
 SENSOR_COLS = ["acc_x", "ppg_green", "hr_device"]
 OFF_BODY_STATUS = -3
+# 활동 강도 등급 경계: 10초 칸 가속도 크기 SD 의 1분 중앙값. 왼쪽 닫힘 [0, 60) 정지 / [60, 300) 가벼움 / [300, ∞) 활동.
+# 1분 구간 요약(anomaly/features.py)과 주말 시범(weekend_pilot.py)의 기본값이다. config accel.grade_edges 로 바꾸면
+# 1분 요약만 따른다. 주말 시범은 결과 문서를 이미 낸 분석이라 이 상수를 그대로 쓴다 (PR #77 2차 리뷰)
+# windows.walk_std(300)는 2초 SD 걷기 기준이라 값은 같아도 다른 설정이다 (PR #77 리뷰)
+ACC_GRADE_EDGES = (60.0, 300.0)
 
 
 def _between(df: pd.DataFrame, a, b, col: str = "t") -> pd.DataFrame:
@@ -24,13 +29,14 @@ def hr_series(rows: pd.DataFrame) -> pd.DataFrame:
     return hr
 
 
-def acc_std_bins(rows: pd.DataFrame, bin_s: int, min_samples: int) -> pd.Series:
-    """bin_s 초 단위 가속도 크기 표준편차 (index = 구간 시작 시각)."""
+def acc_std_bins(rows: pd.DataFrame, bin_s: int, min_samples: int, origin: pd.Timestamp | None = None) -> pd.Series:
+    """bin_s 초 단위 가속도 크기 표준편차 (index = 구간 시작 시각).
+    origin 을 주면 칸을 그 시각부터 나눈다 (1분 요약을 근무 시작 기준으로 자를 때). 없으면 0시 기준."""
     acc = rows[rows["acc_x"].notna() & rows["acc_y"].notna() & rows["acc_z"].notna()]
     if acc.empty:
         return pd.Series(dtype=float)
     mag = pd.Series(np.sqrt(acc["acc_x"] ** 2 + acc["acc_y"] ** 2 + acc["acc_z"] ** 2).to_numpy(), index=acc["t"])
-    g = mag.resample(f"{bin_s}s")
+    g = mag.resample(f"{bin_s}s", origin=origin if origin is not None else "start_day")
     std, cnt = g.std(), g.count()
     return std[cnt >= min_samples]
 

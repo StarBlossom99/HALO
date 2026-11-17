@@ -3,6 +3,10 @@
 
 workbook: 회복탄력성_수집현황판.xlsx   # 실제 데이터가 들어가는 사본 (git 제외). 빈 양식은 templates/
 reports_dir: reports                    # 그래프·요약 CSV (git 제외)
+# 참가자 출생연도(birth_years)는 개인정보라 이 파일에 적지 않고 git 에서 빠지는 파일에 둔다 (*.local.yaml).
+# 형식: birth_years: {P1: 2000, ...} (예시 값). 파일이 없으면 1분 요약 %HRR 만 빈칸 (11-16)
+# 로컬 파일에서는 birth_years 만 읽는다 (다른 설정은 이 파일에만)
+local_config: config.local.yaml
 
 # 날짜 → 일차. (따옴표 필수)
 # 11-11 개정: 수집 방식을 "오르기만 → 도착 층 계단에 걸터앉아 회복 5분 → 엘리베이터로 내려옴"으로 바꾸고 11-12부터 새 D1.
