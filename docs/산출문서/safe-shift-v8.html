@@ -1,0 +1,1284 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SAFE SHIFT 프로토타입</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css">
+<style>
+:root{
+  --bg:#F2F4F7; --card:#FFFFFF; --ink:#101828; --sub:#667085; --faint:#98A2B3; --line:#EAECF0; --soft:#F7F8FA;
+  --brand:#3B5BFD; --brand-ink:#FFFFFF; --brand-soft:#EEF1FF;
+  --ok:#12B76A; --ok-bg:#E9F8F0; --ok-ink:#067647;
+  --warn:#F79009; --warn-bg:#FFF4E5; --warn-ink:#B54708;
+  --sos:#E5383B; --sos-bg:#FDEDED; --sos-ink:#B42318;
+  --hold:#98A2B3; --hold-bg:#F2F4F7;
+  --work:#D0D5DD; --rest:#9DB0FF; --lunch:#E4E7EC;
+  --shadow:0 1px 2px rgba(16,24,40,.04),0 4px 16px rgba(16,24,40,.06);
+  --page:#E4E7EC;
+}
+.dark{
+  color-scheme:dark;
+  --bg:#182230; --card:#273448; --ink:#F4F7FC; --sub:#D0D9E5; --faint:#AFBDD0; --line:#62748E; --soft:#36465E;
+  --brand:#ADBCFF; --brand-ink:#122140; --brand-soft:#35476E;
+  --ok:#51DBA5; --ok-bg:#183F35; --ok-ink:#B0F7DA;
+  --warn:#FFC46B; --warn-bg:#4A3420; --warn-ink:#FFDFAC;
+  --sos:#FF9999; --sos-bg:#522C36; --sos-ink:#FFD0D0;
+  --hold:#AFBDD0; --hold-bg:#36465E;
+  --work:#63748C; --rest:#9EAEFF; --lunch:#394A62;
+  --shadow:0 1px 3px rgba(0,0,0,.2),0 6px 20px rgba(0,0,0,.18);
+  --page:#101824;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:"Pretendard Variable",Pretendard,-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;background:var(--page);color:var(--ink);-webkit-font-smoothing:antialiased;letter-spacing:-0.01em}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+input,textarea{font:inherit;color:inherit}
+.stage{display:flex;gap:28px;justify-content:center;align-items:flex-start;padding:28px 20px;min-height:100vh}
+
+/* ---------- 시연 패널 ---------- */
+.panel{width:290px;flex:none;background:var(--card);border-radius:20px;padding:20px;box-shadow:var(--shadow);position:sticky;top:28px;max-height:calc(100vh - 56px);overflow:auto}
+.panel h1{font-size:20px;font-weight:800;letter-spacing:-0.02em}
+.panel .tag{font-size:12px;color:var(--sub);margin-top:4px;line-height:1.5}
+.panel h3{font-size:12px;font-weight:700;color:var(--sub);margin:20px 0 8px;text-transform:uppercase;letter-spacing:.04em}
+.seg{display:flex;background:var(--soft);border-radius:12px;padding:4px;gap:4px}
+.seg button{flex:1;padding:9px 0;border-radius:9px;font-size:14px;font-weight:600;color:var(--sub)}
+.seg button.on{background:var(--card);color:var(--ink);box-shadow:var(--shadow)}
+.pbtn{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:10px 12px;border-radius:10px;font-size:14px;font-weight:500;background:var(--soft);margin-bottom:6px}
+.pbtn:hover{background:var(--brand-soft)}
+.pbtn .dot{width:8px;height:8px;border-radius:50%;flex:none}
+.jump{display:flex;flex-wrap:wrap;gap:6px}
+.jump button{font-size:12.5px;padding:6px 10px;border-radius:999px;background:var(--soft);font-weight:500}
+.jump button:hover{background:var(--brand-soft);color:var(--brand)}
+.slider{width:100%;accent-color:var(--brand)}
+.timebox{display:flex;justify-content:space-between;font-size:13px;margin-bottom:6px}
+.timebox b{font-variant-numeric:tabular-nums}
+.note{font-size:12px;color:var(--sub);line-height:1.55;margin-top:8px}
+
+/* ---------- 폰 ---------- */
+.devices{display:flex;gap:28px;align-items:flex-start;flex-wrap:wrap;justify-content:center}
+.phone{width:390px;height:820px;border-radius:52px;background:#0B0B0F;padding:12px;box-shadow:0 30px 60px rgba(16,24,40,.25);flex:none;position:relative}
+.screen{width:100%;height:100%;border-radius:41px;background:var(--bg);overflow:hidden;position:relative;display:flex;flex-direction:column}
+.sbar{height:44px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:0 28px;font-size:14px;font-weight:600}
+.sbar .r{display:flex;gap:6px;align-items:center}
+.scroll{flex:1;overflow-y:auto;overflow-x:hidden;scrollbar-width:none}
+.scroll::-webkit-scrollbar{display:none}
+.pad{padding:8px 20px 24px}
+.tabbar{flex:none;height:78px;display:flex;border-top:1px solid var(--line);background:var(--card);padding-bottom:14px}
+.tabbar button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:11.5px;font-weight:600;color:var(--faint);position:relative}
+.tabbar button.on{color:var(--ink)}
+.tabbar .badge{position:absolute;top:8px;left:calc(50% + 6px);background:var(--sos);color:#fff;font-size:10px;font-weight:700;border-radius:999px;padding:1px 5px;min-width:16px}
+
+/* ---------- 공통 요소 ---------- */
+.ico{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.ico.s{width:16px;height:16px}
+.ico.l{width:28px;height:28px}
+.card{background:var(--card);border-radius:22px;padding:20px;box-shadow:var(--shadow);margin-bottom:12px}
+.card.flat{box-shadow:none;border:1px solid var(--line)}
+.ttl{font-size:15px;font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.cap{font-size:13px;color:var(--sub);line-height:1.5}
+.big{font-size:30px;font-weight:800;letter-spacing:-0.03em;line-height:1.2}
+.num{font-variant-numeric:tabular-nums}
+.row{display:flex;align-items:center;gap:12px}
+.between{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.hdr{display:flex;align-items:center;justify-content:space-between;padding:6px 20px 10px;min-height:52px}
+.hdr h2{font-size:22px;font-weight:800;letter-spacing:-0.02em}
+.back{display:flex;align-items:center;gap:2px;font-size:16px;font-weight:600;padding:6px 0}
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:58px;border-radius:16px;font-size:17px;font-weight:700;background:var(--brand);color:var(--brand-ink)}
+.btn:active{transform:scale(.985)}
+.btn.ghost{background:var(--soft);color:var(--ink)}
+.btn.line{background:transparent;border:1.5px solid var(--line);color:var(--ink)}
+.btn.warn{background:var(--warn);color:#fff}
+.btn.sos{background:var(--sos);color:#fff}
+.btn.sm{height:44px;font-size:15px;border-radius:12px;width:auto;padding:0 16px}
+.btn[disabled]{opacity:.4;pointer-events:none}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:999px;font-size:14px;font-weight:600;background:var(--soft);color:var(--sub);white-space:nowrap}
+.chip.on{background:var(--ink);color:var(--card)}
+.chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.chips::-webkit-scrollbar{display:none}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;font-size:12.5px;font-weight:700;white-space:nowrap}
+.pill.ok{background:var(--ok-bg);color:var(--ok-ink)}
+.pill.warn{background:var(--warn-bg);color:var(--warn-ink)}
+.pill.sos{background:var(--sos-bg);color:var(--sos-ink)}
+.pill.mute{background:var(--soft);color:var(--sub)}
+.pill.brand{background:var(--brand-soft);color:var(--brand)}
+.lockb{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;color:var(--sub);background:var(--soft);padding:4px 9px;border-radius:999px}
+.list{background:var(--card);border-radius:22px;box-shadow:var(--shadow);overflow:hidden;margin-bottom:12px}
+.li{display:flex;align-items:center;gap:12px;padding:16px 18px;border-bottom:1px solid var(--line);width:100%;text-align:left;background:var(--card);position:relative}
+.li:last-child{border-bottom:0}
+.li .main{flex:1;min-width:0}
+.li .t1{font-size:15.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.li .t2{font-size:13px;color:var(--sub);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.av{width:40px;height:40px;border-radius:14px;display:flex;align-items:center;justify-content:center;flex:none;font-weight:700;font-size:15px}
+.av.ok{background:var(--ok-bg);color:var(--ok-ink)}
+.av.warn{background:var(--warn-bg);color:var(--warn-ink)}
+.av.sos{background:var(--sos-bg);color:var(--sos-ink)}
+.av.mute{background:var(--soft);color:var(--sub)}
+.sec{font-size:13px;font-weight:700;color:var(--sub);margin:18px 4px 8px}
+.kv{display:flex;justify-content:space-between;padding:13px 0;border-bottom:1px solid var(--line);font-size:14.5px;gap:12px}
+.kv:last-child{border-bottom:0}
+.kv span:first-child{color:var(--sub)}
+.kv span:last-child{font-weight:600;text-align:right}
+.info{display:flex;gap:10px;padding:14px 16px;border-radius:16px;background:var(--soft);font-size:13px;color:var(--sub);line-height:1.55;margin-bottom:12px}
+.info .ico{color:var(--faint);margin-top:1px}
+.empty{text-align:center;padding:44px 20px;color:var(--sub);font-size:14px}
+.empty .ico{width:36px;height:36px;color:var(--faint);margin-bottom:10px}
+.skel{height:64px;border-radius:16px;background:linear-gradient(90deg,var(--soft),var(--line),var(--soft));background-size:200% 100%;animation:sk 1.2s infinite;margin-bottom:10px}
+@keyframes sk{to{background-position:-200% 0}}
+.err{display:flex;gap:10px;align-items:flex-start;padding:14px 16px;border-radius:16px;background:var(--warn-bg);color:var(--warn-ink);font-size:13.5px;font-weight:600;line-height:1.5;margin-bottom:12px}
+
+/* ---------- 작업자 홈 ---------- */
+.hero{border-radius:26px;padding:22px;margin-bottom:12px;position:relative;overflow:hidden}
+.hero.ok{background:var(--ok-bg)} .hero.warn{background:var(--warn-bg)} .hero.sos{background:var(--sos-bg)} .hero.mute{background:var(--card);box-shadow:var(--shadow)}
+.hero .ic{width:48px;height:48px;border-radius:16px;display:flex;align-items:center;justify-content:center;margin-bottom:14px}
+.hero.ok .ic{background:var(--ok);color:#fff} .hero.warn .ic{background:var(--warn);color:#fff} .hero.sos .ic{background:var(--sos);color:#fff} .hero.mute .ic{background:var(--soft);color:var(--sub)}
+.hero h3{font-size:28px;font-weight:800;letter-spacing:-0.03em;line-height:1.25}
+.hero.ok h3{color:var(--ok-ink)} .hero.warn h3{color:var(--warn-ink)} .hero.sos h3{color:var(--sos-ink)}
+.hero p{font-size:14px;color:var(--sub);margin-top:6px;font-weight:500}
+.hero .phase{position:absolute;top:22px;right:22px}
+
+/* 회복 리듬 바 */
+.rhythm{position:relative;margin:18px 0 6px}
+.rbar{display:flex;height:34px;border-radius:10px;overflow:hidden;gap:2px}
+.rseg{height:100%;position:relative}
+.rseg.work{background:var(--work)} .rseg.rest{background:var(--rest)} .rseg.lunch{background:repeating-linear-gradient(135deg,var(--lunch) 0 5px,var(--card) 5px 10px);border:1px solid var(--line)}
+.rseg.done.work{background:color-mix(in srgb,var(--work) 55%,var(--ink) 18%)}
+.rdots{position:relative;height:30px}
+.rdot{position:absolute;top:8px;width:16px;height:16px;border-radius:50%;transform:translateX(-50%);border:2.5px solid var(--card);box-shadow:0 0 0 1.5px var(--line)}
+.rdot.ok{background:var(--ok);box-shadow:0 0 0 1.5px var(--ok)} .rdot.warn{background:var(--warn);box-shadow:0 0 0 1.5px var(--warn)} .rdot.hold{background:var(--hold);box-shadow:0 0 0 1.5px var(--hold)} .rdot.pending{background:var(--card);box-shadow:0 0 0 1.5px var(--faint)}
+.rnow{position:absolute;top:-6px;width:3px;height:46px;background:var(--ink);border-radius:2px;transform:translateX(-50%);transition:left .3s}
+.rnow::after{content:"";position:absolute;top:-4px;left:50%;width:9px;height:9px;border-radius:50%;background:var(--ink);transform:translateX(-50%)}
+.rticks{display:flex;justify-content:space-between;font-size:11.5px;color:var(--faint);font-weight:500}
+.legend{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px;font-size:12px;color:var(--sub)}
+.legend span{display:flex;align-items:center;gap:5px}
+.legend i{width:9px;height:9px;border-radius:50%;display:inline-block}
+
+.signals{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+.sig{background:var(--soft);border-radius:16px;padding:14px}
+.sig .k{font-size:12.5px;color:var(--sub);display:flex;align-items:center;gap:5px;font-weight:600}
+.sig .v{font-size:24px;font-weight:800;margin-top:6px;letter-spacing:-0.02em}
+.sig .v small{font-size:13px;font-weight:600;color:var(--sub);margin-left:2px}
+.sig .w{font-size:11.5px;color:var(--faint);margin-top:2px}
+.ring{transform:rotate(-90deg)}
+.watchline{display:flex;gap:8px;flex-wrap:wrap}
+.sosdock{flex:none;padding:10px 20px 12px;background:var(--bg)}
+.sosbtn{position:relative;overflow:hidden;width:100%;height:60px;border-radius:18px;background:var(--sos-bg);color:var(--sos-ink);font-size:16px;font-weight:800;display:flex;align-items:center;justify-content:center;gap:10px;user-select:none;-webkit-user-select:none;touch-action:none}
+.sosbtn .fill{position:absolute;inset:0;background:var(--sos);transform-origin:left;transform:scaleX(0)}
+.sosbtn .lbl{position:relative;display:flex;align-items:center;gap:10px}
+.sosbtn.pressing .lbl{color:#fff}
+.sosbtn .sosmark{background:var(--sos);color:#fff;border-radius:8px;padding:2px 7px;font-size:13px;letter-spacing:.04em}
+
+/* 오버레이 */
+.overlay{position:absolute;inset:0;z-index:30;display:flex;flex-direction:column;animation:fade .25s}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+.overlay.warn{background:var(--warn-bg)}
+.overlay.sosv{background:var(--bg)}
+.cd{position:relative;width:220px;height:220px;margin:0 auto}
+.cd .n{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.cd .n b{font-size:72px;font-weight:800;letter-spacing:-0.04em;color:var(--warn-ink);line-height:1}
+.cd .n span{font-size:14px;color:var(--warn-ink);font-weight:600;margin-top:4px}
+.okbtn{height:76px;font-size:22px;border-radius:22px;background:var(--warn);color:#fff;font-weight:800}
+.sheetbg{position:absolute;inset:0;background:rgba(16,24,40,.45);z-index:40;display:flex;align-items:flex-end;animation:fade .2s}
+.sheet{background:var(--card);width:100%;border-radius:28px 28px 0 0;padding:12px 20px 28px;max-height:88%;overflow:auto;animation:up .25s ease}
+@keyframes up{from{transform:translateY(40px)}to{transform:none}}
+.grab{width:40px;height:5px;border-radius:3px;background:var(--line);margin:0 auto 16px}
+.sheet h4{font-size:20px;font-weight:800;margin-bottom:8px;letter-spacing:-0.02em}
+.opt{display:flex;align-items:center;gap:12px;width:100%;padding:16px;border-radius:16px;border:1.5px solid var(--line);margin-bottom:8px;font-size:15.5px;font-weight:600;text-align:left}
+.opt.on{border-color:var(--brand);background:var(--brand-soft)}
+.opt .rad{width:22px;height:22px;border-radius:50%;border:2px solid var(--line);flex:none;display:flex;align-items:center;justify-content:center}
+.opt.on .rad{border-color:var(--brand);background:var(--brand)}
+.opt.on .rad::after{content:"";width:8px;height:8px;border-radius:50%;background:#fff}
+textarea.memo{width:100%;min-height:90px;border-radius:16px;border:1.5px solid var(--line);background:var(--soft);padding:14px;font-size:15px;resize:none;outline:none}
+textarea.memo:focus,.field:focus-within{border-color:var(--brand)}
+.toast{position:absolute;left:20px;right:20px;bottom:100px;z-index:50;background:var(--ink);color:var(--card);padding:14px 18px;border-radius:16px;font-size:14.5px;font-weight:600;animation:up .25s;box-shadow:var(--shadow)}
+.push{position:absolute;left:10px;right:10px;top:48px;z-index:60;background:var(--card);border-radius:22px;padding:14px 16px;box-shadow:0 12px 32px rgba(16,24,40,.22);display:flex;gap:12px;align-items:center;animation:drop .35s ease;cursor:pointer;border:1px solid var(--line)}
+@keyframes drop{from{transform:translateY(-30px);opacity:0}to{transform:none;opacity:1}}
+.push .ap{width:40px;height:40px;border-radius:12px;background:var(--brand);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:13px;flex:none}
+.push.sos .ap{background:var(--sos)}
+
+/* 체크인 */
+.prog{height:6px;border-radius:3px;background:var(--soft);overflow:hidden;margin:4px 20px 0}
+.prog i{display:block;height:100%;background:var(--brand);border-radius:3px;transition:width .3s}
+.q{padding:28px 20px 0}
+.q .step{font-size:14px;font-weight:700;color:var(--brand)}
+.q h2{font-size:26px;font-weight:800;letter-spacing:-0.03em;line-height:1.3;margin-top:8px}
+.q .cap{margin-top:8px}
+.blocks{display:grid;gap:10px;padding:24px 20px}
+.blocks.two{grid-template-columns:1fr 1fr}
+.block{min-height:68px;border-radius:18px;background:var(--card);border:2px solid var(--line);font-size:17px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:8px;padding:10px;text-align:center}
+.block.on{border-color:var(--brand);background:var(--brand-soft);color:var(--brand)}
+.block:active{transform:scale(.98)}
+.rt{margin:24px 20px;height:300px;border-radius:26px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:20px;font-weight:800;text-align:center;padding:20px;user-select:none;cursor:pointer}
+.rt.wait{background:var(--soft);color:var(--sub)} .rt.go{background:var(--ok);color:#fff;font-size:44px} .rt.idle{background:var(--brand-soft);color:var(--brand)}
+
+/* 로그인 */
+.field{display:flex;align-items:center;border:1.5px solid var(--line);border-radius:16px;background:var(--card);padding:0 16px;height:58px;margin-bottom:10px}
+.field input{flex:1;border:0;outline:0;background:transparent;font-size:16px;height:100%}
+.logo{display:flex;align-items:center;gap:10px}
+.logo .m{width:44px;height:44px;border-radius:14px;background:var(--brand);color:#fff;display:flex;align-items:center;justify-content:center}
+.logo b{font-size:22px;font-weight:900;letter-spacing:-0.02em}
+.rule{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--faint);margin:8px 0;font-weight:500}
+.rule.ok{color:var(--ok-ink)}
+.check{display:flex;gap:12px;align-items:flex-start;padding:16px;border-radius:16px;border:1.5px solid var(--line);margin-bottom:10px;width:100%;text-align:left}
+.check.on{border-color:var(--brand);background:var(--brand-soft)}
+.check .cb{width:24px;height:24px;border-radius:8px;border:2px solid var(--line);flex:none;display:flex;align-items:center;justify-content:center;color:#fff}
+.check.on .cb{background:var(--brand);border-color:var(--brand)}
+.consent-item{display:block}.consent-choice{display:flex;align-items:flex-start;gap:12px;width:100%;text-align:left}.consent-read{display:block;margin:6px 0 0 36px;padding:4px 0;color:var(--sub);font-size:13px;text-decoration:underline;text-underline-offset:3px}.consent-full-copy{overflow-wrap:anywhere;word-break:keep-all;font-size:13.5px;line-height:1.75;color:var(--ink);margin:8px 0 20px}.consent-full-copy .cd-note{font-size:12px;color:var(--sub);background:var(--soft);border-radius:10px;padding:10px 12px;margin:4px 0 14px;line-height:1.6}.consent-full-copy .cd-p{margin:0 0 10px;color:var(--sub)}.consent-full-copy .cd-h{display:flex;gap:8px;align-items:center;font-size:15px;font-weight:800;margin:20px 0 8px;padding-top:16px;border-top:1px solid var(--line)}.consent-full-copy .cd-h span{width:22px;height:22px;border-radius:7px;background:var(--brand-soft);color:var(--brand);font-size:12px;display:inline-flex;align-items:center;justify-content:center;flex:none}.consent-full-copy .cd-li{position:relative;padding-left:14px;margin:0 0 6px}.consent-full-copy .cd-li::before{content:"";position:absolute;left:3px;top:.72em;width:4px;height:4px;border-radius:50%;background:var(--faint)}.sheet{position:relative}.consent-full-title{position:sticky;top:0;background:var(--card);padding:4px 24px 12px 0;border-bottom:1px solid var(--line);z-index:1}.consent-full-title h4{margin:0;font-size:18px;line-height:1.4;word-break:keep-all}.consent-x .ico{width:13px;height:13px;stroke-width:2.4}.sheet.doc{display:flex;flex-direction:column;overflow:hidden;padding-bottom:0}.sheet.doc .grab{flex:none}.doc-scroll{flex:1;min-height:0;overflow-y:auto;padding-bottom:28px;scrollbar-width:none}.doc-scroll::-webkit-scrollbar{display:none}.consent-x{position:absolute;top:12px;right:14px;z-index:3;width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none;color:var(--sub);background:var(--soft)}.consent-x:hover{color:var(--ink)}
+
+/* 관리자 */
+.mhero{border-radius:26px;padding:22px;margin-bottom:12px;color:#fff;background:var(--ink)}
+.mhero.ok{background:var(--ok)} .mhero.warn{background:var(--warn)} .mhero.sos{background:var(--sos)}
+.mhero .big{font-size:40px}
+.mhero p{opacity:.9;font-size:14px;margin-top:4px;font-weight:500}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.stat{background:var(--soft);border-radius:14px;padding:12px 8px;text-align:center}
+.stat b{display:block;font-size:22px;font-weight:800}
+.stat span{font-size:12px;color:var(--sub);font-weight:600}
+.swipe{position:relative;overflow:hidden;border-bottom:1px solid var(--line)}
+.swipe:last-child{border-bottom:0}
+.swipe .under{position:absolute;inset:0;background:var(--ok);color:#fff;display:flex;align-items:center;justify-content:flex-end;padding-right:22px;font-weight:700;font-size:15px;gap:6px}
+.swipe .li{border-bottom:0;transition:transform .2s;touch-action:pan-y}
+.steps{display:flex;gap:6px;margin:12px 0 4px}
+.steps div{flex:1;text-align:center;font-size:12px;font-weight:700;color:var(--faint)}
+.steps div i{display:block;height:6px;border-radius:3px;background:var(--soft);margin-bottom:8px}
+.steps div.on{color:var(--ink)} .steps div.on i{background:var(--brand)}
+.map{height:150px;border-radius:16px;position:relative;overflow:hidden;background:
+  linear-gradient(var(--line) 1px,transparent 1px) 0 0/28px 28px,linear-gradient(90deg,var(--line) 1px,transparent 1px) 0 0/28px 28px,var(--soft);margin-top:10px}
+.map .pin{position:absolute;left:50%;top:44%;transform:translate(-50%,-100%);color:var(--sos)}
+.map .road{position:absolute;background:var(--card);opacity:.9}
+.stepper{display:flex;align-items:center;justify-content:space-between;background:var(--soft);border-radius:18px;padding:8px}
+.stepper button{width:52px;height:52px;border-radius:14px;background:var(--card);font-size:26px;font-weight:600;box-shadow:var(--shadow)}
+.stepper b{font-size:26px;font-weight:800}
+.toggle{width:50px;height:30px;border-radius:15px;background:var(--line);position:relative;flex:none;transition:.2s}
+.toggle::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:.2s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.toggle.on{background:var(--ok)} .toggle.on::after{left:23px}
+
+/* 워치 */
+.watchwrap{display:flex;flex-direction:column;align-items:center;gap:12px}
+.watchwrap .cap{font-weight:600}
+.watch{width:240px;height:240px;border-radius:50%;background:#000;padding:10px;box-shadow:0 0 0 10px #2B2D33,0 20px 40px rgba(16,24,40,.3);position:relative}
+.wface{width:100%;height:100%;border-radius:50%;background:#000;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;position:relative;overflow:hidden}
+.wface .t{font-size:44px;font-weight:300;letter-spacing:-0.02em}
+.wface .s{font-size:13px;color:#A7ADB8;margin-top:4px}
+.wbtn{position:relative;z-index:2;margin-top:10px;background:#F79009;color:#fff;font-weight:800;font-size:17px;padding:12px 26px;border-radius:999px}
+.wface.warn{background:#2A1A06}.wface svg{pointer-events:none}.wface>div{position:relative}
+.watch.buzz{animation:buzz .45s ease-in-out 4}@keyframes buzz{0%,100%{transform:none}20%{transform:translateX(-4px) rotate(-2deg)}40%{transform:translateX(4px) rotate(2deg)}60%{transform:translateX(-3px) rotate(-1deg)}80%{transform:translateX(3px) rotate(1deg)}}
+.watch-label{font-size:13px;font-weight:700;color:var(--sub);margin-top:8px}.watch-push{display:flex;flex-direction:column;align-items:center;padding:0 22px}.watch-push b{font-size:16px;line-height:1.3;margin-top:6px}.watch-push .s{font-size:12px}.wbtn.blue{background:#3B5BFD;font-size:15px;padding:9px 22px}
+
+/* Consent management and optional reaction test */
+.btn.withdraw{background:var(--sos-bg);color:var(--sos-ink);border:1.5px solid var(--sos-ink)}
+.consent-actions{display:grid;gap:10px;margin-top:20px}
+.consent-effects{padding-left:20px;color:var(--sub);font-size:14px;line-height:1.8;margin:14px 0}
+.reaction-entry .cap{margin:8px 0 14px}
+.reaction-help{margin:0 20px 6px;line-height:1.7}
+.reaction-feedback{min-height:20px;margin:0 20px 12px;text-align:center;color:var(--sub);font-size:13px}
+button.rt{width:calc(100% - 40px);min-height:220px;height:min(280px,36vh);font:inherit;font-size:20px;font-weight:800}
+button.rt.go{font-size:44px}
+.sheet .consent-actions .btn{height:auto;min-height:52px;padding:12px 14px;white-space:normal}
+.sheet p,.reaction-entry p{overflow-wrap:anywhere}
+button:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--brand);outline-offset:3px}
+.dark .card,.dark .list,.dark .panel{border:1px solid var(--line)}
+.dark .card.flat,.dark .field,.dark .opt,.dark .check{border-color:var(--line)}
+.dark .check.on,.dark .opt.on,.dark .block.on{border-color:var(--brand)}
+.dark .btn.line{border-color:#A0B2CC;background:#2C3B51}
+.dark .btn.ghost{background:#3B4D68;color:#F4F7FC}
+.dark .btn[disabled]{opacity:1;background:#3D4B60;color:#B9C7DB;border:1px solid #64758D;cursor:not-allowed}
+.dark input::placeholder,.dark textarea::placeholder{color:var(--faint);opacity:1}
+.dark .btn.warn,.dark .okbtn{color:#332000}
+.dark .btn.sos,.dark .sosbtn.pressing .lbl,.dark .sosbtn .sosmark,.dark .tabbar .badge{color:#35121B}
+.dark .hero.ok .ic,.dark .rt.go,.dark .swipe .under{color:#092C20}
+.dark .hero.warn .ic{color:#332000}
+.dark .hero.sos .ic{color:#35121B}
+.dark .logo .m,.dark .push .ap,.dark .check.on .cb{color:var(--brand-ink)}
+.dark .push.sos .ap{color:#35121B}
+.dark .opt.on .rad::after{background:var(--brand-ink)}
+.dark .mhero{background:var(--soft);color:var(--ink);border:1px solid var(--line)}
+.dark .mhero.ok{background:var(--ok-bg);color:var(--ok-ink)}
+.dark .mhero.warn{background:var(--warn-bg);color:var(--warn-ink)}
+.dark .mhero.sos{background:var(--sos-bg);color:var(--sos-ink)}
+.dark .mhero p{opacity:1}
+.dark .sosbtn{border:1px solid var(--sos-ink)}
+.dark .wbtn{color:#271600}
+.dark .overlay.warn .alert-sent-icon{color:#332000!important}
+.dark .reaction-feedback{color:var(--sub)}
+@media(max-width:390px){.reaction-entry .btn{font-size:15px}.sheet .consent-effects{font-size:13px}.sheet .consent-actions{gap:10px}button.rt{height:220px}.reaction-help{font-size:12px}}
+
+
+/* Requested permissions, watch indicator, signal charts and aligned administrator lists */
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+[hidden]{display:none!important}
+.worker-head-tools{display:flex;align-items:center;gap:8px;flex:none}.home-avatar{width:32px;height:32px;border-radius:11px}
+.watch-indicator{display:inline-flex;align-items:center;justify-content:center;gap:5px;border:1px solid #71CDC0;background:#EEFBF7;color:#123F4B;border-radius:999px;padding:7px 9px;white-space:nowrap;font-size:12px;line-height:1.2;flex:none}
+.watch-indicator .ico{width:14px;height:14px}.watch-connection-dot{width:7px;height:7px;background:#00B881;border-radius:50%;flex:none}.watch-indicator.offline{background:var(--soft);border-color:var(--line);color:var(--sub)}.watch-indicator.offline .watch-connection-dot{background:var(--faint)}.watch-indicator.low{background:var(--sos-bg);border-color:var(--sos-ink);color:var(--sos-ink)}
+.dark .watch-indicator:not(.offline):not(.low){background:#193E37;color:#B7F5E2;border-color:#71CABA}
+.permission-card .between{gap:14px}.permission-card .btn.sm{min-width:64px;flex:none}.permission-card b{font-size:15px}.permission-card .cap{line-height:1.65}
+.login-error{color:var(--sos-ink);background:var(--sos-bg);padding:12px 14px;border-radius:12px;font-size:13px;line-height:1.5;margin:8px 0 0}.password-toggle{display:flex;align-items:center;justify-content:center;width:40px;height:42px;flex:none;color:var(--sub)}.field input{min-width:0}
+.rewear-notice{border:1px solid var(--line)}
+.aligned-alert{display:grid;grid-template-columns:minmax(0,1fr) 72px;gap:10px;padding:14px 14px 14px 16px;align-items:start}.alert-text{min-width:0}.alert-columns{display:grid;grid-template-columns:minmax(0,1fr) 4.2em;gap:8px;align-items:baseline;line-height:1.4}.alert-reason,.alert-person{display:block;white-space:normal;overflow-wrap:anywhere}.alert-reason{font-size:13.5px;font-weight:700}.alert-person{font-size:16.5px;font-weight:800;text-align:left;letter-spacing:-0.02em}.alert-side{display:flex;flex-direction:column;align-items:flex-end;gap:6px;margin-top:-2px}.alert-side .pill{font-size:11px;padding:4px 8px}.alert-time{font-size:11px;color:var(--sub);white-space:nowrap;line-height:1.3}.alert-meta{font-size:11px;color:var(--sub);margin-top:5px;line-height:1.5;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.worker-search{margin-bottom:12px;height:48px}.worker-search input{font-size:14px}.aligned-worker{padding:16px 14px;gap:9px;align-items:center}.worker-columns{display:flex;gap:6px;align-items:baseline;font-size:15px;line-height:1.5;min-width:0}.worker-age{font-size:12.5px;color:var(--sub);font-weight:600;white-space:nowrap;flex:none}.worker-name{overflow-wrap:anywhere}.aligned-worker .t2{font-size:11px}.worker-status{min-width:76px;text-align:right;flex:none}.worker-status .pill{font-size:11px;padding:4px 8px}
+.editable-zone{outline-offset:3px;cursor:text}.editable-zone:focus{white-space:normal;overflow-wrap:anywhere;min-height:25px}.signal-history-card{--graph-line:#009E8D;--graph-grid:#D6E1ED;--graph-rest:#E6E9EE;--graph-hatch:#B1BFD1;padding:18px 16px;border:1px solid #CBD8E8;box-shadow:none}.signal-history-card h3{font-size:16px;line-height:1.4;font-weight:800}.graph-period{font-size:10px;color:var(--sub);white-space:nowrap}.graph-unit{font-size:11px;color:var(--sub);margin-top:12px}.signal-chart-wrap{position:relative}.signal-plot{display:block;width:100%;height:auto;overflow:visible;touch-action:pan-y}.graph-grid{stroke:var(--graph-grid);stroke-width:1;fill:none}.graph-axis{font-size:10px;fill:var(--sub);font-family:inherit}.graph-break-label{font-size:8px;fill:var(--sub)}.graph-rest{fill:var(--graph-rest)}.graph-hatch-line{stroke:var(--graph-hatch);stroke-width:1.5}.graph-curve{fill:none;stroke:var(--graph-line);stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}.graph-cursor{stroke:var(--sub);stroke-width:1;stroke-dasharray:3 3}.graph-readout{font-size:10px;line-height:1.5;color:var(--sub);min-height:30px;margin-top:0}.signal-legend{display:flex;flex-wrap:wrap;gap:11px;font-size:10px;color:var(--sub);margin:7px 0 12px}.signal-legend span{display:inline-flex;align-items:center;gap:5px}.signal-legend i{display:inline-block;width:18px;height:10px;border-radius:2px}.signal-legend .line{height:3px;background:var(--graph-line)}.signal-legend .hatch{background:repeating-linear-gradient(135deg,transparent 0 3px,var(--graph-hatch) 3px 4px)}.signal-legend .rest{background:var(--graph-rest)}.graph-note{font-size:11px;line-height:1.6;color:var(--sub)}.signal-table{border-top:1px solid var(--graph-grid);margin-top:14px}.signal-table summary{cursor:pointer;text-align:center;padding:12px 5px 0;color:var(--graph-line);font-size:13px;font-weight:700}.graph-table-wrap{overflow:auto;max-height:240px;margin-top:12px}.graph-table-wrap table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:10px;text-align:left}.graph-table-wrap th,.graph-table-wrap td{padding:9px 5px;border-bottom:1px solid var(--line)}.graph-table-wrap th{position:sticky;top:0;background:var(--card)}
+.dark .signal-history-card{--graph-line:#5AE1C5;--graph-grid:#536781;--graph-rest:#3A4B62;--graph-hatch:#A7B7CE;border-color:var(--line)}
+@media(max-width:760px){.stage{display:block;min-height:100dvh;padding:0}.panel,.watchwrap{display:none}.devices{display:block}.phone{width:100%;height:100dvh;min-height:580px;padding:0;border-radius:0;box-shadow:none}.screen{border-radius:0}.sbar{height:38px}.pad{padding-left:20px;padding-right:20px}}
+@media(max-width:390px){.worker-head-tools{gap:6px}.watch-indicator{gap:4px;padding:7px 8px;font-size:11px}.home-avatar{width:28px;height:28px}.aligned-alert{padding-left:12px;padding-right:12px}.alert-columns{gap:6px}.alert-reason{font-size:12.5px}.alert-person{font-size:15.5px}.alert-meta,.alert-time{font-size:10px}.worker-columns{font-size:14px}.worker-status{min-width:72px}.worker-age{font-size:11px}.hdr .watch-indicator{max-width:132px}.signal-history-card{padding:17px 14px}}
+
+</style>
+</head>
+<body>
+<div class="stage">
+  <aside class="panel" id="panel"></aside>
+  <div class="devices">
+    <div class="phone"><div class="screen" id="screen"></div></div>
+    <div class="watchwrap" id="watchwrap"></div>
+  </div>
+</div>
+
+<script>
+/* ================= 아이콘 ================= */
+const P={
+ heart:'<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
+ pulse:'<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+ temp:'<path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/>',
+ drop:'<path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/>',
+ lock:'<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+ bell:'<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+ users:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+ home:'<path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/>',
+ chart:'<path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/>',
+ user:'<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+ cal:'<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+ more:'<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
+ check:'<path d="M20 6 9 17l-5-5"/>',
+ x:'<path d="M18 6 6 18M6 6l12 12"/>',
+ chev:'<path d="m9 18 6-6-6-6"/>',
+ back:'<path d="m15 18-6-6 6-6"/>',
+ pin:'<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
+ clock:'<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+ alert:'<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/>',
+ bat:'<rect x="2" y="7" width="16" height="10" rx="2"/><path d="M22 11v2"/>',
+ batlow:'<rect x="2" y="7" width="16" height="10" rx="2"/><path d="M22 11v2M6 11v2"/>',
+ watch:'<circle cx="12" cy="12" r="6"/><path d="M9 18.5 9.5 22h5l.5-3.5M9 5.5 9.5 2h5l.5 3.5"/>',
+ unlink:'<path d="m2 2 20 20"/><path d="M8.5 16.5a5 5 0 0 1 7 0M12 20h.01M5 12.86a10 10 0 0 1 5.17-2.69M19 12.86a10 10 0 0 0-2-1.43M2 8.82a15 15 0 0 1 4.17-2.65M22 8.82a15 15 0 0 0-11.29-3.76"/>',
+ phoneoff:'<rect x="6" y="2" width="12" height="20" rx="2"/><path d="m3 3 18 18"/>',
+ shield:'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
+ down:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
+ moon:'<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+ sliders:'<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
+ eye:'<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+ plus:'<path d="M12 5v14M5 12h14"/>',
+ coffee:'<path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><path d="M6 2v2M10 2v2M14 2v2"/>',
+ wind:'<path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/>',
+ sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+ log:'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+ map:'<path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z"/><path d="M9 3v15M15 6v15"/>',
+ sparkle:'<path d="M12 3l1.9 5.8L20 10l-6.1 1.2L12 17l-1.9-5.8L4 10l6.1-1.2z"/>'
+};
+const I=(n,c='')=>`<svg class="ico ${c}" viewBox="0 0 24 24">${P[n]||''}</svg>`;
+
+/* ================= 데이터 ================= */
+const PREFS_KEY='safe-shift-prototype.manager-preferences.v1';
+const DEFAULT_ZONES=[{id:1,name:'A동 상차',on:true},{id:2,name:'B동 분류',on:true},{id:3,name:'C동 출고',on:true},{id:4,name:'야외 적치장',on:false}];
+function normalizedZoneName(v){return String(v).normalize('NFC').trim().replace(/\s+/g,' ');}
+function zoneNameKey(v){return normalizedZoneName(v).toLocaleLowerCase('ko-KR');}
+function loadManagerPrefs(){try{const v=JSON.parse(localStorage.getItem(PREFS_KEY)||'null');if(v&&Array.isArray(v.zones)&&v.zones.length&&v.zones.every(z=>Number.isInteger(z.id)&&z.id>0&&typeof z.name==='string'&&normalizedZoneName(z.name)&&z.name.length<=30&&typeof z.on==='boolean')&&new Set(v.zones.map(z=>z.id)).size===v.zones.length&&new Set(v.zones.map(z=>zoneNameKey(z.name))).size===v.zones.length)return v;}catch{}return {zones:DEFAULT_ZONES.map(z=>({...z})),managedZone:1};}
+const managerPrefs=loadManagerPrefs();
+const ZONES=managerPrefs.zones;
+const initialManagedZone=ZONES.some(z=>z.id===managerPrefs.managedZone&&z.on)?managerPrefs.managedZone:0;
+const ZONE_ID_BY_SEED_NAME=Object.fromEntries(DEFAULT_ZONES.map(z=>[z.name,z.id]));
+const E=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const zoneById=id=>ZONES.find(z=>z.id===Number(id));
+const assignedZoneName=()=>zoneById(S.m.managedZone)?.name||'없음 (전체 구역)';
+function persistManagerPrefs(zones=ZONES,managedZone=S.m.managedZone){try{localStorage.setItem(PREFS_KEY,JSON.stringify({zones,managedZone}));return true}catch{return false;}}
+function storeZones(zones,managedZone=S.m.managedZone){if(!persistManagerPrefs(zones,managedZone)){toast('구역을 저장하지 못했어요. 브라우저 저장 공간을 확인해 주세요.');return false;}ZONES.splice(0,ZONES.length,...zones);S.m.managedZone=managedZone;return true;}
+
+const REASON={
+ SOS:{label:'SOS 요청',ico:'alert',lv:'sos',urgent:true},
+ VITAL_ANOMALY:{label:'생체 이상',ico:'heart',lv:'warn'},
+ LOW_BATTERY:{label:'워치 배터리 부족',ico:'batlow',lv:'warn'},
+ OFF_WRIST:{label:'워치 미착용',ico:'watch',lv:'warn'},
+ WATCH_DISCONNECTED:{label:'워치 연결 끊김',ico:'unlink',lv:'warn'},
+ PHONE_OFFLINE:{label:'폰 연결 끊김',ico:'phoneoff',lv:'warn'},
+ MEASUREMENT_POOR:{label:'측정 불량',ico:'pulse',lv:'warn'}
+};
+const ASTAT={OPEN:['확인 필요','warn'],ACKNOWLEDGED:['대응 중','brand'],RESOLVED:['대응 완료','ok'],AUTO_CLEARED:['자동 해제','mute'],CANCELLED:['작업자 취소','mute']};
+const RESULT={REST_CHECKED:'휴식 후 상태 확인',HANDED_OVER:'추가 지원 인계',FALSE_ALARM:'오작동·잘못된 요청'};
+const PHASEK={before:'근무 전',breath:'숨 고르기',work:'작업 중',rest:'휴식 중',lunch:'점심',off:'근무 종료'};
+const START=8*60; // 08:00 시작
+const DAY_END=720; // 근무 종료를 누를 때까지 작업·휴식을 반복한다. 시안은 12시간까지 그림
+const REG_WATCH='Galaxy Watch7 (A3F2)',OTHER_WATCH='Galaxy Watch6 (B71C)';
+const now0=Date.now();
+
+const CONSENT_PREF_KEY='safe-shift-prototype.consent-choice.v1';
+function loadConsentChoice(){try{const v=JSON.parse(localStorage.getItem(CONSENT_PREF_KEY)||'null');return v&&typeof v.withdrawn==='boolean'?v:null}catch{return null}}
+const consentChoice=loadConsentChoice();
+function saveConsentChoice(withdrawn,agreedAt=''){try{localStorage.setItem(CONSENT_PREF_KEY,JSON.stringify({withdrawn,agreedAt}));return true}catch{return false}}
+
+const S={
+ role:'worker', dark:false, dataState:'normal',login:{id:'worker01',password:'safeshift1',show:false,error:''},pw:{worker01:'safeshift1',manager01:'safeshift1'},consentDoc:0,
+ w:{screen:'login', tab:'home', onboarded:false, phase:'before', t:0, n:50, m:10, zone:null,
+    offWrist:false, lowBat:false, watchConn:true, charging:false, battery:78,permissions:{noti:false,nearby:false,battery:false,loc:false},permissionReturn:'onboarding', vital:false, vitalRest:null,
+    holdStreak:0, measPoor:false, reconsent:false, otherWatch:false, watchName:REG_WATCH,
+    restRes:{}, prevRests:7, sos:null, cancelLog:[], ckStep:0, ck:{}, rt:null, reaction:[], breathLeft:0,
+    cd:null, cdResult:null, pwd:'', pwd2:'', pwdCur:'', pwMode:'first', watchMode:'first', consent:[false,false], withdrawn:!!consentChoice?.withdrawn, consentAt:consentChoice?.agreedAt||'11월 3일', reactionReturn:'home', reactionBackup:null},
+ m:{screen:'dash', tab:'dash', zoneSel:initialManagedZone,managedZone:initialManagedZone,workerQuery:'', alertFilter:'ALL', workerFilter:'ALL', sel:null, selWorker:null,
+    sched:{day:0, zone:0, n:50, m:10}, schedSaved:{}, sheet:null, result:null, memo:'', recTab:'shift', period:'7d', newZone:'', recWorker:0, recZone:''},
+ overlay:null, sheet:null, toast:null, push:null, wpush:null, pendingPush:[]
+};
+
+const workers=[
+ {id:1,name:'김현장',age:34,zone:'A동 상차',emp:'2024-0117',me:true},
+ {id:2,name:'이도윤',age:41,zone:'A동 상차',status:'NORMAL',reasons:[],phase:'work',conn:true,bat:64,chg:false,since:'08:02'},
+ {id:3,name:'박서준',age:29,zone:'B동 분류',status:'NORMAL',reasons:[],phase:'rest',conn:true,bat:71,chg:false,since:'07:58'},
+ {id:4,name:'최민지',age:37,zone:'B동 분류',status:'NORMAL',reasons:[],phase:'work',conn:true,bat:55,chg:false,since:'08:05'},
+ {id:5,name:'정우성',age:45,zone:'C동 출고',status:'WARNING',reasons:['OFF_WRIST'],phase:'work',conn:true,bat:48,chg:false,since:'08:00',silent:null},
+ {id:6,name:'한지민',age:31,zone:'C동 출고',status:'WARNING',reasons:['LOW_BATTERY'],phase:'work',conn:true,bat:8,chg:false,since:'08:10'},
+ {id:7,name:'오세훈',age:52,zone:'A동 상차',status:'NORMAL',reasons:[],phase:'before',conn:false,bat:100,chg:true,since:null},
+ {id:8,name:'윤아름',age:26,zone:'B동 분류',status:'NORMAL',reasons:[],phase:'off',conn:false,bat:31,chg:false,since:null},
+ {id:9,name:'강태호',age:39,zone:'C동 출고',status:'WARNING',reasons:['PHONE_OFFLINE'],phase:'work',conn:true,bat:60,chg:false,since:'08:03',hb:now0-8*60e3}
+];
+workers.forEach(w=>{w.zoneId=ZONE_ID_BY_SEED_NAME[w.zone]||0;});
+let alertSeq=100;
+const alerts=[
+ {id:7,wid:9,reason:'PHONE_OFFLINE',at:now0-7*60e3,status:'OPEN',renotify:1},
+ {id:6,wid:5,reason:'OFF_WRIST',at:now0-4*60e3,status:'OPEN'},
+ {id:5,wid:6,reason:'LOW_BATTERY',at:now0-12*60e3,status:'ACKNOWLEDGED',ackBy:'관리자 송유진'},
+ {id:4,wid:3,reason:'VITAL_ANOMALY',at:now0-64*60e3,status:'RESOLVED',result:'REST_CHECKED',note:'그늘에서 10분 쉬게 하고 상태 확인함',ackBy:'관리자 송유진'},
+ {id:3,wid:2,reason:'SOS',at:now0-128*60e3,status:'CANCELLED',loc:[37.4812,126.8823]},
+ {id:2,wid:4,reason:'WATCH_DISCONNECTED',at:now0-190*60e3,status:'AUTO_CLEARED'},
+ {id:1,wid:2,reason:'VITAL_ANOMALY',at:now0-26*3600e3,status:'RESOLVED',result:'FALSE_ALARM',note:'밴드가 헐거웠음',ackBy:'관리자 송유진'}
+];
+alerts.forEach(a=>{const w=workers.find(w=>w.id===a.wid);a.zoneId=w?.zoneId||0;a.zoneSnapshot=w?.zone||'';});
+const shifts=[
+ {wid:9,zone:'C동 출고',d:'11/14',s:'08:03',e:null,brk:15},
+ {wid:2,zone:'A동 상차',d:'11/14',s:'08:02',e:null,brk:30},
+ {wid:3,zone:'B동 분류',d:'11/14',s:'07:58',e:null,brk:15},
+ {wid:8,zone:'B동 분류',d:'11/14',s:'06:00',e:'10:12',brk:30},
+ {wid:2,zone:'A동 상차',d:'11/13',s:'08:00',e:'17:05',brk:120},
+ {wid:4,zone:'B동 분류',d:'11/13',s:'08:04',e:'17:01',brk:120},
+ {wid:5,zone:'C동 출고',d:'11/13',s:'07:55',e:'16:58',brk:120},
+ {wid:1,zone:'A동 상차',d:'11/13',s:'08:01',e:'17:02',brk:120}
+];
+const pastDays=[
+ {d:'11월 13일 (목)',h:'9시간 1분',dots:['ok','ok','ok','ok']},
+ {d:'11월 12일 (수)',h:'8시간 58분',dots:['ok','hold','ok','ok']},
+ {d:'11월 11일 (화)',h:'9시간 4분',dots:['ok','ok','warn','ok']}
+];
+
+/* ================= 시간표 ================= */
+function buildDay(n,m){
+ const segs=[],L=240,LE=300,END=DAY_END;let t=0;
+ while(true){
+  if(t+n>=L){segs.push({type:'work',s:t,e:L});break}
+  segs.push({type:'work',s:t,e:t+n});const rs=t+n;
+  if(rs+7>L){segs.push({type:'work',s:rs,e:L});break}
+  const re=Math.min(rs+m,L);segs.push({type:'rest',s:rs,e:re});t=re;if(t>=L)break;
+ }
+ segs.push({type:'lunch',s:L,e:LE});t=LE;
+ while(t<END){const we=Math.min(t+n,END);segs.push({type:'work',s:t,e:we});if(we>=END)break;const re=Math.min(we+m,END);segs.push({type:'rest',s:we,e:re});t=re}
+ // 연속된 작업 칸 합치기
+ const out=[];segs.filter(s=>s.e>s.s).forEach(s=>{const p=out[out.length-1];if(p&&p.type==='work'&&s.type==='work')p.e=s.e;else out.push({...s})});
+ let ri=0;out.forEach(s=>{if(s.type==='rest')s.idx=ri++});
+ return out;
+}
+const clock=min=>{const h=Math.floor(min/60)%24,mm=Math.round(min%60);return `${String(h).padStart(2,'0')}:${String(mm).padStart(2,'0')}`};
+const dur=min=>{min=Math.round(min);const h=Math.floor(min/60),m=min%60;return h&&m?`${h}시간 ${m}분`:h?`${h}시간`:`${m}분`};
+const ago=ts=>{const s=Math.max(0,Math.round((Date.now()-ts)/1000));if(s<60)return '방금';const m=Math.floor(s/60);if(m<60)return `${m}분 전`;const h=Math.floor(m/60);if(h<24)return `${h}시간 전`;return `${Math.floor(h/24)}일 전`};
+const hm=ts=>{const d=new Date(ts);return `${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')}`};
+
+function day(){return buildDay(S.w.n,S.w.m)}
+function segAt(t){return day().find(s=>t>=s.s&&t<s.e)}
+function curPhase(){
+ const w=S.w;if(w.phase!=='work')return w.phase;
+ if(w.t<2)return 'breath';
+ const s=segAt(w.t);if(!s)return 'work';return s.type==='rest'?'rest':s.type==='lunch'?'lunch':'work';
+}
+function settleRests(){
+ const w=S.w;day().filter(s=>s.type==='rest').forEach(s=>{
+  if(w.t>=s.e&&!w.restRes[s.idx]){w.restRes[s.idx]=w.vitalRest===s.idx?'warn':w.offWrist?'hold':'ok';
+   if(w.vital&&w.restRes[s.idx]==='ok'&&w.vitalRest!==s.idx){w.vital=false}}
+ });
+}
+const LEARN_N=12; // 기준선 학습 기간: 판정 가능한 휴식 12번(임시, 2026-11-16 팀 결정)
+function personalPct(){const c=S.w.prevRests+Object.values(S.w.restRes).filter(v=>v==='ok').length;return {c,pct:Math.min(100,Math.round(c/LEARN_N*100)),learning:c<LEARN_N}}
+function isDeviceQuiet(){return S.w.phase==='work'&&S.w.t>=240&&S.w.t<305;}
+function isRewearGrace(){return S.w.phase==='work'&&S.w.t>=300&&S.w.t<305;}
+function rewearMinutesLeft(){return Math.max(0,Math.ceil(305-S.w.t));}
+function reconcileDeviceAlerts(){const w=S.w,quiet=isDeviceQuiet(),active=w.phase==='work'&&!w.withdrawn;const conditions={OFF_WRIST:w.offWrist,WATCH_DISCONNECTED:!w.watchConn,LOW_BATTERY:w.lowBat&&!w.charging};for(const [reason,bad] of Object.entries(conditions)){const opened=alerts.filter(a=>a.wid===1&&a.reason===reason&&['OPEN','ACKNOWLEDGED'].includes(a.status));if(!active||quiet||!bad){opened.forEach(a=>{a.status='AUTO_CLEARED';});}else if(!opened.length)newAlert(reason);}}
+function reasonsMe(){
+ const w=S.w,r=[],ph=curPhase(),lunchGrace=isDeviceQuiet();
+ if(w.sos&&w.sos.stage<3)r.push('SOS');
+ if(w.vital)r.push('VITAL_ANOMALY');
+ if(w.measPoor)r.push('MEASUREMENT_POOR');
+ if(w.phase==='work'&&!lunchGrace){if(w.offWrist)r.push('OFF_WRIST');if(!w.watchConn)r.push('WATCH_DISCONNECTED');if(w.lowBat)r.push('LOW_BATTERY')}
+ return r;
+}
+function meWorker(){
+ const w=S.w,r=reasonsMe();
+ return {...workers[0],status:r.length?'WARNING':'NORMAL',reasons:r,phase:w.phase==='work'?(curPhase()==='lunch'?'rest':curPhase()==='breath'?'work':curPhase()):w.phase,
+  zoneId:w.zoneId||ZONE_ID_BY_SEED_NAME[w.zone]||1,conn:w.watchConn,bat:w.lowBat?8:w.battery,chg:!!w.charging,since:w.phase==='work'||w.phase==='off'?'08:00':null,zone:w.zone||workers[0].zone};
+}
+function W(id){if(Number(id)===1)return meWorker();const w=workers.find(x=>x.id===Number(id));return w?{...w,zone:zoneById(w.zoneId)?.name||w.zone}:null;}
+
+function vitals(){
+ const ph=curPhase(),w=S.w;if(w.offWrist||!w.watchConn||w.otherWatch||w.reconsent||w.phase==='before'||w.phase==='off')return null;
+ const j=Math.sin(w.t*1.7)*3;const hr=Math.round((ph==='work'?112:ph==='rest'?(w.vital?118:92):ph==='lunch'?78:84)+j);
+ return {hr,ibi:Math.round(60000/hr),temp:(33.2+Math.sin(w.t/40)*.4).toFixed(1),spo2:ph==='rest'||w.t>120?97:null,at:clock(START+w.t)};
+}
+
+/* ================= 공통 UI ================= */
+function sbar(){const t=S.role==='worker'&&S.w.phase!=='before'?clock(START+S.w.t):'9:41';
+ return `<div class="sbar"><span class="num">${t}</span><span class="r">${I('pulse','s')}<span style="font-size:12px">LTE</span>${I('bat','s')}</span></div>`}
+function hdr(title,backAct,right=''){if(S.role==='worker'&&!backAct&&['내 기록','내 정보'].includes(title)&&!right)right=watchIndicator();return `<div class="hdr">${backAct?`<button class="back" data-act="${backAct}">${I('back')}<span>뒤로</span></button>`:`<h2>${title}</h2>`}${right}</div>${backAct?`<div style="padding:0 20px 8px"><h2 style="font-size:24px;font-weight:800;letter-spacing:-0.02em">${title}</h2></div>`:''}`}
+function pill(text,kind){return `<span class="pill ${kind}">${text}</span>`}
+function lockBadge(){return `<button class="lockb" data-act="privacy">${I('lock','s')}내 폰에만 저장</button>`}
+function stateGate(){
+ if(S.dataState==='loading')return `<div class="skel"></div><div class="skel"></div><div class="skel"></div>`;
+ if(S.dataState==='error')return `<div class="err">${I('unlink','s')}<div>서버에 연결할 수 없어요.<br><span style="font-weight:500">마지막으로 받은 내용을 보여 드려요 · 14:20 기준</span></div></div>`;
+ return '';
+}
+function ring(pct,size,stroke,color,track='var(--line)'){
+ const r=(size-stroke)/2,c=2*Math.PI*r;
+ return `<svg width="${size}" height="${size}" class="ring"><circle cx="${size/2}" cy="${size/2}" r="${r}" stroke="${track}" stroke-width="${stroke}" fill="none"/><circle cx="${size/2}" cy="${size/2}" r="${r}" stroke="${color}" stroke-width="${stroke}" fill="none" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${c*(1-pct)}" style="transition:stroke-dashoffset .4s"/></svg>`;
+}
+function rhythmBar(segs,t,res,opts={}){
+ const END=DAY_END;const pos=x=>(x/END*100).toFixed(2)+'%';
+ const bar=segs.map(s=>`<div class="rseg ${s.type} ${t!=null&&s.e<=t?'done':''}" style="flex:${s.e-s.s}" title="${clock(START+s.s)}–${clock(START+s.e)}"></div>`).join('');
+ const dots=segs.filter(s=>s.type==='rest').map(s=>{const r=res?res[s.idx]||'pending':'pending';return `<div class="rdot ${r}" style="left:${pos((s.s+s.e)/2)}"></div>`}).join('');
+ const lunch=segs.find(s=>s.type==='lunch');
+ return `<div class="rhythm">${t!=null?`<div class="rnow" style="left:${pos(Math.min(t,END))}"></div>`:''}<div class="rbar">${bar}</div><div class="rdots">${dots}${lunch?`<div style="position:absolute;left:${pos((lunch.s+lunch.e)/2)};top:6px;transform:translateX(-50%);color:var(--faint)">${I('coffee','s')}</div>`:''}</div>
+ <div class="rticks">${[0,1,2,3].map(i=>`<span>${clock(START+DAY_END*i/3)}</span>`).join('')}</div></div>`;
+}
+const legend=`<div class="legend"><span><i style="background:var(--ok)"></i>잘 회복함</span><span><i style="background:var(--warn)"></i>회복 느림</span><span><i style="background:var(--hold)"></i>판정 보류</span><span><i style="border:1.5px solid var(--faint)"></i>예정</span></div>`;
+
+/* ================= 작업자 화면 ================= */
+function wLogin(){const l=S.login;return `<div class="scroll"><div class="pad" style="padding-top:70px">
+ <div class="logo"><div class="m">${I('shield','l')}</div><b>SAFE SHIFT</b></div>
+ <h2 style="font-size:28px;font-weight:800;letter-spacing:-0.03em;line-height:1.3;margin:28px 0 8px">안전한 근무를 위해<br>로그인해 주세요</h2>
+ <p class="cap" style="margin-bottom:28px">계정은 회사에서 미리 만들어 드려요.</p><div id="login-form">
+ <label class="field"><span class="sr-only">아이디</span><input id="login-id" name="username" autocomplete="username" placeholder="아이디" value="${E(l.id)}" data-input="loginId" aria-invalid="${!!l.error}" aria-describedby="login-error"></label>
+ <label class="field"><span class="sr-only">비밀번호</span><input id="login-password" name="password" autocomplete="current-password" type="${l.show?'text':'password'}" placeholder="비밀번호" value="${E(l.password)}" data-input="loginPassword" aria-invalid="${!!l.error}" aria-describedby="login-error"><button type="button" class="password-toggle" data-act="toggleLoginPassword" aria-label="비밀번호 ${l.show?'숨기기':'보기'}" aria-pressed="${l.show}">${I('eye')}</button></label>
+ <p class="login-error" id="login-error" role="alert" ${l.error?'':'hidden'}>${E(l.error)}</p><div style="height:16px"></div>
+ <button type="button" class="btn" data-act="login">로그인</button></div><p class="cap" style="text-align:center;margin-top:12px;font-size:12px">시연용 계정 · 작업자 worker01 / 관리자 manager01</p><p class="cap" style="text-align:center;margin-top:18px">비밀번호를 잊었다면 관리자에게 문의하세요</p>
+ </div></div>`;}
+
+function wPw(){const w=S.w,p=w.pwd,change=w.pwMode==='change',cur=S.pw.worker01;const r0=!change||w.pwdCur===cur,r1=p.length>=8&&p.length<=64,r2=/[a-zA-Z]/.test(p)&&/\d/.test(p),r3=p&&p!==cur;const ok=r0&&r1&&r2&&r3&&p===w.pwd2;
+ return `${change?`<div class="hdr"><button class="back" data-act="pwBack">${I('back')}<span>뒤로</span></button></div>`:''}<div class="scroll"><div class="pad" style="padding-top:${change?8:30}px">
+ <p class="q step" style="padding:0;color:var(--brand);font-weight:700;font-size:14px">${change?'비밀번호 변경':'처음 오셨네요'}</p>
+ <h2 style="font-size:26px;font-weight:800;letter-spacing:-0.03em;margin:8px 0 24px;line-height:1.3">${change?'새 비밀번호로<br>바꿔 주세요':'새 비밀번호를<br>만들어 주세요'}</h2>
+ ${change?`<div class="field"><input type="password" placeholder="지금 비밀번호" value="${E(w.pwdCur)}" data-input="pwdCur" autocomplete="current-password"></div>`:''}
+ <div class="field"><input type="password" placeholder="새 비밀번호" value="${E(p)}" data-input="pwd" autocomplete="new-password"></div>
+ <div class="field"><input type="password" placeholder="한 번 더 입력" value="${E(w.pwd2)}" data-input="pwd2" autocomplete="new-password"></div>
+ ${change?`<div class="rule ${w.pwdCur&&r0?'ok':''}">${I('check','s')}지금 비밀번호 확인</div>`:''}
+ <div class="rule ${r1?'ok':''}">${I('check','s')}8~64자</div>
+ <div class="rule ${r2?'ok':''}">${I('check','s')}영문과 숫자를 각각 1개 이상</div>
+ <div class="rule ${r3?'ok':''}">${I('check','s')}지금 비밀번호와 다르게</div>
+ <div class="rule ${p&&p===S.w.pwd2?'ok':''}">${I('check','s')}두 번 똑같이 입력</div>
+ <div style="height:24px"></div>
+ <button class="btn" data-act="pwDone" ${ok?'':'disabled'}>${change?'비밀번호 변경':'저장하고 계속'}</button>
+ <button class="btn ghost" style="margin-top:8px" data-act="pwFill">시연용: 자동 입력</button>
+ </div></div>`}
+const CONSENT_DOCS=[
+{title:'개인정보 수집·이용 동의서 전문',text:`※ 2026-11-16 확정. 문구를 바꾸면 모든 작업자에게 다시 동의를 받습니다.
+
+SAFE SHIFT(이하 '앱')는 작업자의 안전 모니터링 서비스를 제공하기 위해 아래와 같이 개인정보를 수집·이용합니다. 내용을 읽고 동의 여부를 정해 주세요.
+
+1. 수집 항목
+- 계정 정보: 이름, 사번, 로그인 아이디, 비밀번호(암호화해서 저장)
+- 연락 정보: 전화번호
+- 기본 정보: 출생연도(나이 계산용)
+- 기기 정보: 등록한 워치의 기기 식별값, 알림을 받기 위한 휴대폰 기기 토큰
+- 이용 기록: 로그인 시각, 앱 접속 기록
+
+2. 수집·이용 목적
+- 본인 확인과 로그인, 비밀번호 변경
+- 관리자 화면에 작업자 이름·나이·근무 구역 표시
+- 위험 상황이 생겼을 때 나와 관리자에게 알림 보내기
+- 등록한 워치에서 온 데이터만 받도록 기기 확인
+- 긴급 상황에서 관리자가 연락하기
+
+3. 보유·이용 기간
+- 서버에 보관하며, 계정을 삭제하거나 이 과제가 끝나면(최종 시연 뒤) 지웁니다.
+- 지울 때는 다시 복구할 수 없는 방법으로 삭제합니다.
+
+4. 제3자 제공과 처리 위탁
+- 수집한 개인정보를 회사·과제 팀 밖의 다른 곳에 제공하거나 처리를 맡기지 않습니다.
+- 다만 법령에 따라 제출 의무가 있는 경우는 예외로 합니다.
+
+5. 나의 권리
+- 언제든지 내 개인정보를 열람하거나 고쳐 달라고, 또는 지워 달라고 요청할 수 있습니다.
+- 처리를 멈춰 달라고 요구할 수도 있습니다. 요청은 현장 관리자에게 하면 됩니다.
+
+6. 동의를 거부할 권리
+개인정보 수집·이용에 동의하지 않을 수 있습니다. 다만 위 정보는 계정 확인과 위험 알림에 꼭 필요하므로, 동의하지 않으면 앱을 이용할 수 없습니다.`},
+{title:'민감정보(생체·건강 정보) 수집·이용 동의서 전문',html:'민감정보(생체·건강 정보)<br>수집·이용 동의서 전문',text:`※ 2026-11-16 확정. 문구를 바꾸면 모든 작업자에게 다시 동의를 받습니다.
+
+SAFE SHIFT(이하 '앱')는 작업 중 몸 상태의 이상 징후를 찾기 위해 생체·건강 정보를 수집·이용합니다. 이 정보는 「개인정보 보호법」에서 정한 민감정보에 해당하므로 개인정보 동의와 따로 동의를 받습니다.
+
+1. 휴대폰에만 저장하는 정보
+- 항목: 심박수, 박동 간격(IBI), 맥파(PPG) 원시값, 피부 온도, 움직임(가속도), 산소포화도(SpO2, 휴식 중 1회)
+- 위 값으로 만든 1분 단위 요약, 개인 기준선, 이상 판정의 근거, 근무·휴게 시각
+- 근무 시작 설문 응답: 지난밤 수면 시간, 피로도, 스트레스, 불편한 증상(관리자는 볼 수 없고, 이상 판정에 쓰지 않습니다)
+- 반응 검사(선택) 결과: 반응 시간(관리자는 볼 수 없고, 이상 판정에 쓰지 않습니다)
+- 목적: 작업 중 몸 상태의 이상 징후를 찾아 나와 관리자에게 알리기 위함입니다. 근무 시작 설문과 반응 검사는 내가 근무 전 몸 상태를 기록하고 확인하기 위함입니다.
+- 보유·이용 기간: 측정값 원본은 측정한 때부터 3일이 지나면 자동으로 지웁니다. 요약·기준선·판정 근거·근무 시각은 개인 기준을 만드는 데 계속 쓰므로, 동의를 철회하거나 앱을 삭제하거나 이 과제가 끝나면 지웁니다. 설문 응답과 반응 검사 결과는 동의를 철회하거나 앱을 삭제하거나 이 과제가 끝나면 지웁니다.
+- 측정값은 서버로 보내지 않습니다. 다만 내가 앱에서 'CSV 내보내기'를 누르면 이 휴대폰의 다운로드 폴더에 파일로 저장됩니다.
+
+2. 서버로 보내는 정보
+- 항목: 현재 상태(정상·경고)와 그 이유(생체 이상, SOS, 배터리 부족, 워치 미착용, 연결 끊김, 측정 불량), 근무 단계(근무 전·근무 중·휴게·근무 종료), 근무 기록(근무 구역, 근무 시작·종료 시각, 휴게 시간 합계), 워치 착용 여부, 워치 배터리 잔량과 충전 여부, 워치에서 마지막으로 데이터를 받은 시각, 알림 기록(발생·확인·처리 시각과 관리자가 남긴 처리 결과·메모), SOS를 누른 때의 위치
+- 이 정보는 측정값은 아니지만 나의 건강 상태를 드러낼 수 있어 민감정보로 다룹니다.
+- 목적: 관리자가 위험 상황을 알고 대응하기 위함입니다. 관리자 계정만 볼 수 있습니다. 관리자는 근무 기록과 알림 처리 기록을 CSV 파일로 관리자 휴대폰에 저장할 수 있습니다.
+- 보유·이용 기간: 이 과제가 끝나면(최종 시연 뒤) 모두 지웁니다.
+
+3. 이용하지 않는 곳
+- 생체·건강 정보를 인사 평가, 근태 징계, 업무 배치 판단에 쓰지 않습니다.
+- 회사·과제 팀 밖의 다른 곳에 제공하거나 처리를 맡기지 않습니다.
+
+4. 동의 철회
+- 앱의 '내 정보 > 수집 동의 관리'에서 언제든지 동의를 철회할 수 있습니다.
+- 철회하면 측정을 멈추고, 이 휴대폰에 저장된 생체·건강 기록을 지웁니다. 관리자에게 이미 전달된 근무·알림 기록은 과제가 끝날 때 함께 지웁니다.
+
+5. 동의를 거부할 권리
+민감정보 수집·이용에 동의하지 않을 수 있습니다. 다만 동의하지 않으면 이 앱의 생체정보 기반 안전 모니터링을 이용할 수 없습니다.`}
+];
+function consentDocHtml(text){return text.split('\n').map(line=>{const t=line.trim();if(!t)return '';if(t.startsWith('※'))return `<p class="cd-note">${E(t)}</p>`;let m=t.match(/^(\d+)\.\s*(.*)$/);if(m)return `<h5 class="cd-h"><span>${m[1]}</span>${E(m[2])}</h5>`;if(t.startsWith('- '))return `<p class="cd-li">${E(t.slice(2))}</p>`;return `<p class="cd-p">${E(t)}</p>`;}).join('');}
+function wConsent(){const c=S.w.consent;
+ return `<div class="scroll"><div class="pad" style="padding-top:30px">
+ <div class="av ok" style="width:56px;height:56px;border-radius:18px">${I('shield','l')}</div>
+ ${S.w.reconsent?`<div class="info" style="margin:16px 0 0">${I('alert','s')}<span>동의서 내용이 바뀌어 다시 동의를 받아요. 동의하기 전에는 워치 데이터를 저장하지 않아요.</span></div>`:''}
+ <h2 style="font-size:26px;font-weight:800;letter-spacing:-0.03em;margin:18px 0 8px;line-height:1.3">내 몸의 신호는<br>내 폰에만 저장돼요</h2>
+ <p class="cap" style="margin-bottom:22px">관리자는 상태(정상/경고)와 알림 사유만 볼 수 있어요.<br><span style="white-space:nowrap">동의하기 전에는 아무것도 수집하지 않아요.</span></p>
+ ${['개인정보 수집·이용에 동의합니다','민감정보(생체·건강 정보)<br>수집·이용에 동의합니다'].map((t,i)=>`<div class="check consent-item ${c[i]?'on':''}"><button class="consent-choice" data-act="consent" data-arg="${i}" aria-pressed="${c[i]}"><span class="cb">${c[i]?I('check','s'):''}</span><b style="font-size:15px;flex:1;line-height:1.45;word-break:keep-all">[필수] ${t}</b></button><button class="consent-read" data-act="consentFull" data-arg="${i}" aria-label="${i===0?'개인정보':'민감정보'} 수집·이용 동의서 전문 보기">전문 보기</button></div>`).join('')}
+ <div class="info" style="margin-top:8px">${I('alert','s')}<span>동의하지 않으면 생체 신호 기반 안전 모니터링을 쓸 수 없어 로그아웃돼요.</span></div>
+ <button class="btn" data-act="consentDone" ${c[0]&&c[1]?'':'disabled'}>동의하고 계속</button>
+ <button class="btn ghost" style="margin-top:8px" data-act="logout">동의하지 않음</button>
+ </div></div>`}
+const PERMISSIONS=[['noti','알림','안전 알림과 기기 상태 안내를 받아요.'],['nearby','근처 기기(블루투스)','워치와 연결해 측정 데이터를 받아요.'],['battery','배터리 최적화 제외','화면이 꺼져도 수신과 안전 알림을 이어 가요.'],['loc','위치','SOS를 요청할 때만 현재 위치를 함께 보내요.']];
+function permissionsReady(){return ['noti','nearby','battery'].every(k=>S.w.permissions[k]);}
+function wPermissions(){const w=S.w,setup=w.permissionReturn==='onboarding';return `${hdr('앱 권한',setup?'':'permissionsBack')}<div class="scroll"><div class="pad"><p class="cap" style="margin:4px 0 18px">안전 모니터링에 필요한 권한을 확인해 주세요.</p>${PERMISSIONS.map(([k,t,d])=>`<section class="card permission-card"><div class="between"><b>${t}</b>${w.permissions[k]?pill('허용됨','ok'):`<button class="btn sm line" data-act="grantPermission" data-arg="${k}">허용</button>`}</div><p class="cap" style="margin-top:8px">${d}</p></section>`).join('')}<div class="info">${I('pin','s')}<span>위치 권한이 없어도 SOS를 보낼 수 있어요. 이때는 근무 구역을 기준으로 도움을 요청해요.</span></div><button class="btn" data-act="permissionsNext" ${permissionsReady()?'':'disabled'}>${setup?'계속':'확인'}</button>${!permissionsReady()?'<p class="cap" style="margin-top:10px">알림·근처 기기·배터리 최적화 제외를 허용해 주세요.</p>':''}</div></div>`;}
+function watchIndicator(){const w=S.w,low=w.watchConn&&w.lowBat&&!w.charging,label=w.watchConn?(w.charging?'워치 연결됨 · 충전 중':'워치 연결됨'):'워치 연결 끊김';return `<span class="watch-indicator ${!w.watchConn?'offline':low?'low':''}" role="status" aria-label="${label}, 배터리 ${w.watchConn?(w.lowBat?8:w.battery)+'%':'확인 불가'}">${I('watch','s')}<i class="watch-connection-dot"></i>${I('bat','s')}<b class="num">${w.watchConn?(w.lowBat?8:w.battery)+'%':'—%'}${w.charging&&w.watchConn?' ⚡':''}</b></span>`;}
+
+function wWatch(){const re=S.w.watchMode==='re';return `${re?`<div class="hdr"><button class="back" data-act="watchBack">${I('back')}<span>뒤로</span></button></div>`:''}<div class="scroll"><div class="pad" style="padding-top:${re?8:30}px">
+ <h2 style="font-size:26px;font-weight:800;letter-spacing:-0.03em;margin:0 0 8px;line-height:1.3">${re?'워치를<br>다시 등록할게요':'내가 차는 워치를<br>등록할게요'}</h2>
+ <p class="cap" style="margin-bottom:24px">${re?'새로 등록하면 이전 워치의 연결은 해제돼요.':'등록한 워치의 데이터만 받아요.'}</p>
+ <div class="card" style="text-align:center;padding:28px">
+  <div style="width:88px;height:88px;border-radius:50%;background:var(--brand-soft);color:var(--brand);display:flex;align-items:center;justify-content:center;margin:0 auto 14px">${I('watch','l')}</div>
+  <b style="font-size:18px">${S.w.otherWatch?OTHER_WATCH:S.w.watchName}</b><p class="cap" style="margin-top:4px">지금 이 폰과 연결되어 있어요</p>
+ </div>
+ ${S.w.otherWatch?`<div class="info">${I('alert','s')}<span>등록하면 앞 워치(${S.w.watchName})의 데이터는 더 받지 않아요.</span></div>`:''}
+ <div class="info">${I('bell','s')}<span>워치와 통신하려면 <b>근처 기기</b>와 <b>알림</b> 권한이 필요해요.</span></div>
+ <button class="btn" data-act="watchDone">${re?'이 워치로 다시 등록':'이 워치 등록'}</button>
+ <button class="btn ghost" style="margin-top:8px" data-act="toast" data-arg="연결된 워치를 다시 찾고 있어요">다시 찾기</button>
+ </div></div>`}
+
+function wHome(){
+ const w=S.w,ph=curPhase(),segs=day(),r=reasonsMe();
+ let kind='ok',title='정상이에요',sub='',icon='check';
+ if(w.phase==='before'){kind='mute';title='근무 전이에요';sub='출근 체크인을 하면 근무가 시작돼요';icon='sun'}
+ else if(w.phase==='off'){kind='mute';title='오늘 근무 끝!';sub='수고하셨어요. 워치는 벗어도 돼요';icon='moon'}
+ if(r.includes('SOS')){kind='sos';title='SOS 요청 중';sub=['보내는 중','관리자에게 전달됨','관리자가 확인했어요'][w.sos.stage]||'';icon='alert'}
+ else if(r.length){kind='warn';title='확인이 필요해요';sub=r.map(x=>REASON[x].label).join(' · ');icon='alert'}
+ else if(w.phase==='work'){sub=`${w.zone||'A동 상차'} · 08:00 시작`;if(ph==='lunch'){kind='mute';title='점심시간이에요';sub='점심시간 · 워치를 벗거나 충전할 수 있어요';icon='coffee'}else if(isRewearGrace()&&(w.offWrist||!w.watchConn||w.lowBat)){kind='mute';title='워치 재착용을 기다려요';sub='재착용 확인까지 '+rewearMinutesLeft()+'분 남았어요';icon='watch'}}
+ const rests=segs.filter(s=>s.type==='rest');
+ let lead='',leadSub='';
+ if(w.phase==='before'){lead=`휴식 ${rests.length}번`;leadSub=`오늘 시간표 · 작업 ${dur(w.n)} / 휴식 ${w.m}분`}
+ else if(w.phase==='off'){const okc=Object.values(w.restRes).filter(v=>v==='ok').length;lead=`${rests.length}번 중 ${okc}번`;leadSub='오늘 휴식 때 잘 회복했어요'}
+ else if(ph==='breath'){lead='숨 고르기';leadSub='시작 기준을 재고 있어요'}
+ else{const cur=segAt(w.t);
+  if(cur&&cur.type==='rest'){lead=`${Math.ceil(cur.e-w.t)}분 남음`;leadSub='휴식 중 · 회복을 재고 있어요'}
+  else if(cur&&cur.type==='lunch'){lead=`${clock(START+cur.e)}까지`;leadSub='점심시간'}
+  else{const nx=rests.find(s=>s.s>w.t);if(nx){lead=`${dur(nx.s-w.t)}`;leadSub='다음 휴식까지'}else{lead='끝까지 화이팅';leadSub='오늘 휴식이 모두 끝났어요'}}}
+ const v=vitals(),pp=personalPct();
+ const phaseLabel=PHASEK[ph];
+ return `<div class="scroll"><div class="pad">
+  <div class="between" style="padding:6px 2px 14px"><div><div class="cap">11월 14일 토요일</div><div style="font-size:20px;font-weight:800">김현장님</div></div>
+   <div class="worker-head-tools">${watchIndicator()}<button class="lockb" data-act="wtab" data-arg="me" aria-label="내 정보" style="padding:0;background:none"><div class="av mute home-avatar">김</div></button></div></div>
+  <div class="hero ${kind}" ${kind==='sos'?'data-act="openSos" style="cursor:pointer"':''}>
+   <div class="ic">${I(icon)}</div><h3>${title}</h3><p>${E(sub)}</p>
+   ${w.phase==='work'?`<span class="phase">${pill(phaseLabel,kind==='ok'?'ok':kind==='mute'?'mute':kind)}</span>`:''}
+  </div>
+  ${isRewearGrace()?`<div class="info rewear-notice" role="status">${I('watch','s')}<span>점심이 끝났어요. 워치를 다시 착용하고 연결을 확인해 주세요.<br>기기 알림 유예 · ${rewearMinutesLeft()}분 남음</span></div>`:''}
+  ${w.reconsent?`<div class="err">${I('shield','s')}<div style="flex:1">동의서 내용이 바뀌었어요. 다시 동의할 때까지 워치 데이터를 저장하지 않고, 근무를 시작할 수 없어요.<br><button class="btn sm" style="margin-top:10px" data-act="reconsentGo">다시 동의하기</button></div></div>`:''}
+  ${w.otherWatch?`<div class="err">${I('watch','s')}<div style="flex:1">등록되지 않은 워치가 연결돼 있어요 (${OTHER_WATCH}). 등록한 워치(${w.watchName})의 데이터만 받아요.<br><button class="btn sm" style="margin-top:10px" data-act="openWatchReg">이 워치로 다시 등록</button></div></div>`:''}
+  ${w.holdStreak>=2&&!w.measPoor&&w.phase==='work'?`<div class="err">${I('watch','s')}<div>휴식 때 맥박 신호가 2번 연속 약했어요.<br><span style="font-weight:500">워치를 손목뼈 위로 올려 단단히 다시 차 주세요. 다음 휴식도 신호가 약하면 관리자에게 '측정 불량'으로 알려요.</span></div></div>`:''}
+  ${w.phase==='before'?`<button class="btn" data-act="startCheckin" style="margin-bottom:12px">${I('sun')}출근 체크인 · 약 30초</button>`:''}
+  <div class="card">
+   <div class="ttl"><span>내 몸의 신호</span>${lockBadge()}</div>
+   <div class="watchline" style="margin-top:12px">
+    ${w.otherWatch?pill('등록 안 된 워치','warn'):pill((w.watchConn?'연결됨':'연결 끊김'),w.watchConn?'ok':'warn')}
+    ${pill(w.offWrist?'미착용':'착용',w.offWrist?'warn':'ok')}
+    ${pill(`배터리 ${w.lowBat?8:w.battery}%`,w.lowBat?'warn':'mute')}
+   </div>
+   <div class="signals">
+    ${sig('heart','심박',v?.hr,'bpm',v?.at)}${sig('pulse','박동 간격',v?.ibi,'ms',v?.at)}
+    ${sig('temp','피부 온도',v?.temp,'°C',v?.at)}${sig('drop','산소포화도',v?.spo2,'%',v?.spo2?'휴식 중 측정':null,'휴식 때 재요')}
+   </div>
+  </div>
+  <button class="card" data-act="baseline" style="display:flex;gap:16px;align-items:center;width:100%;text-align:left">
+   <div style="position:relative;width:64px;height:64px;flex:none">${ring(pp.pct/100,64,8,'var(--brand)','var(--brand-soft)')}<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:14px" class="num">${pp.learning?`${pp.c}/${LEARN_N}`:'완료'}</div></div>
+   <div style="flex:1"><div class="ttl" style="justify-content:flex-start;gap:6px">${I('sparkle','s')}${pp.learning?'기준선 학습 중':'내 몸 기준으로 판단해요'}</div>
+   <div class="cap" style="margin-top:4px">${pp.learning?'학습 중에는 휴식 회복으로 알리지 않고 기본 안전 감시만 해요.':'쌓인 기록으로 회복을 판정해요.'} 판정 가능한 휴식 ${pp.c}번</div></div>${I('chev','s')}
+  </button>
+  <section class="card reaction-entry"><div class="ttl"><span>${I('pulse','s')} 반응 속도 검사</span>${pill('선택','mute')}</div><p class="cap">안전한 곳에서 작업을 멈추고 진행해 주세요.<br>결과는 상태 판정에 반영하지 않아요.</p><button class="btn line" data-act="openReaction">반응 검사 시작하기</button></section>
+  ${w.phase==='work'?`<button class="btn" data-act="endWork">근무 종료</button>`:''}
+  ${w.phase==='off'?`<button class="btn ghost" data-act="resetDay">다음 근무 준비 (시연)</button>`:''}
+ </div></div>
+ ${w.phase==='work'||w.phase==='before'?sosDock():''}`;
+}
+function sig(ic,k,v,u,at,emptyTxt){return `<div class="sig"><div class="k">${I(ic,'s')}${k}</div><div class="v num">${v!=null?v+`<small>${u}</small>`:'<span style="color:var(--faint)">–</span>'}</div><div class="w">${v!=null?(at&&at.includes(':')?'측정 '+at:at):(S.w.reconsent?'다시 동의 필요':S.w.otherWatch?'등록 안 된 워치':(emptyTxt||(S.w.offWrist?'미착용':'측정 전')))}</div></div>`}
+function sosDock(){return `<div class="sosdock"><div class="sosbtn" id="sosbtn"><div class="fill" id="sosfill"></div><div class="lbl"><span class="sosmark">SOS</span><span id="soslbl">3초 동안 길게 눌러 도움 요청</span></div></div></div>`}
+
+function wCheckin(){
+ const w=S.w,steps=ckSteps(),st=steps[w.ckStep];
+ const pct=((w.ckStep)/(steps.length))*100;
+ let body='';
+ if(st.type==='single'){body=`<div class="blocks ${st.opts.length>3?'two':''}">${st.opts.map(o=>`<button class="block ${w.ck[st.key]===o?'on':''}" data-act="ckPick" data-arg="${E(o)}">${E(o)}</button>`).join('')}</div>`}
+ else if(st.type==='multi'){const sel=w.ck[st.key]||[];body=`<div class="blocks two">${st.opts.map(o=>`<button class="block ${sel.includes(o)?'on':''}" data-act="ckMulti" data-arg="${E(o)}">${E(o)}</button>`).join('')}</div><div style="padding:0 20px"><button class="btn" data-act="ckNext" ${sel.length?'':'disabled'}>다음</button></div>`}
+ else if(st.type==='reaction'){body=reactionBody()}
+ else if(st.type==='done'){body=`<div style="padding:20px"><div class="card flat">
+   ${[['근무 구역',w.ck.zone,true],['수면',w.ck.sleep],['피로도',w.ck.fatigue],['스트레스',w.ck.stress],['증상',(w.ck.sym||[]).join(', ')],['반응 속도',w.reaction.length?Math.round(w.reaction.reduce((a,b)=>a+b,0)/w.reaction.length)+'ms':'하지 않음']].map(([k,v,share])=>`<div class="kv"><span>${k}</span><span>${E(v||'-')} ${share?pill('관리자 공유','brand'):''}</span></div>`).join('')}
+  </div><div class="info">${I('lock','s')}<span>근무 구역만 관리자에게 공유돼요. 나머지는 이 폰에만 저장해요.</span></div>
+  <button class="btn" data-act="ckFinish">근무 시작</button></div>`}
+ return `<div class="hdr"><button class="back" data-act="ckBack">${I('back')}</button><span class="cap" style="font-weight:600">출근 체크인 · 약 30초</span><button data-act="ckClose" style="color:var(--sub)">${I('x')}</button></div>
+ <div class="prog"><i style="width:${st.type==='done'?100:pct}%"></i></div>
+ <div class="scroll"><div class="q"><div class="step">${st.type==='done'?'준비 완료':`${w.ckStep+1} / ${steps.length-1}`}</div><h2>${st.q}</h2>
+ ${st.private?`<p class="cap">${I('lock','s')} 이 폰에만 저장 · 관리자에게 공유되지 않아요</p>`:st.key==='zone'?`<p class="cap">고른 구역은 관리자에게 공유돼요</p>`:''}</div>${body}</div>`;
+}
+function ckSteps(){return [
+ {key:'zone',type:'single',q:'오늘 어디서 일하세요?',opts:ZONES.filter(z=>z.on).map(z=>z.name)},
+ {key:'sleep',type:'single',q:'지난밤 얼마나 잤나요?',opts:['4시간 미만','4–6시간','6–8시간','8시간 이상'],private:true},
+ {key:'fatigue',type:'single',q:'지금 얼마나 피곤하세요?',opts:['낮음','보통','높음'],private:true},
+ {key:'stress',type:'single',q:'지금 스트레스는 어때요?',opts:['낮음','보통','높음'],private:true},
+ {key:'sym',type:'multi',q:'불편한 곳이 있나요?',opts:['없음','어지러움','숨이 참','통증','기타'],private:true},
+ {key:'rt',type:'reaction',q:'반응 속도 검사 (선택)',private:true},
+ {type:'done',q:'오늘도 안전하게 시작해요'}
+]}
+function reactionBody(){const r=S.w.rt,standalone=S.w.screen==='reaction';
+ const next=standalone?'reactionBack':'ckNext';
+ if(!r)return `<button type="button" class="rt idle" data-act="rtStart">${I('pulse','l')}<span style="margin-top:12px">화면을 눌러 시작</span><span class="cap" style="margin-top:8px;font-weight:500">‘터치!’가 나오면 바로 누르세요 · 3회</span></button><div style="padding:0 20px"><button class="btn ghost" data-act="${next}">${standalone?'돌아가기':'건너뛰기'}</button></div>`;
+ if(r.state==='done')return `<div class="rt idle"><div class="big num">${Math.round(S.w.reaction.reduce((a,b)=>a+b,0)/3)}ms</div><div class="cap" style="margin-top:8px">평균 반응 속도 · ${S.w.reaction.join(' / ')}ms</div><p class="cap" style="margin-top:12px">결과는 상태 판정에 반영하지 않아요.</p></div><div style="padding:0 20px">${standalone?'<button class="btn" data-act="reactionAgain">다시 검사하기</button>':''}<button class="btn ${standalone?'ghost':''}" style="${standalone?'margin-top:10px':''}" data-act="${next}">${standalone?'결과 저장하고 돌아가기':'다음'}</button></div>`;
+ return `<button type="button" class="rt ${r.state}" id="rtpad" data-act="rtTap">${r.state==='go'?'터치!':r.state==='early'?'너무 빨랐어요<span style="font-size:15px">다시 눌러 주세요</span>':`기다려 주세요…<span class="cap" style="margin-top:8px">${S.w.reaction.length+1} / 3회</span>`}</button><p class="reaction-feedback" role="status">${r.state==='early'?'기존 회차는 유지돼요. 신호가 나오면 눌러 주세요.':r.state==='go'?'지금 화면을 눌러 주세요.':'신호가 나오기 전에는 누르지 마세요.'}</p>`;
+}
+function wReaction(){return `${hdr('반응 속도 검사','reactionBack',pill('선택','mute'))}<div class="scroll"><p class="cap reaction-help">안전한 곳에서 작업을 멈추고 진행해 주세요.<br>‘터치!’ 신호가 나타나면 화면을 눌러 주세요.<br>3회 측정 · 결과는 상태 판정에 반영하지 않아요.</p>${reactionBody()}</div>`;}
+function leaveReaction(){clearTimeout(rtT);const w=S.w;if(w.screen==='reaction'){if(w.reaction.length!==3&&w.reactionBackup)w.reaction=[...w.reactionBackup];w.reactionBackup=null;w.rt=null;w.screen='main';w.tab=w.reactionReturn||'home';}}
+
+function wBreath(){const left=S.w.breathLeft;const pct=left/120;
+ return `<div class="scroll"><div class="pad" style="text-align:center;padding-top:70px">
+ <div class="cap" style="font-weight:700;color:var(--brand)">근무 시작 · 시작 기준 재기</div>
+ <h2 style="font-size:28px;font-weight:800;letter-spacing:-0.03em;margin:10px 0 40px">앉아서 2분<br>숨 고르기</h2>
+ <div style="position:relative;width:240px;height:240px;margin:0 auto">${ring(pct,240,14,'var(--brand)','var(--brand-soft)')}
+  <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center"><div style="font-size:52px;font-weight:800" class="num" id="breathnum">${Math.floor(left/60)}:${String(left%60).padStart(2,'0')}</div><div class="cap">편하게 앉아 계세요</div></div></div>
+ <p class="cap" style="margin-top:36px">오늘 내 몸의 출발점을 재요. 이 값으로 휴식 때 회복을 비교해요.</p>
+ <button class="btn ghost" style="margin-top:28px" data-act="breathSkip">건너뛰기 (시연)</button>
+ </div></div>`}
+
+function signalSamples(){let seed=11;const rand=()=>{seed=seed*16807%2147483647;return seed/2147483647;};const schedule=day(),excluded=[[131,137],[219,222],[314,322],[349,353]],rows=[];let last=72,restFrom=72,segmentStart=-1;for(let m=0;m<=392;m++){const seg=schedule.find(x=>m>=x.s&&m<x.e)||{type:'work',s:0,e:540};if(seg.s!==segmentStart){segmentStart=seg.s;restFrom=last;}const rest=seg.type!=='work',base=m<12?72:m>=120&&m<160||m>=300&&m<360?121:95,hr=rest?74+(restFrom-74)*Math.exp(-(m-seg.s)/2.5)+(rand()-.5)*4:base+Math.sin(m/6)*4+(rand()-.5)*7;const ok=!excluded.some(([a,b])=>m>=a&&m<b);const row={m,hr:Math.round(hr),temp:+(33.65+Math.sin(m/24)*.45+Math.cos(m/11)*.08).toFixed(2),ok,phase:seg.type};rows.push(row);if(ok)last=hr;}return {rows,excluded,schedule};}
+const graphMinute=m=>clock(START+m);
+function signalChartCard(kind){const data=signalSamples(),isHr=kind==='hr',unit=isHr?'bpm':'°C',ticks=isHr?[60,90,120,150]:[33,33.5,34],lo=isHr?50:32.5,hi=isHr?150:34.5,X=m=>42+m/392*294,Y=v=>174-(v-lo)/(hi-lo)*150;let path='',pen=false;for(const p of data.rows){if(!p.ok){pen=false;continue;}path+=(pen?'L':'M')+X(p.m).toFixed(2)+' '+Y(p[kind]).toFixed(2);pen=true;}const prefix='signal-'+kind;return `<section class="card signal-history-card" data-signal-card="${kind}"><div class="between"><h3>${isHr?'심박':'피부 온도'} · 1분 평균</h3><span class="graph-period num">08:00–14:32</span></div><p class="graph-unit">${unit}</p><div class="signal-chart-wrap"><svg class="signal-plot" data-chart="${kind}" data-minute="0" viewBox="0 0 350 214" role="img" tabindex="0" aria-label="${isHr?'심박':'피부 온도'} 1분 평균. 8시부터 14시 32분. 회색은 휴게, 빗금은 측정 제외. 좌우 화살표로 시각을 확인할 수 있어요."><defs><pattern id="${prefix}-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(40)"><path d="M0 0V6" class="graph-hatch-line"/></pattern><clipPath id="${prefix}-clip"><rect x="42" y="24" width="294" height="150"/></clipPath></defs>${data.schedule.filter(x=>x.type!=='work'&&x.s<392).map(x=>`<rect x="${X(x.s)}" y="24" width="${X(Math.min(x.e,392))-X(x.s)}" height="150" class="graph-rest"/><text x="${X((x.s+Math.min(x.e,392))/2)}" y="35" text-anchor="middle" class="graph-break-label">${x.type==='lunch'?'점심':'휴게'}</text>`).join('')}${ticks.map(v=>`<path d="M42 ${Y(v)}H336" class="graph-grid"/><text x="35" y="${Y(v)+3}" text-anchor="end" class="graph-axis">${v}</text>`).join('')}${data.excluded.map(([a,b])=>`<rect x="${X(a)}" y="24" width="${X(b)-X(a)}" height="150" fill="url(#${prefix}-hatch)"/>`).join('')}<path d="${path}" clip-path="url(#${prefix}-clip)" class="graph-curve"/>${[0,120,240,360].map(m=>`<text x="${X(m)}" y="198" text-anchor="middle" class="graph-axis">${8+m/60}시</text>`).join('')}<line class="graph-cursor" x1="42" x2="42" y1="24" y2="174" visibility="hidden"/></svg><p class="graph-readout num" data-chart-value="${kind}" aria-live="polite">그래프를 가리키면 시각과 값을 확인할 수 있어요.</p></div><div class="signal-legend"><span><i class="line"></i>${isHr?'심박':'피부 온도'}</span><span><i class="hatch"></i>측정 제외</span><span><i class="rest"></i>휴게</span></div><p class="graph-note">신호가 불안정한 구간은 분석에서 제외해요.</p><details class="signal-table"><summary>표로 보기</summary><div class="graph-table-wrap"><table><thead><tr><th>시각</th><th>${isHr?'평균 심박':'평균 온도'}</th><th>구간</th><th>측정 제외</th></tr></thead><tbody>${Array.from({length:14},(_,i)=>i*30).filter(m=>m<=392).map(m=>{const rows=data.rows.filter(p=>p.m>=m&&p.m<m+30),valid=rows.filter(p=>p.ok),avg=valid.length?valid.reduce((v,p)=>v+p[kind],0)/valid.length:null;return `<tr><td>${graphMinute(m)}</td><td>${avg===null?'—':isHr?Math.round(avg)+' bpm':avg.toFixed(2)+' °C'}</td><td>${rows.some(p=>p.phase==='lunch')?'점심 포함':rows.some(p=>p.phase==='rest')?'휴게 포함':'작업'}</td><td>${rows.length-valid.length}분</td></tr>`;}).join('')}</tbody></table></div></details></section>`;}
+function updateGraphReadout(svg,minute){const kind=svg.dataset.chart,m=Math.max(0,Math.min(392,Math.round(minute))),p=signalSamples().rows[m],unit=kind==='hr'?'bpm':'°C';svg.dataset.minute=String(m);const root=svg.closest('[data-signal-card]'),out=root?.querySelector('[data-chart-value]'),cursor=svg.querySelector('.graph-cursor');if(out)out.textContent=graphMinute(m)+(p.ok?' · '+p[kind]+' '+unit:' · 측정 제외');if(cursor){cursor.setAttribute('x1',42+m/392*294);cursor.setAttribute('x2',42+m/392*294);cursor.setAttribute('visibility','visible');}}
+
+function wRecords(){
+ if(S.w.withdrawn)return `${hdr('내 기록')}<div class="scroll"><div class="pad"><div class="empty">${I('lock')}<p>동의를 철회해 이 폰의 건강 기록을 삭제했어요.</p></div></div></div>`;
+ const v=[];for(let i=0;i<=60;i++){const t=i*9;let hr=(t%120>105?90:112)+Math.sin(i)*6;if(t>=240&&t<300)hr=78;if(i>=22&&i<25)hr=null;v.push(hr)}
+ const tv=v.map((x,i)=>x==null?null:33+Math.sin(i/8)*.5);
+ return `${hdr('내 기록')}<div class="scroll"><div class="pad">
+ <p class="cap" style="font-size:12px;margin:0 2px 12px">오늘 생체 신호 · 시연용 예시 기록</p>
+ ${signalChartCard('hr')}${signalChartCard('temp')}
+ <div class="sec">지난 근무</div>
+ <div class="list">${pastDays.map(d=>`<div class="li"><div class="main"><div class="t1">${d.d}</div><div class="t2">${d.h} 근무</div></div><div style="display:flex;gap:5px">${d.dots.map(x=>`<span class="rdot ${x}" style="position:static;transform:none;display:inline-block;width:14px;height:14px"></span>`).join('')}</div></div>`).join('')}</div>
+ <div class="sec between"><span>반응 속도 검사</span><button class="btn sm line" data-act="openReaction">검사하기</button></div>
+ <div class="list">${(S.w.reaction.length?[{d:'오늘',ms:Math.round(S.w.reaction.reduce((a,b)=>a+b,0)/3)}]:[]).concat([{d:'11월 13일',ms:312},{d:'11월 12일',ms:298}]).map(x=>`<div class="li"><div class="main"><div class="t1">${x.d}</div></div><b class="num">${x.ms}ms</b></div>`).join('')}</div>
+ ${S.w.cancelLog.length?`<div class="sec">내가 괜찮다고 한 알림</div><div class="list">${S.w.cancelLog.map(c=>`<div class="li"><div class="av warn">${I('heart','s')}</div><div class="main"><div class="t1">회복이 느렸어요</div><div class="t2">${c} · 관리자에게 보내지 않음</div></div></div>`).join('')}</div>`:''}
+ </div></div>`;
+}
+function spark(vals,color,min,max){const W=310,H=80;let d='',pen=false;vals.forEach((v,i)=>{if(v==null){pen=false;return}const x=i/(vals.length-1)*W,y=H-(v-min)/(max-min)*H;d+=(pen?'L':'M')+x.toFixed(1)+' '+y.toFixed(1);pen=true});
+ return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:90px;margin:12px 0 6px"><path d="${d}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/></svg>`}
+function wMe(){return `${hdr('내 정보')}<div class="scroll"><div class="pad">
+ <div class="card"><div style="display:flex;align-items:baseline;gap:8px"><span style="font-size:20px;font-weight:800;letter-spacing:-0.02em">김현장</span><span style="font-size:15px;font-weight:600;color:var(--sub)">34세</span></div><div class="cap" style="margin-top:4px">사번 2024-0117</div></div>
+ <div class="card"><div class="kv"><span>등록된 워치</span><span>${S.w.watchName}</span></div><div class="kv"><span>오늘 구역</span><span>${E(S.w.zone||'-')}</span></div><div class="kv"><span>수집 동의</span><span>${S.w.withdrawn?'철회함':S.w.reconsent?'다시 동의 필요':S.w.consentAt+' 동의함'}</span></div></div>
+ <div class="list">
+  <button class="li" data-act="openPermissions"><div class="av mute">${I('shield','s')}</div><div class="main"><div class="t1">앱 권한</div><div class="t2">알림 · 근처 기기 · 위치</div></div>${I('chev','s')}</button>
+  <button class="li" data-act="consentManage"><div class="av mute">${I('shield','s')}</div><div class="main"><div class="t1">수집 동의 관리</div><div class="t2">동의 내역 확인 · 동의 철회</div></div>${I('chev','s')}</button>
+  <button class="li" data-act="privacy"><div class="av mute">${I('lock','s')}</div><div class="main"><div class="t1">내 데이터는 어디에 있나요?</div></div>${I('chev','s')}</button>
+  <button class="li" data-act="openPwChange"><div class="av mute">${I('lock','s')}</div><div class="main"><div class="t1">비밀번호 변경</div></div>${I('chev','s')}</button>
+  <button class="li" data-act="openWatchReg"><div class="av mute">${I('watch','s')}</div><div class="main"><div class="t1">워치 다시 등록</div><div class="t2">워치를 바꾸거나 초기화했을 때</div></div>${I('chev','s')}</button>
+  <button class="li" data-act="logout"><div class="av mute">${I('log','s')}</div><div class="main"><div class="t1">로그아웃</div></div></button>
+ </div>
+ <div class="sec">시험용 (팀 내부)</div>
+ <div class="list">
+  <button class="li" data-act="vitalsCsvAsk"><div class="av mute">${I('down','s')}</div><div class="main"><div class="t1">CSV 내보내기</div><div class="t2">날짜를 골라 측정값을 Download 폴더에 저장</div></div>${I('chev','s')}</button>
+  <button class="li" data-act="collectOpen"><div class="av mute">${I('log','s')}</div><div class="main"><div class="t1">수집 기록</div><div class="t2">활동 블록 · 메모 · 착용 손목</div></div>${I('chev','s')}</button>
+  <button class="li" data-act="toast" data-arg="사유를 직접 열고 닫아 서버 반영을 시험하는 화면이에요"><div class="av mute">${I('sliders','s')}</div><div class="main"><div class="t1">상태 엔진 디버그</div></div>${I('chev','s')}</button>
+  <button class="li" data-act="toast" data-arg="워치 연결 판정과 테스트 메시지 왕복을 확인하는 화면이에요"><div class="av mute">${I('watch','s')}</div><div class="main"><div class="t1">워치 디버그</div></div>${I('chev','s')}</button>
+ </div></div></div>`}
+function wTabs(){const t=S.w.tab;return `<div class="tabbar">${[['home','홈','home'],['records','기록','chart'],['me','내 정보','user']].map(([k,l,i])=>`<button class="${t===k?'on':''}" data-act="wtab" data-arg="${k}">${I(i)}${l}</button>`).join('')}</div>`}
+
+function ovCancel(){const cd=S.w.cd;
+ if(S.w.cdResult==='sent')return `<div class="overlay warn">${sbar()}<div class="scroll"><div class="pad" style="text-align:center;padding-top:90px">
+  <div class="alert-sent-icon" style="width:96px;height:96px;border-radius:50%;background:var(--warn);color:#fff;display:flex;align-items:center;justify-content:center;margin:0 auto 24px">${I('bell','l')}</div>
+  <h2 style="font-size:28px;font-weight:800;letter-spacing:-0.03em;color:var(--warn-ink)">관리자에게 알렸어요</h2>
+  <p class="cap" style="margin-top:10px;font-size:15px">곧 관리자가 확인할 거예요.<br>안전한 곳에서 잠시 쉬어 주세요.</p>
+  <button class="btn" style="margin-top:48px" data-act="cdClose">확인</button></div></div></div>`;
+ return `<div class="overlay warn">${sbar()}<div class="scroll"><div class="pad" style="text-align:center;padding-top:40px">
+  <div class="cap" style="font-weight:700;color:var(--warn-ink)">${I('watch','s')} 워치에도 같은 알림이 떴어요</div>
+  <h2 style="font-size:28px;font-weight:800;letter-spacing:-0.03em;margin:12px 0 30px;line-height:1.3;color:var(--warn-ink)">평소보다 회복이 느려요<br>괜찮으세요?</h2>
+  <div class="cd" id="cdring">${ring(cd/10,220,14,'var(--warn)','color-mix(in srgb,var(--warn) 18%,transparent)')}<div class="n"><b class="num" id="cdnum">${Math.ceil(cd)}</b><span>초</span></div></div>
+  <button class="btn okbtn" style="margin-top:40px" data-act="cdOk">괜찮아요</button>
+  <p class="cap" style="margin-top:14px;font-size:14px">누르지 않으면 10초 뒤 관리자에게 알려요</p>
+  <button class="btn ghost" style="margin-top:20px" data-act="cdHelp">도움이 필요해요</button>
+ </div></div></div>`;
+}
+function ovSos(){const s=S.w.sos;const stage=s.stage;const labels=['보내는 중','서버가 받음','관리자 확인','대응 완료'];
+ const errMode=S.dataState==='error'&&stage===0;
+ return `<div class="overlay sosv">${sbar()}<div class="hdr"><button class="back" data-act="closeSos">${I('back')}<span>내 상태</span></button></div>
+ <div class="scroll"><div class="pad">
+  <div class="hero sos"><div class="ic">${I('alert')}</div><h3>${stage>=3?'대응이 끝났어요':'긴급 도움 요청'}</h3><p>누른 시각 ${s.at}</p></div>
+  <div class="card"><div class="ttl">진행 상황</div>
+   <div class="steps">${labels.map((l,i)=>`<div class="${i<=stage?'on':''}"><i></i>${l}</div>`).join('')}</div>
+   ${errMode?`<div class="err" style="margin-top:12px">${I('unlink','s')}<div>서버에 연결되지 않아 계속 다시 보내고 있어요${s.tries?` (${s.tries}회 실패)`:''}<br><span style="font-weight:500">가능하면 주변에 직접 도움을 요청하세요.</span></div></div>`:''}
+   <p class="cap" style="margin-top:10px">${stage===0?'관리자에게 보내고 있어요.':stage===1?'관리자에게 진동 알림이 갔어요. 안전한 곳에서 기다려 주세요.':stage===2?'관리자가 확인했어요. 곧 도착하거나 연락할 거예요.':'관리자가 대응을 완료해서 SOS가 자동으로 해제됐어요.'}</p>
+   ${errMode?'<p class="note" style="margin-top:8px;color:var(--brand)">시연: 왼쪽 패널 \'화면 상태\'가 \'오류\'로 되어 있어 전송 실패를 보여 주는 중이에요. \'정상\'으로 바꾸면 바로 전송돼요.</p>':stage===1?'<p class="note" style="margin-top:8px;color:var(--brand)">시연: 관리자 워치의 \'확인\'이나 관리자 폰의 \'확인했어요\'를 누르면 다음 단계로 넘어가요.</p>':stage===2?'<p class="note" style="margin-top:8px;color:var(--brand)">시연: 관리자 알림 상세에서 \'대응 완료로 기록\'을 누르면 끝나요.</p>':''}
+  </div>
+  <div class="card"><div class="ttl"><span>${I('pin','s')} 위치</span>${pill('첨부됨','ok')}</div><div class="map"><div class="road" style="left:0;right:0;top:60%;height:14px"></div><div class="road" style="top:0;bottom:0;left:30%;width:14px"></div><div class="pin">${I('pin','l')}</div></div><p class="cap num" style="margin-top:8px">37.4812, 126.8823</p></div>
+  ${stage<3?`<button class="btn ghost" data-act="sosCancelAsk">잘못 눌렀어요 · SOS 취소</button>`:`<button class="btn" data-act="closeSos">내 상태로 돌아가기</button>`}
+ </div></div></div>`;
+}
+
+/* ================= 관리자 화면 ================= */
+function mWorkersAll(){return workers.map(x=>W(x.id))}
+function mTabs(){const t=S.m.tab,open=alerts.filter(a=>a.status==='OPEN').length;
+ return `<div class="tabbar">${[['dash','현황','home'],['alerts','알림','bell'],['workers','작업자','users'],['sched','시간표','cal'],['more','더보기','more']].map(([k,l,i])=>`<button class="${t===k?'on':''}" data-act="mtab" data-arg="${k}">${I(i)}${l}${k==='alerts'&&open?`<span class="badge">${open}</span>`:''}</button>`).join('')}</div>`}
+function zoneChips(){const z=S.m.zoneSel;return `<div class="chips" style="margin-bottom:12px"><button class="chip ${z===0?'on':''}" data-act="mzone" data-arg="0">전체 구역</button>${ZONES.filter(x=>x.on).map(x=>`<button class="chip ${z===x.id?'on':''}" data-act="mzone" data-arg="${x.id}">${x.id===S.m.managedZone?'담당 · ':''}${E(x.name)}</button>`).join('')}</div>`}
+function alertRow(a,swipe=true){const r=REASON[a.reason],w=W(a.wid),st=ASTAT[a.status];
+ const row=`<button class="li aligned-alert" data-act="openAlert" data-arg="${a.id}"><div class="alert-text"><div class="alert-columns"><strong class="alert-reason">${E(r.label)}</strong><strong class="alert-person">${E(w.name)}</strong></div><div class="alert-meta">${E(a.zoneSnapshot||w.zone)}</div></div><span class="alert-side">${pill(st[0],st[1])}<span class="alert-time">${ago(a.at)}</span></span></button>`;
+ if(!swipe||a.status!=='OPEN')return `<div class="swipe">${row}</div>`;
+ return `<div class="swipe" data-swipe="${a.id}"><div class="under">${I('check','s')}확인</div>${row}</div>`;
+}
+
+function mDash(){
+ const all=mWorkersAll(),z=S.m.zoneSel,zn=z?ZONES.find(x=>x.id===z).name:null;
+ const inZone=all.filter(w=>!z||w.zoneId===z);
+ const onDuty=all.filter(w=>['work','rest'].includes(w.phase));
+ const need=inZone.filter(w=>alerts.some(a=>a.wid===w.id&&a.status==='OPEN'));
+ const sosOpen=alerts.some(a=>a.reason==='SOS'&&['OPEN','ACKNOWLEDGED'].includes(a.status));
+ const pri=alerts.filter(a=>['OPEN','ACKNOWLEDGED'].includes(a.status)).sort((a,b)=>(b.reason==='SOS')-(a.reason==='SOS')||b.at-a.at).slice(0,5);
+ const cnt=k=>inZone.filter(w=>w.phase===k).length;
+ const kind=sosOpen?'sos':need.length?'warn':'ok';
+ return `${hdr('현장 현황','',`<span class="cap">${hm(Date.now())} 기준</span>`)}<div class="scroll"><div class="pad">
+ ${zoneChips()}${stateGate()}
+ ${S.dataState==='loading'?'':S.dataState==='empty'?`<div class="list"><div class="empty">${I('users')}<div>아직 출근한 작업자가 없어요</div></div></div>`:`
+ <button class="mhero ${kind}" data-act="mtab" data-arg="alerts" style="width:100%;text-align:left">
+  <div style="font-size:14px;font-weight:700;opacity:.9">${sosOpen?'SOS 요청이 있어요':'확인이 필요한 작업자'}</div>
+  <div class="big num">${need.length}명</div><p>${need.length?need.map(w=>w.name).join(', ')+' · 눌러서 알림 보기':'지금 보는 구역은 모두 괜찮아요'}</p>
+ </button>
+ <div class="card"><div class="ttl"><span>근무 현황</span><span class="cap num">출근 ${onDuty.length}명 / 전체 ${all.length}명</span></div>
+  <div class="stats" style="margin-top:14px">${[['before','근무 전'],['work','작업 중'],['rest','휴식 중'],['off','종료']].map(([k,l])=>`<div class="stat"><b class="num">${cnt(k)}</b><span>${l}</span></div>`).join('')}</div>
+  <p class="cap" style="margin-top:12px;font-size:12px">${zn?E(zn)+' 기준이에요.':'모든 구역 기준이에요.'} 알림 목록은 구역과 상관없이 모두 보여요.</p></div>
+ <div class="sec between"><span>우선 확인할 알림</span><button class="cap" style="font-weight:700;color:var(--brand)" data-act="mtab" data-arg="alerts">전체 보기</button></div>
+ ${pri.length?`<div class="list">${pri.map(a=>alertRow(a)).join('')}</div>`:`<div class="list"><div class="empty">${I('shield')}<div>확인할 알림이 없어요</div></div></div>`}
+ `}</div></div>`;
+}
+function mAlerts(){const f=S.m.alertFilter;const list=alerts.filter(a=>f==='ALL'||a.status===f).sort((a,b)=>b.at-a.at);
+ return `${hdr('위험 알림')}<div class="scroll"><div class="pad">
+ <div class="chips" style="margin-bottom:12px">${[['ALL','전체'],['OPEN','확인 필요'],['ACKNOWLEDGED','대응 중'],['RESOLVED','대응 완료'],['AUTO_CLEARED','자동 해제'],['CANCELLED','작업자 취소']].map(([k,l])=>`<button class="chip ${f===k?'on':''}" data-act="afilter" data-arg="${k}">${l}${k==='OPEN'?' '+alerts.filter(a=>a.status==='OPEN').length:''}</button>`).join('')}</div>
+ ${stateGate()}${S.dataState==='loading'?'':S.dataState==='empty'||!list.length?`<div class="list"><div class="empty">${I('bell')}<div>알림이 없어요</div></div></div>`:`
+ <p class="cap" style="margin:0 4px 8px;font-size:12px">${I('back','s')} '확인 필요' 알림은 왼쪽으로 밀어서 바로 확인할 수 있어요</p>
+ <div class="list">${list.map(a=>alertRow(a)).join('')}</div>`}
+ </div></div>`}
+function mAlertDetail(){const a=alerts.find(x=>x.id===S.m.sel);const r=REASON[a.reason],w=W(a.wid),st=ASTAT[a.status];
+ const stIdx=a.status==='OPEN'?0:a.status==='ACKNOWLEDGED'?1:2;
+ return `${hdr('알림 상세','mback')}<div class="scroll"><div class="pad">
+ <div class="hero ${['RESOLVED','AUTO_CLEARED','CANCELLED'].includes(a.status)?'mute':r.lv}"><div class="ic">${I(r.ico)}</div><h3>${r.label}</h3><p>${w.name} · ${E(a.zoneSnapshot||w.zone)} · ${ago(a.at)}</p><span class="phase">${pill(r.urgent?'긴급':'일반',r.urgent?'sos':'mute')}</span></div>
+ ${a.status==='CANCELLED'?`<div class="info">${I('check','s')}<span>작업자가 SOS를 직접 취소했어요. 잘못 누른 요청이라 더 처리하지 않아요.</span></div>`:a.status==='AUTO_CLEARED'?`<div class="info">${I('check','s')}<span>원인이 풀려서 자동으로 닫혔어요.</span></div>`:`
+ <div class="card"><div class="ttl"><span>처리 단계</span>${pill(st[0],st[1])}</div>
+  <div class="steps">${['확인 필요','대응 중','대응 완료'].map((l,i)=>`<div class="${i<=stIdx?'on':''}"><i></i>${l}</div>`).join('')}</div></div>`}
+ <div class="card"><div class="kv"><span>작업자</span><span>${w.name} (${w.age}세)</span></div><div class="kv"><span>구역</span><span>${E(a.zoneSnapshot||w.zone)}</span></div>
+  <div class="kv"><span>발생</span><span>${hm(a.at)} (작업자 폰 기준)</span></div><div class="kv"><span>수신</span><span>${hm(a.at+1400)} (서버 기준)</span></div>
+  ${a.ackBy?`<div class="kv"><span>확인</span><span>${a.ackBy}</span></div>`:''}
+  ${a.renotify?`<div class="kv"><span>재알림</span><span style="color:var(--warn-ink)">${a.renotify}회 · 확인하지 않아 다시 보냄</span></div>`:''}
+  ${a.result?`<div class="kv"><span>처리 결과</span><span>${RESULT[a.result]}</span></div>`:''}${a.note?`<div class="kv"><span>메모</span><span>${a.note}</span></div>`:''}</div>
+ ${a.reason==='SOS'?`<div class="card"><div class="ttl"><span>${I('pin','s')} SOS 위치</span></div><div class="map"><div class="road" style="left:0;right:0;top:60%;height:14px"></div><div class="road" style="top:0;bottom:0;left:30%;width:14px"></div><div class="pin">${I('pin','l')}</div></div><p class="cap num" style="margin-top:8px">${(a.loc||[37.4812,126.8823]).join(', ')}</p></div>`:''}
+ ${a.reason==='PHONE_OFFLINE'?`<div class="info">${I('phoneoff','s')}<span>근무 중인 작업자 폰의 하트비트가 끊겨 서버가 직접 경고로 표시했어요. 폰이 다시 연결되면 폰이 보낸 상태로 바뀌어요.</span></div>`:''}
+ ${a.reason==='MEASUREMENT_POOR'?`<div class="info">${I('pulse','s')}<span>휴식 3번 연속 맥박 신호가 약해 회복을 판정하지 못했어요. 워치를 다시 차도록 안내해 주세요. 다음 휴식에서 판정되거나, 다시 차고 1분 동안 신호가 좋으면 닫혀요.</span></div>`:''}
+ <div class="info">${I('alert','s')}<span>확인·대응 완료는 알림 기록만 닫아요. 작업자 상태는 원인이 풀리면 작업자 폰이 정상으로 바꿔요.${a.reason==='SOS'?' SOS는 대응 완료를 누르면 작업자 폰에서 해제돼요.':a.reason==='VITAL_ANOMALY'?' 생체 이상은 대응 완료를 누르면 작업자 폰에서 닫혀요.':''}</span></div>
+ <button class="btn ghost" style="margin-bottom:8px" data-act="openWorker" data-arg="${w.id}">${I('user','s')}작업자 보기</button>
+ ${a.status==='OPEN'?`<button class="btn" data-act="ackAlert" data-arg="${a.id}">확인했어요</button>`:''}
+ ${a.status==='ACKNOWLEDGED'?`<button class="btn" data-act="resolveAsk" data-arg="${a.id}">대응 완료로 기록</button>`:''}
+ </div></div>`}
+function wstate(w){if(w.id===1&&isDeviceQuiet()&&(S.w.offWrist||!S.w.watchConn||S.w.lowBat))return [isRewearGrace()?'재착용 대기':'점심 충전','mute'];return w.reasons.includes('SOS')?['SOS','sos']:w.reasons.some(r=>['LOW_BATTERY','OFF_WRIST','WATCH_DISCONNECTED','PHONE_OFFLINE'].includes(r))&&!w.reasons.includes('VITAL_ANOMALY')?['기기 확인','warn']:w.status==='WARNING'?['경고','warn']:['정상','ok']}
+function filteredWorkerList(){const f=S.m.workerFilter,q=S.m.workerQuery.trim().toLocaleLowerCase('ko-KR');return mWorkersAll().filter(w=>(!q||w.name.toLocaleLowerCase('ko-KR').includes(q))&&(f==='ALL'||f==='WARN'&&w.status==='WARNING'||f==='DUTY'&&['work','rest'].includes(w.phase)||f==='DEV'&&wstate(w)[0]==='기기 확인'));}
+function workerResultsHtml(){const all=filteredWorkerList();if(S.dataState==='loading')return '';if(!all.length||S.dataState==='empty')return `<div class="list"><div class="empty">${I('users')}<div>해당하는 작업자가 없어요</div></div></div>`;return `<div class="list">${all.map(w=>{const s=wstate(w);return `<button class="li aligned-worker" data-act="openWorker" data-arg="${w.id}"><div class="main"><div class="worker-columns"><strong class="worker-name">${E(w.name)}</strong><span class="worker-age num">${w.age}세</span></div><div class="t2">${PHASEK[w.phase]||w.phase} · ${E(w.zone)} · 워치 ${w.conn?'연결':'끊김'} ${w.conn?w.bat+'%':'—'}</div></div><span class="worker-status">${pill(s[0],s[1])}</span></button>`;}).join('')}</div>`;}
+function mWorkers(){const f=S.m.workerFilter;return `${hdr('작업자')}<div class="scroll"><div class="pad"><label class="field worker-search"><span class="sr-only">작업자 이름 검색</span><input type="search" id="worker-name-search" placeholder="작업자 이름 검색" aria-label="작업자 이름 검색" autocomplete="off" value="${E(S.m.workerQuery)}" data-input="workerSearch"></label><div class="chips" style="margin-bottom:12px">${[['ALL','전체'],['WARN','경고'],['DUTY','근무 중'],['DEV','기기 확인']].map(([k,l])=>`<button class="chip ${f===k?'on':''}" data-act="wfilter" data-arg="${k}">${l}</button>`).join('')}</div>${stateGate()}<div id="worker-results">${workerResultsHtml()}</div></div></div>`;}
+
+function mWorker(){const w=W(S.m.selWorker),s=wstate(w);const al=alerts.filter(a=>a.wid===w.id).sort((a,b)=>b.at-a.at);
+ return `${hdr(w.name,'mback')}<div class="scroll"><div class="pad">
+ <div class="hero ${s[1]==='ok'?'ok':s[1]}"><div class="ic">${I(s[1]==='ok'?'check':'alert')}</div><h3>${s[0]==='정상'?'정상이에요':w.reasons.length?w.reasons.map(r=>REASON[r].label).join(' · '):s[0]}</h3><p>${w.since?w.since+'부터 · ':''}${PHASEK[w.phase]}</p></div>
+ <div class="card"><div class="kv"><span>나이</span><span>${w.age}세</span></div><div class="kv"><span>작업 구역</span><span>${E(w.zone||'구역 없음')}</span></div><div class="kv"><span>근무 시작</span><span>${w.since||'-'}</span></div><div class="kv"><span>근무 단계</span><span>${PHASEK[w.phase]}</span></div></div>
+ <div class="card"><div class="ttl">${I('watch','s')} 워치</div>
+  <div class="kv"><span>연결</span><span>${w.conn?'연결됨':'<span style="color:var(--warn-ink)">14시 20분부터 수신 없음</span>'}</span></div><div class="kv"><span>배터리</span><span style="${w.bat<=10?'color:var(--warn-ink)':''}">${w.bat}%${w.chg?' · 충전 중':''}</span></div><div class="kv"><span>마지막 하트비트</span><span style="${w.hb?'color:var(--warn-ink)':''}">${hm(w.hb||Date.now()-40e3)} (서버 기준)${w.hb?' · 폰 연결 끊김':''}</span></div>${w.id===1&&isRewearGrace()?'<p class="cap" style="margin-top:10px">점심 종료 후 재착용 유예 중 · '+rewearMinutesLeft()+'분 남음</p>':''}</div>
+ <div class="info" style="background:var(--brand-soft);color:var(--brand)">${I('lock','s')}<span><b>생체 수치는 작업자 폰에만 있어요.</b><br>SAFE SHIFT는 심박 같은 값을 서버로 보내지 않아요. 관리자는 상태와 알림 사유로 판단해요.</span></div>
+ <div class="sec">최근 알림</div>${al.length?`<div class="list">${al.map(a=>alertRow(a,false)).join('')}</div>`:`<div class="list"><div class="empty" style="padding:28px">알림이 없어요</div></div>`}
+ </div></div>`}
+function mSched(){const sc=S.m.sched;const segs=buildDay(sc.n,sc.m);const rests=segs.filter(s=>s.type==='rest');
+ const days=[...Array(7)].map((_,i)=>{const d=new Date(2026,10,14+i);return {i,label:i===0?'오늘':['일','월','화','수','목','금','토'][d.getDay()],d:d.getDate()}});
+ const key=`${sc.day}-${sc.zone}`;const saved=S.m.schedSaved[key];
+ const src=saved?'직접 입력함':sc.day===0&&sc.zone===0?'기본값':'직전 날짜 값';
+ return `${hdr('근무 시간표')}<div class="scroll"><div class="pad">
+ <div class="info">${I('clock','s')}<span>아무것도 입력하지 않았을 때의 초기값 · <b>50분 근무 / 10분 휴식</b><br>점심은 근무 시작 4시간 뒤부터 1시간이고, 근무 종료를 누를 때까지 작업·휴식을 반복해요.</span></div>
+ <div class="chips" style="margin-bottom:10px">${days.map(d=>`<button class="chip ${sc.day===d.i?'on':''}" data-act="sday" data-arg="${d.i}" style="flex-direction:column;gap:0;padding:8px 14px;border-radius:16px"><span style="font-size:11px">${d.label}</span><b style="font-size:16px">${d.d}</b></button>`).join('')}</div>
+ <div class="chips" style="margin-bottom:14px"><button class="chip ${sc.zone===0?'on':''}" data-act="szone" data-arg="0">전체</button>${ZONES.filter(z=>z.on).map(z=>`<button class="chip ${sc.zone===z.id?'on':''}" data-act="szone" data-arg="${z.id}">${E(z.name)}</button>`).join('')}</div>
+ <div class="card"><div class="ttl"><span>작업 시간</span>${pill(src,saved?'brand':'mute')}</div><div class="cap" style="margin:4px 0 12px">30분~1시간 50분 · 버튼으로 10분씩 조정</div>
+  <div class="stepper"><button data-act="sn" data-arg="-10">−</button><b class="num">${dur(sc.n)}</b><button data-act="sn" data-arg="10">+</button></div>
+  <div class="ttl" style="margin-top:18px"><span>휴식 시간</span></div><div class="cap" style="margin:4px 0 12px">10~30분</div>
+  <div class="stepper"><button data-act="sm" data-arg="-5">−</button><b class="num">${sc.m}분</b><button data-act="sm" data-arg="5">+</button></div></div>
+ <div class="info">${I('clock','s')}<span>근무 중인 작업자는 다음 근무 시작부터 바뀐 시간표를 써요. 입력하지 않은 날은 직전 날짜 값을 써요.</span></div>
+ <button class="btn" data-act="schedSave">저장</button>
+ </div></div>`}
+function mMore(){const v=S.m.screen;
+ if(v==='records')return mRecords();
+ if(v==='zones')return mZones();
+ return `${hdr('더보기')}<div class="scroll"><div class="pad">
+ <div class="card"><div><div style="font-size:19px;font-weight:800">송유진 관리자</div><div class="cap">manager01 · 담당 구역 ${E(assignedZoneName())}</div></div></div>
+ <div class="list">
+  <button class="li" data-act="mgo" data-arg="records"><div class="av mute">${I('chart','s')}</div><div class="main"><div class="t1">근무 기록</div><div class="t2">근무 이력 · 알림 처리 이력 · CSV 저장</div></div>${I('chev','s')}</button>
+  <button class="li" data-act="mgo" data-arg="zones"><div class="av mute">${I('map','s')}</div><div class="main"><div class="t1">구역 관리</div><div class="t2">구역 ${ZONES.length}개 · 사용 중 ${ZONES.filter(z=>z.on).length}개</div></div>${I('chev','s')}</button>
+  <button class="li" data-act="managedZone"><div class="av mute">${I('pin','s')}</div><div class="main"><div class="t1">담당 구역</div><div class="t2">${E(assignedZoneName())} · 화면을 열면 처음 보이는 구역</div></div>${I('chev','s')}</button>
+ </div>
+ <div class="info">${I('bell','s')}<span style="word-break:keep-all;text-wrap:balance;letter-spacing:-0.02em">알림은 담당 구역과 상관없이<br>모든 관리자가 받아요.</span></div>
+ <div class="list"><button class="li" data-act="logout"><div class="av mute">${I('log','s')}</div><div class="main"><div class="t1">로그아웃</div></div></button></div>
+ </div></div>`}
+function referenceDateKey(){return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
+function localDateKey(ts){return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(ts));}
+function shiftDateKey(row){if(row.dateKey)return row.dateKey;const text=String(row.d||''),full=text.match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/),short=text.match(/(\d{1,2})\D+(\d{1,2})/);if(full)return `${full[1]}-${full[2].padStart(2,'0')}-${full[3].padStart(2,'0')}`;if(short)return `${referenceDateKey().slice(0,4)}-${short[1].padStart(2,'0')}-${short[2].padStart(2,'0')}`;return '';}
+function selectedPeriodRange(){const end=referenceDateKey(),days=S.m.period==='today'?1:S.m.period==='30d'?30:7,start=new Date(end+'T00:00:00Z');start.setUTCDate(start.getUTCDate()-(days-1));return {start:start.toISOString().slice(0,10),end};}
+function recordSelection(type=S.m.recTab){const {start,end}=selectedPeriodRange();const m=S.m;if(type==='shift')return shifts.filter(r=>{const d=shiftDateKey(r);return d&&d>=start&&d<=end&&(!m.recWorker||r.wid===m.recWorker)&&(!m.recZone||r.zone===m.recZone);});return alerts.filter(a=>{const d=localDateKey(a.at);return ['RESOLVED','CANCELLED','AUTO_CLEARED'].includes(a.status)&&d>=start&&d<=end&&(!m.recWorker||a.wid===m.recWorker);});}
+function periodLabel(){return {today:'오늘','7d':'최근 7일','30d':'최근 30일'}[S.m.period]||'최근 7일';}
+function selectedCSVRows(type=S.m.recTab){const rows=recordSelection(type);return type==='shift'?[['작업자','구역','근무 시작','근무 종료','휴게(분)'],...rows.map(r=>[W(r.wid).name,r.zone,r.d+' '+r.s,r.e?r.d+' '+r.e:'진행 중',r.brk])]:[['알림 번호','작업자','사유','수신','처리 단계','처리 결과','메모'],...rows.map(a=>[a.id,W(a.wid).name,REASON[a.reason].label,hm(a.at),ASTAT[a.status][0],a.result?RESULT[a.result]:'',a.note||''])];}
+
+function mRecords(){const t=S.m.recTab,rows=recordSelection();
+ return `${hdr('근무 기록','mback')}<div class="scroll"><div class="pad">
+ <div class="seg" style="margin-bottom:12px"><button class="${t==='shift'?'on':''}" data-act="rtab" data-arg="shift">근무 이력</button><button class="${t==='alert'?'on':''}" data-act="rtab" data-arg="alert">알림 처리 이력</button></div>
+ <div class="chips" style="margin-bottom:12px">${[['today','오늘'],['7d','최근 7일'],['30d','최근 30일']].map(([k,l])=>`<button class="chip ${S.m.period===k?'on':''}" data-act="period" data-arg="${k}">${l}</button>`).join('')}</div>
+ <div class="chips" style="margin-bottom:12px"><button class="chip ${!S.m.recWorker?'on':''}" data-act="recWorker" data-arg="0">전체 작업자</button>${workers.map(x=>`<button class="chip ${S.m.recWorker===x.id?'on':''}" data-act="recWorker" data-arg="${x.id}">${E(x.name)}</button>`).join('')}</div>
+ ${t==='shift'?`<div class="chips" style="margin-bottom:12px"><button class="chip ${!S.m.recZone?'on':''}" data-act="recZone" data-arg="">전체 구역</button>${[...new Set([...ZONES.map(z=>z.name),...shifts.map(s=>s.zone)])].map(z=>`<button class="chip ${S.m.recZone===z?'on':''}" data-act="recZone" data-arg="${E(z)}">${E(z)}</button>`).join('')}</div>`:''}
+ ${stateGate()}${S.dataState==='loading'?'':S.dataState==='empty'||!rows.length?`<div class="list"><div class="empty">${I('cal')}<div>조건에 맞는 기록이 없어요</div></div></div>`:t==='shift'?
+ `<div class="list">${rows.map(s=>{const w=W(s.wid);return `<div class="li"><div class="av mute">${w.name[0]}</div><div class="main"><div class="t1">${w.name} · ${E(s.zone)}</div><div class="t2">${s.d} ${s.s} ~ ${s.e||'진행 중'} · 휴게 ${dur(s.brk)}</div></div>${s.e?'':pill('진행 중','ok')}</div>`}).join('')}</div>`:
+ `<div class="list">${rows.map(a=>{const w=W(a.wid);return `<button class="li" data-act="openAlert" data-arg="${a.id}"><div class="av mute">${I(REASON[a.reason].ico,'s')}</div><div class="main"><div class="t1">${REASON[a.reason].label} · ${w.name}</div><div class="t2">${hm(a.at)} 수신 · ${a.result?RESULT[a.result]:ASTAT[a.status][0]}${a.ackBy?' · '+a.ackBy:''}</div></div></button>`}).join('')}</div>`}
+ <button class="btn ghost" data-act="csvAsk" data-arg="${t}">${I('down','s')}${t==='shift'?'근무 기록':'알림 처리 기록'} CSV 저장</button>
+ </div></div>`}
+function mZones(){return `${hdr('구역 관리','mback')}<div class="scroll"><div class="pad">
+ <div class="list">${ZONES.map(z=>`<div class="li"><div class="main"><div class="t1 editable-zone" contenteditable="plaintext-only" role="textbox" tabindex="0" aria-label="${E(z.name)} 구역 이름 수정" title="구역 이름을 눌러 수정 · Enter로 저장" data-zone-edit="${z.id}" data-original="${E(z.name)}">${E(z.name)}</div><div class="t2">${z.on?'사용 중':'사용 안 함 · 체크인에서 숨김'}</div></div><button class="toggle ${z.on?'on':''}" data-act="zoneToggle" data-arg="${z.id}"></button></div>`).join('')}</div>
+ <div class="field"><input placeholder="새 구역 이름 · 예: D동 입고" value="${E(S.m.newZone)}" maxlength="30" data-input="newZone"><button class="btn sm" data-act="zoneAdd">추가</button></div>
+ <div class="info">${I('alert','s')}<span>끈 구역은 작업자의 출근 체크인에서만 사라져요. 지난 근무 기록에는 이름이 그대로 남아요.</span></div>
+ </div></div>`}
+
+/* ================= 시트 ================= */
+function sheetHtml(){const sh=S.sheet;if(!sh)return '';
+ let inner='';
+ if(sh==='consentFull'){const doc=CONSENT_DOCS[S.consentDoc]||CONSENT_DOCS[0];inner=`<button class="consent-x" data-act="consentFullClose" aria-label="닫기">${I('x')}</button><div class="doc-scroll"><div class="consent-full-title"><h4>${doc.html||E(doc.title)}</h4></div><div class="consent-full-copy">${consentDocHtml(doc.text)}</div><button class="btn" data-act="consentAgreeDoc">${S.w.consent[S.consentDoc]?I('check','s')+'동의함 · 닫기':'동의'}</button></div>`;}
+ if(sh==='privacy')inner=`<h4>${I('lock')} 내 데이터는 어디에 있나요?</h4>
+  <div class="card flat" style="margin-top:12px"><div class="kv"><span>수집 동의</span><span>${S.w.withdrawn?'철회함':S.w.reconsent?'다시 동의 필요':S.w.consentAt+' 동의함'}</span></div></div>
+  <div class="sec">${pill('이 폰에만','ok')} 서버로 보내지 않아요</div>
+  <div class="card flat"><div class="kv"><span>심박·박동 간격·맥파 원본·피부 온도·움직임</span><span>3일 뒤 자동 삭제</span></div><div class="kv"><span>1분 요약·개인 기준선·판정 근거·근무·휴게 시각</span><span>철회·앱 삭제·과제 종료 때 삭제</span></div><div class="kv"><span>출근 체크인 답변·반응 검사 결과</span><span>철회·앱 삭제·과제 종료 때 삭제</span></div></div>
+  <div class="sec">${pill('서버로 보냄','brand')} 관리자가 볼 수 있어요</div>
+  <div class="card flat"><div class="kv"><span>상태(정상/경고)와 알림 사유</span><span></span></div><div class="kv"><span>근무 단계, 근무 기록(구역·시작·종료·휴게 합계)</span><span></span></div><div class="kv"><span>워치 착용·배터리·충전, 마지막으로 받은 시각</span><span></span></div><div class="kv"><span>알림 기록(발생·확인·처리 시각, 처리 결과·메모)</span><span></span></div><div class="kv"><span>SOS를 누른 때의 위치(위도·경도)</span><span></span></div><div class="kv"><span>계정 정보(이름·사번·아이디·전화번호·출생연도)</span><span></span></div><div class="kv"><span>등록한 워치 식별값, 알림용 기기 토큰</span><span></span></div></div>
+  <p class="cap">서버로 보낸 정보는 과제가 끝나면(최종 시연 뒤) 모두 지워요. 심박 같은 측정값은 이 폰을 떠나지 않아요. 'CSV 내보내기'를 누를 때만 이 폰의 Download 폴더에 파일로 저장돼요.</p><div class="consent-actions"><button class="btn line" data-act="consentManage">수집 동의 관리</button><button class="btn" data-act="sheetClose">알겠어요</button></div>`;
+ if(sh==='consentManage')inner=`<h4>수집 동의 관리</h4><p class="cap">개인정보·민감정보 수집 동의를 확인하고 철회할 수 있어요.</p><div class="card flat" style="margin-top:16px"><div class="kv"><span>동의 상태</span><span>${S.w.withdrawn?'철회함':'동의함'}</span></div><div class="kv"><span>최근 동의일</span><span>${S.w.consentAt||'없음'}</span></div></div><ul class="consent-effects"><li>철회하면 생체정보 수집과 안전 모니터링을 중단해요.</li><li>이 폰의 건강 설문·반응 검사·개인 기준 기록을 삭제해요.</li><li>다시 동의하기 전에는 근무를 시작할 수 없어요.</li></ul><div class="consent-actions"><button class="btn withdraw" data-act="withdrawAsk" ${S.w.withdrawn?'disabled':''}>동의 철회</button><button class="btn ghost" data-act="sheetClose">닫기</button></div>`;
+ if(sh==='withdrawConfirm')inner=`<h4>수집 동의를 철회할까요?</h4><p class="cap">개인정보·민감정보 수집 동의를 철회하고, 이 폰의 생체·건강 기록을 삭제해요. 철회 후 로그인 화면으로 이동해요.</p>${S.w.phase==='work'||S.w.screen==='breath'?'<div class="info" style="margin-top:14px">'+I('clock','s')+'<span>현재 근무를 먼저 종료한 뒤 동의를 철회해요.</span></div>':''}${S.w.sos&&S.w.sos.stage<3?'<div class="info" style="margin-top:14px">'+I('alert','s')+'<span>진행 중인 SOS 요청은 취소하지 않아요. 관리자 대응은 계속돼요.</span></div>':''}<p class="cap" style="margin-top:14px">관리자에게 이미 전달된 근무·알림 기록은 이 버튼으로 삭제되지 않아요.</p><div class="consent-actions"><button class="btn withdraw" data-act="withdrawDo">${S.w.phase==='work'||S.w.screen==='breath'?'근무 종료 후 동의 철회':'동의 철회하기'}</button><button class="btn ghost" data-act="consentManage">돌아가기</button></div>`;
+ if(sh==='baseline'){const pp=personalPct();inner=`<h4>쓸수록 나에게 맞춰져요</h4><p class="cap">판정할 수 있는 휴식이 ${LEARN_N}번 쌓이면 내 몸 기준으로 회복을 판정해요. 그전(학습 중)에는 회복 판정을 기록만 하고, 최소 안전선·맥박 신호 소실·SOS·기기 상태만 알려요.</p>
+  <div class="card flat" style="margin-top:16px"><div class="between" style="font-size:14px;font-weight:700"><span>${pp.learning?'기준선 학습 중':'학습 끝'}</span><span style="color:var(--brand)">${Math.min(pp.c,LEARN_N)} / ${LEARN_N}번</span></div>
+  <div style="height:12px;border-radius:6px;background:var(--line);margin-top:10px;overflow:hidden"><div style="width:${pp.pct}%;height:100%;background:var(--brand)"></div></div>
+  <div class="steps" style="margin-top:18px">${[[0,'시작'],[LEARN_N/2,'절반'],[LEARN_N,'학습 끝']].map(([k,l])=>`<div class="${pp.c>=k?'on':''}"><i></i>${l}<br><span style="font-weight:500">${k}번</span></div>`).join('')}</div></div>
+  <p class="cap">휴식 미확인·신호 보류·부하 미달인 휴식은 세지 않고, 기본 안전 감시 알림이 난 날의 휴식도 빼요. ${LEARN_N}번은 임시 값이에요.</p><button class="btn" style="margin-top:16px" data-act="sheetClose">확인</button>`}
+ if(sh==='endWork')inner=`<h4>근무를 종료할까요?</h4><p class="cap">근무를 종료하면 워치 측정이 멈추고, 워치를 벗어도 관리자에게 알리지 않아요.</p><div style="display:flex;gap:8px;margin-top:20px"><button class="btn ghost" data-act="sheetClose">취소</button><button class="btn" data-act="endWorkDo">종료</button></div>`;
+ if(sh==='sosCancel')inner=`<h4>SOS 요청을 취소할까요?</h4><p class="cap">관리자에게 "작업자 취소"로 알리고 기록에 남겨요. 실제로 도움이 필요하면 취소하지 마세요.</p><div style="display:flex;gap:8px;margin-top:20px"><button class="btn ghost" data-act="sheetClose">계속 요청</button><button class="btn sos" data-act="sosCancelDo">SOS 취소</button></div>`;
+ if(sh==='resolve')inner=`<h4>어떻게 처리했나요?</h4>${Object.entries(RESULT).map(([k,l])=>`<button class="opt ${S.m.result===k?'on':''}" data-act="pickResult" data-arg="${k}"><span class="rad"></span>${l}</button>`).join('')}
+  <textarea class="memo" placeholder="확인한 상황과 조치 내용을 남겨 주세요 (필수)" maxlength="255" data-input="memo">${E(S.m.memo)}</textarea><p class="cap" style="margin-top:6px;font-size:12px">메모는 꼭 남겨요 · 255자까지 · <span id="memoLen">${S.m.memo.length}</span>/255</p><button class="btn" id="resolveBtn" style="margin-top:10px" data-act="resolveDo" ${S.m.result&&S.m.memo.trim()?'':'disabled'}>대응 완료</button>`;
+ if(sh==='watchNeed'){const w=S.w;const items=[w.otherWatch?['등록되지 않은 워치가 연결돼 있어요','내 정보 → 워치 다시 등록']:null,!w.watchConn?['워치가 연결되어 있지 않아요','워치를 폰 가까이 두고 블루투스를 켜 주세요']:null,w.offWrist?['워치를 차고 있지 않아요','손목에 단단히 차 주세요']:null].filter(Boolean);
+  inner=`<h4>${I('watch')} 워치를 확인해 주세요</h4><p class="cap" style="margin-bottom:12px">근무를 시작하려면 등록한 워치가 연결되고 손목에 차여 있어야 해요.</p><div class="card flat">${items.map(([a,b])=>`<div class="kv"><span>${a}</span><span style="font-weight:500">${b}</span></div>`).join('')}</div><button class="btn" style="margin-top:16px" data-act="sheetClose">확인</button>`}
+ if(sh==='vitalsCsv')inner=`<h4>CSV 내보내기</h4><p class="cap" style="margin-bottom:14px">고른 날짜의 측정값을 이 폰의 Download 폴더에 저장해요. 원본은 3일만 보관해요.</p>${['11월 14일 (오늘)','11월 13일','11월 12일'].map((l,i)=>`<button class="opt" data-act="vitalsCsvDo" data-arg="${14-i}"><span class="rad"></span>${l}</button>`).join('')}<div class="err" style="margin-top:14px">${I('alert','s')}<span>생체 데이터예요. 팀 분석 외에는 쓰지 말고, 저장소에 올리지 마세요.</span></div>`;
+ if(sh==='collect'){const c=S.w.collect||(S.w.collect={block:null,wrist:'왼쪽',memos:0});inner=`<h4>수집 기록</h4><p class="cap" style="margin-bottom:14px">실험 중 활동 구간을 남겨요. CSV의 label_block · memo · wrist 열로 들어가요.</p>
+  <div class="card flat"><div class="kv"><span>진행 중인 블록</span><span>${c.block||'없음'}</span></div><div class="kv"><span>착용 손목</span><span>${c.wrist}</span></div><div class="kv"><span>오늘 메모</span><span>${c.memos}개</span></div></div>
+  <div style="display:flex;gap:8px;margin-top:12px"><button class="btn ${c.block?'ghost':''}" data-act="collectBlock">${c.block?'블록 끝내기':'블록 시작'}</button><button class="btn ghost" data-act="collectMemo">메모 남기기</button></div>
+  <button class="btn line" style="margin-top:8px" data-act="collectWrist">손목 바꾸기 (${c.wrist==='왼쪽'?'오른쪽':'왼쪽'}으로)</button><button class="btn ghost" style="margin-top:8px" data-act="sheetClose">닫기</button>`}
+ if(sh&&sh.startsWith('csv'))inner=`<h4>CSV로 저장할까요?</h4><p class="cap">${periodLabel()} · ${recordSelection(sh==='csv-shift'?'shift':'alert').length}건의 ${sh==='csv-shift'?'근무 기록':'알림 처리 기록'}을 휴대폰 Download 폴더에 저장해요.</p><div class="err" style="margin-top:14px">${I('alert','s')}<span>작업자 이름이 들어 있어요. 팀 밖으로 보내지 말고 과제가 끝나면 지워 주세요.</span></div><div style="display:flex;gap:8px"><button class="btn ghost" data-act="sheetClose">취소</button><button class="btn" data-act="csvDo" data-arg="${sh}">저장</button></div>`;
+ if(sh==='managedZone')inner=`<h4>담당 구역</h4><p class="cap" style="margin-bottom:14px">관리자 화면을 열 때 처음 보이는 구역이에요.</p>${[{id:0,name:'없음 (전체 구역)'},...ZONES.filter(z=>z.on)].map(z=>`<button class="opt ${S.m.managedZone===z.id?'on':''}" data-act="assignZone" data-arg="${z.id}"><span class="rad"></span>${E(z.name)}</button>`).join('')}`;
+ return `<div class="sheetbg" data-act="sheetBg"><section class="sheet${sh==='consentFull'?' doc':''}" data-stop="1" role="dialog" aria-modal="true" aria-label="${sh==='consentFull'?(CONSENT_DOCS[S.consentDoc]||CONSENT_DOCS[0]).title:sh==='consentManage'?'수집 동의 관리':sh==='withdrawConfirm'?'동의 철회 확인':'상세 안내'}" tabindex="-1"><div class="grab"></div>${inner}</section></div>`;
+}
+
+/* ================= 워치 ================= */
+function watchHtml(){
+ if(S.role!=='worker')return mgrWatch();
+ const w=S.w;let inner;
+ if(w.withdrawn){inner=`<div class="wface"><div class="s">수집 동의 철회</div><div style="font-size:22px;font-weight:700;margin-top:10px">측정 중단</div></div>`}
+ else if(S.overlay==='cancel'&&w.cdResult!=='sent'){inner=`<div class="wface warn"><svg width="220" height="220" style="position:absolute;transform:rotate(-90deg)"><circle cx="110" cy="110" r="102" stroke="#4A3210" stroke-width="8" fill="none"/><circle id="wring" cx="110" cy="110" r="102" stroke="#F79009" stroke-width="8" fill="none" stroke-linecap="round" stroke-dasharray="641" stroke-dashoffset="${641*(1-w.cd/10)}"/></svg><div style="font-size:14px;color:#FEC84B;font-weight:700">회복이 느려요</div><div style="font-size:46px;font-weight:800;line-height:1.1" id="wnum" class="num">${Math.ceil(w.cd)}</div><button class="wbtn" data-act="cdOk">괜찮아요</button></div>`}
+ else if(w.sos&&w.sos.stage===2){inner=`<div class="wface"><div style="color:#32D583">${I('check','l')}</div><div style="font-weight:800;font-size:17px;margin-top:6px">관리자가<br>확인했어요</div></div>`}
+ else if(w.phase==='work'){const v=vitals();inner=`<div class="wface"><div class="s" style="display:flex;gap:5px;align-items:center"><span style="width:7px;height:7px;border-radius:50%;background:#32D583"></span>측정 중</div><div class="t num">${clock(START+w.t)}</div><div class="s">${PHASEK[curPhase()]}${v?' · ♥ '+v.hr:''}</div></div>`}
+ else inner=`<div class="wface"><div class="t num">${w.phase==='off'?clock(START+w.t):'07:55'}</div><div class="s">${w.phase==='off'?'근무 종료 · 측정 꺼짐':'근무 시작 전'}</div></div>`;
+ return `<div class="watch-label">작업자 워치</div><div class="watch">${inner}</div><div class="cap" style="max-width:240px;text-align:center;font-weight:500">10초 알림은 폰과 워치에 함께 떠요. 어느 쪽에서 눌러도 같이 닫혀요.</div>${mgrWatch()}`;
+}
+function mgrWatch(){const p=S.push;return `<div class="watch-label" style="margin-top:14px">관리자 워치</div><div class="watch ${p?'buzz':''}"><div class="wface">${p?`<div class="watch-push"><div style="color:${p.sos?'#F97066':'#FDB022'}">${I('bell','l')}</div><b>${E(p.title)}</b><div class="s">진동 알림 · ${E(p.body.split(' · ')[0])}</div>${alerts.find(a=>a.id===p.id)?.status==='OPEN'?`<button class="wbtn blue" data-act="watchAck" data-arg="${p.id}">확인</button>`:''}</div>`:`<div class="t num">${hm(Date.now())}</div><div class="s">알림 대기 중</div>`}</div></div><div class="cap" style="max-width:240px;text-align:center;font-weight:500">측정 없이 진동 알림만 받아요.${p?'':'<br>작업자 쪽에서 알림이 생기면 여기서 진동해요.'}</div>`;}
+
+/* ================= 시연 패널 ================= */
+function panelHtml(){const w=S.w;
+ const wj=[['login','로그인'],['pw','비밀번호 변경'],['consent','수집 동의'],['permissions','앱 권한'],['watch','워치 등록'],['home','홈'],['checkin','출근 체크인'],['breath','숨 고르기'],['records','내 기록'],['me','내 정보']];
+ const mj=[['dash','현황'],['alerts','알림'],['detail','알림 상세'],['workers','작업자'],['worker','작업자 상세'],['sched','시간표'],['records','근무 기록'],['zones','구역 관리']];
+ return `<h1>SAFE SHIFT</h1><p class="tag">눌러 볼 수 있는 프로토타입 · 가짜 데이터<br>작업자와 관리자는 같은 데이터를 봐요.</p><p class="note">동의 철회 선택은 이 브라우저에 저장돼요. 실제 서버·워치와 연결되지 않은 화면 체험이에요.</p>
+ <h3>역할</h3><div class="seg"><button class="${S.role==='worker'?'on':''}" data-act="role" data-arg="worker">작업자</button><button class="${S.role==='manager'?'on':''}" data-act="role" data-arg="manager">관리자</button></div>
+ <h3>화면 바로가기</h3><div class="jump">${(S.role==='worker'?wj:mj).map(([k,l])=>`<button data-act="jump" data-arg="${k}">${l}</button>`).join('')}</div>
+ <h3>근무 시간 흐름</h3>
+ <div class="timebox"><span>${w.phase==='work'?PHASEK[curPhase()]:PHASEK[w.phase]}</span><b>${w.phase==='before'?'시작 전':clock(START+w.t)}</b></div>
+ <input type="range" class="slider" min="0" max="${DAY_END}" value="${w.t}" data-act="slider" ${w.phase!=='work'?'disabled':''}>
+ <div style="display:flex;gap:6px;margin-top:6px">${[['+10분',10],['+1시간',60],['다음 휴식 끝',-1]].map(([l,v])=>`<button class="chip" style="font-size:12.5px;padding:6px 10px" data-act="tplus" data-arg="${v}" ${w.phase!=='work'?'disabled':''}>${l}</button>`).join('')}</div>
+ ${w.phase!=='work'?`<p class="note">홈에서 출근 체크인을 하면 움직여요. <button style="color:var(--brand);font-weight:700" data-act="quickStart">바로 근무 시작</button></p>`:''}
+ <h3>상황 만들기</h3>
+ <button class="pbtn" data-act="evVital"><span class="dot" style="background:var(--warn)"></span>생체 이상 감지 → 10초 화면</button>
+ ${personalPct().learning?`<p class="note">시연에서는 기준선 학습 중(${personalPct().c}/${LEARN_N})이어도 생체 이상 흐름을 볼 수 있게 했어요. 실제로는 학습이 끝난 뒤 휴식 회복 판정으로 알려요.</p>`:''}
+ <button class="pbtn" data-act="evWrist"><span class="dot" style="background:var(--warn)"></span>워치 ${w.offWrist?'다시 차기':'벗기'}</button>
+ <button class="pbtn" data-act="evBat"><span class="dot" style="background:var(--warn)"></span>배터리 ${w.lowBat?'충전하기':'8%로 떨어뜨리기'}</button>
+ <button class="pbtn" data-act="evConn"><span class="dot" style="background:var(--warn)"></span>워치 연결 ${w.watchConn?'끊기':'되살리기'}</button>
+ <button class="pbtn" data-act="evHold"><span class="dot" style="background:var(--warn)"></span>판정 휴식 품질 보류 (연속 ${w.holdStreak}번)</button>
+ ${w.holdStreak?`<button class="pbtn" data-act="evHoldClear"><span class="dot" style="background:var(--ok)"></span>다시 차고 1분 신호 양호</button>`:''}
+ <p class="note">SOS는 작업자 홈 아래 버튼을 3초 동안 누르세요.</p>
+ <h3>근무 전에 시험</h3>
+ <button class="pbtn" data-act="evReconsent"><span class="dot" style="background:var(--brand)"></span>서버에서 동의 풀기 (다시 동의)</button>
+ <button class="pbtn" data-act="evOther"><span class="dot" style="background:var(--brand)"></span>등록 안 된 워치 ${w.otherWatch?'떼기':'연결'}</button>
+ <h3>관리자</h3>
+ <button class="pbtn" data-act="evRenotify"><span class="dot" style="background:var(--warn)"></span>확인하지 않은 알림 재알림</button>
+ <p class="note">강태호(C동 출고)는 폰 하트비트가 끊겨 서버가 '폰 연결 끊김'으로 표시한 예시예요.</p>
+ <h3>화면 상태 (관리자 목록·SOS)</h3>
+ <div class="seg">${[['normal','정상'],['loading','로딩'],['empty','빈 상태'],['error','오류']].map(([k,l])=>`<button style="font-size:12.5px" class="${S.dataState===k?'on':''}" data-act="dstate" data-arg="${k}">${l}</button>`).join('')}</div>
+ <p class="note">${{normal:'평소 화면이에요.',loading:'서버에서 데이터를 받는 중일 때 보이는 회색 자리 표시(스켈레톤)를 보여 줘요.',empty:'표시할 데이터가 하나도 없을 때의 안내 화면을 보여 줘요.',error:'서버에 연결할 수 없을 때의 경고 문구를 보여 줘요. 작업자 SOS 화면에서는 "다시 보내는 중" 안내가 떠요.'}[S.dataState]}<br><b>적용되는 곳:</b> 관리자 현황·알림·작업자·근무 기록 화면${S.role==='worker'?' (지금은 작업자 화면이라 바뀌는 게 없어요. 위 역할에서 관리자를 눌러 확인하세요)':''}</p>
+ <h3>테마</h3><div class="seg"><button class="${!S.dark?'on':''}" data-act="dark" data-arg="0">라이트</button><button class="${S.dark?'on':''}" data-act="dark" data-arg="1">다크</button></div>
+ <p class="note" style="margin-top:16px">시그니처: ① 회복 리듬 바 ② 나를 지키는 10초 ③ 나를 알아가는 중 ④ 내 폰에만 저장 ⑤ 30초 출근 체크인</p>`;
+}
+
+/* ================= 렌더 ================= */
+const $=id=>document.getElementById(id);
+function render(){
+ document.documentElement.classList.toggle('dark',S.dark);
+ const sc=$('screen');const prev=sc.querySelector('.scroll');const st=prev?prev.scrollTop:0;const key=S.role+(S.role==='worker'?S.w.screen+S.w.tab:S.m.screen+S.m.tab);
+ let body='';
+ if(S.role==='worker'){const w=S.w;
+  if(w.screen==='login')body=sbar()+wLogin();
+  else if(w.screen==='pw')body=sbar()+wPw();
+  else if(w.screen==='consent')body=sbar()+wConsent();
+  else if(w.screen==='permissions')body=sbar()+wPermissions();
+  else if(w.screen==='watch')body=sbar()+wWatch();
+  else if(w.screen==='checkin')body=sbar()+wCheckin();
+  else if(w.screen==='breath')body=sbar()+wBreath();
+  else if(w.screen==='reaction')body=sbar()+wReaction();
+  else body=sbar()+(w.tab==='home'?wHome():w.tab==='records'?wRecords():wMe())+wTabs();
+  if(S.overlay==='cancel')body+=ovCancel();
+  if(S.overlay==='sos')body+=ovSos();
+ }else{const m=S.m;
+  if(m.screen==='login')body=sbar()+wLogin();
+  else{let v;
+   if(m.screen==='detail')v=mAlertDetail();else if(m.screen==='worker')v=mWorker();
+   else if(m.tab==='dash')v=mDash();else if(m.tab==='alerts')v=mAlerts();else if(m.tab==='workers')v=mWorkers();else if(m.tab==='sched')v=mSched();else v=mMore();
+   body=sbar()+v+mTabs();}
+ }
+ body+=sheetHtml();
+ if(S.toast)body+=`<div class="toast">${S.toast}</div>`;
+ if(S.push&&S.role==='manager')body+=`<div class="push ${S.push.sos?'sos':''}" data-act="openAlert" data-arg="${S.push.id}"><div class="ap">${S.push.sos?'SOS':'SS'}</div><div style="flex:1;min-width:0"><div style="font-weight:800;font-size:15px">${E(S.push.title)}</div><div class="cap">${E(S.push.body)}</div></div><span class="cap">지금</span></div>`;
+ if(S.wpush&&S.role==='worker')body+=`<div class="push" data-act="${S.wpush.act}"><div class="ap">SS</div><div style="flex:1;min-width:0"><div style="font-weight:800;font-size:15px">${E(S.wpush.title)}</div><div class="cap">${E(S.wpush.body)}</div></div><span class="cap">지금</span></div>`;
+ sc.innerHTML=body;
+ const nsc=sc.querySelector('.scroll');if(nsc&&render.lastKey===key)nsc.scrollTop=st;render.lastKey=key;
+ $('panel').innerHTML=panelHtml();
+ $('watchwrap').innerHTML=watchHtml();
+ bindSos();bindSwipe();
+ if(['consentFull','consentManage','withdrawConfirm'].includes(S.sheet)){sc.querySelectorAll(':scope > :not(.sheetbg):not(.toast)').forEach(el=>el.inert=true);sc.querySelector('.sheet')?.focus({preventScroll:true});}
+}
+let toastT;function toast(m){S.toast=m;render();clearTimeout(toastT);toastT=setTimeout(()=>{S.toast=null;render()},2200)}
+let wpushT;function wpush(p){S.wpush=p;clearTimeout(wpushT);wpushT=setTimeout(()=>{S.wpush=null;render()},8000)}
+let pushT;function push(a,again=false){const r=REASON[a.reason],w=W(a.wid);S.push={id:a.id,title:`${again?'다시 알림 · ':''}${r.label} · ${w.name}`,body:`${w.zone} · 눌러서 확인하기`,sos:a.reason==='SOS'};clearTimeout(pushT);pushT=setTimeout(()=>{S.push=null;render()},15000)}
+function newAlert(reason,extra={}){const me=meWorker();const a={id:++alertSeq,wid:1,reason,at:Date.now(),status:'OPEN',zoneId:me.zoneId,zoneSnapshot:me.zone,...extra};alerts.unshift(a);push(a);return a}
+
+function withdrawConsent(){
+ const w=S.w;if(w.withdrawn)return;
+ if(!saveConsentChoice(true,'')){toast('동의 철회를 저장하지 못했어요. 브라우저 저장 설정을 확인한 뒤 다시 시도해 주세요.');return;}
+ clearTimeout(rtT);clearInterval(breathI);stopCountdown();
+ if(w.phase==='work'){const active=shifts.find(x=>x.wid===1&&!x.e),end=clock(START+w.t),brk=day().filter(x=>x.type==='rest'||x.type==='lunch').reduce((sum,x)=>sum+Math.max(0,Math.min(w.t,x.e)-x.s),0);if(active){active.e=end;active.brk=brk;}else shifts.unshift({wid:1,zone:w.zone||'A동 상차',d:new Date().toLocaleDateString('ko-KR',{month:'2-digit',day:'2-digit'}),s:'08:00',e:end,brk});}
+ Object.assign(w,{withdrawn:true,consentAt:'',consent:[false,false],onboarded:false,phase:'off',ck:{},ckStep:0,rt:null,reaction:[],reactionBackup:null,restRes:{},prevRests:0,cancelLog:[],vital:false,vitalRest:null,cd:null,cdResult:null,breathLeft:0,screen:'login',tab:'home'});
+ S.sheet=null;S.overlay=null;toast('동의를 철회했어요. 측정을 중단하고 이 폰의 건강 기록을 삭제했어요.');
+}
+
+/* ================= 동작 ================= */
+const A={
+ role(v){if(v!=='worker')leaveReaction();S.role=v;const lid=v==='worker'?'worker01':'manager01';S.login={id:lid,password:S.pw[lid],show:false,error:''};S.sheet=null;if(v==='manager'&&S.m.screen==='login'){} render()},
+ dark(v){S.dark=v==='1';render()},
+ dstate(v){S.dataState=v;if(v!=='error'&&S.w.sos&&S.w.sos.stage===0){const a=alerts.find(x=>x.id===S.w.sos.aid);if(a){S.w.sos.tries=0;trySendSos(a);}}if(S.role==='manager'&&!['dash','alerts','workers','records'].includes(S.m.screen)&&S.m.screen!=='login'){S.m.tab='dash';S.m.screen='dash';}render()},
+ jump(k){if(S.w.screen==='reaction')leaveReaction();if(S.role==='worker'){const w=S.w;if(['login','pw','consent','permissions','watch','checkin','breath'].includes(k)){w.screen=k;if(k==='pw')w.pwMode='first';if(k==='watch')w.watchMode='first';if(k==='checkin'){w.ckStep=0}if(k==='breath'){w.breathLeft=120;startBreath()}}else{w.screen='main';w.tab=k}}
+  else{const m=S.m;if(k==='detail'){m.sel=alerts[0].id;m.screen='detail'}else if(k==='worker'){m.selWorker=5;m.screen='worker'}else if(k==='records'||k==='zones'){m.tab='more';m.screen=k}else{m.tab=k;m.screen=k}}
+  S.overlay=null;render()},
+ login(){const l=S.login;l.error='';const inputId=document.getElementById('login-id'),inputPass=document.getElementById('login-password');if(inputId)l.id=inputId.value;if(inputPass)l.password=inputPass.value;const id=l.id.trim();if(!id||!l.password){l.error=!id&&!l.password?'아이디와 비밀번호를 입력해 주세요.':!id?'아이디를 입력해 주세요.':'비밀번호를 입력해 주세요.';render();return;}const roles={worker01:'worker',manager01:'manager'};if(!roles[id]||l.password!==S.pw[id]){l.error='아이디 또는 비밀번호를 확인해 주세요.';render();return;}S.role=roles[id];S.sheet=null;if(S.role==='worker'){S.w.screen=S.w.withdrawn||(S.w.reconsent&&S.w.onboarded)?'consent':S.w.onboarded?'main':'pw';}else{S.m.screen='dash';S.m.tab='dash';S.m.zoneSel=S.m.managedZone;}render()},
+ toggleLoginPassword(){S.login.show=!S.login.show;render()},
+ grantPermission(k){if(PERMISSIONS.some(p=>p[0]===k)){S.w.permissions[k]=true;render()}},
+ openPermissions(){S.w.permissionReturn='me';S.w.screen='permissions';render()},
+ permissionsBack(){S.w.screen='main';S.w.tab='me';render()},
+ permissionsNext(){if(!permissionsReady())return;S.w.screen=S.w.permissionReturn==='onboarding'?'watch':'main';if(S.w.permissionReturn!=='onboarding')S.w.tab='me';render()},
+ logout(){leaveReaction();S.sheet=null;if(S.role==='worker'){S.w.screen='login'}else S.m.screen='login';render()},
+ pwFill(){const w=S.w,np=S.pw.worker01==='safe2026a'?'safe2026b':'safe2026a';if(w.pwMode==='change')w.pwdCur=S.pw.worker01;w.pwd=np;w.pwd2=np;render()},
+ pwDone(){const w=S.w;S.pw.worker01=w.pwd;if(S.login.id==='worker01')S.login.password=w.pwd;const change=w.pwMode==='change';w.pwd='';w.pwd2='';w.pwdCur='';if(change){w.pwMode='first';w.screen='main';w.tab='me';toast('비밀번호를 바꿨어요. 다음 로그인부터 새 비밀번호를 써요.');}else{w.screen='consent';render()}},
+ openPwChange(){const w=S.w;w.pwMode='change';w.pwd='';w.pwd2='';w.pwdCur='';w.screen='pw';render()},
+ pwBack(){const w=S.w;w.pwMode='first';w.pwd='';w.pwd2='';w.pwdCur='';w.screen='main';w.tab='me';render()},
+ openWatchReg(){S.w.watchMode='re';S.w.screen='watch';render()},
+ watchBack(){S.w.watchMode='first';S.w.screen='main';S.w.tab='me';render()},
+ consent(i){S.w.consent[i]=!S.w.consent[i];render()},
+ consentFull(i){S.consentDoc=Number(i)===1?1:0;S.sheet='consentFull';render()},
+ consentAgreeDoc(){S.w.consent[S.consentDoc]=true;A.consentFullClose();},
+ consentFullClose(){S.sheet=null;render();document.querySelectorAll('.consent-read')[S.consentDoc]?.focus({preventScroll:true});},
+ consentDone(){if(!S.w.consent.every(Boolean))return;const at=new Date().toLocaleDateString('ko-KR',{year:'numeric',month:'long',day:'numeric'});if(!saveConsentChoice(false,at)){toast('동의 내용을 저장하지 못했어요. 다시 시도해 주세요.');return;}const again=S.w.reconsent&&S.w.onboarded;S.w.withdrawn=false;S.w.reconsent=false;S.wpush=null;S.w.consentAt=at;if(again){S.w.screen='main';S.w.tab='home';toast('다시 동의했어요 · 워치 데이터 저장을 다시 시작해요');return}S.w.permissionReturn='onboarding';S.w.screen='permissions';render()},
+ watchDone(){const w=S.w,re=w.watchMode==='re';if(w.otherWatch){w.watchName=OTHER_WATCH;w.otherWatch=false}w.onboarded=true;w.watchMode='first';w.screen='main';w.tab=re?'me':'home';if(re){w.watchConn=true;reconcileDeviceAlerts();}toast(re?'워치를 다시 등록했어요':'워치를 등록했어요');},
+ toast(m){toast(m)},
+ wtab(k){S.w.screen='main';S.w.tab=k;render()},
+ privacy(){S.sheet='privacy';render()},
+ consentManage(){S.sheet='consentManage';render()},
+ withdrawAsk(){S.sheet='withdrawConfirm';render()},
+ withdrawDo(){withdrawConsent()},
+ openReaction(){const w=S.w;if(w.withdrawn){toast('먼저 수집 동의에 다시 동의해 주세요.');return;}clearTimeout(rtT);w.reactionReturn=w.tab;w.reactionBackup=[...w.reaction];w.reaction=[];w.rt=null;w.screen='reaction';S.sheet=null;render()},
+ reactionBack(){leaveReaction();render()},
+ reactionAgain(){clearTimeout(rtT);S.w.reaction=[];S.w.rt=null;render()},
+ baseline(){S.sheet='baseline';render()},
+ sheetClose(){S.sheet=null;render()},
+ sheetBg(_,e){if(e.target.closest('[data-stop]'))return;S.sheet=null;render()},
+ startCheckin(){const w=S.w;if(w.withdrawn){w.screen='consent';render();return;}
+  if(w.reconsent){toast('다시 동의해야 근무를 시작할 수 있어요');A.reconsentGo();return}
+  if(w.otherWatch||!w.watchConn||w.offWrist){S.sheet='watchNeed';render();return}
+ S.w.screen='checkin';S.w.ckStep=0;S.w.ck={};S.w.rt=null;S.w.reaction=[];render()},
+ ckPick(v){const st=ckSteps()[S.w.ckStep];S.w.ck[st.key]=v;render();setTimeout(()=>{S.w.ckStep++;render()},180)},
+ ckMulti(v){const st=ckSteps()[S.w.ckStep];let sel=S.w.ck[st.key]||[];if(v==='없음')sel=sel.includes('없음')?[]:['없음'];else{sel=sel.filter(x=>x!=='없음');sel=sel.includes(v)?sel.filter(x=>x!==v):[...sel,v]}S.w.ck[st.key]=sel;render()},
+ ckNext(){S.w.ckStep++;render()},
+ ckBack(){if(S.w.ckStep>0){S.w.ckStep--;render()}else A.ckClose()},
+ ckClose(){S.w.screen='main';S.w.tab='home';render()},
+ rtStart(){S.w.rt={state:'wait'};render();schedRt()},
+ rtTap(){const r=S.w.rt;if(!r)return;if(r.state==='go'){S.w.reaction.push(Math.round(performance.now()-r.go));if(S.w.reaction.length>=3){S.w.rt={state:'done'};render()}else{S.w.rt={state:'wait'};render();schedRt()}}
+  else if(r.state==='wait'){clearTimeout(rtT);S.w.rt={state:'early'};render()}else if(r.state==='early'){S.w.rt={state:'wait'};render();schedRt()}},
+ ckFinish(){const w=S.w;w.zone=w.ck.zone;w.zoneId=ZONES.find(z=>z.name===w.zone)?.id||0;w.screen='breath';w.breathLeft=120;render();startBreath()},
+ breathSkip(){finishBreath()},
+ quickStart(){if(S.w.withdrawn){S.w.screen='consent';render();return;}const w=S.w;w.onboarded=true;w.zone=w.zone||zoneById(w.zoneId||1)?.name||ZONES.find(z=>z.on)?.name||'구역 미지정';w.zoneId=ZONES.find(z=>z.name===w.zone)?.id||w.zoneId||1;w.phase='work';w.t=2;w.screen='main';w.tab='home';render()},
+ endWork(){S.sheet='endWork';render()},
+ endWorkDo(){S.sheet=null;S.w.t=Math.max(S.w.t,0);settleRests();S.w.phase='off';S.w.vital=false;render()},
+ resetDay(){Object.assign(S.w,{phase:'before',t:0,restRes:{},vital:false,vitalRest:null,offWrist:false,lowBat:false,watchConn:true,sos:null,holdStreak:0,measPoor:false,prevRests:S.w.prevRests+Object.values(S.w.restRes).filter(v=>v==='ok').length});render()},
+ slider(){},
+ tplus(v){const w=S.w;v=+v;if(v===-1){const nx=day().filter(s=>s.type==='rest').find(s=>s.e>w.t);w.t=nx?nx.e:DAY_END}else w.t=Math.min(DAY_END,w.t+v);tick()},
+ evVital(){const w=S.w;if(w.phase!=='work'){A.quickStart()}const cur=segAt(w.t);w.vitalRest=cur&&cur.type==='rest'?cur.idx:(day().filter(s=>s.type==='rest').find(s=>s.e<=w.t)||{}).idx;startCountdown()},
+ evWrist(){const w=S.w;w.offWrist=!w.offWrist;reconcileDeviceAlerts();if(w.offWrist&&isDeviceQuiet())toast(isRewearGrace()?'점심 종료 후 5분간 재착용을 기다려요.':'점심시간에는 미착용을 알리지 않아요.');else render()},
+ evBat(){const w=S.w;w.lowBat=!w.lowBat;w.charging=!w.lowBat;reconcileDeviceAlerts();render()},
+ evConn(){S.w.watchConn=!S.w.watchConn;reconcileDeviceAlerts();render()},
+ cdOk(){stopCountdown();const w=S.w;w.cancelLog.unshift(clock(START+w.t));if(w.vitalRest!=null)w.restRes[w.vitalRest]=w.restRes[w.vitalRest]||'ok';w.vitalRest=null;S.overlay=null;toast('괜찮다고 기록했어요 · 관리자에게 보내지 않아요')},
+ cdHelp(){stopCountdown();sendVital()},
+ cdClose(){S.overlay=null;S.w.cdResult=null;render()},
+ openSos(){S.overlay='sos';render()},
+ closeSos(){S.overlay=null;if(S.w.sos&&S.w.sos.stage>=3)S.w.sos=null;render()},
+ sosCancelAsk(){S.sheet='sosCancel';render()},
+ sosCancelDo(){const s=S.w.sos;const a=alerts.find(x=>x.id===s.aid);if(a&&a.status!=='RESOLVED'){a.status='CANCELLED';S.push={id:a.id,title:'SOS 취소 · 김현장',body:'작업자가 잘못 누른 요청이에요',sos:false}}S.w.sos=null;S.sheet=null;S.overlay=null;toast('SOS 요청을 취소했어요')},
+ mtab(k){S.m.tab=k;S.m.screen=k;render()},
+ mgo(k){S.m.screen=k;render()},
+ mback(){const m=S.m;if(m.screen==='records'||m.screen==='zones'){m.screen='more'}else m.screen=m.tab;render()},
+ mzone(v){S.m.zoneSel=+v;render()},
+ afilter(v){S.m.alertFilter=v;render()},
+ wfilter(v){S.m.workerFilter=v;render()},
+ openAlert(id){if(S.role!=='manager'){S.role='manager';S.m.screen==='login'&&(S.m.tab='alerts')}S.push=null;S.m.sel=+id;S.m.screen='detail';render()},
+ openWorker(id){S.m.selWorker=+id;S.m.screen='worker';render()},
+ ackAlert(id){ack(+id);toast('확인했어요 · 작업자 폰에 알렸어요')},
+ resolveAsk(id){S.m.sel=+id;S.m.result=null;S.m.memo='';S.sheet='resolve';render()},
+ pickResult(k){S.m.result=k;render()},
+ resolveDo(){if(!S.m.result||!S.m.memo.trim())return;const a=alerts.find(x=>x.id===S.m.sel);a.status='RESOLVED';a.result=S.m.result;a.note=S.m.memo||'';a.ackBy=a.ackBy||'관리자 송유진';
+  if(a.wid===1&&a.reason==='SOS'&&S.w.sos){S.w.sos.stage=3}
+  if(a.wid===1&&a.reason==='VITAL_ANOMALY'){S.w.vital=false} // VITAL_RESOLVED 푸시로 작업자 폰이 사유를 닫는다(11단계)
+  S.sheet=null;toast('대응 완료로 기록했어요')},
+ sday(v){S.m.sched.day=+v;render()},szone(v){S.m.sched.zone=+v;render()},
+ sn(v){const s=S.m.sched;s.n=Math.max(30,Math.min(110,s.n+ +v));render()},
+ sm(v){const s=S.m.sched;s.m=Math.max(10,Math.min(30,s.m+ +v));render()},
+ schedSave(){const s=S.m.sched;S.m.schedSaved[`${s.day}-${E(s.zone)}`]=true;if(s.day===0&&(s.zone===0||s.zone===1)){S.w.pendingSched={n:s.n,m:s.m};if(S.w.phase!=='work'){S.w.n=s.n;S.w.m=s.m}}
+  toast(S.w.phase==='work'&&s.day===0?'저장했어요 · 근무 중인 작업자는 다음 근무부터 적용돼요':'저장했어요')},
+ rtab(v){S.m.recTab=v;render()},period(v){S.m.period=v;render()},
+ csvAsk(t){S.sheet='csv-'+t;render()},
+ csvDo(t){const type=t==='csv-shift'?'shift':'alert',rows=selectedCSVRows(type);if(rows.length<2){toast('선택한 기간에 저장할 기록이 없어요.');return;}const safe=c=>{let v=String(c??'');if(/^[=+\-@\t\r]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"';};const csv='\ufeff'+rows.map(r=>r.map(safe).join(',')).join('\r\n'),b=new Blob([csv],{type:'text/csv;charset=utf-8'}),u=URL.createObjectURL(b),l=document.createElement('a'),range=selectedPeriodRange();l.href=u;l.download=(type==='shift'?'safeshift_근무기록':'safeshift_알림처리')+'_'+range.start+'_'+range.end+'.csv';l.click();setTimeout(()=>URL.revokeObjectURL(u),1000);S.sheet=null;toast(periodLabel()+' 조회 결과를 CSV로 저장했어요.');},
+ zoneToggle(id){const z=zoneById(id);if(!z)return;const next=ZONES.map(x=>x.id===z.id?{...x,on:!x.on}:x),managed=!z.on?S.m.managedZone:S.m.managedZone===z.id?0:S.m.managedZone;if(!storeZones(next,managed))return;if(S.m.zoneSel===z.id&&z.on)S.m.zoneSel=0;toast(z.on?'구역을 껐어요':'구역을 켰어요')},
+ zoneAdd(){const n=normalizedZoneName(S.m.newZone);if(!n){toast('새 구역 이름을 입력해 주세요.');return;}if(n.length>30){toast('구역 이름은 30자 이내로 입력해 주세요.');return;}if(ZONES.some(z=>zoneNameKey(z.name)===zoneNameKey(n))){toast('같은 이름의 구역이 있어요.');return;}if(!storeZones([...ZONES,{id:Math.max(0,...ZONES.map(z=>z.id))+1,name:n,on:true}]))return;S.m.newZone='';toast('구역을 추가했어요')},
+ assignZone(id){id=Number(id);if(id!==0&&!zoneById(id)?.on)return;if(!persistManagerPrefs(ZONES,id)){toast('담당 구역을 저장하지 못했어요.');return;}S.m.managedZone=id;S.m.zoneSel=id;S.sheet=null;toast('담당 구역을 적용했어요.');},
+ managedZone(){S.sheet='managedZone';render()},
+ reconsentGo(){S.wpush=null;S.w.consent=[false,false];S.w.screen='consent';render()},
+ vitalsCsvAsk(){S.sheet='vitalsCsv';render()},
+ vitalsCsvDo(d){S.sheet=null;toast(`Download 폴더에 저장했어요 · galaxy_watch_full_2026-11-${d}_….csv`)},
+ collectOpen(){S.sheet='collect';render()},
+ collectBlock(){const c=S.w.collect;c.block=c.block?null:'계단 오르기';render()},
+ collectMemo(){S.w.collect.memos++;toast('지금 시각으로 메모를 남겼어요')},
+ collectWrist(){const c=S.w.collect;c.wrist=c.wrist==='왼쪽'?'오른쪽':'왼쪽';render()},
+ evHold(){const w=S.w;if(w.phase!=='work'){A.quickStart()}
+  if(w.offWrist){toast('미착용 중인 휴식은 세지 않아요');return}
+  w.holdStreak++;
+  if(w.holdStreak===2){wpush({title:'워치를 다시 차 주세요',body:'휴식 때 맥박 신호가 2번 연속 약했어요',act:'wpushClose'})}
+  if(w.holdStreak>=3&&!w.measPoor){w.measPoor=true;newAlert('MEASUREMENT_POOR')}
+  render()},
+ evHoldClear(){const w=S.w;w.holdStreak=0;if(w.measPoor){w.measPoor=false;alerts.filter(a=>a.wid===1&&a.reason==='MEASUREMENT_POOR'&&['OPEN','ACKNOWLEDGED'].includes(a.status)).forEach(a=>a.status='AUTO_CLEARED')}toast('신호가 좋아져 측정 불량을 닫았어요');},
+ evReconsent(){const w=S.w;if(w.phase==='work'){toast('근무 중에는 동의를 바꾸지 않아요 · 근무 전·종료 뒤에 시험해요');return}
+  if(!w.onboarded){toast('먼저 로그인하고 워치를 등록해 주세요');return}
+  w.reconsent=true;if(S.role!=='worker')S.role='worker';if(w.screen!=='login'){w.screen='main';w.tab='home'}
+  wpush({title:'다시 동의가 필요해요',body:'동의서가 바뀌었어요 · 눌러서 다시 동의하기',act:'reconsentGo'});render()},
+ evOther(){const w=S.w;if(w.phase==='work'){toast('앱을 켤 때 확인하는 경고라 근무 전·종료 뒤에 시험해요');return}w.otherWatch=!w.otherWatch;render()},
+ evRenotify(){const a=alerts.filter(x=>x.status==='OPEN').sort((x,y)=>x.at-y.at)[0];if(!a){toast('확인하지 않은 알림이 없어요');return}
+  a.renotify=(a.renotify||0)+1;if(S.role!=='manager'){leaveReaction();S.role='manager'}if(S.m.screen==='login'){S.m.screen='dash';S.m.tab='dash'}push(a,true);render()},
+ wpushClose(){S.wpush=null;render()},
+ recWorker(v){S.m.recWorker=+v;render()},
+ recZone(v){S.m.recZone=v||'';render()},
+ watchAck(id){ack(+id);S.push=null;toast('워치에서 확인했어요 · 서버에 반영했어요')}
+};
+function ack(id){const a=alerts.find(x=>x.id===id);if(!a||a.status!=='OPEN')return;a.status='ACKNOWLEDGED';a.ackBy='관리자 송유진';if(a.wid===1&&a.reason==='SOS'&&S.w.sos)S.w.sos.stage=2;render()}
+
+let rtT;function schedRt(){clearTimeout(rtT);rtT=setTimeout(()=>{if(S.role==='worker'&&(S.w.screen==='reaction'||S.w.screen==='checkin'&&ckSteps()[S.w.ckStep]?.type==='reaction')&&S.w.rt&&S.w.rt.state==='wait'){S.w.rt={state:'go',go:performance.now()};render()}},1000+Math.random()*1800)}
+let breathI;function startBreath(){clearInterval(breathI);breathI=setInterval(()=>{S.w.breathLeft=Math.max(0,S.w.breathLeft-6);if(S.w.screen!=='breath'){clearInterval(breathI);return}if(S.w.breathLeft<=0)finishBreath();else render()},500)}
+function finishBreath(){clearInterval(breathI);const w=S.w;if(w.withdrawn){w.screen='consent';render();return;}w.phase='work';w.t=2;w.screen='main';w.tab='home';if(w.pendingSched){w.n=w.pendingSched.n;w.m=w.pendingSched.m;w.pendingSched=null}toast('근무를 시작했어요 · 오늘도 안전하게');}
+let cdI;function startCountdown(){const w=S.w;w.cd=10;w.cdResult=null;S.overlay='cancel';S.sheet=null;if(S.role!=='worker'){S.role='worker'}w.screen='main';render();const t0=performance.now();clearInterval(cdI);
+ cdI=setInterval(()=>{const left=Math.max(0,10-(performance.now()-t0)/1000);w.cd=left;const n=$('cdnum');if(n){n.textContent=Math.ceil(left);const c=$('cdring').querySelectorAll('circle')[1];const C=2*Math.PI*103;c.style.strokeDashoffset=C*(1-left/10)}const wn=$('wnum');if(wn){wn.textContent=Math.ceil(left);$('wring').style.strokeDashoffset=641*(1-left/10)}if(left<=0){stopCountdown();sendVital()}},100)}
+function stopCountdown(){clearInterval(cdI)}
+function sendVital(){const w=S.w;w.vital=true;if(w.vitalRest!=null)w.restRes[w.vitalRest]='warn';w.cdResult='sent';newAlert('VITAL_ANOMALY');render()}
+function tick(){settleRests();reconcileDeviceAlerts();render()}
+
+/* 이벤트 위임 */
+document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if(!el||el.disabled)return;const act=el.dataset.act;if(act==='slider')return;
+ if(act==='sheetBg'){A.sheetBg(null,e);return}
+ if(A[act]){e.preventDefault();A[act](el.dataset.arg,e)}});
+document.addEventListener('input',e=>{const el=e.target;
+ if(el.dataset.act==='slider'){S.w.t=+el.value;settleRests();const sc=$('screen').innerHTML;render();return}
+ const k=el.dataset.input;if(!k)return;
+ if(k==='loginId'||k==='loginPassword'){const error=document.getElementById('login-error');if(error)error.hidden=true;document.querySelectorAll('#login-form input').forEach(input=>input.setAttribute('aria-invalid','false'));}
+ if(k==='pwd'||k==='pwd2'||k==='pwdCur'){S.w[k]=el.value;const pos=el.selectionStart;render();const n=document.querySelector(`[data-input="${k}"]`);n.focus();n.setSelectionRange(pos,pos)}
+ else if(k==='loginId'){S.login.id=el.value;S.login.error='';}
+ else if(k==='loginPassword'){S.login.password=el.value;S.login.error='';}
+ else if(k==='workerSearch'){S.m.workerQuery=el.value;const result=document.getElementById('worker-results');if(result)result.innerHTML=workerResultsHtml();}
+ else if(k==='memo'){S.m.memo=el.value;const b=$('resolveBtn');if(b)b.disabled=!(S.m.result&&el.value.trim());const n=$('memoLen');if(n)n.textContent=el.value.length}
+ else if(k==='newZone'){S.m.newZone=el.value}
+});
+
+function commitZoneEdit(el){const id=Number(el.dataset.zoneEdit),z=zoneById(id);if(!z)return;const name=normalizedZoneName(el.textContent);if(name===z.name){el.textContent=z.name;return;}if(!name||name.length>30||ZONES.some(x=>x.id!==id&&zoneNameKey(x.name)===zoneNameKey(name))){el.textContent=z.name;toast(!name?'구역 이름을 입력해 주세요.':name.length>30?'구역 이름은 30자 이내로 입력해 주세요.':'같은 이름의 구역이 있어요.');return;}if(storeZones(ZONES.map(x=>x.id===id?{...x,name}:x))){el.dataset.original=name;toast('구역 이름을 저장했어요.');}else el.textContent=z.name;}
+document.addEventListener('focusout',e=>{if(e.target.matches?.('[data-zone-edit]'))commitZoneEdit(e.target);});
+document.addEventListener('keydown',e=>{const el=e.target;if(el.matches?.('[data-zone-edit]')&&(e.key==='Enter'||e.key==='Escape')){e.preventDefault();if(e.key==='Escape')el.textContent=zoneById(el.dataset.zoneEdit)?.name||'';el.blur();return;}const svg=el.closest?.('svg[data-chart]');if(svg&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();updateGraphReadout(svg,Number(svg.dataset.minute||0)+(e.key==='ArrowRight'?1:-1));}});
+document.addEventListener('pointermove',e=>{const svg=e.target.closest?.('svg[data-chart]');if(!svg)return;const rect=svg.getBoundingClientRect(),x=(e.clientX-rect.left)/rect.width*350;updateGraphReadout(svg,(x-42)/294*392);});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&e.target.closest?.('#login-form')&&e.target.matches('input')){e.preventDefault();A.login();}});
+
+/* SOS 길게 누르기 */
+function bindSos(){const b=$('sosbtn');if(!b)return;let t0,raf;const fill=$('sosfill'),lbl=$('soslbl');
+ const step=()=>{const p=Math.min(1,(performance.now()-t0)/3000);fill.style.transform=`scaleX(${p})`;lbl.textContent=p<1?`${Math.ceil(3-p*3)}초 더 누르세요`:'요청을 보내요';if(p>=1){done();return}raf=requestAnimationFrame(step)};
+ const down=e=>{e.preventDefault();t0=performance.now();b.classList.add('pressing');raf=requestAnimationFrame(step)};
+ const up=()=>{cancelAnimationFrame(raf);b.classList.remove('pressing');fill.style.transform='scaleX(0)';lbl.textContent='3초 동안 길게 눌러 도움 요청'};
+ const done=()=>{cancelAnimationFrame(raf);const w=S.w;if(w.phase==='before'){w.phase='before'}
+  const a={id:++alertSeq,wid:1,reason:'SOS',at:Date.now(),status:'OPEN',zoneId:meWorker().zoneId,zoneSnapshot:meWorker().zone,loc:[37.4812,126.8823]};alerts.unshift(a);
+  w.sos={stage:0,at:w.phase==='work'?clock(START+w.t):hm(Date.now()),aid:a.id};S.overlay='sos';render();
+  trySendSos(a)};
+ b.addEventListener('pointerdown',down);b.addEventListener('pointerup',up);b.addEventListener('pointerleave',up);b.addEventListener('pointercancel',up)}
+function trySendSos(a){clearTimeout(trySendSos.t);trySendSos.t=setTimeout(()=>{const s=S.w.sos;if(!s||s.aid!==a.id||s.stage!==0)return;if(S.dataState==='error'){s.tries=(s.tries||0)+1;render();trySendSos(a);return;}s.stage=1;push(a);render();},S.w.sos&&S.w.sos.tries?2500:1200);}
+/* 스와이프로 확인 */
+function bindSwipe(){document.querySelectorAll('[data-swipe]').forEach(row=>{const li=row.querySelector('.li');let x0=null,dx=0,moved=false;
+ li.addEventListener('pointerdown',e=>{x0=e.clientX;dx=0;moved=false;li.style.transition='none'});
+ li.addEventListener('pointermove',e=>{if(x0==null)return;dx=Math.min(0,e.clientX-x0);if(dx<-6)moved=true;li.style.transform=`translateX(${Math.max(dx,-140)}px)`});
+ const end=()=>{if(x0==null)return;li.style.transition='';if(dx<-80){li.style.transform='translateX(-100%)';setTimeout(()=>{ack(+row.dataset.swipe);toast('확인했어요')},180)}else li.style.transform='';x0=null};
+ li.addEventListener('pointerup',end);li.addEventListener('pointerleave',end);
+ li.addEventListener('click',e=>{if(moved){e.stopPropagation();e.preventDefault()}},true)})}
+
+document.addEventListener('keydown',e=>{if(!['consentFull','consentManage','withdrawConfirm'].includes(S.sheet))return;const sheet=document.querySelector('.sheet');if(e.key==='Escape'){e.preventDefault();if(S.sheet==='consentFull'){A.consentFullClose();return;}S.sheet=S.sheet==='withdrawConfirm'?'consentManage':null;render();return;}if(e.key==='Tab'&&sheet){const els=[...sheet.querySelectorAll('button:not([disabled])')];if(!els.length)return;const first=els[0],last=els[els.length-1];if(e.shiftKey&&(document.activeElement===first||document.activeElement===sheet)){e.preventDefault();last.focus();}else if(!e.shiftKey&&(document.activeElement===last||document.activeElement===sheet)){e.preventDefault();first.focus();}}});
+/* 관리자 화면의 '방금/n분 전'을 갱신 */
+setInterval(()=>{if(S.role==='manager'&&!S.sheet&&!document.activeElement.matches('input,textarea'))render()},30000);
+render();
+</script>
+</body>
+</html>
