@@ -147,8 +147,8 @@ flowchart LR
 | --- | --- | --- |
 | `/psafety/alert/show` | 폰 → 워치 | `{"alertId","reason","text","remainMs"}`. 워치가 진동 → 화면 켜기 → 전체 화면 알림을 띄운다. 마감은 시각이 아니라 남은 ms이고 워치가 받은 순간부터 자기 시계로 센다(시계 차이). 관리자 알림은 `remainMs`가 없고 버튼이 '확인'이다 |
 | `/psafety/alert/ack` | 워치 → 폰 | `{"alertId"}`. 알림을 띄웠음 |
-| `/psafety/alert/cancel` | 워치 → 폰 | `{"alertId"}`. 작업자 '오알림 취소'(처리는 11단계) 또는 관리자 '확인'. 관리자 폰은 받으면 서버에 `ACKNOWLEDGED`를 반영하고 `/dismiss`를 보낸다. 워치는 닫기가 오지 않으면 0·3·6초에 다시 보내고 9초 뒤 "폰에서 확인해 주세요"를 띄운다 |
-| `/psafety/alert/dismiss` | 폰 → 워치 | `{"alertId"}`. 지금 떠 있는 알림이면 닫는다 |
+| `/psafety/alert/cancel` | 워치 → 폰 | `{"alertId"}`. 작업자 '오알림 취소' 또는 관리자 '확인'. 작업자 취소는 닫기가 오지 않으면 워치가 0·2·4·6초에 다시 보내고, 폰은 같은 취소를 한 번만 처리한다(11단계). 관리자 폰은 받으면 서버에 `ACKNOWLEDGED`를 반영하고 `/dismiss`를 보낸다. 워치는 닫기가 오지 않으면 0·3·6초에 다시 보내고 9초 뒤 "폰에서 확인해 주세요"를 띄운다 |
+| `/psafety/alert/dismiss` | 폰 → 워치 | `{"alertId","result"}`. 지금 떠 있는 알림이면 닫는다. `result`(11단계, 워치 0.1.15)가 `CANCELLED`면 "취소했습니다", `SENT`면 "이미 관리자에게 전송됨"(취소를 누른 뒤) 또는 "관리자에게 전송됨"을 2초 보여 준 뒤 닫는다. 없으면 바로 닫는다(관리자 확인·시험 알림). 0.1.14 이하 워치는 `result`를 무시하고 닫는다 |
 | `/psafety/role` | 폰 → 워치 | `{"role":"WORKER"\|"MANAGER"\|"NONE"}`. 앱 시작·로그인·로그아웃 때 보낸다. MANAGER면 워치가 측정을 멈추고 재부팅·폰 메시지로도 켜지 않는다. WORKER면 사용자가 켜 둔 측정을 되살린다 |
 | `/psafety/samsung/set_day_plan` | 폰 → 워치 | 근무 하루 시간표 `{"id","modes":{"oper","cont","idle","spo2"},"segments":[{"at","name","mode","rawPpg"}]}`. modes 값은 `set_schedule`의 steps 형식이다. 워치는 저장해 두고 자기 시계로 구간을 바꾸며, `rawPpg`가 거짓이면 원시 PPG를 보내지 않는다. 같은 `id`면 이어서 돈다. 근무 종료의 센서 없는 `set_schedule`이 끝낸다. 폰은 `watch_info`에 `dayPlan`이 있을 때만 보낸다(없으면 운영 일정) |
 | `/psafety/samsung/watch_info` | 워치 → 폰 | 0.1.14부터 `"dayPlan": 1`을 더한다 |
@@ -318,7 +318,7 @@ access 토큰은 30분(`JWT_ACCESS_TTL`), refresh 토큰은 14일(`JWT_REFRESH_T
 | `window_features` | 1분별 HR·HRV·피부 온도 요약, 모드·시간대 칸, 활동 강도, %HRR, 신호 품질, 분석 제외 사유, Isolation Forest 점수. 기종마다 없는 값은 JSON 컬럼 하나에 둔다 | 동의 철회·앱 삭제·과제 종료 때 삭제(2026-11-10) |
 | `baselines` | 학습 결과: 회복 지표별 평소 값, 시간대 칸별 차이 δ, 부하 보정 β, 마할라노비스 공분산·기준값, 활동 등급별 Isolation Forest, 학습 샘플 수, 버전, 갱신 시각(2026-11-13 측정 사양) | 동의 철회·앱 삭제·과제 종료 때 삭제(2026-11-10) |
 | `recovery_events` (13단계 예정) | 휴식 1회 = 1행: 회복 시작 시각, 출발 심박, 회복 지표, 품질·보류 이유, 판정(`verdict`)·알림 여부. 근무일마다 시작 기준선과 점심 시각을 남기는 근무일 정보도 둔다. 열 이름은 구현할 때 정한다(2026-11-13) | 동의 철회·앱 삭제·과제 종료 때 삭제 |
-| `local_alerts` | 생체 이상 판정 근거 값, 사용한 기준선 버전, 워치 전달·취소 여부. 서버 전송 여부는 `outbox`로 안다 | 오알림 분석용으로 보관. 동의 철회·앱 삭제·과제 종료 때 삭제(2026-11-10) |
+| `local_alerts` | 생체 이상 후보 1건 = 1행(11단계, `status.db`). `alert_key`(워치 알림 번호이자 보낸 상태 보고의 `clientEventId`), `reason`, `source`(지금은 DEBUG), `evidence`(판정 근거 JSON)·`baseline_version`(13단계 분석기가 채움), `created_at`·`deadline_at`(+10초), `watch_sent`·`watch_ack_at`·`phone_prompt_at`(워치 전달과 폰 화면), `state`(`PENDING` → `CANCELLED_BY_WORKER` 또는 `SENT`)·`resolved_at`·`cancel_source`(WATCH·PHONE·DEBUG)·`late_cancel_at`(마감 뒤 온 취소). 취소 뒤 같은 사유는 3분 동안 다시 알리지 않는다 | 오알림 분석용으로 보관. 동의 철회·앱 삭제·과제 종료 때 삭제(2026-11-10) |
 | `active_reasons` | 현재 풀리지 않은 상태 사유와 발생 시각, 디버그로 강제로 열었는지(`forced`). `status.db`(6단계) | 사유가 풀리면 삭제 |
 | `work_events` | 근무·휴게 시작과 종료(ms로 저장, 분석기는 초 단위로 씀). 2026-11-06에는 분석기의 회복 측정 시작점(t=0)이었으나, 2026-11-13부터 분석기는 근무 시작 시각으로 시간표를 만들고 회복 시작은 가속도로 찾는다(휴게 버튼은 없애고, 폰이 시간표대로 휴식·점심의 `BREAK_START`·`BREAK_END`를 자동으로 남긴다). 7단계부터 서버가 근무 시작을 동의 없음으로 거절하면 `WORK_START_REJECTED`를 남기며, 분석기는 바로 앞 `WORK_START`부터 그 시각까지를 근무로 보지 않는다. `status.db`(6단계) | 동의 철회·앱 삭제·과제 종료 때 삭제(2026-11-10) |
 | `outbox` | 서버로 아직 보내지 못한 상태 변경·근무 단계·SOS. 계정별로 넣은 순서대로 보내고, 실패하면 5초에서 최대 5분까지 늘려 다시 보내며 통신이 돌아오면 바로 보낸다. `status.db`(6단계) | 전송 성공 시 삭제. 400·403·404처럼 다시 보내도 받지 않을 요청은 버림 |
