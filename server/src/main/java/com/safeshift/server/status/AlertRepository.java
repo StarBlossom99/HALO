@@ -61,6 +61,21 @@ public interface AlertRepository extends JpaRepository<Alert, Long> {
     Optional<Alert> findForUpdateByEvent(@Param("userId") Long userId, @Param("clientEventId") String clientEventId,
             @Param("reasonCode") ReasonCode reasonCode);
 
+    /**
+     * 미확인 재알림 후보(14단계): 아무도 확인하지 않았고(OPEN) [reasons] 사유이며, 한 번은 보냈고(sent_at), 다시 보낸 횟수가
+     * [max]보다 적고, 마지막 발송(다시 보낸 적이 없으면 첫 발송)이 [before] 이전이고, 첫 발송이 [sentAfter] 뒤인 알림 번호.
+     * 잠그지 않고 읽는다.
+     */
+    @Query("""
+            select a.id from Alert a
+            where a.alertStatus = com.safeshift.server.status.Alert.AlertStatus.OPEN
+              and a.reasonCode in :reasons and a.sentAt is not null and a.repushCount < :max
+              and coalesce(a.lastPushedAt, a.sentAt) <= :before and a.sentAt > :sentAfter
+            order by a.id
+            """)
+    List<Long> findRepushCandidates(@Param("reasons") java.util.Collection<ReasonCode> reasons, @Param("max") int max,
+            @Param("before") Instant before, @Param("sentAfter") Instant sentAfter);
+
     /** 알림을 잠그고 읽는다. 관리자 두 명이 동시에 처리해도 한 번씩만 반영되게 한다. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from Alert a where a.id = :id")
