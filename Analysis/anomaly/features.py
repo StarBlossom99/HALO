@@ -44,7 +44,7 @@ import numpy as np
 import pandas as pd
 
 from resilience.ibi import apply_filters, extract_beats, minute_rmssd
-from resilience.metrics import ACC_GRADE_EDGES, OFF_BODY_STATUS, acc_std_bins, hr_series
+from resilience.metrics import ACC_GRADE_EDGES, OFF_BODY_STATUS, acc_std_bins, hr_series, tanaka_hr_max  # noqa: F401 (다시 내보냄)
 
 from .schedule import BASELINE, Interval
 
@@ -86,11 +86,6 @@ def check_grade_edges(e) -> tuple[float, float]:
     if not 0 < a < b:
         raise ValueError(msg)
     return a, b
-
-
-def tanaka_hr_max(age: float) -> float:
-    """예측 최대 심박 (Tanaka, Monahan & Seals 2001): 208 − 0.7 × 나이."""
-    return 208.0 - 0.7 * age
 
 
 def _mode(s: pd.Series) -> str:

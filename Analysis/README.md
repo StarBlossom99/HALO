@@ -9,6 +9,7 @@
 - **Python 3.14.7** (2026-11-06 확인, Windows 11)
 - 패키지는 [requirements.txt](requirements.txt)에 버전을 고정했다 (pandas 3.1, numpy 2.5, matplotlib 3.11, openpyxl 3.1, PyYAML 6.0, pytest 9.2, scikit-learn 1.9 — 주말 시범의 Isolation Forest용, 11-14 추가. 받은 뒤 `pip install -r requirements.txt`를 다시 한다)
 - 개발은 이 `Analysis/` 폴더 안에서만, 가상환경 `.venv/`를 쓴다
+- Windows에서 스마트 앱 컨트롤이 `.venv`의 pandas 3.1.1을 막으면(`DLL load failed`) 같은 패키지에 pandas만 3.1.0인 `.venv-pd310/`(git 제외)으로 돌린다: `.\.venv-pd310\Scripts\python analyze.py …`. 이것도 막히면 pandas 패치 버전을 바꿔 가며 다시 만든다 ([기록](troubleshooting/2026-11-13_pandas_DLL_재차단_3.1.0도.md))
 
 | 할 일 | Windows (PowerShell) | macOS |
 |---|---|---|
@@ -131,7 +132,9 @@ step-plan 13단계 3-1번 "휴식 요약"과 회복 판정·학습 기간의 Pyt
   .\.venv\Scripts\python occupational_baseline.py data/2026-11-12 data/2026-11-13 data/2026-11-16
   ```
 
-## P1 아침 실내 자전거 (11-10~, 보조 자료)
+## P1 아침 실내 자전거 (11-10~11-17, 보조 자료, 수집 끝)
+
+> **11-17(B8)까지 8번 모으고 수집을 끝냈다.** 보조 자료로는 충분히 모였고, 11-17부터 계단 세션을 매일 해서 P1의 날마다 차이는 거기서 본다. 자전거는 계속 타지만 라벨을 누르지 않으므로 계단 분석에 섞이지 않는다. 아래 설정·스크립트는 B1~B8을 다시 돌릴 때를 위해 그대로 둔다.
 
 P1은 매일 아침(7:45 전) 실내 자전거 5km를 타고, 계단 세트와 같은 순서(`안정 앉음` 3분 → `기타` + 메모 `실내자전거` → `휴식` 5분)로 라벨을 누른다. 부하가 매일 같아서 그날 몸 상태에 따른 회복 변동을 보는 보조 자료로 쓴다 (한 사람 데이터라 직업군 기준선 13-A에는 쓰지 않음).
 
@@ -199,11 +202,12 @@ P1은 매일 아침(7:45 전) 실내 자전거 5km를 타고, 계단 세트와 �
 | J | 착용·연결 비율 | 세트 시간(기준선 시작~회복 5분 끝)을 1초 칸으로 나눠, 센서 값(가속도·PPG·HR)이 들어왔고 미착용(HR status −3)이 아닌 칸의 비율 |
 | K | 쓸 수 있는 심박 비율 | 세트 안 HR 줄 중 `hr_device_status = 1`이고 0보다 큰 비율 |
 | L | 회복 구간 유효 IBI 비율 | 회복 5분 박동(시각으로 고름, 버튼 전 박동도 포함) 중 status=0이고 300~2000ms인 비율 (엑셀 L4 메모 정의와 같음) |
-| P | 기준선 평균 HR | 기준선 3분 유효 HR 평균 |
-| Q | 부하 최고 HR (= 출발 심박) | **회복 시작 10초 전 ~ 30초 후**(`peak_before_s`, `peak_after_s`)의 유효 HR을 5개 이동 중앙값으로 다듬은 최고치. 계단 꼭대기 값이 아니라 멈출 때 심박이다 (11-10 C안: 꼭대기 값을 쓰면 걸어 내려오는 2~4분의 회복이 HRR60·회복 소요에 섞임). 멈춘 뒤 30초는 걸음 박자에 잠겨 낮던 HR이 멈춘 뒤 뛰어오르는 경우(11-09) 때문. **멈춘 뒤 10초(`peak_hr_late_s`) 안에 유효 워치 HR이 없으면 같은 창의 IBI 심박(유효 박동 60000/IBI의 5박 이동 중앙값) 최고치를 쓴다**(`peak_use_ibi`, 11-11: 오르기만 하고 앉으면 워치 HR이 20~40초 늦게 잡힘). 세트요약 `load_peak_source`(hr/ibi), `load_peak_hr_watch`, `load_peak_hr_ibi`, `hr_first_after_stop_s` |
+| P | 기준선 평균 HR | 기준선 3분 유효 HR 평균. 유효 워치 HR이 50%(`baseline_hr_min_ratio`) 미만이면 같은 박동의 IBI 심박 기준선(`baseline_hr_ibi`)을 쓰고 세트요약 `baseline_hr_source` = ibi (11-16 P2 오후: 워치 HR 상태 −5). 휴식 요약의 근무 시작 기준선도 같은 규칙(`baseline_hr_or_ibi`, 중앙값·IBI 심박 중앙값)이라 그날 워치 HR 이 무효여도 판정 보류가 되지 않는다(PR #80 리뷰) |
+| Q | 부하 최고 HR (= 출발 심박) | **회복 시작 10초 전 ~ 30초 후**(`peak_before_s`, `peak_after_s`)의 유효 HR을 5개 이동 중앙값으로 다듬은 최고치. 계단 꼭대기 값이 아니라 멈출 때 심박이다 (11-10 C안: 꼭대기 값을 쓰면 걸어 내려오는 2~4분의 회복이 HRR60·회복 소요에 섞임). 멈춘 뒤 30초는 걸음 박자에 잠겨 낮던 HR이 멈춘 뒤 뛰어오르는 경우(11-09) 때문. **멈춘 뒤 10초(`peak_hr_late_s`) 안에 유효 워치 HR이 없으면 같은 창의 IBI 심박(유효 박동 60000/IBI의 5박 이동 중앙값) 최고치를 쓴다**(`peak_use_ibi`, 11-11: 오르기만 하고 앉으면 워치 HR이 20~40초 늦게 잡힘). **워치 최고가 같은 창 IBI 심박 최고보다 25bpm(`peak_watch_low_bpm`) 넘게 낮아도 IBI 심박을 쓴다**(11-16 P2_D3_2: 워치 HR이 상태 −5에서 막 돌아오며 낮은 값을 냄). 두 규칙 모두 공용 함수 `departure_peak()` 안에 있어 휴식 요약 출발 심박도 같다(PR #80 리뷰). 세트요약 `load_peak_source`(hr/ibi), `load_peak_hr_watch`, `load_peak_hr_ibi`, `hr_first_after_stop_s` |
 | (세트요약만) | 회복 3분 HR, 1분 → 3분 심박 하강 | `recovery_3min_hr`(회복 시작 +180초 ±5초 유효 HR 중앙값), `hr_drop_1to3min` = 1분 HR − 3분 HR. 출발 심박이 필요 없는 보조 지표(11-11). 현황판에는 안 씀. 32세트로 HRR60과 비교해 고른다 |
 | R | 회복 1분 HR | 회복 시작 +60초 ±5초 유효 HR 중앙값 |
 | (세트요약만) | 1분 회복분율 | `hrr60_frac` = HRR60 ÷ (부하 최고 HR − 기준선 평균 HR). 올라간 폭으로 나눠 부하 세기 차이를 덜어 낸 값(11-12). 상승폭이 `frac_min_rise_bpm`(10) 미만이면 빈칸 + `notes` 안내. 현황판에는 안 씀 |
+| (세트요약만) | 출발 %HRR | `load_hrr_pct` = (부하 최고 HR − 기준선 평균 HR) ÷ (HRmax − 기준선 평균 HR) × 100, HRmax = 208 − 0.7 × 나이(`tanaka_hr_max`), 나이 = 세트 연도 − 출생연도(11-16). HRmax 가 기준선 이하면 빈칸. 휴식 요약 `departure_hrr_pct`·1분 요약 `hr_max`도 같은 `metrics.py` 함수를 쓴다(PR #80 리뷰). 부하가 약한 휴식을 판정에서 빼는 규칙(30% 미만)을 L1·L2 가벼운 세트로 확인하는 데 쓴다. 출생연도는 개인정보라 git에서 빠지는 `config.local.yaml`(`config.yaml`의 `local_config`)에 `birth_years: {P1: 2000, …}`(예시 값)로 둔다. 파일이나 그 참가자 값이 없으면 빈칸. 현황판에는 안 씀 |
 | (세트요약만) | IBI 심박 기준선·1분 | `baseline_hr_ibi` = 기준선 3분 유효 박동(±20% 통과)의 60000 ÷ 평균 IBI, `recovery_1min_hr_ibi` = 회복 +60초 ±5초 유효 박동 60000/IBI 중앙값(박동 3개 미만이면 빈칸). RMSSD와 같은 박동으로 구한 심박이라 워치 HR과 비교용(11-12). 현황판에는 안 씀 |
 | S | 기준선 RMSSD | 기준선 3분 유효 IBI로 계산 |
 | T | 회복 RMSSD | 회복 시작 2~5분 유효 IBI로 계산 |

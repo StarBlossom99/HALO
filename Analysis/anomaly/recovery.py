@@ -75,10 +75,10 @@ import numpy as np
 import pandas as pd
 
 from resilience.ibi import apply_filters, extract_beats, ratios, rmssd
-from resilience.metrics import (ACC_GRADE_EDGES, OFF_BODY_STATUS, _between, acc_std_bins, departure_peak, hr_at,
-                                hr_series, recovery_fraction, time_to_target, walk_stop)
+from resilience.metrics import (ACC_GRADE_EDGES, OFF_BODY_STATUS, _between, acc_std_bins, baseline_hr_or_ibi,
+                                departure_peak, hr_at, hr_series, load_hrr_pct, recovery_fraction, time_to_target,
+                                walk_stop)
 
-from .features import tanaka_hr_max
 from .schedule import AM, BASELINE, LUNCH, PM, POST_LUNCH, REST_LATE, REST_WINDOW, SLOTS, SPO2, Interval
 
 NORMAL, CANDIDATE, HOLD, LOW_LOAD, NO_REST = "정상", "후보", "보류", "부하 미달", "휴식 미확인"
@@ -177,9 +177,11 @@ class _Baseline:
     notes: list[str] = field(default_factory=list)
 
 
-def baseline_before(t: pd.Timestamp, intervals: list[Interval], hr_ok: pd.DataFrame, beats: pd.DataFrame,
-                    tail_s: int, min_pairs: int) -> _Baseline:
+def baseline_before(t: pd.Timestamp, intervals: list[Interval], hr: pd.DataFrame, beats: pd.DataFrame,
+                    tail_s: int, min_pairs: int, min_ratio: float = 0.5) -> _Baseline:
     """그날 첫 BASELINE 구간(= 근무 시작 기준선)의 마지막 tail_s 초 HR 중앙값·RMSSD. t 전에 끝나야 한다. 없으면 빈 값.
+    hr 은 hr_series 전체(usable 열). 유효 워치 HR 비율이 min_ratio(windows.baseline_hr_min_ratio) 미만이면 같은 구간
+    유효 박동의 IBI 심박 중앙값을 쓴다 (세트요약과 같은 baseline_hr_or_ibi, PR #80 리뷰).
 
     제품은 근무 시작 때 한 번만 재고, 오전 휴식은 이것과, 점심 뒤는 시간대 칸 δ(13-B)로 보정해 비교한다 (분석설계 8-3).
     계단 수집은 세트마다 '안정 앉음'을 재지만 수집 프로토콜일 뿐이라 첫 것 하나만 쓴다 (PR #79 리뷰).
@@ -189,10 +191,14 @@ def baseline_before(t: pd.Timestamp, intervals: list[Interval], hr_ok: pd.DataFr
         return _Baseline(notes=["앞에 기준선 구간 없음"])
     iv = min(bases, key=lambda iv: iv.start)
     a = max(iv.start, iv.end - pd.Timedelta(seconds=tail_s))
-    h = hr_ok.loc[(hr_ok["t"] >= a) & (hr_ok["t"] < iv.end), "hr_device"]
-    r, _ = rmssd(_between(beats, a, iv.end), min_pairs)
-    b = _Baseline(iv.start, float(h.median()) if len(h) else np.nan, r)
-    if not len(h):
+    hw = hr[(hr["t"] >= a) & (hr["t"] < iv.end)]
+    bw = _between(beats, a, iv.end)
+    r, _ = rmssd(bw, min_pairs)
+    h, src, ratio = baseline_hr_or_ibi(hw, bw[bw["valid"]], min_ratio, "median")
+    b = _Baseline(iv.start, h, r)
+    if src == "ibi":
+        b.notes.append(f"기준선 유효 워치 HR {ratio:.0%} → 기준선 HR 은 IBI 심박")
+    elif not src:
         b.notes.append("기준선 유효 HR 없음")
     return b
 
@@ -347,7 +353,9 @@ def recovery_events(rows: pd.DataFrame, rests: list[Rest], intervals: list[Inter
             notes.append(f"부분 채점 {scored:.0f}초")
 
         # 3. 지표
-        base = baseline_before(stop, intervals, hr_ok, beats, st.baseline_tail_s, ibi_cfg.get("min_pairs", 10))
+        base = baseline_before(stop, intervals, hr, beats, st.baseline_tail_s, ibi_cfg.get("min_pairs", 10),
+                               W.get("baseline_hr_min_ratio", 0.5))
+        notes.extend(n for n in base.notes if n.startswith("기준선 유효 워치 HR"))
         row["baseline_hr"], row["baseline_rmssd"] = base.hr, base.rmssd
         if baseline_note and base.start is not None:
             notes.append(baseline_note)
@@ -356,11 +364,11 @@ def recovery_events(rows: pd.DataFrame, rests: list[Rest], intervals: list[Inter
         dp = departure_peak(hr, beats, la, lb, stop, W)
         dep = dp["peak"]
         row["departure_hr"], row["departure_source"] = dep, dp["source"]
-        if dp["source"] == "ibi":
+        if dp["why"] == "late":
             notes.append("출발 심박은 IBI 심박 (워치 HR 늦게 잡힘)")
-        if birth_year and not np.isnan(base.hr):
-            hr_max = tanaka_hr_max(stop.year - int(birth_year))
-            row["departure_hrr_pct"] = (dep - base.hr) / (hr_max - base.hr) * 100
+        elif dp["why"] == "low":
+            notes.append(f"출발 심박은 IBI 심박 (워치 최고가 IBI 심박보다 {W.get('peak_watch_low_bpm', 25)}bpm 넘게 낮음)")
+        row["departure_hrr_pct"] = load_hrr_pct(dep, base.hr, int(birth_year) if birth_year else None, stop.year)
 
         hw = _between(hr, stop, score_end)
         for key, sec in (("hr_1min", W["hr_1min_s"]), ("hr_3min", W.get("hr_3min_s", 180))):
@@ -440,7 +448,8 @@ def apply_learning(events: pd.DataFrame, done_before: int, settings: RecoverySet
 
 
 def workday_info(intervals: list[Interval], rows: pd.DataFrame, events: pd.DataFrame, ibi_cfg: dict,
-                 settings: RecoverySettings | None = None, signals: DaySignals | None = None) -> dict:
+                 settings: RecoverySettings | None = None, signals: DaySignals | None = None,
+                 windows: dict | None = None) -> dict:
     """근무일 정보 1행: 시작 기준선(첫 BASELINE 구간 마지막 90초 HR·RMSSD), 점심 시작, 휴식 수, 판정별 수."""
     st = settings or RecoverySettings()
     sig = signals or day_signals(rows, ibi_cfg)
@@ -450,8 +459,8 @@ def workday_info(intervals: list[Interval], rows: pd.DataFrame, events: pd.DataF
     info.update(shift_start=bases[0].start if bases else pd.NaT, lunch_start=lunch[0].start if lunch else pd.NaT,
                 rests=len(events))
     if bases:
-        b = baseline_before(bases[0].end, intervals, sig.hr[sig.hr["usable"]], sig.beats, st.baseline_tail_s,
-                            ibi_cfg.get("min_pairs", 10))
+        b = baseline_before(bases[0].end, intervals, sig.hr, sig.beats, st.baseline_tail_s,
+                            ibi_cfg.get("min_pairs", 10), (windows or {}).get("baseline_hr_min_ratio", 0.5))
         info["baseline_hr"], info["baseline_rmssd"] = b.hr, b.rmssd
     for v in VERDICTS:
         info[f"n_{v}"] = int((events["verdict"] == v).sum()) if len(events) else 0

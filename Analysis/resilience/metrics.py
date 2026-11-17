@@ -208,11 +208,58 @@ def anchor_recovery(rows: pd.DataFrame, s: SetWindow, cfg) -> SetWindow:
     return replace(s, recovery_win=(stop, r_end), warnings=warnings, recovery_button=button)
 
 
+def tanaka_hr_max(age):
+    """예측 최대 심박 (Tanaka, Monahan & Seals 2001): 208 − 0.7 × 나이. 숫자·Series 모두 받는다.
+    세트요약 출발 %HRR·1분 요약 hr_max·휴식 요약 출발 %HRR 이 같이 쓴다 (PR #80 리뷰, 예전엔 anomaly/features.py)."""
+    return 208.0 - 0.7 * age
+
+
+def load_hrr_pct(peak_hr: float, baseline_hr: float, birth_year: int | None, year: int) -> float:
+    """출발 %HRR = (출발 심박 − 기준선 HR) ÷ (HRmax − 기준선 HR) × 100, HRmax = tanaka_hr_max(나이).
+    나이 = 세트(휴식) 연도 − 출생연도 (만 나이와 1살 차이는 HRmax 0.7bpm, %HRR 1%p 미만이라 무시).
+    부하가 약한 휴식을 판정에서 빼는 규칙(출발 %HRR 30% 미만, L1·L2 세트로 확인)에 쓴다 (11-16).
+    세트요약 load_hrr_pct 와 휴식 요약 departure_hrr_pct 가 같이 쓴다 (PR #80 리뷰).
+    출생연도·심박이 없거나 HRmax 가 기준선 이하면 빈칸."""
+    if birth_year is None or np.isnan(peak_hr) or np.isnan(baseline_hr):
+        return np.nan
+    hrmax = tanaka_hr_max(year - int(birth_year))
+    if hrmax <= baseline_hr:
+        return np.nan
+    return 100 * (peak_hr - baseline_hr) / (hrmax - baseline_hr)
+
+
+def ibi_hr(valid_beats: pd.DataFrame, how: str) -> float:
+    """유효 박동(±20% 통과)의 IBI 심박. 박동 3개 미만이면 NaN.
+    how='mean' → 60000 ÷ 평균 IBI (구간 평균 심박, 세트요약 기준선), 'median' → 박동별 60000/IBI 의 중앙값 (휴식 요약)."""
+    if len(valid_beats) < 3:
+        return np.nan
+    if how == "mean":
+        return 60000.0 / valid_beats["ibi"].mean()
+    return float((60000.0 / valid_beats["ibi"]).median())
+
+
+def baseline_hr_or_ibi(hw: pd.DataFrame, valid_beats: pd.DataFrame, min_ratio: float, how: str) -> tuple[float, str, float]:
+    """기준선 심박. hw = 기준선 구간의 hr_series(usable 열), valid_beats = 같은 구간 유효 박동.
+    유효 워치 HR 비율이 min_ratio(windows.baseline_hr_min_ratio) 미만이고 IBI 심박이 있으면 IBI 심박을 쓴다
+    (11-16 P2_D3_2: Watch7 HR 이 기준선 내내 상태 −5 인데 IBI 는 거의 다 유효 → 기준선이 비어 회복 지표가 모두 빈칸).
+    how: 'mean'(세트요약, 평균 HR · 60000/평균 IBI) / 'median'(휴식 요약, 중앙값 HR · IBI 심박 중앙값).
+    세트요약(set_metrics)과 13단계 휴식 요약(anomaly/recovery.py baseline_before)이 같이 쓴다 (PR #80 리뷰).
+    반환 (심박, 출처 'hr'/'ibi'/'', 유효 워치 HR 비율)"""
+    ratio = float(hw["usable"].mean()) if len(hw) else 0.0
+    v = hw.loc[hw["usable"], "hr_device"] if len(hw) else pd.Series(dtype=float)
+    watch = (float(v.mean()) if how == "mean" else float(v.median())) if len(v) else np.nan
+    ibi = ibi_hr(valid_beats, how)
+    if ratio < min_ratio and not np.isnan(ibi):
+        return ibi, "ibi", ratio
+    return watch, ("hr" if not np.isnan(watch) else ""), ratio
+
+
 def departure_peak(hr: pd.DataFrame, beats: pd.DataFrame, la, lb, stop_t, W: dict) -> dict:
     """출발 심박(C안, 11-10·11-11): [la, lb] 안 유효 워치 HR 5개 이동 중앙값의 최고치.
     멈춘 시각 stop_t 뒤 peak_hr_late_s 초 안에 유효 워치 HR 이 없으면(늦게 잡힘) 같은 창의 IBI 심박 최고치.
+    워치 최고가 IBI 심박 최고보다 peak_watch_low_bpm 넘게 낮아도 IBI 심박 (11-16).
     계단 세트(set_metrics)와 13단계 휴식 요약(anomaly/recovery.py)이 같이 쓴다.
-    반환: peak, time, source('hr' / 'ibi' / ''), watch_peak, ibi_peak, hr_first_after_stop_s"""
+    반환: peak, time, source('hr' / 'ibi' / ''), why('late' / 'low' / ''), watch_peak, ibi_peak, hr_first_after_stop_s"""
     lw = _between(hr, la, lb)
     sm = _smooth(lw, W["hr_smooth_samples"])
     watch_peak = sm.max() if len(sm) else np.nan
@@ -237,11 +284,18 @@ def departure_peak(hr: pd.DataFrame, beats: pd.DataFrame, la, lb, stop_t, W: dic
     after_stop = hr[(hr["t"] >= stop_t) & hr["usable"]]
     if len(after_stop):
         first = (after_stop["t"].iloc[0] - stop_t).total_seconds()
+    # 워치 최고가 IBI 심박 최고보다 크게 낮으면 IBI (11-16 P2_D3_2: 워치 HR 이 상태 −5 에서 막 돌아오며 멈춘 직후
+    # 1~2초에 '유효'로 낮은 값을 내고 30여 초 뒤에야 정상 값). 11-09~11-11 18세트에서 창 최고끼리 차이는
+    # −18~+8bpm 이라 peak_watch_low_bpm(25) 보다 크게 벌어진 적이 없다 → 정상 세트는 그대로 워치 값 (PR #80 리뷰: 이 함수로 옮김)
+    watch_low = (not np.isnan(ibi_peak) and not np.isnan(watch_peak)
+                 and ibi_peak - watch_peak > W.get("peak_watch_low_bpm", 25))
     if not np.isnan(ibi_peak) and (np.isnan(watch_peak) or watch_late):
-        peak, t, src = ibi_peak, ibi_t, "ibi"
+        peak, t, src, why = ibi_peak, ibi_t, "ibi", "late"
+    elif watch_low:
+        peak, t, src, why = ibi_peak, ibi_t, "ibi", "low"
     else:
-        peak, t, src = watch_peak, watch_t, ("hr" if watch_t is not None else "")
-    return {"peak": peak, "time": t, "source": src, "watch_peak": watch_peak, "ibi_peak": ibi_peak,
+        peak, t, src, why = watch_peak, watch_t, ("hr" if watch_t is not None else ""), ""
+    return {"peak": peak, "time": t, "source": src, "why": why, "watch_peak": watch_peak, "ibi_peak": ibi_peak,
             "hr_first_after_stop_s": first}
 
 
@@ -300,7 +354,6 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
     if s.baseline_win:
         a, b = s.baseline_win
         hw = _between(hr, a, b)
-        m["baseline_hr"] = hw.loc[hw["usable"], "hr_device"].mean()
         bb = _between(beats, a, b)
         bb = bb[bb["label"] == s.baseline.label]
         m["baseline_rmssd"], m["baseline_rmssd_pairs"] = rmssd(bb, cfg.ibi["min_pairs"])
@@ -311,13 +364,19 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
         # 창 안 박동 수 ÷ 시간과 같은 60000/평균 IBI 를 쓴다. 회복 1분은 ±5초 "한 지점 값"이라 박동 몇 개 중
         # 튀는 1개에 덜 흔들리는 중앙값을 쓴다. 둘을 서로 빼서 비교 지표로 쓰려면 한쪽으로 맞춘 뒤 쓴다 (PR #72 리뷰)
         vb = bb[bb["valid"]]
-        m["baseline_hr_ibi"] = 60000.0 / vb["ibi"].mean() if len(vb) >= 3 else np.nan
+        m["baseline_hr_ibi"] = ibi_hr(vb, "mean")
+        # 기준선 동안 유효 워치 HR 이 거의 없으면 IBI 심박 기준선으로 (11-16, 휴식 요약과 같은 함수)
+        m["baseline_hr"], m["baseline_hr_source"], usable_ratio = baseline_hr_or_ibi(
+            hw, vb, W.get("baseline_hr_min_ratio", 0.5), "mean")
+        if m["baseline_hr_source"] == "ibi":
+            notes.append(f"기준선 유효 워치 HR {usable_ratio:.0%} → 기준선 HR 은 IBI 심박")
         accw = acc[(acc.index >= a) & (acc.index < b)]
         m["baseline_acc10s_std_median"] = accw.median() if len(accw) else np.nan
     else:
         m["baseline_hr"] = m["baseline_rmssd"] = m["baseline_ibi_ratio_valid"] = m["baseline_hr_ibi"] = np.nan
         m["baseline_rmssd_pairs"] = 0
         m["baseline_acc10s_std_median"] = np.nan
+        m["baseline_hr_source"] = ""
 
     # 출발 심박(현황판 Q '부하 최고 HR'): 회복 시작(걷기 멈춘 시각) 앞 peak_before_s ~ 뒤 peak_after_s 안
     # 유효 HR 의 이동 중앙값 최고치 (C안, 11-10). 부하 블록 전체 최고는 계단 꼭대기 값이라, 걸어 내려오는
@@ -333,8 +392,11 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
     m["load_peak_hr_watch"], m["load_peak_hr_ibi"] = dp["watch_peak"], dp["ibi_peak"]
     m["hr_first_after_stop_s"] = dp["hr_first_after_stop_s"]
     m["load_peak_hr"], peak_t, m["load_peak_source"] = dp["peak"], dp["time"], dp["source"]
-    if dp["source"] == "ibi":
+    if dp["why"] == "late":
         notes.append(f"멈춘 뒤 {W.get('peak_hr_late_s', 10)}초 안에 워치 HR 없음 → 출발 심박은 IBI 심박")
+    elif dp["why"] == "low":
+        notes.append(f"워치 최고 {dp['watch_peak']:.0f}가 IBI 심박 최고 {dp['ibi_peak']:.0f}보다 "
+                     f"{W.get('peak_watch_low_bpm', 25)}bpm 넘게 낮음 → 출발 심박은 IBI 심박")
     m["load_peak_time"] = peak_t.strftime("%H:%M:%S") if peak_t is not None else ""
 
     # 부하 시간: 블록 길이(버튼 기준)와, 그 안에서 실제로 움직인 시간(가속도 2초 SD > movement_std 인

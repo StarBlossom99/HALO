@@ -375,3 +375,41 @@ def test_judgeable_marks_rests_for_learning(tmp_path, synth):
     niv, _ = segments_from_labels(nb, DEFAULTS["labels"])
     r = run(nb, niv, birth_year=1996).iloc[0]
     assert r["verdict"] == "" and not bool(r["judgeable"])
+
+
+# ---------------------------------------------------------------- PR #80 리뷰: 세트요약과 같은 공용 규칙
+
+def test_baseline_uses_ibi_when_watch_hr_missing(synth):
+    # 근무 시작 기준선 동안 워치 HR 상태 −5(IBI 정상) → 기준선은 IBI 심박 중앙값(≈70), 판정 보류 대신 계산됨
+    rows, iv = synth
+    base0 = T_REST - pd.Timedelta(seconds=330)
+    hit = rows["hr_device"].notna() & (rows["t"] >= base0) & (rows["t"] < base0 + pd.Timedelta(seconds=180))
+    rows.loc[hit, "hr_device_status"] = -5
+    r = run(rows, iv, birth_year=1996).iloc[0]
+    assert r["baseline_hr"] == pytest.approx(70, abs=3)   # 마지막 90초 박동별 IBI 심박 중앙값 (합성 IBI 흔들림만큼 오차)
+    assert "기준선 HR 은 IBI 심박" in r["notes"]
+    assert not np.isnan(r["departure_hrr_pct"])
+    ev = run(rows, iv)
+    assert workday_info(iv, rows, ev, DEFAULTS["ibi"], windows=DEFAULTS["windows"])["baseline_hr"] == pytest.approx(70, abs=3)
+
+
+def test_departure_uses_ibi_when_watch_value_far_below(synth):
+    # 멈춘 직후 워치가 '유효'로 낮은 값(90)만 냄 → 휴식 요약 출발 심박도 IBI 심박 (세트요약과 같은 departure_peak)
+    rows, iv = synth
+    stop = run(rows, iv)["recovery_start"].iloc[0]
+    h = rows["hr_device"].notna()
+    rows.loc[h & (rows["t"] >= stop - pd.Timedelta(seconds=10)) & (rows["t"] < stop + pd.Timedelta(seconds=38)),
+             "hr_device_status"] = -10
+    rows.loc[h & (rows["t"] >= stop) & (rows["t"] < stop + pd.Timedelta(seconds=2)), ["hr_device", "hr_device_status"]] = [90, 1]
+    r = run(rows, iv).iloc[0]
+    assert r["departure_source"] == "ibi" and r["departure_hr"] > 110
+    assert "IBI 심박보다" in r["notes"]
+
+
+def test_departure_hrr_pct_blank_when_hr_max_not_above_baseline(synth):
+    # PR #80 리뷰 3: 공식은 load_hrr_pct 하나. HRmax(208 − 0.7 × 나이) ≤ 기준선이면 빈칸 (예전엔 음수가 나옴)
+    rows, iv = synth
+    assert np.isnan(run(rows, iv, birth_year=1800).iloc[0]["departure_hrr_pct"])
+    from anomaly.features import tanaka_hr_max
+    from resilience.metrics import tanaka_hr_max as m_tanaka
+    assert tanaka_hr_max is m_tanaka

@@ -124,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
             n = learned[key]
             print(f"  학습 {min(n, st.learning_rests)}/{st.learning_rests}" + (" → 학습 끝, 이후 판정" if n >= st.learning_rests else " (학습 중 휴식은 알림 없음)"))
         days.append({"participant": pid or who, "date": date,
-                     **workday_info(intervals, rows, ev, cfg.ibi, st, signals=sig)})
+                     **workday_info(intervals, rows, ev, cfg.ibi, st, signals=sig, windows=cfg.windows)})
         if ev.empty:
             print("  휴식 없음")
             continue
