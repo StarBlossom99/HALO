@@ -4,7 +4,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import '../common/theme/app_colors.dart';
-import '../common/theme/app_text_styles.dart';
+import '../common/ui/ss.dart';
 
 /// 반응 검사(PVT-B) 한 번의 결과. 회차별 반응 시간(ms)과 잰 시각.
 class ReactionResult {
@@ -21,20 +21,28 @@ class ReactionResult {
       {'takenAt': takenAt.millisecondsSinceEpoch, 'reactionMs': reactionMs, 'meanMs': meanMs};
 }
 
-/// 반응 검사 화면(7단계, docs/guide.md "반응 검사"). 근무 시작 화면의 선택 검사로, 안전한 곳에서 멈춘 상태로 '터치!' 신호에
-/// 반응한 시간을 3회 잰다(시안대로). 표준 PVT-B(3분)가 아니라 참고용 기록이며 판정·분석에 쓰지 않고 서버로 보내지 않는다.
-/// 다 재면 [ReactionResult]를 돌려주며 닫고, 중간에 나가면 null이다.
-class ReactionTestScreen extends StatefulWidget {
-  const ReactionTestScreen({super.key});
+/// 반응 검사 판(시안 v8 reactionBody, 2026-11-17). 근무 시작 체크인의 한 단계로 넣고([WorkStartScreen]), 따로 연 화면
+/// ([ReactionTestScreen])에서도 쓴다. 안전한 곳에서 멈춘 상태로 '터치!' 신호에 반응한 시간을 3회 잰다(7단계, docs/guide.md
+/// "반응 검사"). 표준 PVT-B(3분)가 아니라 참고용 기록이며 판정·분석에 쓰지 않고 서버로 보내지 않는다.
+class ReactionPad extends StatefulWidget {
+  const ReactionPad({super.key, required this.onDone, this.onSkip, this.skipLabel = '건너뛰기', this.doneLabel = '다음'});
+
+  /// 3회를 마치고 아래 버튼을 눌렀을 때.
+  final ValueChanged<ReactionResult> onDone;
+
+  /// 시작 전 아래 버튼(건너뛰기·돌아가기). null이면 버튼이 없다.
+  final VoidCallback? onSkip;
+  final String skipLabel;
+  final String doneLabel;
 
   @override
-  State<ReactionTestScreen> createState() => _ReactionTestScreenState();
+  State<ReactionPad> createState() => _ReactionPadState();
 }
 
 /// 검사 진행 단계.
 enum _Stage { ready, waiting, signal, tooEarly, done }
 
-class _ReactionTestScreenState extends State<ReactionTestScreen> {
+class _ReactionPadState extends State<ReactionPad> {
   // 시안대로 3회 잰다(2026-11-10).
   static const int _trials = 3;
 
@@ -69,7 +77,7 @@ class _ReactionTestScreenState extends State<ReactionTestScreen> {
     });
   }
 
-  /// 화면을 누를 때. 신호 전에 누르면 그 회차를 다시 하고, 신호 뒤면 반응 시간을 남긴다.
+  /// 판을 누를 때. 신호 전에 누르면 그 회차를 다시 하고(앞 회차는 유지), 신호 뒤면 반응 시간을 남긴다.
   void _onTap() {
     switch (_stage) {
       case _Stage.ready:
@@ -91,79 +99,157 @@ class _ReactionTestScreenState extends State<ReactionTestScreen> {
     }
   }
 
-  /// 단계별 안내 문구.
-  String get _message => switch (_stage) {
-        _Stage.ready => '안전한 곳에서 작업을 멈추고 진행하세요.\n화면에 "터치!"가 나오면 바로 누르세요.\n\n화면을 눌러 시작',
-        _Stage.waiting => '기다리세요...',
-        _Stage.signal => '터치!',
-        _Stage.tooEarly => '너무 빨리 눌렀어요.\n화면을 눌러 이 회차를 다시 하세요.',
-        _Stage.done => '검사를 마쳤어요',
-      };
+  /// 처음부터 다시 잰다.
+  void _again() {
+    _timer?.cancel();
+    setState(() {
+      _times.clear();
+      _startedAt = null;
+      _stage = _Stage.ready;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    final result = _startedAt == null ? null : ReactionResult(_startedAt!, List.unmodifiable(_times));
-    return Scaffold(
-      appBar: AppBar(title: const Text('반응 검사 (선택)')),
-      body: _stage == _Stage.done
-          // 결과 화면의 '확인' 버튼이 시스템 내비게이션 바에 가려지지 않게 한다.
-          ? SafeArea(top: false, child: _DoneView(result: result!))
-          : GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              // 손가락이 닿는 순간 재도록 탭이 아니라 누름 시작에 반응한다.
-              onTapDown: (_) => _onTap(),
-              child: Container(
-                color: _stage == _Stage.signal ? AppColors.primaryContainer : AppColors.surface,
-                alignment: Alignment.center,
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    // 지금 재는 회차(1부터).
-                    Text('${min(_times.length + 1, _trials)} / $_trials회', style: AppTextStyles.bodyMd),
-                    const SizedBox(height: 16),
-                    Text(
-                      _message,
-                      textAlign: TextAlign.center,
-                      style: _stage == _Stage.signal ? AppTextStyles.headlineLg : AppTextStyles.bodyLg,
-                    ),
-                    if (_times.isNotEmpty) ...[
-                      const SizedBox(height: 24),
-                      Text('지난 회차: ${_times.last}ms', style: AppTextStyles.bodyMd),
-                    ],
-                  ],
-                ),
-              ),
+    if (_stage == _Stage.done) {
+      final result = ReactionResult(_startedAt!, List.unmodifiable(_times));
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _Pad(
+            color: AppColors.brandSoft,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text('${result.meanMs}ms',
+                    style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800, color: AppColors.brand)),
+                const SizedBox(height: 8),
+                Text('평균 반응 속도 · ${result.reactionMs.join(' / ')}ms',
+                    style: TextStyle(fontSize: 13, color: AppColors.sub)),
+                const SizedBox(height: 12),
+                Text('결과는 상태 판정에 반영하지 않아요.', style: TextStyle(fontSize: 13, color: AppColors.sub)),
+              ],
             ),
+          ),
+          SsButton('다시 검사하기', kind: SsButtonKind.ghost, onPressed: _again),
+          const SizedBox(height: 10),
+          SsButton(widget.doneLabel, onPressed: () => widget.onDone(result)),
+        ],
+      );
+    }
+    final (Color bg, Widget body) = switch (_stage) {
+      _Stage.ready => (
+          AppColors.brandSoft,
+          Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.monitor_heart_outlined, size: 28, color: AppColors.brand),
+              SizedBox(height: 12),
+              Text('화면을 눌러 시작', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppColors.brand)),
+              SizedBox(height: 8),
+              Text("'터치!'가 나오면 바로 누르세요 · 3회",
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: AppColors.sub)),
+            ],
+          ),
+        ),
+      _Stage.waiting => (
+          AppColors.soft,
+          Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text('기다려 주세요…', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppColors.sub)),
+              const SizedBox(height: 8),
+              Text('${_times.length + 1} / $_trials회', style: TextStyle(fontSize: 13, color: AppColors.sub)),
+            ],
+          ),
+        ),
+      _Stage.signal => (
+          AppColors.ok,
+          Text('터치!', style: TextStyle(fontSize: 44, fontWeight: FontWeight.w800, color: AppColors.onStrong)),
+        ),
+      _Stage.tooEarly => (
+          AppColors.soft,
+          Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text('너무 빨랐어요', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppColors.sub)),
+              Text('다시 눌러 주세요', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.sub)),
+            ],
+          ),
+        ),
+      _Stage.done => (AppColors.soft, const SizedBox()),
+    };
+    final feedback = switch (_stage) {
+      _Stage.tooEarly => '기존 회차는 유지돼요. 신호가 나오면 눌러 주세요.',
+      _Stage.signal => '지금 화면을 눌러 주세요.',
+      _Stage.waiting => '신호가 나오기 전에는 누르지 마세요.',
+      _ => '',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          // 손가락이 닿는 순간 재도록 탭이 아니라 누름 시작에 반응한다.
+          onTapDown: (_) => _onTap(),
+          child: _Pad(color: bg, child: body),
+        ),
+        if (feedback.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(feedback, textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: AppColors.sub)),
+          ),
+        if (_stage == _Stage.ready && widget.onSkip != null)
+          SsButton(widget.skipLabel, kind: SsButtonKind.ghost, onPressed: widget.onSkip),
+      ],
     );
   }
 }
 
-/// 3회를 마친 결과. 결과는 참고용이며 판정·분석에 쓰지 않는다고 함께 알린다.
-class _DoneView extends StatelessWidget {
-  const _DoneView({required this.result});
+/// 검사 판 모양(.rt: 높이 280, 모서리 26).
+class _Pad extends StatelessWidget {
+  const _Pad({required this.color, required this.child});
 
-  final ReactionResult result;
+  final Color color;
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const SizedBox(height: 24),
-          Text('평균 ${result.meanMs}ms', textAlign: TextAlign.center, style: AppTextStyles.headlineLg),
-          const SizedBox(height: 8),
-          Text('회차별 ${result.reactionMs.map((ms) => '${ms}ms').join(' · ')}',
-              textAlign: TextAlign.center, style: AppTextStyles.bodyMd),
-          const SizedBox(height: 24),
-          Text('결과는 이 휴대폰에만 저장하고, 상태 판정이나 분석에는 쓰지 않아요.',
-              textAlign: TextAlign.center, style: AppTextStyles.labelSm),
-          const Spacer(),
-          FilledButton(onPressed: () => Navigator.of(context).pop(result), child: const Text('확인')),
-        ],
-      ),
+    return Container(
+      height: 280,
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(26)),
+      alignment: Alignment.center,
+      child: child,
+    );
+  }
+}
+
+/// 따로 연 반응 검사 화면(시안 wReaction). 다 재면 [ReactionResult]를 돌려주며 닫고, 중간에 나가면 null이다.
+class ReactionTestScreen extends StatelessWidget {
+  const ReactionTestScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return SsPage(
+      scaffold: true,
+      header: const SsHeader(title: '반응 속도 검사', back: true, right: SsPill('선택')),
+      children: [
+        Padding(
+          padding: EdgeInsets.only(bottom: 12),
+          child: Text(
+            "안전한 곳에서 작업을 멈추고 진행해 주세요.\n'터치!' 신호가 나타나면 화면을 눌러 주세요.\n3회 측정 · 결과는 상태 판정에 반영하지 않아요.",
+            style: TextStyle(fontSize: 13, height: 1.7, color: AppColors.sub),
+          ),
+        ),
+        ReactionPad(
+          doneLabel: '결과 저장하고 돌아가기',
+          skipLabel: '돌아가기',
+          onSkip: () => Navigator.of(context).pop(),
+          onDone: (result) => Navigator.of(context).pop(result),
+        ),
+      ],
     );
   }
 }
