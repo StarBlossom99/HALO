@@ -92,8 +92,8 @@ def check_schedule_args(ap: argparse.ArgumentParser, args) -> None:
 
 
 def day_intervals(cfg, args, date: str, rows: pd.DataFrame, pid: str | None = None):
-    """하루 모드 구간. --shift-start 가 있으면 시간표, 없으면 라벨. (구간, 근무 끝까지 자른 줄, 1분 칸 기준 시각)
-    라벨 방식은 이 참가자·날짜의 set_overrides '제외' 세트를 뺀다 (PR #77 2·3차 리뷰)."""
+    """하루 모드 구간. --shift-start 가 있으면 시간표, 없으면 라벨. (구간, 근무 끝까지 자른 줄, 1분 칸 기준 시각, 뺀 세트)
+    라벨 방식은 이 참가자·날짜의 set_overrides '제외' 세트를 뺀다 (PR #77 2·3차 리뷰). 시간표 방식의 뺀 세트는 빈 목록."""
     if not args.shift_start:
         excl = excluded_overrides(cfg.set_overrides, pid, date)
         intervals, gone = segments_from_labels(rows, cfg.labels, cfg.windows, cfg.quality.get("label_break_s", 60),
@@ -104,7 +104,7 @@ def day_intervals(cfg, args, date: str, rows: pd.DataFrame, pid: str | None = No
         for o in excl:   # analyze.py 와 같은 경고 (PR #77 3차 리뷰)
             if not any(sw.covers(o.at) for sw in gone):
                 print(f"  [경고] set_overrides '{o.text}': 그 시각에 걸리는 세트가 없음 (시각·날짜 확인)")
-        return intervals, rows, None
+        return intervals, rows, None, gone
     start = _hm(date, args.shift_start)
     end = _hm(date, args.shift_end) if args.shift_end else None
     intervals = day_schedule(start, args.work_min, args.rest_min, end)
@@ -112,7 +112,7 @@ def day_intervals(cfg, args, date: str, rows: pd.DataFrame, pid: str | None = No
         rows = rows[rows["t"] < end]
     print(f"  시간표: 근무 {start:%H:%M}–{intervals[-1].end:%H:%M} · "
           f"n {args.work_min}분 / m {args.rest_min}분 · 휴식 {', '.join(f'{t:%H:%M}' for t in rest_times(intervals))}")
-    return intervals, rows, start
+    return intervals, rows, start, []
 
 
 def iter_days(cfg, files: list[Path]):
@@ -159,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
     ws = WindowSettings.from_config(cfg.accel)
     for who, pid, date, rec, rows in iter_days(cfg, files):
         by = cfg.birth_years.get(pid) if pid else None
-        intervals, rows, origin = day_intervals(cfg, args, date, rows, pid)
+        intervals, rows, origin, _ = day_intervals(cfg, args, date, rows, pid)
         if by is None:
             print("  [경고] 생년 없음 (config local_config 의 birth_years) → %HRR 빈칸")
         w = window_features(rows, cfg.ibi, cfg.accel, ws, intervals=intervals, birth_year=by, origin=origin)

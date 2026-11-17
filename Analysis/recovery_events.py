@@ -27,8 +27,9 @@ import pandas as pd
 import yaml
 
 from analyze import collect_csvs
-from anomaly.recovery import (DAY_COLUMNS, RecoverySettings, recovery_events, rests_from_labels,
+from anomaly.recovery import (DAY_COLUMNS, RecoverySettings, check_reference, day_signals, recovery_events, rests_from_labels,
                               rests_from_schedule, workday_info)
+from anomaly.schedule import BASELINE
 from resilience.config import load_config
 from window_features import add_schedule_args, check_schedule_args, day_intervals, iter_days
 
@@ -54,6 +55,16 @@ def report(ev: pd.DataFrame) -> None:
               f" → {r.verdict or '(비움)'}{' / ' + r.hold_reason if r.hold_reason else ''}{' · ' + r.notes if r.notes else ''}")
 
 
+def first_baseline_note(intervals, gone) -> str:
+    """첫 세트를 set_overrides '제외'로 빼서, 근무 시작 기준선으로 남은 첫 기준선(뒤 세트의 안정 앉음)을 쓰는 날이면 그 말."""
+    bases = [iv.start for iv in intervals if iv.segment == BASELINE]
+    if not gone or not bases:
+        return ""
+    first = min(bases)
+    early = [sw for sw in gone if sw.start < first]
+    return f"첫 세트({min(sw.start for sw in early):%H:%M})를 제외해 {first:%H:%M} 기준선을 근무 시작 기준선으로 씀" if early else ""
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="갤럭시워치 CSV → 휴식 요약 (13단계 recovery_events)")
     ap.add_argument("inputs", nargs="+", help="CSV 파일 또는 폴더 (하위 폴더 포함)")
@@ -63,13 +74,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", help="출력 폴더 (기본 <reports_dir>/recovery_events)")
     args = ap.parse_args(argv)
     check_schedule_args(ap, args)
+    reference = None
+    if args.reference:   # CSV 를 읽기 전에 검사한다 (PR #79 리뷰)
+        try:
+            reference = check_reference(yaml.safe_load(Path(args.reference).read_text(encoding="utf-8")))
+        except (OSError, yaml.YAMLError, ValueError) as e:
+            ap.error(f"--reference: {e}")
 
     cfg = load_config(args.config)
     files = collect_csvs(args.inputs)
     if not files:
         print("처리할 CSV 없음")
         return 1
-    reference = yaml.safe_load(Path(args.reference).read_text(encoding="utf-8")) if args.reference else None
     st = RecoverySettings()
     if reference:
         missing = [k for k in st.rule_metrics if k not in reference]
@@ -80,13 +96,16 @@ def main(argv: list[str] | None = None) -> int:
     days = []
     for who, pid, date, rec, rows in iter_days(cfg, files):
         by = cfg.birth_years.get(pid) if pid else None   # 머리줄·라벨 보정 줄은 iter_days 가 찍는다
-        intervals, rows, _ = day_intervals(cfg, args, date, rows, pid)
+        intervals, rows, _, gone = day_intervals(cfg, args, date, rows, pid)
+        note = first_baseline_note(intervals, gone)
         rests = rests_from_schedule(intervals) if args.shift_start else rests_from_labels(intervals, st)
         if by is None:
             print("  [경고] 생년 없음 (config local_config 의 birth_years) → 출발 %HRR 빈칸, 부하 미달 확인 안 함")
-        ev = recovery_events(rows, rests, intervals, cfg.ibi, cfg.windows, birth_year=by, reference=reference, settings=st)
+        sig = day_signals(rows, cfg.ibi)   # 하루 박동 추출·필터는 한 번만 (PR #79 리뷰)
+        ev = recovery_events(rows, rests, intervals, cfg.ibi, cfg.windows, birth_year=by, reference=reference, settings=st,
+                             signals=sig, accel_cfg=cfg.accel, baseline_note=note)
         days.append({"participant": pid or who, "date": date,
-                     **workday_info(intervals, rows, ev, cfg.ibi, st)})
+                     **workday_info(intervals, rows, ev, cfg.ibi, st, signals=sig)})
         if ev.empty:
             print("  휴식 없음")
             continue

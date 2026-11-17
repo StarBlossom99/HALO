@@ -12,8 +12,8 @@ import pandas as pd
 import pytest
 
 from anomaly.recovery import (ALERT_NONE, ALERT_SENT, CANDIDATE, HOLD, HOLD_CONTACT, HOLD_OFF_WRIST, LOW_LOAD, NO_REST,
-                              NORMAL, RecoverySettings, Rest, judge, recovery_events, rests_from_labels,
-                              rests_from_schedule, workday_info)
+                              NORMAL, RecoverySettings, Rest, check_reference, day_signals, judge, recovery_events,
+                              rests_from_labels, rests_from_schedule, workday_info)
 from anomaly.schedule import AM, POST_LUNCH, day_schedule, segments_from_labels
 from resilience.config import DEFAULTS
 from resilience.loader import load_csv
@@ -144,19 +144,141 @@ def test_off_wrist_hold(synth):
     assert ev["verdict"].iloc[0] == HOLD and ev["hold_reason"].iloc[0] == HOLD_OFF_WRIST
 
 
-def test_later_walk_moves_start_only_without_label_limit(synth):
-    """휴식 중 다시 걸으면 '마지막 걷기'가 회복 시작이 된다. 라벨 휴식은 버튼 + 60초까지만 찾아 영향이 없다."""
-    rows, iv = synth
-    t0 = T_REST + pd.Timedelta(minutes=4)
-    walk = pd.DataFrame({"t": pd.date_range(t0, periods=100, freq="200ms")})
+def _add_walk(rows, t0, seconds=20):
+    walk = pd.DataFrame({"t": pd.date_range(t0, periods=seconds * 5, freq="200ms")})
     walk["acc_x"], walk["acc_y"] = 10.0, 20.0
     walk["acc_z"] = 4000 + 800 * np.sin(np.arange(len(walk)) * 1.3)
     walk["label_block"] = "휴식"
     rows = pd.concat([rows, walk], ignore_index=True).sort_values("t", kind="stable").reset_index(drop=True)
     for c in ["ibi_list", "ibi_status_list", "label_posture", "memo"]:
         rows[c] = rows[c].fillna("")
+    return rows
+
+
+def test_later_short_walk_keeps_first_still_start(synth):
+    """휴식 중(T + 4분) 잠깐 걸어도, 그 전에 60초 넘게 가만히 있었으면 회복 시작은 첫 걷기 끝 그대로 (PR #79 리뷰).
+    예전 규칙(walk_still_s 없음, 마지막 걷기 끝)이면 시간표 휴식은 T + 4분 뒤로 밀렸다."""
+    rows, iv = synth
+    t0 = T_REST + pd.Timedelta(minutes=4)
+    rows = _add_walk(rows, t0)
     (lab,) = rests_from_labels(iv)
     assert abs((run(rows, iv, rests=[lab])["recovery_start"].iloc[0] - T_REST).total_seconds()) < 1
     sched_like = Rest(lab.t, lab.lo, lab.hi, lab.end)   # search_hi 없음 = 휴식 창 끝까지 찾음
-    late = run(rows, iv, rests=[sched_like])["recovery_start"].iloc[0]
+    assert abs((run(rows, iv, rests=[sched_like])["recovery_start"].iloc[0] - T_REST).total_seconds()) < 1
+    old = {**DEFAULTS["windows"], "walk_still_s": None}
+    late = recovery_events(rows, [sched_like], iv, DEFAULTS["ibi"], old)["recovery_start"].iloc[0]
     assert late > t0
+
+
+def test_walk_with_short_pause_is_one_walk(synth):
+    # 걷다가 60초보다 짧게 멈췄다 다시 걸으면 같은 걷기로 보고, 다시 걸은 끝이 회복 시작
+    rows, iv = synth
+    t0 = T_REST + pd.Timedelta(seconds=30)
+    rows = _add_walk(rows, t0)
+    sched_like = Rest(T_REST, T_REST - pd.Timedelta(minutes=2), T_REST + pd.Timedelta(minutes=7), T_REST + pd.Timedelta(minutes=7))
+    start = run(rows, iv, rests=[sched_like])["recovery_start"].iloc[0]
+    assert t0 + pd.Timedelta(seconds=18) < start < t0 + pd.Timedelta(seconds=21)
+
+
+# ---------------------------------------------------------------- PR #79 리뷰
+
+def test_off_wrist_before_recovery_start(synth):
+    # 휴식 창에 가속도가 없고 HR 이 −3(미착용): 회복 시작을 못 찾아 '휴식 미확인'이 아니라 '보류 / 미착용'
+    rows, iv = synth
+    rows = rows.copy()
+    rest = rows["t"] >= T_REST - pd.Timedelta(minutes=2)
+    rows.loc[rest, ["acc_x", "acc_y", "acc_z"]] = np.nan
+    rows.loc[rest & rows["hr_device"].notna(), "hr_device_status"] = -3
+    r = run(rows, iv).iloc[0]
+    assert r["verdict"] == HOLD and r["hold_reason"] == HOLD_OFF_WRIST and pd.isna(r["recovery_start"])
+
+
+def test_min_score_needs_one_minute_hr_window(synth):
+    # 남은 시간 62초: 1분 심박(+60초 ±5초)을 못 구하므로 휴식 미확인 (전에는 60초 기준이라 통과 → 판정 지표 없음)
+    rows, iv = synth
+    hi = T_REST + pd.Timedelta(seconds=62)
+    r = run(rows, iv, rests=[Rest(T_REST, T_REST - pd.Timedelta(minutes=2), hi, hi)]).iloc[0]
+    assert r["verdict"] == NO_REST and "65초" in r["notes"]
+    hi = T_REST + pd.Timedelta(seconds=66)
+    assert run(rows, iv, rests=[Rest(T_REST, T_REST - pd.Timedelta(minutes=2), hi, hi)])["verdict"].iloc[0] != NO_REST
+
+
+def test_judge_exact_twenty_percent_is_candidate():
+    st = RecoverySettings(rule_metrics=("frac_1min",))
+    assert judge({"frac_1min": 0.56}, {"frac_1min": 0.7}, st)[0] == CANDIDATE   # −0.19999999999999987
+    assert judge({"frac_1min": 0.57}, {"frac_1min": 0.7}, st)[0] == NORMAL
+
+
+def test_half_recovery_over_only_when_hr_reaches_end(synth):
+    rows, iv = synth
+    # (가) 심박이 끝까지 있는데 못 내려옴 → 310초 초과
+    flat = rows.copy()
+    after = (flat["t"] >= T_REST + pd.Timedelta(seconds=5)) & flat["hr_device"].notna()
+    flat.loc[after, "hr_device"] = 128.0
+    r = run(flat, iv).iloc[0]
+    assert np.isnan(r["half_recovery_s"]) and r["half_recovery_over_s"] == pytest.approx(r["scored_s"])
+    # (나) 회복 구간 뒤쪽에 유효 HR 이 없음 → 모름 (빈칸 + notes)
+    gap = flat.copy()
+    gone = (gap["t"] >= T_REST + pd.Timedelta(seconds=60)) & gap["hr_device"].notna()
+    gap.loc[gone, "hr_device_status"] = -10
+    r = run(gap, iv).iloc[0]
+    assert np.isnan(r["half_recovery_s"]) and np.isnan(r["half_recovery_over_s"]) and "절반 회복 모름" in r["notes"]
+
+
+def test_baseline_is_first_of_day(tmp_path):
+    # 오후 세트도 오전 안정 앉음(근무 시작 기준선)과 비교한다. 오후 안정 앉음 HR 을 80 으로 바꿔도 70
+    rows = load_csv(make_csv(tmp_path / "s.csv", starts=("09:00:00", "14:00:00"))).rows.copy()
+    pm = (rows["t"] >= pd.Timestamp("2026-11-10 14:00")) & (rows["t"] < pd.Timestamp("2026-11-10 14:03")) & rows["hr_device"].notna()
+    rows.loc[pm, "hr_device"] = 80.0
+    iv, _ = segments_from_labels(rows, DEFAULTS["labels"])
+    ev = run(rows, iv)
+    assert list(ev["baseline_hr"]) == [pytest.approx(70), pytest.approx(70)]
+
+
+def test_no_baseline_leaves_verdict_blank(tmp_path):
+    # 기준선 없는 세트: 기준값이 있어도 verdict 빈칸 + "근무 시작 기준선 없음 → 회복 판정 보류" (보류 HOLD 가 아님)
+    rows = load_csv(make_csv(tmp_path / "s.csv", starts=("09:00:00",), no_baseline=(0,))).rows
+    iv, _ = segments_from_labels(rows, DEFAULTS["labels"])
+    r = run(rows, iv, birth_year=1996, reference={"rmssd_ratio": 0.5, "frac_1min": 0.6}).iloc[0]
+    assert r["verdict"] == "" and r["hold_reason"] == "" and r["alerted"] == ""
+    assert "근무 시작 기준선 없음 (앞에 기준선 구간 없음) → 회복 판정 보류" in r["notes"]
+
+
+def test_first_baseline_note_when_first_set_excluded(tmp_path):
+    from recovery_events import first_baseline_note
+    rows = load_csv(make_csv(tmp_path / "s.csv", starts=("09:00:00", "11:00:00"))).rows
+    iv, gone = segments_from_labels(rows, DEFAULTS["labels"], exclude_at=[pd.Timestamp("2026-11-10 09:05")])
+    assert "11:00 기준선" in first_baseline_note(iv, gone)
+    iv2, gone2 = segments_from_labels(rows, DEFAULTS["labels"], exclude_at=[pd.Timestamp("2026-11-10 11:05")])
+    assert first_baseline_note(iv2, gone2) == ""
+
+
+def test_shared_signals_give_same_result(synth):
+    rows, iv = synth
+    sig = day_signals(rows, DEFAULTS["ibi"])
+    a = run(rows, iv, birth_year=1996)
+    b = run(rows, iv, birth_year=1996, signals=sig)
+    pd.testing.assert_frame_equal(a, b)
+    assert workday_info(iv, rows, b, DEFAULTS["ibi"], signals=sig)["baseline_hr"] == pytest.approx(70)
+
+
+def test_rest_acceleration_columns(synth):
+    rows, iv = synth
+    r = run(rows, iv).iloc[0]
+    assert r["score_acc_sd_median"] < 60 and 0 <= r["rest_active_ratio"] < 0.5   # 앉아 쉼 (휴식 창 앞쪽 2분은 부하)
+
+
+@pytest.mark.parametrize("ref", [[0.6], 0.6, {}, {"rmssd": 0.6}, {"rmssd_ratio": "0.6"}, {"rmssd_ratio": 0}, {"rmssd_ratio": True}])
+def test_check_reference_rejects_bad_files(ref):
+    with pytest.raises(ValueError):
+        check_reference(ref)
+
+
+def test_check_reference_ok_and_cli_error(tmp_path, capsys):
+    assert check_reference({"rmssd_ratio": 0.6, "frac_1min": 1}) == {"rmssd_ratio": 0.6, "frac_1min": 1.0}
+    from recovery_events import main
+    bad = tmp_path / "ref.yaml"
+    bad.write_text("- 0.6\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as e:
+        main(["x.csv", "--reference", str(bad)])
+    assert e.value.code == 2 and "--reference" in capsys.readouterr().err

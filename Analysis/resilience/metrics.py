@@ -122,21 +122,59 @@ def _walking_runs(over: pd.Series, min_bins: int) -> pd.Series:
     return keep.reindex(over.index, fill_value=False)
 
 
-def walk_stop(rows: pd.DataFrame, lo, hi, walk_std: float, min_bins: int = 2) -> pd.Timestamp | None:
-    """[lo, hi) 안에서 걷기가 멈춘 시각: 2초 가속도 SD 가 walk_std 를 넘은 칸이 min_bins 개 이상 연달아 있는
-    마지막 칸의 마지막 가속도 샘플 시각. 걷기가 안 보이면 None. 계단 세트(anchor_recovery)와 13단계 휴식 요약
-    (anomaly/recovery.py)이 같이 쓴다."""
-    win = _between(rows, lo, hi)
+def walk_stop(rows: pd.DataFrame, lo, hi, walk_std: float, min_bins: int = 2,
+              still_s: float | None = None) -> pd.Timestamp | None:
+    """[lo, hi) 안에서 걷기가 멈춘 시각. 걷기 = 2초 가속도 SD 가 walk_std 를 넘은 칸이 min_bins 개 이상 연달아 있는 구간.
+    계단 세트(anchor_recovery)와 13단계 휴식 요약(anomaly/recovery.py)이 같이 쓴다. 걷기가 안 보이면 None.
+
+    still_s 가 있으면 걷기 구간을 앞에서부터 보며, 끝난 뒤 still_s 초 동안 다시 걷지 않은 첫 구간의 끝을 쓴다
+    (PR #79 리뷰: 앉아서 쉬다가 화장실·엘리베이터로 잠깐 걸으면 '마지막 걷기'가 회복 시작이 되어 회복 구간을 버림).
+    가만히 있었는지는 hi 뒤 still_s 초까지 본다. 그런 구간이 없으면 마지막 걷기 끝. still_s 가 없으면 마지막 걷기 끝(예전 규칙).
+    시각 = 그 구간 마지막 칸의 마지막 가속도 샘플."""
+    look_hi = hi + pd.Timedelta(seconds=still_s) if still_s else hi
+    win = _between(rows, lo, look_hi)
     bins = acc_std_bins(win, 2, 5)
     if bins.empty:   # 창 안에 가속도가 없음 (미착용·끊김). 빈 Series 는 시각 인덱스가 아니라 비교할 수 없다
         return None
-    bins = bins[(bins.index >= lo) & (bins.index < hi)]
-    big = bins[_walking_runs(bins > walk_std, min_bins)]
-    if big.empty:
+    bins = bins[(bins.index >= lo) & (bins.index < look_hi)]
+    walking = list(bins[_walking_runs(bins > walk_std, min_bins)].index)
+    in_win = [b for b in walking if b < hi]
+    if not in_win:
         return None
-    b0 = big.index[-1]
-    acc = win[win["acc_x"].notna() & (win["t"] >= b0) & (win["t"] < b0 + pd.Timedelta(seconds=2))]
-    return acc["t"].max()
+
+    def end_of(b0: pd.Timestamp) -> pd.Timestamp:
+        acc = win[win["acc_x"].notna() & (win["t"] >= b0) & (win["t"] < b0 + pd.Timedelta(seconds=2))]
+        return acc["t"].max()
+
+    if still_s:
+        step, still = pd.Timedelta(seconds=2), pd.Timedelta(seconds=still_s)
+        for i, b in enumerate(walking):
+            if b >= hi:
+                break
+            nxt = walking[i + 1] if i + 1 < len(walking) else None
+            if nxt is not None and nxt - b <= step:
+                continue                                  # 같은 걷기 구간
+            if nxt is None or nxt - (b + step) >= still:  # 끝난 뒤 still_s 동안 다시 걷지 않음
+                return end_of(b)
+    return end_of(in_win[-1])
+
+
+def hr_at(hw: pd.DataFrame, c: pd.Timestamp, half_s: float) -> float:
+    """c ± half_s 초 안 유효 워치 HR 중앙값 (회복 1분·3분 심박). 없으면 NaN.
+    계단 세트(set_metrics)와 13단계 휴식 요약(anomaly/recovery.py)이 같이 쓴다 (PR #79 리뷰)."""
+    h = pd.Timedelta(seconds=half_s)
+    w = _between(hw, c - h, c + h)
+    v = w.loc[w["usable"], "hr_device"]
+    return float(v.median()) if len(v) else np.nan
+
+
+def recovery_fraction(peak: float, hr_later: float, base: float, min_rise: float) -> float:
+    """회복 비율 = (출발 심박 − 그 시점 심박) ÷ (출발 심박 − 기준선). 상승폭이 min_rise 미만이거나 값이 없으면 NaN.
+    계단 세트 hrr60_frac 과 휴식 요약 frac_1min·frac_3min 이 같이 쓴다 (PR #79 리뷰)."""
+    rise = peak - base
+    if np.isnan(rise) or rise < min_rise or np.isnan(hr_later):
+        return np.nan
+    return (peak - hr_later) / rise
 
 
 def anchor_recovery(rows: pd.DataFrame, s: SetWindow, cfg) -> SetWindow:
@@ -154,7 +192,7 @@ def anchor_recovery(rows: pd.DataFrame, s: SetWindow, cfg) -> SetWindow:
     # 탐색 상한은 휴식 블록 끝을 넘지 않는다. 넘으면 멈춘 시각이 휴식 끝 뒤가 되어 회복 창이 거꾸로 됨 (PR #47 리뷰 2)
     lo = s.load_win[0]
     hi = min(button + pd.Timedelta(seconds=W["anchor_after_s"]), s.rest.end)
-    stop = walk_stop(rows, lo, hi, W["walk_std"], W.get("walk_min_bins", 2))
+    stop = walk_stop(rows, lo, hi, W["walk_std"], W.get("walk_min_bins", 2), W.get("walk_still_s"))
     if stop is None:
         # 버튼 기준 그대로: find_sets 가 버튼 기준으로 낸 "회복 N초 (권장…)" 경고도 그대로 둔다 (리뷰 1)
         return replace(s, warnings=list(s.warnings) + ["가속도로 걷기 멈춘 시각을 못 찾음 → 휴식 버튼 기준"])
@@ -323,15 +361,13 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
 
         c = ra + pd.Timedelta(seconds=W["hr_1min_s"])
         h = pd.Timedelta(seconds=W["hr_1min_halfwidth_s"])
-        one = _between(hw, c - h, c + h)
-        m["recovery_1min_hr"] = one.loc[one["usable"], "hr_device"].median()
-        if not one["usable"].any():
+        m["recovery_1min_hr"] = hr_at(hw, c, W["hr_1min_halfwidth_s"])
+        if np.isnan(m["recovery_1min_hr"]):
             notes.append("회복 1분 시점 ±5초에 유효 HR 없음")
         # 최고점이 필요 없는 지표 (11-11, 3안): 1분 → 3분 심박 하강. 두 시점 모두 워치 HR 이 다시 잡힌 뒤라 안정적
         c3 = ra + pd.Timedelta(seconds=W.get("hr_3min_s", 180))
-        three = _between(hw, c3 - h, c3 + h)
-        m["recovery_3min_hr"] = three.loc[three["usable"], "hr_device"].median()
-        if not three["usable"].any():
+        m["recovery_3min_hr"] = hr_at(hw, c3, W["hr_1min_halfwidth_s"])
+        if np.isnan(m["recovery_3min_hr"]):
             notes.append(f"회복 {W.get('hr_3min_s', 180) // 60}분 시점 ±5초에 유효 HR 없음 (1분 → 3분 하강 빈칸)")
 
         # 회복 구간 박동은 시각으로만 고른다. 버튼보다 먼저 멈췄으면 버튼 전 박동(부하 라벨)도 회복이다
@@ -369,12 +405,9 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
     # 1분 회복분율 (11-12): HRR60 ÷ (출발 심박 − 기준선). HRR60 은 심박이 높이 오를수록 저절로 커진다
     # (25세트: HRR60–상승폭 r 0.67, 같은 사람 안 0.56 → 회복분율은 0.17, −0.19). 덜 힘들게 오른 날이 "회복 나쁨"으로
     # 보이지 않게 올라간 폭으로 나눈다. 상승폭이 frac_min_rise_bpm 보다 작으면 나눗셈이 흔들려 빈칸
-    m["hrr60_frac"] = np.nan
+    m["hrr60_frac"] = recovery_fraction(m["load_peak_hr"], m["recovery_1min_hr"], m["baseline_hr"], W["frac_min_rise_bpm"])
     rise = m["load_peak_hr"] - m["baseline_hr"]
-    if not np.isnan(rise) and not np.isnan(m["recovery_1min_hr"]):
-        if rise >= W["frac_min_rise_bpm"]:
-            m["hrr60_frac"] = (m["load_peak_hr"] - m["recovery_1min_hr"]) / rise
-        else:
-            notes.append(f"출발 심박 − 기준선 {rise:.0f}bpm < {W['frac_min_rise_bpm']} → 회복분율 빈칸")
+    if not np.isnan(rise) and not np.isnan(m["recovery_1min_hr"]) and rise < W["frac_min_rise_bpm"]:
+        notes.append(f"출발 심박 − 기준선 {rise:.0f}bpm < {W['frac_min_rise_bpm']} → 회복분율 빈칸")
     m["notes"] = " / ".join(notes)
     return m
