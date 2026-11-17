@@ -1,0 +1,179 @@
+"""개인 기준선 학습(anomaly/baseline.py) 테스트. 휴식 요약 표를 직접 만들어 정답을 안다."""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from anomaly.baseline import (NO_REFERENCE_NOTE, BaselineSettings, expected, judge_personal, learn_baseline,
+                              mahalanobis_d2, training_rests)
+from anomaly.recovery import (ALERT_CANCELLED, ALERT_NONE, ALERT_SENT, CANDIDATE, LEARNING, NORMAL, RecoverySettings,
+                              apply_learning)
+from anomaly.schedule import AM, PM, POST_LUNCH, REST_LATE, WORK
+from tests.synth import make_csv
+
+
+def rest(date, slot=AM, frac_1min=0.6, rmssd_ratio=0.6, frac_3min=0.9, load=60.0, **kw):
+    r = {"date": date, "slot": slot, "judgeable": True, "verdict": "", "alerted": "", "notes": NO_REFERENCE_NOTE,
+         "frac_1min": frac_1min, "rmssd_ratio": rmssd_ratio, "frac_3min": frac_3min, "hrr60": 40.0, "drop_1_3": 20.0,
+         "half_recovery_s": 50.0, "departure_hrr_pct": load, "baseline_hr": 70.0, "rest_end_hr": 76.0}
+    r.update(kw)
+    return r
+
+
+def days(n, start="2026-11-02"):
+    return [str(d.date()) for d in pd.date_range(start, periods=n)]
+
+
+def history(rows):
+    return pd.DataFrame(rows)
+
+
+# ---------------------------------------------------------------- 학습에 쓰는 휴식 (6번 피드백)
+
+def test_training_rests_excludes_feedback_and_alert_days():
+    d = days(3)
+    ev = history([rest(d[0]), rest(d[0], judgeable=False), rest(d[1], alerted=ALERT_SENT),
+                  rest(d[1], alerted=ALERT_CANCELLED), rest(d[1], alerted=ALERT_NONE), rest(d[2]), rest(d[2])])
+    tr, why = training_rests(ev, d, alert_days=[d[2]])
+    assert len(tr) == 2   # d0 판정 가능 1 + d1 알림 없음 1
+    assert why == {"판정 못 함 (휴식 미확인·보류·부하 미달·기준선 없음)": 1, "상시 감시 알림이 난 날": 2,
+                   "알림·취소된 휴식": 2}
+
+
+def test_training_window_is_recent_20_work_days_plus_first_4_weeks():
+    # 근무일 60일(매일). 첫 28일(앵커) + 마지막 20일만 쓰고, 그 사이 12일은 뺀다
+    d = days(60)
+    tr, why = training_rests(history([rest(x) for x in d]), d)
+    used = sorted(tr["date"])
+    assert len(tr) == 48 and used[:28] == d[:28] and used[28:] == d[-20:]
+    assert why == {"학습 기간 밖 (최근 근무일·첫 4주 아님)": 12}
+
+
+def test_too_few_rests_gives_no_baseline():
+    d = days(3)
+    assert learn_baseline(history([rest(x) for x in d]), d, settings=BaselineSettings(min_rests=4)) is None
+
+
+# ---------------------------------------------------------------- ① 평소 값·칸 δ  ② 부하 보정 β
+
+def test_usual_and_slot_delta():
+    d = days(4)
+    rows = [rest(x, AM, frac_1min=0.6) for x in d] + [rest(x, PM, frac_1min=0.4) for x in d] + [rest(d[0], POST_LUNCH)]
+    bl = learn_baseline(history(rows), d, settings=BaselineSettings(min_rests=4, min_slot_rests=3))
+    assert bl.usual["frac_1min"] == pytest.approx((0.6 * 5 + 0.4 * 4) / 9)
+    assert bl.usual["frac_1min"] + bl.delta[AM]["frac_1min"] == pytest.approx(0.6)
+    assert bl.usual["frac_1min"] + bl.delta[PM]["frac_1min"] == pytest.approx(0.4)
+    assert bl.slot_n == {AM: 4, PM: 4} and POST_LUNCH not in bl.delta   # 휴식 1개뿐인 칸은 δ 없음
+    assert expected(bl, POST_LUNCH, 60) is None
+    assert expected(bl, PM, 60)["frac_1min"] == pytest.approx(0.4)
+    assert bl.beta == {}   # 부하가 모두 같으면 β 없음
+
+
+def test_load_correction_beta():
+    # 1분 회복분율 = 0.4 + 0.005 × (%HRR − 60) (부하가 클수록 회복분율도 큼), 칸 하나
+    d = days(12)
+    loads = np.linspace(40, 80, 12)
+    rows = [rest(x, AM, frac_1min=0.4 + 0.005 * (h - 60), load=h) for x, h in zip(d, loads)]
+    bl = learn_baseline(history(rows), d, settings=BaselineSettings(min_rests=10))
+    assert bl.beta["frac_1min"] == pytest.approx(0.005)
+    assert bl.load_mean == pytest.approx(60)
+    assert expected(bl, AM, 70)["frac_1min"] == pytest.approx(0.45)
+    assert expected(bl, AM, None)["frac_1min"] == pytest.approx(0.4)   # 부하를 모르면 보정 안 함
+
+
+def test_delta_hr_capped_at_10bpm():
+    d = days(4)
+    rows = [rest(x, AM, rest_end_hr=76) for x in d] + [rest(x, PM, rest_end_hr=95) for x in d]
+    bl = learn_baseline(history(rows), d, settings=BaselineSettings(min_rests=4))
+    assert bl.delta_hr == {AM: 6.0, PM: 10.0}
+
+
+# ---------------------------------------------------------------- ③ 마할라노비스
+
+def _noisy(n, seed=1):
+    rng = np.random.default_rng(seed)
+    d = days(n)
+    return d, history([rest(x, AM, frac_1min=0.6 + rng.normal(0, 0.05), rmssd_ratio=float(np.exp(np.log(0.6) + rng.normal(0, 0.2))),
+                            frac_3min=0.9 + rng.normal(0, 0.03)) for x in d])
+
+
+def test_mahalanobis_covariance_and_threshold():
+    d, ev = _noisy(20)
+    bl = learn_baseline(ev, d, settings=BaselineSettings(min_rests=12))
+    assert bl.mahal_n == 20 and np.array(bl.cov).shape == (3, 3)
+    assert bl.mahal_threshold == pytest.approx(11.34)   # 50개 미만이면 χ²(3) 99%
+    usual = rest(d[0], AM, frac_1min=bl.usual["frac_1min"], rmssd_ratio=float(np.exp(bl.usual["ln_rmssd_ratio"])),
+                 frac_3min=bl.usual["frac_3min"])
+    assert mahalanobis_d2(bl, usual) == pytest.approx(0, abs=1e-6)
+    assert mahalanobis_d2(bl, {**usual, "frac_1min": 0.3}) > 11.34
+    assert np.isnan(mahalanobis_d2(bl, {**usual, "rmssd_ratio": np.nan}))
+
+    d, ev = _noisy(60)
+    bl = learn_baseline(ev, d, settings=BaselineSettings(min_rests=12, recent_days=60))
+    assert bl.mahal_n == 60 and bl.mahal_threshold != pytest.approx(11.34)   # 50개 이상이면 학습 d² 99% 분위
+
+
+# ---------------------------------------------------------------- ④ Isolation Forest
+
+def test_isolation_forest_per_grade():
+    d = days(4)
+    rng = np.random.default_rng(0)
+    m = pd.DataFrame({"date": np.repeat(d, 20), "segment": [WORK, REST_LATE] * 40, "slot": AM, "usable": True,
+                      "grade": np.repeat([0, 1, 0, 2], 20), "hr_mean": 90 + rng.normal(0, 3, 80),
+                      "acc_log": 3 + rng.normal(0, 0.3, 80), "day_baseline_hr": 70.0})
+    bl = learn_baseline(history([rest(x) for x in d]), d, minutes=m,
+                        settings=BaselineSettings(min_rests=4, if_min_minutes=30))
+    assert bl.if_minutes == {0: 40, 1: 20, 2: 20}
+    assert set(bl.models) == {0}   # 30분 이상인 등급만
+    bl2 = learn_baseline(history([rest(x) for x in d]), d, minutes=m, alert_days=[d[0], d[2]],
+                         settings=BaselineSettings(min_rests=2, if_min_minutes=30))
+    assert bl2.if_minutes[0] == 0   # 상시 감시 알림 날의 분은 쓰지 않음
+    assert "models" not in bl.to_dict() and bl.to_dict()["if_minutes"] == {0: 40, 1: 20, 2: 20}
+
+
+# ---------------------------------------------------------------- 판정 연결
+
+def test_judge_personal():
+    d = days(4)
+    bl = learn_baseline(history([rest(x, AM) for x in d]), d, settings=BaselineSettings(min_rests=4))
+    ev = pd.DataFrame([rest(d[0], AM, frac_1min=0.45), rest(d[0], AM, frac_1min=0.55), rest(d[0], PM),
+                       rest(d[0], AM, verdict=LEARNING, alerted=ALERT_NONE, notes="학습 1/12"),
+                       rest(d[0], AM, judgeable=False, verdict="보류", alerted=ALERT_NONE, notes="")])
+    out = judge_personal(ev, bl, RecoverySettings())
+    assert list(out["verdict"]) == [CANDIDATE, NORMAL, "", LEARNING, "보류"]
+    assert list(out["alerted"]) == [ALERT_SENT, ALERT_NONE, "", ALERT_NONE, ALERT_NONE]
+    assert out["notes"][0] == "개인 기준 대비 frac_1min -25%"   # '기준값 없음' 말은 지움
+    assert "이 시간대(PM) 개인 기준값 없음" in out["notes"][2]
+    none = judge_personal(ev, None, RecoverySettings())
+    assert none["verdict"][0] == "" and "개인 기준선 아직 없음" in none["notes"][0]
+
+
+def test_alert_day_rests_not_counted_for_learning():
+    ev = pd.DataFrame([rest("2026-11-02") for _ in range(3)]).assign(learning_count=np.nan)
+    out, n = apply_learning(ev, 1, RecoverySettings(learning_rests=12), skip_day=True)
+    assert n == 1 and list(out["learning_count"]) == [1, 1, 1]
+    assert set(out["verdict"]) == {LEARNING} and "안 셈" in out["notes"][0]
+    out, n = apply_learning(ev, 12, RecoverySettings(learning_rests=12), skip_day=True)
+    assert set(out["verdict"]) == {""}   # 학습이 끝났으면 그날도 판정 대상 (셈만 안 함)
+
+
+# ---------------------------------------------------------------- CLI
+
+def test_cli_learns_after_shift_and_judges_next_days(tmp_path, capsys):
+    from recovery_events import main
+    (tmp_path / "in").mkdir()
+    for i, day in enumerate(days(4, "2026-11-10")):
+        make_csv(tmp_path / "in" / f"d{i}.csv", day=day, starts=("09:00:00", "14:00:00"))
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"reports_dir: {tmp_path / 'r'}\n", encoding="utf-8")
+    out = tmp_path / "o"
+    assert main([str(tmp_path / "in"), "--config", str(cfg), "--out", str(out), "--learning-rests", "1",
+                 "--no-iforest"]) == 0
+    files = sorted(out.glob("*_휴식요약.csv"))
+    ev = [pd.read_csv(f, keep_default_na=False) for f in files]
+    assert list(ev[0]["verdict"]) == [LEARNING, ""] and "개인 기준선 아직 없음" in ev[0]["notes"][1]
+    assert list(ev[1]["verdict"]) == ["", ""] and "개인 기준값 없음" in ev[1]["notes"][0]   # 칸마다 휴식 3개 전
+    assert list(ev[3]["verdict"]) == [NORMAL, NORMAL]   # 3일치(칸마다 3개)로 학습한 뒤
+    assert (out / "개인기준선").is_dir() and len(list((out / "개인기준선").glob("*.yaml"))) == 1
+    assert "개인 기준선 학습 (근무 종료 뒤)" in capsys.readouterr().out

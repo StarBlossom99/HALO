@@ -420,18 +420,28 @@ def recovery_events(rows: pd.DataFrame, rests: list[Rest], intervals: list[Inter
     return pd.DataFrame(out, columns=COLUMNS)
 
 
-def apply_learning(events: pd.DataFrame, done_before: int, settings: RecoverySettings | None = None) -> tuple[pd.DataFrame, int]:
+def apply_learning(events: pd.DataFrame, done_before: int, settings: RecoverySettings | None = None,
+                   skip_day: bool = False) -> tuple[pd.DataFrame, int]:
     """학습 기간 적용. events 는 한 작업자의 휴식 요약(시간 순), done_before 는 그 전까지 쌓인 판정 가능한 휴식 수.
     판정 가능한 휴식(judgeable)만 센다. 학습 기간 안의 판정 가능한 휴식은 verdict '학습 중', alerted '없음'.
     휴식 미확인·보류·부하 미달·근무 시작 기준선 없음·판정 지표 없음은 세지 않고 그대로 둔다 (PR #81 검토: verdict 빈칸만으로는
     '기준값 없음'(세야 함)과 '기준선 없음'(세면 안 됨)을 가를 수 없음).
-    (바뀐 표, 이 표까지 쌓인 판정 가능한 휴식 수) 를 돌려준다. learning_count 열 = 이 휴식까지 쌓인 수."""
+    (바뀐 표, 이 표까지 쌓인 판정 가능한 휴식 수) 를 돌려준다. learning_count 열 = 이 휴식까지 쌓인 수.
+    skip_day: 상시 감시 알림(최소 안전선·맥박 신호 소실·SOS)이 난 날 (2026-11-16). 그날 휴식은 세지 않고, 학습 기간 중이면
+    '학습 중'으로 기록만 한다 (기준선 학습에서도 뺀다, anomaly/baseline.py training_rests)."""
     st = settings or RecoverySettings()
     ev = events.copy()
     n = done_before
     for i in ev.index:
         if not bool(ev.at[i, "judgeable"]):
             ev.at[i, "learning_count"] = n
+            continue
+        if skip_day:
+            ev.at[i, "learning_count"] = n
+            if n < st.learning_rests:
+                ev.at[i, "verdict"], ev.at[i, "alerted"] = LEARNING, ALERT_NONE
+                note = f"학습 {n}/{st.learning_rests} (상시 감시 알림이 난 날이라 안 셈, 알림 없음)"
+                ev.at[i, "notes"] = note if not ev.at[i, "notes"] else f"{note}; {ev.at[i, 'notes']}"
             continue
         n += 1
         ev.at[i, "learning_count"] = n

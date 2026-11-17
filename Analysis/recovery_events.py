@@ -11,13 +11,18 @@
 학습 기간 (2026-11-16 팀 결정): 작업자마다 판정 가능한 휴식이 --learning-rests 번(기본 12, 임시값) 쌓일 때까지는
 '학습 중'으로 기록만 하고 알리지 않는다. 날짜 순서로 읽으며 작업자별로 이어 센다. 0 이면 학습 기간 없이 바로 판정한다.
 
-학습 뒤 정상/후보는 기준값이 있어야 한다. 개인 기준선(13-B)은 아직 없으므로 시험할 때는 --reference 로 YAML 을 준다.
+개인 기준선 (13-B, anomaly/baseline.py): 학습 기간이 끝난 작업자는 날마다(근무 종료 뒤) 그때까지의 휴식 요약으로
+개인 기준선을 다시 학습하고, 다음 근무일부터 휴식을 그 칸·출발 부하의 기대 값과 회복 규칙으로 판정한다.
+학습이 끝난 날 남은 휴식은 기준선이 아직 없어 판정을 비운다. 마지막 기준선은 <out>/개인기준선/<작업자>.yaml 에 쓴다.
+상시 감시 알림이 난 날은 --alert-day P1:2026-11-12 로 주면 학습 기간 셈과 기준선 학습에서 뺀다 (Python 에는 아직
+최소 안전선·맥박 신호 소실 판정이 없어 직접 준다).
+
+--reference 로 YAML 을 주면 개인 기준선 대신 그 값으로 판정한다 (직업군 기준값 시험용).
 기준값은 시간대 칸별로 둔다 (PR #79 리뷰). 휴식은 자기 칸 값과만 비교하고, 그 칸 값이 없으면 판정을 비운다:
   AM:         {rmssd_ratio: 0.60, frac_1min: 0.30}   # 지표는 anomaly/recovery.py RecoverySettings.rule_metrics
   POST_LUNCH: {rmssd_ratio: 0.55, frac_1min: 0.27}
   PM:         {rmssd_ratio: 0.55, frac_1min: 0.28}
 칸 없이 'rmssd_ratio: 0.6' 처럼 쓰면 모든 칸에 같은 값을 쓰고 경고를 찍는다.
-기준값이 없으면 휴식 미확인·보류·부하 미달까지만 정하고, 나머지는 verdict 를 비운다.
 
 실행 (Analysis 폴더에서):
   .\\.venv\\Scripts\\python recovery_events.py data/2026-11-12
@@ -33,6 +38,8 @@ import pandas as pd
 import yaml
 
 from analyze import collect_csvs
+from anomaly.baseline import BaselineSettings, judge_personal, learn_baseline
+from anomaly.features import window_features
 from anomaly.recovery import (DAY_COLUMNS, RecoverySettings, apply_learning, check_reference, day_signals,
                               recovery_events, rests_from_labels,
                               rests_from_schedule, workday_info)
@@ -80,9 +87,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--reference", help="판정 지표 기준값 YAML (시험용). 없으면 정상/후보를 비움")
     ap.add_argument("--learning-rests", type=int, default=RecoverySettings().learning_rests,
                     help="학습 기간 = 판정 가능한 휴식 수 (기본 %(default)s, 0 이면 학습 기간 없음)")
+    ap.add_argument("--alert-day", action="append", default=[], metavar="작업자:YYYY-MM-DD",
+                    help="상시 감시 알림이 난 날 (학습 셈·기준선 학습에서 뺌, 여러 번 줄 수 있음)")
+    ap.add_argument("--no-iforest", action="store_true", help="개인 기준선에서 Isolation Forest 를 만들지 않음 (1분 요약을 안 구해 빠름)")
     ap.add_argument("--out", help="출력 폴더 (기본 <reports_dir>/recovery_events)")
     args = ap.parse_args(argv)
     check_schedule_args(ap, args)
+    alert_days: dict[str, set[str]] = {}
+    for a in args.alert_day:
+        who, _, d = a.partition(":")
+        try:
+            alert_days.setdefault(who, set()).add(str(pd.Timestamp(d).date()))
+        except ValueError:
+            ap.error(f"--alert-day '{a}': 작업자:YYYY-MM-DD 꼴이어야 함")
     reference = None
     if args.reference:   # CSV 를 읽기 전에 검사한다 (PR #79 리뷰)
         try:
@@ -100,6 +117,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     st = RecoverySettings(learning_rests=args.learning_rests)
     learned: dict[str, int] = {}   # 작업자별 지금까지 쌓인 판정 가능한 휴식 수 (날짜 순서로 이어 셈)
+    bst = BaselineSettings(min_rests=max(st.learning_rests, 1))
+    history: dict[str, list[pd.DataFrame]] = {}   # 작업자별 휴식 요약 (date 열 붙임)
+    minutes: dict[str, list[pd.DataFrame]] = {}   # 작업자별 1분 요약 (Isolation Forest 용)
+    work_days: dict[str, list[str]] = {}
+    baselines: dict = {}                          # 작업자별 지금 쓰는 개인 기준선 (전날까지로 학습)
     if reference:
         for slot, ref in reference.items():
             missing = [k for k in st.rule_metrics if k not in ref]
@@ -110,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
     days = []
     for who, pid, date, rec, rows in iter_days(cfg, files):
         by = cfg.birth_years.get(pid) if pid else None   # 머리줄·라벨 보정 줄은 iter_days 가 찍는다
-        intervals, rows, _, gone = day_intervals(cfg, args, date, rows, pid)
+        intervals, rows, origin, gone = day_intervals(cfg, args, date, rows, pid)
         note = first_baseline_note(intervals, gone)
         rests = rests_from_schedule(intervals) if args.shift_start else rests_from_labels(intervals, st)
         if by is None:
@@ -119,12 +141,33 @@ def main(argv: list[str] | None = None) -> int:
         ev = recovery_events(rows, rests, intervals, cfg.ibi, cfg.windows, birth_year=by, reference=reference, settings=st,
                              signals=sig, accel_cfg=cfg.accel, baseline_note=note)
         key = pid or who
-        ev, learned[key] = apply_learning(ev, learned.get(key, 0), st)
+        alert_day = date in alert_days.get(key, set())
+        if alert_day:
+            print("  상시 감시 알림이 난 날 → 이 날 휴식은 학습 셈·기준선 학습에 넣지 않음")
+        ev, learned[key] = apply_learning(ev, learned.get(key, 0), st, skip_day=alert_day)
         if st.learning_rests:
             n = learned[key]
             print(f"  학습 {min(n, st.learning_rests)}/{st.learning_rests}" + (" → 학습 끝, 이후 판정" if n >= st.learning_rests else " (학습 중 휴식은 알림 없음)"))
-        days.append({"participant": pid or who, "date": date,
-                     **workday_info(intervals, rows, ev, cfg.ibi, st, signals=sig, windows=cfg.windows)})
+        if reference is None:
+            ev = judge_personal(ev, baselines.get(key), st)
+        info = workday_info(intervals, rows, ev, cfg.ibi, st, signals=sig, windows=cfg.windows)
+        days.append({"participant": key, "date": date, **info})
+
+        # 근무 종료 뒤 학습: 오늘까지의 기록으로 개인 기준선을 다시 만든다 (내일부터 씀)
+        history.setdefault(key, []).append(ev.assign(date=date))
+        work_days.setdefault(key, []).append(date)
+        if not args.no_iforest:
+            w = window_features(rows, cfg.ibi, cfg.accel, intervals=intervals, birth_year=by, origin=origin)
+            minutes.setdefault(key, []).append(w.assign(date=date, day_baseline_hr=info["baseline_hr"]))
+        if reference is None and learned[key] >= st.learning_rests:
+            bl = learn_baseline(pd.concat(history[key], ignore_index=True), work_days[key],
+                                minutes=pd.concat(minutes[key], ignore_index=True) if minutes.get(key) else None,
+                                alert_days=sorted(alert_days.get(key, ())), settings=bst)
+            if bl is not None:
+                baselines[key] = bl
+                print(f"  개인 기준선 학습 (근무 종료 뒤): 휴식 {bl.n_rests}개 · 칸 {bl.slot_n}"
+                      + (f" · 뺀 휴식 {bl.excluded}" if bl.excluded else "")
+                      + f" · β {'있음' if bl.beta else '없음'} · Σ {bl.mahal_n}개 · IF 분 수 {bl.if_minutes or '–'}")
         if ev.empty:
             print("  휴식 없음")
             continue
@@ -136,6 +179,13 @@ def main(argv: list[str] | None = None) -> int:
         path = out / "근무일.csv"
         pd.DataFrame(days, columns=["participant", "date", *DAY_COLUMNS]).to_csv(path, index=False, encoding="utf-8-sig")
         print(f"\n근무일 정보: {path}")
+    if baselines:
+        bdir = out / "개인기준선"
+        bdir.mkdir(exist_ok=True)
+        for key, bl in baselines.items():
+            path = bdir / f"{key}.yaml"
+            path.write_text(yaml.safe_dump(bl.to_dict(), allow_unicode=True, sort_keys=False), encoding="utf-8")
+            print(f"개인 기준선: {path}")
     return 0
 
 
