@@ -171,6 +171,25 @@ class _WorkerStatusTabState extends State<WorkerStatusTab> {
                   child: const Text('워치 수신에 필요한 권한 허용하기'),
                 ),
               ),
+            // 11단계: 워치가 생체 이상 알림을 못 띄울 때 폰에서 10초 안에 취소하려면 전체 화면 알림 권한이 있어야 한다.
+            if (controller.fullScreenMissing)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      '워치 연결이 끊겼을 때 폰 화면에서 오알림을 취소하려면 전체 화면 알림을 허용해 주세요.',
+                      style: AppTextStyles.bodyMd,
+                    ),
+                    const SizedBox(height: 8),
+                    FilledButton(
+                      onPressed: WatchLink.instance.openFullScreenAlertSettings,
+                      child: const Text('전체 화면 알림 허용하기'),
+                    ),
+                  ],
+                ),
+              ),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [

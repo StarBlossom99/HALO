@@ -87,6 +87,13 @@ public class WorkerStatusService {
     public record SosState(Long alertId, String clientEventId, Alert.AlertStatus alertStatus, Instant acknowledgedAt) {
     }
 
+    /**
+     * 작업자의 마지막 생체 이상 알림 상태(11단계, 하트비트 응답). 폰은 [clientEventId]로 자기가 보낸 알림인지 맞춰 보고,
+     * RESOLVED(관리자 대응 완료)면 VITAL_ANOMALY 사유를 닫는다. FCM `VITAL_RESOLVED`를 놓쳐도 1분 안에 따라잡게 한다.
+     */
+    public record VitalState(Long alertId, String clientEventId, Alert.AlertStatus alertStatus) {
+    }
+
     /** 취소 표시 없이 상태를 보고한다(9단계 전 앱, 테스트). */
     public StatusResult reportStatus(long userId, WorkerStatus.Status status, List<String> reasonNames,
             Instant changedAt, String clientEventId) {
@@ -123,7 +130,7 @@ public class WorkerStatusService {
         opened.removeAll(row.openReasons());
         List<ReasonCode> alerted = new ArrayList<>();
         for (ReasonCode reason : opened) {
-            if (!reason.urgent() && alerts.existsByUserIdAndReasonCodeAndReceivedAtAfter(
+            if (reason.suppressesRealert() && alerts.existsByUserIdAndReasonCodeAndReceivedAtAfter(
                     userId, reason, now.minus(REALERT_SUPPRESS))) {
                 continue;
             }
@@ -173,6 +180,14 @@ public class WorkerStatusService {
     public SosState sosState(long userId) {
         return alerts.findFirstByUserIdAndReasonCodeOrderByIdDesc(userId, ReasonCode.SOS)
                 .map(a -> new SosState(a.getId(), a.getClientEventId(), a.getAlertStatus(), a.getAcknowledgedAt()))
+                .orElse(null);
+    }
+
+    /** 작업자 [userId]의 마지막 생체 이상 알림 상태. 한 번도 없으면 null이다(11단계, 하트비트 응답). */
+    @Transactional(readOnly = true)
+    public VitalState vitalState(long userId) {
+        return alerts.findFirstByUserIdAndReasonCodeOrderByIdDesc(userId, ReasonCode.VITAL_ANOMALY)
+                .map(a -> new VitalState(a.getId(), a.getClientEventId(), a.getAlertStatus()))
                 .orElse(null);
     }
 

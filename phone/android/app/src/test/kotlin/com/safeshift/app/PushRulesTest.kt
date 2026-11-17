@@ -70,4 +70,15 @@ class PushRulesTest {
         // 긴급 진동이 일반보다 길다.
         assertTrue(PushRules.VIBRATE_URGENT.sum() > PushRules.VIBRATE_NORMAL.sum())
     }
+
+    @Test
+    fun vitalResolvedPushGivesClientEventId() {
+        // 11단계: 서버 SosPushService.workerPayload의 VITAL_RESOLVED와 키가 같아야 한다.
+        val data = mapOf("type" to "VITAL_RESOLVED", "alertId" to "42", "clientEventId" to "abc", "sentAt" to "2026-11-17T01:00:00Z")
+        org.junit.Assert.assertEquals("abc", PushRules.parseVitalResolved(data))
+        org.junit.Assert.assertNull(PushRules.parseVitalResolved(data + ("clientEventId" to "")))
+        org.junit.Assert.assertNull(PushRules.parseVitalResolved(data + ("type" to "SOS_RESOLVED")))
+        // SOS 푸시 읽기는 VITAL_RESOLVED를 SOS로 읽지 않는다.
+        org.junit.Assert.assertNull(PushRules.parseSos(data))
+    }
 }

@@ -30,6 +30,7 @@ import org.springframework.transaction.event.TransactionalEventListener;
  * - 관리자가 확인함(ACKNOWLEDGED) → 그 작업자 폰에 `SOS_ACKNOWLEDGED`. 작업자 화면이 '관리자 확인'으로 바뀐다
  * - 관리자가 대응 완료함(RESOLVED) → 그 작업자 폰에 `SOS_RESOLVED`. 폰이 SOS 사유를 닫아 서버에 보고한다
  * - 작업자가 취소함(CANCELLED) → 모든 관리자 폰에 `SOS_CANCELLED`. 관리자 폰이 '작업자가 취소함'을 띄운다
+ * - (11단계) 관리자가 생체 이상을 대응 완료함 → 그 작업자 폰에 `VITAL_RESOLVED`. 폰이 VITAL_ANOMALY 사유를 닫는다
  *
  * [AlertPushService]처럼 바꾼 트랜잭션이 커밋된 뒤 별도 스레드에서 보낸다. 작업자 폰이 FCM을 놓쳐도 하트비트 응답의 SOS
  * 상태로 1분 안에 따라잡으므로 다시 보내지 않는다. 등록이 풀린 토큰은 지운다.
@@ -43,6 +44,7 @@ public class SosPushService {
     public static final String TYPE_ACKNOWLEDGED = "SOS_ACKNOWLEDGED";
     public static final String TYPE_RESOLVED = "SOS_RESOLVED";
     public static final String TYPE_CANCELLED = "SOS_CANCELLED";
+    public static final String TYPE_VITAL_RESOLVED = "VITAL_RESOLVED";
 
     // 관리자 폰에 띄울 취소 문구.
     static final String CANCELLED_MESSAGE = "작업자가 SOS를 취소함";
@@ -81,7 +83,7 @@ public class SosPushService {
     /** [event]를 보낼 폰에 보낸다. 보낸 토큰 수를 돌려준다(테스트·로그용). */
     int push(SosEvent event) {
         Alert alert = event.alertId() == null ? null : alerts.findById(event.alertId()).orElse(null);
-        if (alert == null || alert.getReasonCode() != ReasonCode.SOS) {
+        if (alert == null || !sends(alert.getReasonCode(), event.kind())) {
             return 0;
         }
         if (gateway.isEmpty()) {
@@ -126,13 +128,23 @@ public class SosPushService {
         return sent;
     }
 
+    /** 보낼 사유·종류인지. SOS는 모두, 생체 이상은 대응 완료만 보낸다(11단계). */
+    static boolean sends(ReasonCode reason, SosEvent.Kind kind) {
+        return reason == ReasonCode.SOS || (reason == ReasonCode.VITAL_ANOMALY && kind == SosEvent.Kind.RESOLVED);
+    }
+
     /**
      * 작업자 폰으로 가는 확인·해제 메시지. 폰은 clientEventId로 자기가 연 SOS인지 맞춰 본다(같은 작업자가 SOS를 다시 눌렀을
      * 때 앞 SOS의 해제가 새 SOS를 닫지 않게). 값은 모두 문자열이다(FCM 데이터 메시지 규칙).
      */
     static Map<String, String> workerPayload(Alert alert, SosEvent.Kind kind, Instant sentAt) {
         Map<String, String> data = new LinkedHashMap<>();
-        data.put("type", kind == SosEvent.Kind.RESOLVED ? TYPE_RESOLVED : TYPE_ACKNOWLEDGED);
+        if (alert.getReasonCode() == ReasonCode.VITAL_ANOMALY) {
+            // 생체 이상 대응 완료(11단계). 폰은 clientEventId로 자기가 보낸 알림인지 맞춰 보고 사유를 닫는다.
+            data.put("type", TYPE_VITAL_RESOLVED);
+        } else {
+            data.put("type", kind == SosEvent.Kind.RESOLVED ? TYPE_RESOLVED : TYPE_ACKNOWLEDGED);
+        }
         data.put("alertId", String.valueOf(alert.getId()));
         data.put("clientEventId", alert.getClientEventId());
         data.put("sentAt", sentAt.toString());
