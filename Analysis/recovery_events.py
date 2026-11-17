@@ -1,4 +1,4 @@
-"""휴식 요약(recovery_events) 실행 — step-plan 13단계 3-1번, 13-A 회복 판정.
+"""휴식 요약(recovery_events) 실행 — step-plan 13단계 3-1번, 회복 판정과 학습 기간.
 
 원시 CSV를 참가자·날짜마다 휴식 1회 = 1행으로 요약하고, 근무일 정보(시작 기준선·점심 시각)를 1행씩 모은다.
 정의는 anomaly/recovery.py. 계단 세트 분석(analyze.py)·현황판과 별개이고 결과는 reports/recovery_events/ 에만 쓴다.
@@ -8,8 +8,11 @@
     기준선은 그날 첫 '안정 앉음' 블록 마지막 90초 (근무 시작 기준선). 칸은 12:00 전 오전, 뒤 첫 휴식 점심 직후, 다음 오후
   - 시간표 (--shift-start): 하루 시간표의 휴식 창마다. 기준선은 근무 시작 기준선 2분 중 뒤 90초
 
-판정의 정상/후보는 기준값이 있어야 한다. 직업군 기준선(13-A)이 아직 없으므로 --reference 로 YAML 을 준다.
-직업군 기준값도 시간대 칸별로 둔다 (PR #79 리뷰). 휴식은 자기 칸 값과만 비교하고, 그 칸 값이 없으면 판정을 비운다:
+학습 기간 (2026-11-16 팀 결정): 작업자마다 판정 가능한 휴식이 --learning-rests 번(기본 12, 임시값) 쌓일 때까지는
+'학습 중'으로 기록만 하고 알리지 않는다. 날짜 순서로 읽으며 작업자별로 이어 센다. 0 이면 학습 기간 없이 바로 판정한다.
+
+학습 뒤 정상/후보는 기준값이 있어야 한다. 개인 기준선(13-B)은 아직 없으므로 시험할 때는 --reference 로 YAML 을 준다.
+기준값은 시간대 칸별로 둔다 (PR #79 리뷰). 휴식은 자기 칸 값과만 비교하고, 그 칸 값이 없으면 판정을 비운다:
   AM:         {rmssd_ratio: 0.60, frac_1min: 0.30}   # 지표는 anomaly/recovery.py RecoverySettings.rule_metrics
   POST_LUNCH: {rmssd_ratio: 0.55, frac_1min: 0.27}
   PM:         {rmssd_ratio: 0.55, frac_1min: 0.28}
@@ -30,7 +33,8 @@ import pandas as pd
 import yaml
 
 from analyze import collect_csvs
-from anomaly.recovery import (DAY_COLUMNS, RecoverySettings, check_reference, day_signals, recovery_events, rests_from_labels,
+from anomaly.recovery import (DAY_COLUMNS, RecoverySettings, apply_learning, check_reference, day_signals,
+                              recovery_events, rests_from_labels,
                               rests_from_schedule, workday_info)
 from anomaly.schedule import BASELINE
 from resilience.config import load_config
@@ -73,7 +77,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("inputs", nargs="+", help="CSV 파일 또는 폴더 (하위 폴더 포함)")
     ap.add_argument("--config", default=str(Path(__file__).with_name("config.yaml")))
     add_schedule_args(ap)
-    ap.add_argument("--reference", help="판정 지표 기준값 YAML (직업군 기준선). 없으면 정상/후보를 비움")
+    ap.add_argument("--reference", help="판정 지표 기준값 YAML (시험용). 없으면 정상/후보를 비움")
+    ap.add_argument("--learning-rests", type=int, default=RecoverySettings().learning_rests,
+                    help="학습 기간 = 판정 가능한 휴식 수 (기본 %(default)s, 0 이면 학습 기간 없음)")
     ap.add_argument("--out", help="출력 폴더 (기본 <reports_dir>/recovery_events)")
     args = ap.parse_args(argv)
     check_schedule_args(ap, args)
@@ -92,7 +98,8 @@ def main(argv: list[str] | None = None) -> int:
     if not files:
         print("처리할 CSV 없음")
         return 1
-    st = RecoverySettings()
+    st = RecoverySettings(learning_rests=args.learning_rests)
+    learned: dict[str, int] = {}   # 작업자별 지금까지 쌓인 판정 가능한 휴식 수 (날짜 순서로 이어 셈)
     if reference:
         for slot, ref in reference.items():
             missing = [k for k in st.rule_metrics if k not in ref]
@@ -111,6 +118,11 @@ def main(argv: list[str] | None = None) -> int:
         sig = day_signals(rows, cfg.ibi)   # 하루 박동 추출·필터는 한 번만 (PR #79 리뷰)
         ev = recovery_events(rows, rests, intervals, cfg.ibi, cfg.windows, birth_year=by, reference=reference, settings=st,
                              signals=sig, accel_cfg=cfg.accel, baseline_note=note)
+        key = pid or who
+        ev, learned[key] = apply_learning(ev, learned.get(key, 0), st)
+        if st.learning_rests:
+            n = learned[key]
+            print(f"  학습 {min(n, st.learning_rests)}/{st.learning_rests}" + (" → 학습 끝, 이후 판정" if n >= st.learning_rests else " (학습 중 휴식은 알림 없음)"))
         days.append({"participant": pid or who, "date": date,
                      **workday_info(intervals, rows, ev, cfg.ibi, st, signals=sig)})
         if ev.empty:

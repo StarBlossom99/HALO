@@ -327,8 +327,51 @@ def test_flat_reference_warns_and_applies_to_all_slots(tmp_path, capsys):
     csv = make_csv(tmp_path / "s.csv", starts=("09:00:00", "14:00:00"))
     cfg = tmp_path / "config.yaml"
     cfg.write_text(f"reports_dir: {tmp_path / 'r'}\n", encoding="utf-8")
-    assert main([str(csv), "--config", str(cfg), "--reference", str(ref), "--out", str(tmp_path / "o")]) == 0
+    assert main([str(csv), "--config", str(cfg), "--reference", str(ref), "--out", str(tmp_path / "o"),
+                 "--learning-rests", "0"]) == 0
     out = capsys.readouterr().out
     assert "칸별 기준값이 아님" in out
     ev = pd.read_csv(next((tmp_path / "o").glob("*_휴식요약.csv")))
     assert list(ev["verdict"]) == [NORMAL, NORMAL]
+
+
+# ---------------------------------------------------------------- 학습 기간 (2026-11-16)
+
+def test_learning_period_counts_only_judgeable_rests():
+    from anomaly.recovery import LEARNING, apply_learning
+    # 0: 기준값 없어 빈칸(셈), 1: 휴식 미확인, 2: 후보, 3: 보류, 4: 기준선 없어 빈칸(세지 않음), 5: 정상, 6: 후보
+    ev = pd.DataFrame({"verdict": ["", NO_REST, CANDIDATE, HOLD, "", NORMAL, CANDIDATE],
+                       "alerted": ["", "", ALERT_SENT, "", "", ALERT_NONE, ALERT_SENT], "notes": [""] * 7,
+                       "judgeable": [True, False, True, False, False, True, True], "learning_count": np.nan})
+    out, n = apply_learning(ev, 0, RecoverySettings(learning_rests=2))
+    # 판정 가능한 휴식 2번(0·2번 행)까지 학습 중 → 알림 없음. 휴식 미확인·보류·기준선 없음은 세지 않음
+    assert list(out["verdict"]) == [LEARNING, NO_REST, LEARNING, HOLD, "", NORMAL, CANDIDATE]
+    assert list(out["alerted"]) == [ALERT_NONE, "", ALERT_NONE, "", "", ALERT_NONE, ALERT_SENT]
+    assert list(out["learning_count"]) == [1, 1, 2, 2, 2, 3, 4] and n == 4
+    assert out["notes"].iloc[2].startswith("학습 2/2")
+
+
+def test_learning_period_continues_across_days(synth):
+    from anomaly.recovery import LEARNING, apply_learning
+    rows, iv = synth
+    st = RecoverySettings(learning_rests=2)
+    ev = run(rows, iv, birth_year=1996, reference={"rmssd_ratio": 0.7, "frac_1min": 0.6}, settings=st)
+    assert ev["verdict"].iloc[0] == CANDIDATE
+    day1, n = apply_learning(ev, 0, st)
+    day2, n = apply_learning(ev, n, st)
+    day3, n = apply_learning(ev, n, st)
+    assert day1["verdict"].iloc[0] == LEARNING and day2["verdict"].iloc[0] == LEARNING   # 1/2, 2/2
+    assert day3["verdict"].iloc[0] == CANDIDATE and day3["alerted"].iloc[0] == ALERT_SENT
+    off, _ = apply_learning(ev, 0, RecoverySettings(learning_rests=0))
+    assert off["verdict"].iloc[0] == CANDIDATE
+
+
+def test_judgeable_marks_rests_for_learning(tmp_path, synth):
+    # 기준값이 없어 빈칸이어도 판정 가능(True), 근무 시작 기준선이 없거나 보류면 False (PR #81 검토)
+    rows, iv = synth
+    assert bool(run(rows, iv, birth_year=1996).iloc[0]["judgeable"])
+    assert not bool(run(rows, iv, birth_year=1996, settings=RecoverySettings(ibi_min_valid=0.95)).iloc[0]["judgeable"])
+    nb = load_csv(make_csv(tmp_path / "nb.csv", starts=("09:00:00",), no_baseline=(0,))).rows
+    niv, _ = segments_from_labels(nb, DEFAULTS["labels"])
+    r = run(nb, niv, birth_year=1996).iloc[0]
+    assert r["verdict"] == "" and not bool(r["judgeable"])

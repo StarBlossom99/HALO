@@ -1,4 +1,4 @@
-"""휴식 요약(recovery_events) 만들기 — step-plan 13단계 3-1번, 13-A 회복 판정.
+"""휴식 요약(recovery_events) 만들기 — step-plan 13단계 3-1번, 회복 판정과 학습 기간.
 
 휴식 창마다 1행. 회복 시작·출발 심박·회복 지표·품질·판정을 구한다. 폰 Kotlin 이식의 기준이다.
 회복 시작(walk_stop)·출발 심박(departure_peak)·1분·3분 심박(hr_at)·회복 비율(recovery_fraction)·절반 회복 시간
@@ -25,7 +25,19 @@
      기준값이 없거나, 그 칸의 기준값이 없거나, 판정 지표를 하나도 못 구하면 verdict 를 비우고 notes 에 이유를 적는다.
      다른 칸 값을 끌어다 쓰지 않는다 (PR #79 리뷰: 근무 시작 기준선과 비교하면 오후 회복 비율이 20% 가까이 낮게 나와,
      직업군 기준값도 오전 / 점심 직후 / 오후 칸마다 둔다)
+
+학습 기간 (2026-11-16 팀 결정, step-plan 13단계)
+  개인 기준선이 쌓이기 전에는 회복 판정으로 알리지 않는다. 판정 가능한 휴식(judgeable: 위 1~6에 걸리지 않고 판정 지표를
+  하나 이상 구함)이 learning_rests 번 쌓일 때까지는 verdict 를 '학습 중', alerted 를 '없음'으로 두고 지표만 기록한다
+  (apply_learning). 기준값이 없거나 그 칸 기준값이 없어 비운 휴식은 센다(학습 기간에는 기준값이 없는 게 보통).
+  근무 시작 기준선이 없거나 판정 지표를 못 구한 휴식은 세지 않는다 (PR #81 검토)
   alerted 는 앱의 10초 취소 흐름 결과다. 오프라인에서는 취소를 알 수 없으므로 후보 = '알림', 나머지 = '없음'으로 둔다
+
+학습 기간 (2026-11-16 팀 결정, step-plan 13단계)
+  개인 기준선이 쌓이기 전에는 회복 판정으로 알리지 않는다. 판정 가능한 휴식(휴식 미확인·보류·부하 미달이 아닌 휴식)이
+  learning_rests 번 쌓일 때까지는 verdict 를 '학습 중', alerted 를 '없음'으로 두고 지표만 기록한다(apply_learning).
+  그동안 알림은 상시 감시(최소 안전선·맥박 소실·SOS·기기 사유)만 낸다. 직업군 기준선은 기업에 적용해 현장 데이터가
+  충분히 모인 뒤에 쓴다 (anomaly/reference.py)
 
 열 (휴식 1행)
   rest_no, slot            그날 몇 번째 휴식, 시간대 칸(AM / POST_LUNCH / PM). 라벨 휴식은 버튼 시각으로 정한다
@@ -51,6 +63,9 @@
   rest_active_ratio        휴식 전체 10초 칸 중 '활동'(SD ≥ accel.grade_edges 뒤 값, 1분 요약 등급 2) 비율.
                            조용히 쉰 휴식과 돌아다닌 휴식을 가르는 기록용, 판정에 안 씀 (PR #79 리뷰)
   hold_reason, verdict, alerted, notes
+  judgeable                판정 가능한 휴식인지 (위 순서 1~6에 걸리지 않고 판정 지표를 하나 이상 구함). 학습 기간 셈과 직업군
+                           기준값 세트 고르기에 쓴다. 기준값이 없어 verdict 를 비운 휴식도 True
+  learning_count           이 휴식까지 쌓인 판정 가능한 휴식 수 (apply_learning)
 """
 from __future__ import annotations
 
@@ -67,7 +82,8 @@ from .features import tanaka_hr_max
 from .schedule import AM, BASELINE, LUNCH, PM, POST_LUNCH, REST_LATE, REST_WINDOW, SLOTS, SPO2, Interval
 
 NORMAL, CANDIDATE, HOLD, LOW_LOAD, NO_REST = "정상", "후보", "보류", "부하 미달", "휴식 미확인"
-VERDICTS = [NORMAL, CANDIDATE, HOLD, LOW_LOAD, NO_REST]
+LEARNING = "학습 중"
+VERDICTS = [NORMAL, CANDIDATE, HOLD, LOW_LOAD, NO_REST, LEARNING]
 HOLD_CONTACT, HOLD_IRREGULAR, HOLD_OFF_WRIST = "접촉", "박동 불규칙", "미착용"
 ALERT_NONE, ALERT_CANCELLED, ALERT_SENT = "없음", "취소", "알림"
 
@@ -80,7 +96,7 @@ COLUMNS = ["rest_no", "slot", "rest_time", "recovery_start", "start_offset_s", "
            "recovery_ibi_valid_ratio", "recovery_ibi_range_ratio", "recovery_rmssd", "rmssd_ratio",
            "half_recovery_s", "half_recovery_over_s", "rest_end_hr", "spo2",
            "score_acc_sd_median", "rest_acc_sd_median", "rest_active_ratio",
-           "hold_reason", "verdict", "alerted", "notes"]
+           "hold_reason", "verdict", "alerted", "judgeable", "learning_count", "notes"]
 DAY_COLUMNS = ["shift_start", "baseline_hr", "baseline_rmssd", "lunch_start", "rests",
                *[f"n_{v}" for v in VERDICTS]]
 
@@ -115,6 +131,8 @@ class RecoverySettings:
     spo2_ok_status: int = 2          # SDK SpO2 측정 완료 (폰 WatchVitals.SPO2_STATUS_VALID)
     label_lunch_at: str = "12:00"    # 라벨 휴식의 칸: 이 시각 전 = 오전, 뒤 첫 휴식 = 점심 직후, 그다음 = 오후.
                                      # 수집계획의 10:00 / 13:30 세션 (13:30 첫 휴식 = 점심 직후, 두 번째 = 오후)
+    learning_rests: int = 12         # 학습 기간 = 판정 가능한 휴식 이만큼 (임시값: 기본 시간표 하루 4번 × 약 3근무일.
+                                     # 매일 한 세트 데이터로 기준선이 안정되는 휴식 수를 보고 정한다)
 
 
 def rests_from_schedule(intervals: list[Interval]) -> list[Rest]:
@@ -283,7 +301,7 @@ def recovery_events(rows: pd.DataFrame, rests: list[Rest], intervals: list[Inter
         notes: list[str] = []
         row = {c: np.nan for c in COLUMNS}
         row.update(rest_no=no, slot=r.slot, rest_time=r.t, recovery_start=pd.NaT, partial=False,
-                   departure_source="", hold_reason="", verdict="", alerted="", notes="")
+                   departure_source="", hold_reason="", verdict="", alerted="", notes="", judgeable=False)
 
         # 휴식 끝 심박·SpO2·휴식 가속도는 판정과 상관없이 남긴다
         tail = hr_ok[(hr_ok["t"] >= r.end - pd.Timedelta(seconds=st.rest_end_s)) & (hr_ok["t"] < r.end)]["hr_device"]
@@ -388,6 +406,8 @@ def recovery_events(rows: pd.DataFrame, rests: list[Rest], intervals: list[Inter
         elif row["departure_hrr_pct"] < st.min_hrr_pct:
             finish(LOW_LOAD, f"출발 %HRR {row['departure_hrr_pct']:.0f}%")
             continue
+        # 여기까지 오고 판정 지표를 하나라도 구했으면 판정 가능 (기준값 유무와 상관없음, 학습 기간 셈·기준값 세트에 씀)
+        row["judgeable"] = any(pd.notna(row.get(k)) for k in st.rule_metrics)
         if ref_by_slot is not None and not ref_by_slot.get(r.slot):
             finish("", f"이 시간대({r.slot or '칸 없음'}) 기준값 없음 → 정상/후보 판정 안 함")
             continue
@@ -395,6 +415,28 @@ def recovery_events(rows: pd.DataFrame, rests: list[Rest], intervals: list[Inter
         finish(verdict, why)
 
     return pd.DataFrame(out, columns=COLUMNS)
+
+
+def apply_learning(events: pd.DataFrame, done_before: int, settings: RecoverySettings | None = None) -> tuple[pd.DataFrame, int]:
+    """학습 기간 적용. events 는 한 작업자의 휴식 요약(시간 순), done_before 는 그 전까지 쌓인 판정 가능한 휴식 수.
+    판정 가능한 휴식(judgeable)만 센다. 학습 기간 안의 판정 가능한 휴식은 verdict '학습 중', alerted '없음'.
+    휴식 미확인·보류·부하 미달·근무 시작 기준선 없음·판정 지표 없음은 세지 않고 그대로 둔다 (PR #81 검토: verdict 빈칸만으로는
+    '기준값 없음'(세야 함)과 '기준선 없음'(세면 안 됨)을 가를 수 없음).
+    (바뀐 표, 이 표까지 쌓인 판정 가능한 휴식 수) 를 돌려준다. learning_count 열 = 이 휴식까지 쌓인 수."""
+    st = settings or RecoverySettings()
+    ev = events.copy()
+    n = done_before
+    for i in ev.index:
+        if not bool(ev.at[i, "judgeable"]):
+            ev.at[i, "learning_count"] = n
+            continue
+        n += 1
+        ev.at[i, "learning_count"] = n
+        if n <= st.learning_rests:
+            ev.at[i, "verdict"], ev.at[i, "alerted"] = LEARNING, ALERT_NONE
+            note = f"학습 {n}/{st.learning_rests} (알림 없음)"
+            ev.at[i, "notes"] = note if not ev.at[i, "notes"] else f"{note}; {ev.at[i, 'notes']}"
+    return ev, n
 
 
 def workday_info(intervals: list[Interval], rows: pd.DataFrame, events: pd.DataFrame, ibi_cfg: dict,
