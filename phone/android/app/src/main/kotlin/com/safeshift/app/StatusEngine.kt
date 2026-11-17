@@ -147,14 +147,35 @@ object StatusEngine {
         networkCallback = callback
     }
 
-    /** 판정과 전송을 멈춘다(로그아웃). 열린 사유와 outbox는 계정별로 남겨 같은 계정이 다시 로그인하면 이어 쓴다. */
+    /**
+     * 판정과 전송을 멈춘다(로그아웃). 열린 사유와 outbox는 계정별로 남겨 같은 계정이 다시 로그인하면 이어 쓴다.
+     * 10초 대기 중인 생체 이상 알림(11단계)은 만료(EXPIRED)로 끝내고 타이머와 화면을 닫는다(PR #83 리뷰 2). 로그아웃하면
+     * 서버로 보낼 로그인 정보가 없고, 로그아웃 뒤에 마감이 와서 경고를 여는 일이 없게 하기 위해서다.
+     */
     fun stop() {
         handler.post {
             running = false
             loadedUserId = null
             handler.removeCallbacks(tick)
             handler.removeCallbacks(evaluate)
+            if (this::appContext.isInitialized) guarded("expire alerts") { expirePendingAlerts("logout") }
         }
+    }
+
+    /** 대기 중인 생체 이상 알림을 모두 만료로 끝내고 워치·폰 화면을 닫는다. [why]는 기록용 까닭이다. 이 객체의 스레드에서 부른다. */
+    private fun expirePendingAlerts(why: String) {
+        val now = System.currentTimeMillis()
+        StatusStore.pendingAlerts(appContext).forEach { expireAlert(it, now, why) }
+    }
+
+    /** 대기 중인 알림 [alert]을 만료로 끝낸다. 보내지 않았으므로 워치·폰 화면은 결과 문구 없이 닫는다. */
+    private fun expireAlert(alert: StatusStore.LocalAlert, now: Long, why: String) {
+        handler.removeCallbacksAndMessages(alert.key)
+        StatusStore.resolveAlertOnly(appContext, StatusStore.AlertResolution(alert.key, CancelRules.State.EXPIRED, now, null))
+        WatchAlerts.sendDismiss(appContext, alert.key)
+        CancelNotice.close(appContext, alert.key, CancelRules.State.EXPIRED.name)
+        Log.i(TAG, "ALERT_RESOLVED key=${alert.key} state=EXPIRED why=$why")
+        VitalsLog.write(appContext, "anomaly alert ${alert.key} expired ($why)")
     }
 
     /** 워치 메시지를 받았을 때 바로 다시 판정하게 한다. 메시지가 몰려도 한 번만 판정한다. */
@@ -325,6 +346,12 @@ object StatusEngine {
         // 이 근무에 쓴 시간표 번호(10단계). 기본값이면 보내지 않는다.
         fetched?.scheduleId?.let { body.put("scheduleId", it) }
         val report = StatusStore.OutboxItem("PUT", PATH_PHASE, body.toString())
+        // 11단계(PR #83 리뷰 2): 10초 대기 중인 생체 이상 알림이 있는데 근무를 끝내면, 근무 중에 생긴 이상이므로 마감을 기다리지 않고
+        // 바로 관리자에게 보낸다. 근무 종료 보고보다 먼저 outbox에 넣어 서버가 근무 중에 받은 이상으로 기록하게 한다.
+        // 그다음 아래 근무 종료 처리가 VITAL_ANOMALY 사유를 닫는다.
+        if (action == WorkAction.END_WORK) {
+            StatusStore.pendingAlerts(appContext).filter { it.userId == userId }.forEach { sendToManager(it, now) }
+        }
         if (action == WorkAction.START_WORK && survey != null) {
             // 근무 시작 기록·설문·보고를 한 트랜잭션으로 남긴다(guide.md "근무 시작 설문"). 반응 검사는 그 근무 시작에 잇는다.
             val eventId = StatusStore.addWorkStartWithSurvey(appContext, userId, now, survey, report)
@@ -453,6 +480,13 @@ object StatusEngine {
             if (data != null && data.has("consentAgreed")) {
                 val agreed = data.optBoolean("consentAgreed")
                 handler.post { guarded("server consent") { applyServerConsent(userId, agreed, "heartbeat") } }
+            }
+            // 11단계 서버는 마지막 생체 이상 알림 상태를 싣는다. FCM(VITAL_RESOLVED)을 놓쳐도 1분 안에 대응 완료를 따라잡는다.
+            val vital = data?.optJSONObject("vital")
+            if (vital != null) {
+                val eventId = vital.optString("clientEventId").ifEmpty { null }
+                val status = vital.optString("alertStatus").ifEmpty { null }
+                handler.post { guarded("heartbeat vital") { applyServerVital(userId, eventId, status, "heartbeat") } }
             }
             // 9단계 서버는 이 작업자의 마지막 SOS 상태를 싣는다. FCM(확인·해제)을 놓쳐도 1분 안에 따라잡는다.
             val sos = data?.optJSONObject("sos")
@@ -867,6 +901,8 @@ object StatusEngine {
         val resolution = StatusStore.AlertResolution(alert.key, CancelRules.State.SENT, now, null)
         val current = StatusStore.reasons(appContext, alert.userId)
         if (current.any { it.reason == Reasons.VITAL_ANOMALY }) {
+            // 사유가 이미 열려 있으면 서버에 보낼 변화가 없어 상태만 SENT로 바꾼다. 후보는 사유가 열려 있으면 만들지 않으므로
+            // (CancelRules.raiseBlock) 대기 중에 디버그로 사유를 강제로 연 경우에만 생긴다. 워치에는 그대로 '전송됨'이 뜬다(PR #83 리뷰).
             StatusStore.resolveAlertOnly(appContext, resolution)
         } else {
             commitIfChanged(
@@ -937,17 +973,53 @@ object StatusEngine {
         }
     }
 
+    /** 작업자 폰으로 온 생체 이상 대응 완료 푸시(11단계). 보고 번호 [clientEventId]가 이 폰이 보낸 알림이면 사유를 닫는다. */
+    fun onVitalResolvedPush(context: Context, clientEventId: String) {
+        appContext = context.applicationContext
+        handler.post {
+            guarded("vital push") {
+                val userId = currentUserId() ?: return@guarded
+                applyServerVital(userId, clientEventId, "RESOLVED", "push")
+            }
+        }
+    }
+
+    /**
+     * 서버의 생체 이상 알림 상태 [status]를 반영한다(푸시·하트비트 공통, 11단계 PR #83 리뷰 1). 관리자가 대응 완료한 알림이 이 폰이
+     * 마지막으로 보낸 알림이고 사유가 열려 있으면 VITAL_ANOMALY를 닫아 보고한다([CancelRules.closesVital]). 닫은 뒤에는 사유가 없어
+     * 푸시와 하트비트가 겹쳐도 한 번만 닫는다. 이 객체의 스레드에서 부른다.
+     */
+    private fun applyServerVital(userId: Long, eventId: String?, status: String?, source: String) {
+        if (currentUserId() != userId) return
+        val current = StatusStore.reasons(appContext, userId)
+        val open = current.firstOrNull { it.reason == Reasons.VITAL_ANOMALY }
+        val latest = StatusStore.latestSentAlertKey(appContext, userId)
+        if (!CancelRules.closesVital(status, eventId, open != null, open?.forced == true, latest)) return
+        loadPhase(userId)
+        val now = System.currentTimeMillis()
+        commitIfChanged(userId, current, current.filter { it.reason != Reasons.VITAL_ANOMALY }, now)
+        Log.i(TAG, "VITAL_CLOSED key=$eventId source=$source wall=$now")
+        VitalsLog.write(appContext, "vital anomaly closed by manager resolve ($source)")
+    }
+
     /** 워치가 알림 [key]를 띄웠다(ack). 받은 시각을 남겨 폰 화면을 띄우지 않게 한다. */
     fun onAlertAck(context: Context, key: String) {
         appContext = context.applicationContext
         handler.post { guarded("alert ack") { StatusStore.markAlert(appContext, key, "watch_ack_at", System.currentTimeMillis()) } }
     }
 
-    /** 앱이 다시 떴을 때 대기 중인 알림을 이어 처리한다. 마감이 지났으면 바로 보내고, 아니면 폰 화면을 띄우고 마감을 다시 건다. */
+    /**
+     * 앱이 다시 떴을 때 대기 중인 알림을 이어 처리한다. 지금 로그인한 계정의 알림이고 근무 중일 때만 이어 처리한다(PR #83 리뷰 2):
+     * 마감이 지났으면 바로 보내고, 아니면 폰 화면을 띄우고 마감을 다시 건다. 다른 계정이거나 근무 밖이면(다음 날 아침 등) 만료한다.
+     */
     private fun recoverAlerts() {
         val now = System.currentTimeMillis()
+        val userId = currentUserId()
+        if (userId != null) loadPhase(userId)
         StatusStore.pendingAlerts(appContext).forEach { alert ->
-            if (now >= alert.deadlineAt) {
+            if (!CancelRules.recoverKeeps(alert.userId == userId, phase.onDuty)) {
+                expireAlert(alert, now, "recovered off duty or other account")
+            } else if (now >= alert.deadlineAt) {
                 VitalsLog.write(appContext, "anomaly alert ${alert.key} recovered after deadline")
                 sendToManager(alert, now)
             } else {

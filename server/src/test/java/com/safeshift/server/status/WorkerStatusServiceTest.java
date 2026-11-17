@@ -487,4 +487,30 @@ class WorkerStatusServiceTest {
         assertThat(state.alertStatus()).isEqualTo(Alert.AlertStatus.ACKNOWLEDGED);
         assertThat(state.acknowledgedAt()).isEqualTo(T2);
     }
+
+    @Test
+    void vitalAnomalyIsNotSuppressedWithinFiveMinutes() {
+        // 11단계(PR #83 리뷰 1): 대응 완료로 닫힌 뒤 5분 안에 다시 생긴 생체 이상도 관리자에게 간다. 폰이 중복을 막는다.
+        given(alerts.existsByUserIdAndReasonCodeAndReceivedAtAfter(eq(7L), any(), eq(NOW.minusSeconds(300))))
+                .willReturn(true);
+
+        var result = service.reportStatus(7L, Status.WARNING, List.of("OFF_WRIST", "VITAL_ANOMALY"), T1, id(1));
+
+        assertThat(result.alerted()).containsExactly(ReasonCode.VITAL_ANOMALY);
+    }
+
+    @Test
+    void vitalStateIsLatestVitalAnomalyOrNull() {
+        assertThat(service.vitalState(7L)).isNull();
+        Alert vital = new Alert(7L, id(2), ReasonCode.VITAL_ANOMALY, T1, NOW);
+        org.springframework.test.util.ReflectionTestUtils.setField(vital, "id", 50L);
+        vital.resolve(9L, T2, Alert.ResolutionResult.REST_CHECKED);
+        given(alerts.findFirstByUserIdAndReasonCodeOrderByIdDesc(7L, ReasonCode.VITAL_ANOMALY)).willReturn(Optional.of(vital));
+
+        var state = service.vitalState(7L);
+
+        assertThat(state.alertId()).isEqualTo(50L);
+        assertThat(state.clientEventId()).isEqualTo(id(2));
+        assertThat(state.alertStatus()).isEqualTo(Alert.AlertStatus.RESOLVED);
+    }
 }

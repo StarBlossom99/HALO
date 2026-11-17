@@ -263,6 +263,13 @@ object StatusStore {
             arrayOf(userId.toString(), limit.toString()),
         ).use { cursor -> buildList { while (cursor.moveToNext()) readAlert(cursor)?.let(::add) } }
 
+    /** [userId] 계정이 관리자에게 마지막으로 보낸(SENT) 알림 번호. 없으면 null이다(11단계, 대응 완료 맞춰 보기). */
+    fun latestSentAlertKey(context: Context, userId: Long): String? =
+        database(context).rawQuery(
+            "SELECT alert_key FROM local_alerts WHERE user_id = ? AND state = ? ORDER BY resolved_at DESC, id DESC LIMIT 1",
+            arrayOf(userId.toString(), CancelRules.State.SENT.name),
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+
     /** [userId] 계정이 [reason] 알림을 마지막으로 취소한 시각. 없으면 null이다(쿨다운 계산). */
     fun lastCancelledAt(context: Context, userId: Long, reason: String): Long? =
         database(context).rawQuery(

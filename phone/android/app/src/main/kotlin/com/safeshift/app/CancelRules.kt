@@ -17,8 +17,17 @@ object CancelRules {
     // 오알림을 취소한 뒤 같은 사유의 후보를 다시 알리지 않는 시간(2026-11-17 팀 결정, 제안 5분에서 3분으로).
     const val COOLDOWN_MS = 180_000L
 
-    /** 폰 내부 DB `local_alerts`의 상태. guide.md의 이름(`CANCELLED_BY_WORKER`)을 따른다. */
-    enum class State { PENDING, CANCELLED_BY_WORKER, SENT }
+    /**
+     * 폰 내부 DB `local_alerts`의 상태. guide.md의 이름(`CANCELLED_BY_WORKER`)을 따른다.
+     * EXPIRED(PR #83 리뷰 2)는 대기 중에 로그아웃했거나, 앱이 다시 떴을 때 다른 계정이거나 근무 밖이라 보내지 않고 끝낸 알림이다.
+     */
+    enum class State { PENDING, CANCELLED_BY_WORKER, SENT, EXPIRED }
+
+    /**
+     * 앱이 다시 떴을 때 남아 있던 대기 알림을 어떻게 할지(PR #83 리뷰 2). 알림 계정이 지금 로그인한 계정이고([sameUser])
+     * 근무 중([onDuty])일 때만 이어 처리한다(마감이 지났으면 바로 보냄, 놓친 통보를 버리지 않음). 아니면 만료한다.
+     */
+    fun recoverKeeps(sameUser: Boolean, onDuty: Boolean): Boolean = sameUser && onDuty
 
     /** 워치 닫기(`/psafety/alert/dismiss`)의 `result` 값. 워치가 짧게 보여 줄 문구를 고른다. */
     object DismissResult {
@@ -70,7 +79,8 @@ object CancelRules {
     fun onCancel(state: State, deadlineAt: Long, now: Long): CancelOutcome = when (state) {
         State.PENDING -> if (now < deadlineAt) CancelOutcome.CANCEL else CancelOutcome.SEND_THEN_LATE
         State.SENT -> CancelOutcome.LATE
-        State.CANCELLED_BY_WORKER -> CancelOutcome.ALREADY_CANCELLED
+        // 만료한 알림은 보내지 않았으므로 취소로 답해 화면만 닫는다.
+        State.CANCELLED_BY_WORKER, State.EXPIRED -> CancelOutcome.ALREADY_CANCELLED
     }
 
     /** 마감 처리가 돌 때 보낼지. 대기 중일 때만 보낸다(이미 취소했거나 보냈으면 아무 일도 없다). */
@@ -81,6 +91,14 @@ object CancelRules {
      * 아니면 남은 시간 [remainingMs]만큼 다시 기다린다.
      */
     fun remainingMs(deadlineAt: Long, now: Long): Long = (deadlineAt - now).coerceAtLeast(0L)
+
+    /**
+     * 서버가 알려 준 생체 이상 알림 상태로 VITAL_ANOMALY 사유를 닫을지(11단계, PR #83 리뷰 1). 관리자가 대응 완료(RESOLVED)했고,
+     * 사유가 규칙으로 열려 있고(디버그로 강제로 연 것은 두지 않음), 그 알림이 이 폰이 마지막으로 보낸 알림([latestSentKey])일 때만
+     * 닫는다. 앞 알림의 대응 완료가 뒤에 새로 연 경고를 닫지 않게 하기 위해서다(SOS의 clientEventId 비교와 같음).
+     */
+    fun closesVital(status: String?, eventId: String?, open: Boolean, forced: Boolean, latestSentKey: String?): Boolean =
+        status == "RESOLVED" && open && !forced && eventId != null && eventId == latestSentKey
 
     /** 워치 ack를 아직 기다려야 하는지. ack가 없고 [ACK_WAIT_MS]가 지났으면 폰 화면을 띄운다. */
     fun needsPhonePrompt(state: State, acked: Boolean, prompted: Boolean): Boolean =

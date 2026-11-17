@@ -250,6 +250,9 @@ public class ManagerService {
             // 커밋 뒤 작업자 폰에 보낸다. 확인이면 '관리자 확인', 대응 완료면 폰이 SOS 사유를 닫는다.
             events.publishEvent(new SosEvent(alert.getId(),
                     target == Alert.AlertStatus.RESOLVED ? SosEvent.Kind.RESOLVED : SosEvent.Kind.ACKNOWLEDGED));
+        } else if (alert.getReasonCode() == ReasonCode.VITAL_ANOMALY && target == Alert.AlertStatus.RESOLVED) {
+            // 생체 이상(11단계, PR #83 리뷰 1): 대응 완료면 작업자 폰이 VITAL_ANOMALY 사유를 닫는다. 확인만으로는 닫지 않는다(SOS와 같음).
+            events.publishEvent(new SosEvent(alert.getId(), SosEvent.Kind.RESOLVED));
         }
         // 확인한 사람과 완료한 사람이 다를 수 있어 둘 다 읽는다.
         Map<Long, User> names = usersById(namedIds(alert));

@@ -28,6 +28,15 @@ public enum ReasonCode {
         return urgent;
     }
 
+    /**
+     * 같은 사유 재알림 억제(5분)를 하는지. 긴급(SOS)은 하지 않는다. 생체 이상도 하지 않는다(PR #83 리뷰 1, 2026-11-17):
+     * 관리자가 대응 완료해 닫힌 뒤 5분 안에 다시 생긴 이상도 관리자에게 가야 하고, 폰이 이미 중복을 막는다(한 번에 하나만
+     * 대기, 열려 있으면 다시 보내지 않음, 취소 뒤 3분 쿨다운).
+     */
+    public boolean suppressesRealert() {
+        return !urgent && this != VITAL_ANOMALY;
+    }
+
     /** 폰이 보낼 수 있는 사유인지. PHONE_OFFLINE은 서버만 만든다. */
     public boolean fromPhone() {
         return this != PHONE_OFFLINE;

@@ -85,8 +85,48 @@ class CancelRulesTest {
     }
 
     @Test
+    fun vitalAnomalyClosesAtWorkEnd() {
+        // PR #83 리뷰 1: 관리자에게 보낸 생체 이상이 근무 종료 뒤·다음 근무까지 경고로 남지 않게 근무 종료 때 닫는다.
+        assertTrue(Reasons.VITAL_ANOMALY in Reasons.CLOSED_AT_WORK_END)
+        // SOS는 근무 종료로 닫지 않는다(9단계).
+        assertFalse(Reasons.SOS in Reasons.CLOSED_AT_WORK_END)
+    }
+
+    @Test
+    fun recoverOnlySameUserOnDuty() {
+        // PR #83 리뷰 2: 앱이 다시 떴을 때 지금 계정이고 근무 중일 때만 이어 처리하고, 나머지는 만료한다.
+        assertTrue(CancelRules.recoverKeeps(sameUser = true, onDuty = true))
+        assertFalse(CancelRules.recoverKeeps(sameUser = true, onDuty = false))
+        assertFalse(CancelRules.recoverKeeps(sameUser = false, onDuty = true))
+    }
+
+    @Test
+    fun cancelOnExpiredAlertOnlyCloses() {
+        // 만료한 알림은 보내지 않았으므로 늦게 온 취소에도 '이미 전송됨'이 아니라 닫기만 한다.
+        assertEquals(
+            CancelRules.CancelOutcome.ALREADY_CANCELLED,
+            CancelRules.onCancel(CancelRules.State.EXPIRED, deadline, created + 3_000),
+        )
+        assertFalse(CancelRules.sendsAtDeadline(CancelRules.State.EXPIRED))
+    }
+
+    @Test
     fun remainingNeverNegative() {
         assertEquals(4_000L, CancelRules.remainingMs(deadline, deadline - 4_000))
         assertEquals(0L, CancelRules.remainingMs(deadline, deadline + 4_000))
+    }
+
+    @Test
+    fun vitalClosesOnlyOnResolveOfLatestSentAlert() {
+        // PR #83 리뷰 1: 관리자 대응 완료면 작업자 폰이 생체 이상을 닫는다. 마지막으로 보낸 알림일 때만 닫는다.
+        assertTrue(CancelRules.closesVital("RESOLVED", "k2", open = true, forced = false, latestSentKey = "k2"))
+        // 확인만 했으면 닫지 않는다.
+        assertFalse(CancelRules.closesVital("ACKNOWLEDGED", "k2", open = true, forced = false, latestSentKey = "k2"))
+        // 앞 알림(k1)의 대응 완료가 새로 연 경고(k2)를 닫지 않는다.
+        assertFalse(CancelRules.closesVital("RESOLVED", "k1", open = true, forced = false, latestSentKey = "k2"))
+        // 이미 닫혔거나 디버그로 강제로 연 것은 두지 않는다.
+        assertFalse(CancelRules.closesVital("RESOLVED", "k2", open = false, forced = false, latestSentKey = "k2"))
+        assertFalse(CancelRules.closesVital("RESOLVED", "k2", open = true, forced = true, latestSentKey = "k2"))
+        assertFalse(CancelRules.closesVital("RESOLVED", null, open = true, forced = false, latestSentKey = null))
     }
 }

@@ -33,6 +33,9 @@ class CancelAlertActivity : Activity() {
     private var deadlineAt = 0L
     private var finishing = false
 
+    // 작업자가 이 화면에서 '오알림 취소'를 눌렀는지. 전송 결과 문구를 고르는 데 쓴다.
+    private var cancelPressed = false
+
     // 취소·마감으로 끝났다는 방송. 같은 알림이면 결과를 보여 주고 닫는다.
     private val closeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -92,6 +95,7 @@ class CancelAlertActivity : Activity() {
         key = id
         deadlineAt = deadline
         finishing = false
+        cancelPressed = false
         title.text = CancelNotice.TEXT
         button.text = "오알림 취소"
         button.isEnabled = true
@@ -102,6 +106,7 @@ class CancelAlertActivity : Activity() {
     /** 버튼: 상태 엔진에 취소를 보내고 결과를 보여 준다. */
     private fun onCancelPressed() {
         val id = key ?: return
+        cancelPressed = true
         button.isEnabled = false
         button.text = "취소 보내는 중"
         StatusEngine.cancelAnomalyAlert(this, id, StatusEngine.CANCEL_FROM_PHONE) { result ->
@@ -116,9 +121,11 @@ class CancelAlertActivity : Activity() {
         handler.removeCallbacks(tick)
         button.isEnabled = false
         countdown.text = ""
+        // 취소를 누른 뒤 전송됐으면 "이미 …", 누르지 않고 마감이 왔으면 "관리자에게 전송됨"(워치 AlertActivity와 같음, PR #83 리뷰).
         title.text = when (result) {
             CancelRules.DismissResult.CANCELLED -> "취소했습니다"
-            CancelRules.DismissResult.SENT -> "이미 관리자에게 전송됨"
+            CancelRules.DismissResult.SENT -> if (cancelPressed) "이미 관리자에게 전송됨" else "관리자에게 전송됨"
+            CancelRules.State.EXPIRED.name -> "알림이 끝났습니다"
             else -> "알림을 찾지 못했습니다"
         }
         button.text = "닫는 중"
