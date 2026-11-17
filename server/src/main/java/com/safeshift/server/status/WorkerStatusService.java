@@ -1,6 +1,7 @@
 package com.safeshift.server.status;
 
 import com.safeshift.server.common.ApiException;
+import com.safeshift.server.schedule.WorkScheduleRepository;
 import com.safeshift.server.user.MeService;
 import com.safeshift.server.user.User;
 import com.safeshift.server.zone.ZoneRepository;
@@ -37,6 +38,7 @@ public class WorkerStatusService {
     private final AlertRepository alerts;
     private final WorkShiftRepository shifts;
     private final ZoneRepository zones;
+    private final WorkScheduleRepository schedules;
     private final MeService meService;
     // 새 알림을 알리는 이벤트. 커밋 뒤 push/AlertPushService가 받아 관리자에게 FCM을 보낸다(8단계).
     private final ApplicationEventPublisher events;
@@ -44,17 +46,20 @@ public class WorkerStatusService {
 
     @Autowired
     public WorkerStatusService(WorkerStatusRepository statuses, AlertRepository alerts, WorkShiftRepository shifts,
-            ZoneRepository zones, MeService meService, ApplicationEventPublisher events) {
-        this(statuses, alerts, shifts, zones, meService, events, Clock.systemUTC());
+            ZoneRepository zones, WorkScheduleRepository schedules, MeService meService,
+            ApplicationEventPublisher events) {
+        this(statuses, alerts, shifts, zones, schedules, meService, events, Clock.systemUTC());
     }
 
     /** 테스트에서 서버 시각을 고정할 때 쓴다. */
     WorkerStatusService(WorkerStatusRepository statuses, AlertRepository alerts, WorkShiftRepository shifts,
-            ZoneRepository zones, MeService meService, ApplicationEventPublisher events, Clock clock) {
+            ZoneRepository zones, WorkScheduleRepository schedules, MeService meService,
+            ApplicationEventPublisher events, Clock clock) {
         this.statuses = statuses;
         this.alerts = alerts;
         this.shifts = shifts;
         this.zones = zones;
+        this.schedules = schedules;
         this.meService = meService;
         this.events = events;
         this.clock = clock;
@@ -173,7 +178,7 @@ public class WorkerStatusService {
 
     /**
      * 근무 단계 보고를 반영하고 반영했는지 돌려준다. [workEvent]는 폰이 누른 버튼이고 7단계 이전 앱은 보내지 않는다.
-     * [zoneId]는 근무 시작 설문의 구역이다.
+     * [zoneId]는 근무 시작 설문의 구역이고, [scheduleId]는 폰이 근무 시작 때 받은 근무 시간표다(10단계, 둘 다 생략 가능).
      *
      * 근무를 여는 보고(실질 WORK_START: 근무 시작 버튼, 또는 근무 밖에서 근무 중·휴게로 가는 보고)는 수집 동의가 있어야 하고
      * (2026-11-05 결정), 없으면 403에 data.code = CONSENT_REQUIRED를 싣는다(7단계). 휴게 시작·끝과 근무 종료는 이미 연
@@ -183,8 +188,8 @@ public class WorkerStatusService {
      * 와도 403이 아니라 applied=false로 버린다.
      */
     @Transactional
-    public boolean reportPhase(long userId, WorkPhase phase, WorkEvent workEvent, Long zoneId, Instant changedAt,
-            String clientEventId) {
+    public boolean reportPhase(long userId, WorkPhase phase, WorkEvent workEvent, Long zoneId, Long scheduleId,
+            Instant changedAt, String clientEventId) {
         if (workEvent != null && workEvent.resultPhase() != phase) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "근무 버튼과 근무 단계가 맞지 않습니다");
         }
@@ -199,7 +204,7 @@ public class WorkerStatusService {
             throw new ApiException(HttpStatus.FORBIDDEN, "수집 동의 후 근무를 시작할 수 있습니다", CONSENT_REQUIRED);
         }
         if (event != null) {
-            recordShift(row, event, zoneId, changedAt, clientEventId);
+            recordShift(row, event, zoneId, scheduleId, changedAt, clientEventId);
         }
         row.applyPhase(phase, changedAt, clientEventId);
         return true;
@@ -221,7 +226,8 @@ public class WorkerStatusService {
      * 반영하기로 한 근무 단계 보고로 근무 이력을 바꾼다(docs/guide.md "근무 이력 규칙"). [row]는 아직 이전 단계와
      * 그 시각을 들고 있다. worker_status 행 잠금 안에서 불리므로 같은 작업자의 보고가 겹치지 않는다.
      */
-    private void recordShift(WorkerStatus row, WorkEvent event, Long zoneId, Instant at, String clientEventId) {
+    private void recordShift(WorkerStatus row, WorkEvent event, Long zoneId, Long scheduleId, Instant at,
+            String clientEventId) {
         boolean wasOnBreak = row.getPhase() == WorkPhase.BREAK;
         WorkShift current = row.getShiftId() == null ? null : shifts.findById(row.getShiftId()).orElse(null);
         switch (event) {
@@ -234,7 +240,8 @@ public class WorkerStatusService {
                 if (current != null) {
                     closeShift(current, wasOnBreak, row.getPhaseChangedAt(), at);
                 }
-                WorkShift created = shifts.save(new WorkShift(row.getUserId(), knownZone(zoneId), clientEventId, at));
+                WorkShift created = shifts.save(
+                        new WorkShift(row.getUserId(), knownZone(zoneId), knownSchedule(scheduleId), clientEventId, at));
                 row.linkShift(created.getId());
             }
             case BREAK_START -> {
@@ -270,6 +277,14 @@ public class WorkerStatusService {
      */
     private Long knownZone(Long zoneId) {
         return zoneId != null && zones.existsById(zoneId) ? zoneId : null;
+    }
+
+    /**
+     * 근무 시작 보고의 시간표 번호. 모르는 번호는 근무 시작을 거절하지 않고(폰 outbox는 400이면 버림) 시간표 없이 남긴다.
+     * 외래 키 위반으로 보고 트랜잭션 전체가 롤백되지 않게 먼저 확인한다.
+     */
+    private Long knownSchedule(Long scheduleId) {
+        return scheduleId != null && schedules.existsById(scheduleId) ? scheduleId : null;
     }
 
     /**

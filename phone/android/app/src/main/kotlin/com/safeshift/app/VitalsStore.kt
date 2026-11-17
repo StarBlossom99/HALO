@@ -47,8 +47,8 @@ object VitalsStore {
     /** 메타 키: 워치에 보낸 측정·휴식 일정. */
     const val KEY_SCHEDULE = "schedule"
 
-    // 보관 기간 7일(2026-11-10). 동의서(assets/consent/collection_consent.txt)에 같은 기간을 적었으므로 바꾸면 함께 고친다.
-    private const val RETENTION_MS = 7L * 24 * 60 * 60 * 1000
+    // 보관 기간 3일(2026-11-13 팀 결정, 2026-11-10 7일에서 줄임). 동의서(assets/consent/collection_consent.txt)에 같은 기간을 적었으므로 바꾸면 함께 고친다.
+    private const val RETENTION_MS = 3L * 24 * 60 * 60 * 1000
 
     // 청크 번호를 남기는 기간. 워치 보관 기간(12시간)보다 넉넉하게 둔다.
     private const val CHUNK_RETENTION_MS = 2L * 24 * 60 * 60 * 1000
@@ -173,6 +173,21 @@ object VitalsStore {
             Log.w(TAG, "chunk insert failed ($key, ${rows.size} rows)", e)
             false
         }
+    }
+
+    /**
+     * [sinceMs] 이후 마지막으로 측정이 끝난(상태 2, 값 > 0) SpO2의 (값, 측정 시각). 없으면 null(10단계 10-5).
+     * 앱이 다시 켜져도 '내 상태' SpO2 카드가 다음 휴식까지 비지 않게 한다. 실패하면 null이다.
+     */
+    fun lastSpo2Success(context: Context, sinceMs: Long): Pair<Double, Long>? = try {
+        database(context).rawQuery(
+            "SELECT v1, measured_at FROM $TABLE WHERE type = 'spo2' AND status = 2 AND v1 > 0 AND measured_at >= ? " +
+                "ORDER BY measured_at DESC LIMIT 1",
+            arrayOf(sinceMs.toString()),
+        ).use { c -> if (c.moveToFirst()) c.getDouble(0) to c.getLong(1) else null }
+    } catch (e: Exception) {
+        Log.w(TAG, "last spo2 read failed", e)
+        null
     }
 
     /** 메타 정보 [key]를 [value]로 남긴다. 마지막 값과 같으면 쓰지 않는다. */

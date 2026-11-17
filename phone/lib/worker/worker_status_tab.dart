@@ -67,6 +67,17 @@ VitalCardText readingCard(VitalReading? reading, {required String unit, required
   );
 }
 
+/// SpO2 카드 문구. 성공한 값이 없으면 '휴식 때 측정', 있으면 마지막 성공 값과 측정 시각이다.
+/// 신호 약함 판단을 하지 않는다(실시간 신호가 아님).
+VitalCardText spo2Card(VitalReading? reading) {
+  if (reading == null) return const VitalCardText(value: noValueText, detail: '휴식 때 측정');
+  return VitalCardText(
+    value: reading.value.toStringAsFixed(0),
+    unit: '%',
+    detail: '마지막 측정 ${_clock(reading.measuredAt)}',
+  );
+}
+
 /// 작업자 '내 상태' 탭. 근무 카드(6단계), '내 몸의 신호' 카드, 워치 상태가 있다.
 class WorkerStatusTab extends StatefulWidget {
   const WorkerStatusTab({super.key});
@@ -189,10 +200,10 @@ class _WorkerStatusTabState extends State<WorkerStatusTab> {
                   title: 'IBI 박동 간격',
                   text: readingCard(vitals.ibi, unit: 'ms', decimals: 0, problem: problem),
                 ),
-                // SpO2는 10단계에서 측정을 넣기 전까지 표시만 해 둔다.
-                const _VitalCard(
+                // SpO2는 휴식마다 한 번 재는 값이라 실시간이 아니다. 마지막 성공 값과 그 시각을 보여 준다(10단계).
+                _VitalCard(
                   title: 'SpO₂ 산소포화도',
-                  text: VitalCardText(value: noValueText, detail: '측정 안 함'),
+                  text: spo2Card(vitals.spo2),
                 ),
               ],
             ),

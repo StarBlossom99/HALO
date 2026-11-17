@@ -40,9 +40,10 @@ import kotlin.math.sqrt
  * Staying alive / coming back (added after an overnight incident where the process was killed,
  * the service stayed dead for hours -- Android delays a background app's START_STICKY restart
  * until the app is next in the foreground -- and only came back when the watch screen was woken):
- *  - [TrackingPrefs] can remember the user wants tracking on, so a recovery path can restart a
- *    dead service via [startIfEnabled]. (Not wired up yet: no caller sets it, and there is no
- *    boot receiver or phone-message wake-up; only the OS's own START_STICKY restart exists.)
+ *  - [TrackingPrefs] remembers the user wants tracking on, so a recovery path can restart a
+ *    dead service via [startIfEnabled]. 10단계(10-4)에서 연결했다: 화면의 '연동 시작'·'연동 해제'와
+ *    서비스 시작이 값을 쓰고, 앱 열기([MainActivity]), 재부팅·업데이트([BootReceiver]), 폰의
+ *    ping·set_interval([PhoneMessageListenerService])이 되살린다. OS의 START_STICKY 재시작도 그대로 있다.
  *  - Every timer loop below is exception-proof and always re-posts itself: one failing call used
  *    to either kill the process (uncaught on the main thread) or silently end that loop forever.
  *  - [watchdogRunnable] drives [SamsungHealthSensorManager.checkHealth] (SDK reconnect, tracker
@@ -232,8 +233,8 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
     // SamsungHealthSensorManager's class doc).
     //
     // The mirror image of SamsungManager.kt's own ensureListening -- a runtime MessageClient
-    // listener, not a manifest-declared service, for the same reason documented there. (A
-    // manifest-declared wake-up service to revive a dead service does not exist yet.)
+    // listener, not a manifest-declared service, for the same reason documented there. 서비스가
+    // 죽어 있을 때 되살리는 일은 매니페스트 등록 [PhoneMessageListenerService]가 맡는다(10단계 10-4).
     private val incomingMessageListener = com.google.android.gms.wearable.MessageClient.OnMessageReceivedListener { event: MessageEvent ->
         guarded("incoming ${event.path}") {
             relay.rememberPhone(event.sourceNodeId)
@@ -250,6 +251,8 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
                     relay.sendWatchInfo(appVersionName(), SamsungHealthSensorManager.edaSupported)
                 }
                 WatchDataRelay.PATH_SET_SCHEDULE -> setSchedule(String(event.data, Charsets.UTF_8))
+                // 10단계 10-6: 근무 하루 시간표.
+                WatchDataRelay.PATH_SET_DAY_PLAN -> setDayPlan(String(event.data, Charsets.UTF_8))
                 WatchDataRelay.PATH_SET_PPG_INTERVAL -> setPpgFlushInterval(String(event.data, Charsets.UTF_8).toLongOrNull())
                 WatchDataRelay.PATH_SET_MEASURE_TIMES -> setMeasureTimes(String(event.data, Charsets.UTF_8))
                 WatchDataRelay.PATH_RESTART_SENSORS -> SamsungHealthSensorManager.restartSensors("phone request")
@@ -451,6 +454,8 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
     /** A new schedule restarts from its first step; the same one again (re-sent on every phone
      * reconnect) leaves the running cycle alone. */
     private fun setSchedule(json: String) {
+        // 폰은 근무 종료 때 센서 없는 일정을 이 경로로 보낸다. 하루 시간표가 돌고 있으면 끝낸다(10단계).
+        clearDayPlan("set_schedule")
         if (json == scheduleJson) return
         val steps = parseSchedule(json) ?: return
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_SCHEDULE, json).apply()
@@ -471,6 +476,115 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         handler.removeCallbacks(measureRunnable)
         handler.removeCallbacks(scheduleRunnable)
         handler.post(scheduleRunnable)
+    }
+
+    // ---- 하루 시간표(10단계 10-6) ----------------------------------------------------------------
+    //
+    // 폰이 근무 시작 때 보낸 하루 시간표를 워치 시계로 돌린다. 구간이 바뀌는 시각마다 그 구간의 측정 방식(steps)으로
+    // startSchedule을 다시 부르고, 원시 PPG 전송 여부를 바꾼다. 계획은 저장해 서비스가 다시 떠도 이어서 돈다.
+    // 휴식 단계에서 워치를 재우지 않으므로(sleep 없음) wake lock이 잡혀 있어 Handler 타이머가 멈추지 않는다.
+
+    private var dayPlan: WatchDayPlan? = null
+    private var segmentIndex = -1
+
+    // 원시 PPG를 폰으로 보낼지. 하루 시간표의 기준선·휴식 창에서만 참이다. 하루 시간표가 없으면 예전처럼 늘 보낸다.
+    @Volatile
+    private var rawPpgEnabled = true
+
+    private val segmentRunnable = object : Runnable {
+        override fun run() {
+            var delay = SCHEDULE_RETRY_MS
+            guarded("day plan") { delay = applySegment() }
+            if (dayPlan != null) handler.postDelayed(this, delay)
+        }
+    }
+
+    /** 지금 시각의 구간을 적용하고, 다음 구간까지 기다릴 ms를 돌려준다. */
+    private fun applySegment(): Long {
+        val plan = dayPlan ?: return SCHEDULE_RETRY_MS
+        val now = System.currentTimeMillis()
+        val index = plan.indexAt(now)
+        if (index < 0) return (plan.segments.first().at - now).coerceAtLeast(MIN_SEGMENT_WAIT_MS)
+        if (index != segmentIndex) {
+            val segment = plan.segments[index]
+            finishSpo2Attempt()
+            var json = plan.stepsJson(segment)
+            // 10-5: SpO2는 손목이 정지해 있을 때만 잰다. 움직이면 이번 휴식은 건너뛰고 다시 시도하지 않는다
+            // (2026-11-13 결정). 건너뛴 구간은 SpO2 대신 연속 측정(원시 PPG는 보내지 않음)이다.
+            if (segment.mode == MODE_SPO2) {
+                if (isStill()) {
+                    spo2Attempt = Spo2Attempt()
+                    WatchLifecycleLog.log(applicationContext, "SPO2_START")
+                } else {
+                    json = SPO2_SKIP_STEPS
+                    WatchLifecycleLog.log(applicationContext, "SPO2_SKIPPED moving")
+                }
+            }
+            val steps = json?.let { parseSchedule(it) }
+            if (json != null && steps != null) {
+                segmentIndex = index
+                rawPpgEnabled = segment.rawPpg
+                WatchLifecycleLog.log(applicationContext, "SEGMENT ${segment.name} mode=${segment.mode} rawPpg=${segment.rawPpg} ($index/${plan.segments.size})")
+                startSchedule(json, steps)
+            }
+        }
+        val next = plan.segments.getOrNull(index + 1) ?: return HOURLY_CHECK_MS
+        return (next.at - now).coerceAtLeast(MIN_SEGMENT_WAIT_MS)
+    }
+
+    /** SpO2 한 번의 결과. 값은 남기지 않고 표본 수·마지막 상태·성공 여부만 센다(성공률 기록용). */
+    private class Spo2Attempt {
+        var samples = 0
+        var lastStatus: Int? = null
+        var success = false
+        // 성공해서 SpO2 센서를 일찍 껐는지. 한 번만 끈다.
+        var stopped = false
+    }
+
+    // 지금 재고 있는 SpO2. SpO2 구간이 끝나 다음 구간으로 넘어갈 때 결과를 남기고 비운다.
+    @Volatile
+    private var spo2Attempt: Spo2Attempt? = null
+
+    /** SpO2 구간이 끝났으면 결과를 남긴다. 성공은 측정 완료(상태 2)이고 값이 있는 표본이 하나라도 있는 것이다. */
+    private fun finishSpo2Attempt() {
+        val attempt = spo2Attempt ?: return
+        spo2Attempt = null
+        WatchLifecycleLog.log(applicationContext, "SPO2_RESULT success=${attempt.success} samples=${attempt.samples} lastStatus=${attempt.lastStatus}")
+    }
+
+    /** 폰이 보낸 하루 시간표. 같은 id면(재연결 때 다시 보냄) 이어서 돌고, 다르면 저장하고 지금 구간부터 시작한다. */
+    private fun setDayPlan(json: String) {
+        val plan = WatchDayPlan.parse(json)
+        if (plan == null) {
+            WatchLifecycleLog.log(applicationContext, "DAY_PLAN_BAD")
+            return
+        }
+        if (plan.id == dayPlan?.id) {
+            WatchLifecycleLog.log(applicationContext, "DAY_PLAN_SAME ${plan.id}")
+            return
+        }
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_DAY_PLAN, json).apply()
+        WatchLifecycleLog.log(applicationContext, "DAY_PLAN_SET ${plan.id} segments=${plan.segments.size}")
+        startDayPlan(plan)
+    }
+
+    private fun startDayPlan(plan: WatchDayPlan) {
+        dayPlan = plan
+        segmentIndex = -1
+        handler.removeCallbacks(segmentRunnable)
+        handler.post(segmentRunnable)
+    }
+
+    /** 하루 시간표를 끝낸다(근무 종료의 set_schedule). 원시 PPG는 예전처럼 늘 보낸다. */
+    private fun clearDayPlan(reason: String) {
+        if (dayPlan == null) return
+        finishSpo2Attempt()
+        WatchLifecycleLog.log(applicationContext, "DAY_PLAN_CLEARED ${dayPlan?.id} reason=$reason")
+        dayPlan = null
+        segmentIndex = -1
+        rawPpgEnabled = true
+        handler.removeCallbacks(segmentRunnable)
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove(KEY_DAY_PLAN).apply()
     }
 
     private fun appVersionName(): String =
@@ -554,6 +668,9 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
             return
         }
         isRunning = true
+        // 10-4: 서비스가 떴다는 것은 사용자가 측정을 켰거나(화면) 켜 둔 것을 되살린 것이다. 0.1.13 이하에서
+        // 업데이트한 워치는 이 값이 비어 있으므로, 여기서도 남겨 다음 재부팅부터 자동 재시작이 되게 한다.
+        TrackingPrefs.setEnabled(app, true)
         WatchLifecycleLog.log(app, "SERVICE_ONCREATE bodySensorsBackground=${hasBackgroundSensorsPermission(app)}")
         WatchLifecycleLog.logPreviousExitReasons(app)
         wakeLock = getSystemService(PowerManager::class.java)
@@ -589,6 +706,13 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         } else {
             handler.postDelayed(measureRunnable, measureOffMs())
         }
+        // 10단계: 저장된 하루 시간표가 있으면 지금 구간부터 이어서 돈다(재부팅·서비스 재시작).
+        getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_DAY_PLAN, null)
+            ?.let { WatchDayPlan.parse(it) }
+            ?.let {
+                WatchLifecycleLog.log(app, "DAY_PLAN_RESUME ${it.id}")
+                startDayPlan(it)
+            }
         handler.post(maintenanceRunnable)
         handler.postDelayed(watchdogRunnable, WATCHDOG_INTERVAL_MS)
     }
@@ -620,6 +744,7 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         handler.removeCallbacks(ppgFlushRunnable)
         handler.removeCallbacks(measureRunnable)
         handler.removeCallbacks(scheduleRunnable)
+        handler.removeCallbacks(segmentRunnable)
         handler.removeCallbacks(releaseWakeLockRunnable)
         getSystemService(AlarmManager::class.java)?.cancel(restAlarmIntent)
         if (restReceiverRegistered) {
@@ -667,6 +792,8 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
     override fun onPpgGreenBatch(samples: List<SamsungHealthSensorManager.PpgGreenSample>) = Unit
 
     override fun onPpgRawBatch(samples: List<SamsungHealthSensorManager.PpgRawSample>) {
+        // 10단계: 하루 시간표의 작업·점심 구간에서는 원시 PPG를 보내지 않는다(센서는 켬, 배터리·전송량 절약).
+        if (!rawPpgEnabled) return
         buffer(ppgRawBuffer, samples)
     }
 
@@ -702,6 +829,25 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
      * trigger a 10s ANR ("Input dispatching timed out"). Buffering collapses the whole burst into
      * one message per [FLUSH_INTERVAL_MS], same as the other high-frequency streams. */
     override fun onSpo2Batch(samples: List<SamsungHealthSensorManager.Spo2Sample>) {
+        // 10-5: 하루 시간표의 SpO2 시도 결과를 센다(값은 남기지 않음).
+        spo2Attempt?.let { attempt ->
+            attempt.samples += samples.size
+            samples.lastOrNull()?.let { attempt.lastStatus = it.status }
+            if (samples.any { it.status == SPO2_STATUS_COMPLETED && it.spo2 > 0 }) attempt.success = true
+            // 측정이 끝났으면 남은 구간 동안 SpO2를 켜 두지 않는다(2026-11-16 실기기: 끝난 뒤에도 초당 약 77개 표본이
+            // 계속 나와 폰 저장량·배터리를 썼다). 남은 시간은 SpO2를 뺀 연속 측정이다.
+            if (attempt.success && !attempt.stopped) {
+                attempt.stopped = true
+                handler.post {
+                    guarded("spo2 done") {
+                        if (spo2Attempt === attempt) {
+                            parseSchedule(SPO2_SKIP_STEPS)?.let { startSchedule(SPO2_SKIP_STEPS, it) }
+                            WatchLifecycleLog.log(applicationContext, "SPO2_DONE samples=${attempt.samples}")
+                        }
+                    }
+                }
+            }
+        }
         buffer(spo2Buffer, samples)
     }
 
@@ -739,6 +885,11 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         fun startIfEnabled(context: Context, reason: String): Boolean {
             val app = context.applicationContext
             if (isRunning || !TrackingPrefs.isEnabled(app)) return false
+            // 10-3: 관리자 워치는 측정하지 않는다(알림만 받음).
+            if (WatchRole.isManager(app)) {
+                WatchLifecycleLog.log(app, "SERVICE_START_SKIPPED reason=$reason (manager watch)")
+                return false
+            }
             if (app.checkSelfPermission(Manifest.permission.BODY_SENSORS) != PackageManager.PERMISSION_GRANTED) {
                 WatchLifecycleLog.log(app, "SERVICE_START_SKIPPED reason=$reason (BODY_SENSORS not granted)")
                 return false
@@ -788,6 +939,15 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         private const val STILL_STD_RAW = 100.0
         private const val RELAY_ACC_TO_PHONE = true
         private const val KEY_SCHEDULE = "schedule_json"
+        // 10단계 하루 시간표 저장 키와 구간 대기 시간.
+        private const val KEY_DAY_PLAN = "day_plan_json"
+        private const val MIN_SEGMENT_WAIT_MS = 1_000L
+        // 10-5 SpO2 구간 이름과, 움직여서 건너뛸 때 대신 쓰는 연속 측정. 측정 완료 상태는 SDK SpO2Set.STATUS 2다.
+        private const val MODE_SPO2 = "spo2"
+        private const val SPO2_STATUS_COMPLETED = 2
+        private const val SPO2_SKIP_STEPS =
+            "{\"steps\":[{\"name\":\"spo2_skip\",\"ms\":45000,\"sensors\":[\"ppg\",\"temp_c\",\"acc\",\"hr\"]}]}"
+        private const val HOURLY_CHECK_MS = 60 * 60_000L
         private const val ACTION_REST_END = "com.lifecare.p_safety_solution.REST_END"
         private const val REST_RELEASE_DELAY_MS = 3_000L
         private const val SCHEDULE_RETRY_MS = 10_000L

@@ -120,7 +120,7 @@ table.ov td.h { width: 22mm; }
 <table class="doc first"><thead><tr><td><div class="runhead">프로젝트 기획서</div><div class="bar"></div></td></tr></thead><tbody><tr><td>
 <div class="cover-box">프로젝트 기획서</div>
 <div class="cover-project"><div class="lbl">과제명 :</div><div class="val">갤럭시 워치 PPG 기반 산업근로자<br>안전 모니터링 서비스 (SAFE SHIFT)</div></div>
-<div class="cover-sub">2.0판 · 11-02판을 2026-11-16 현재 설계와 진행 상황에 맞춰 고침</div>
+<div class="cover-sub">2.1판 · 11-02판을 2026-11-16 현재 설계와 진행 상황에 맞춰 고침</div>
 <div class="cover-date">2026. 11. 16.</div>
 </td></tr></tbody></table>
 
@@ -133,6 +133,7 @@ table.ov td.h { width: 22mm; }
 <tbody>
 <tr><td class="c">1.0</td><td class="c">2026.11.02<br><span class="small">(표지 11.04)</span></td><td>최초 작성</td></tr>
 <tr><td class="c">2.0</td><td class="c">2026.11.16</td><td>11-16 현재 설계·진행 상황 반영. 대상을 정해진 작업·휴식 시간표가 있는 고강도 현장("n 작업 · m 휴식" 현장)으로, 판정을 고정 기준에서 <b>휴식 중 회복을 본인 평소와 비교</b>하는 방식으로, 관리자 웹 대시보드를 작업자와 같은 폰 앱으로 바꿨다. 음성 제어·낙상·EDA·SpO2 위험 알림은 뺐다. 바뀐 점 전체는 부록, 확인이 필요한 숫자와 결정은 7장에 있다</td></tr>
+<tr><td class="c">2.1</td><td class="c">2026.11.16</td><td>근무 시간표: 이 과제의 현장 시간표를 1시간 40분 / 20분(팀원의 공장 경험)으로 적고 그림 2·3을 고침. 작업 시간 입력 단위 15분 → 10분(30~110분), 관리자가 아무것도 입력하지 않은 초기값은 50분 / 10분. 서버 시간표는 10단계로 앞당김(PR #76)</td></tr>
 </tbody></table>
 
 <h2 style="margin-top:6mm">1. 프로젝트 개요</h2>
@@ -353,38 +354,38 @@ table.ov td.h { width: 22mm; }
 <tr><td class="h">관리자 푸시</td><td>FCM 고우선 메시지로 관리자 폰 진동. SOS만 긴급 채널. 수신 시각을 서버에 보고해 지연을 잰다</td><td class="c">8</td></tr>
 <tr><td class="h">SOS</td><td>3초 길게 눌러 보낸다. 작업자 취소 가능, 취소하지 않은 SOS는 관리자 대응 완료로만 닫힌다. 위치는 위도·경도만 알림 기록에</td><td class="c">9</td></tr>
 <tr><td class="h">워치 앱</td><td>하루 시간표를 받아 워치 시계로 모드 전환(폰 연결이 끊겨도), 작업자 10초 취소 화면, 관리자 워치 알림, 휴식 중 SpO2 1회</td><td class="c">10, 11</td></tr>
-<tr><td class="h">근무 시간표</td><td>관리자가 날짜·구역마다 작업 n(30~105분, 15분 단위)·휴식 m(10~30분)을 입력. 기본 1시간 45분 / 15분, 점심은 근무 시작 4시간 뒤 1시간. 휴식·점심은 폰이 자동으로 기록·보고</td><td class="c">13</td></tr>
+<tr><td class="h">근무 시간표</td><td>관리자가 날짜·구역마다 작업 n(30~110분, 10분 단위)·휴식 m(10~30분)을 입력. 이 과제의 현장은 1시간 40분 / 20분(팀원의 공장 경험), 아무것도 입력하지 않으면 초기값 50분 / 10분. 점심은 근무 시작 4시간 뒤 1시간. 휴식·점심은 폰이 자동으로 기록·보고</td><td class="c">10, 13</td></tr>
 <tr><td class="h">개인 기준선 분석기</td><td>직업군 기준선(13-A) → 개인 기준선(13-B), 최소 안전선·맥박 소실. Python으로 설계·검증한 뒤 Kotlin으로 옮긴다</td><td class="c">13</td></tr>
-<tr><td class="h">운영 안정성</td><td>폰 끊김 감지·미확인 재알림, 동의 철회 시 폰 생체 데이터 삭제, 폰 DB 암호화</td><td class="c">14</td></tr>
+<tr><td class="h">운영 안정성</td><td>폰 끊김 감지·미확인 재알림, 데이터·개인정보 화면, 동의 철회 시 폰 생체 데이터 삭제, 폰 DB 암호화</td><td class="c">14</td></tr>
 </tbody></table>
 </td></tr></tbody></table>
 
 <table class="doc"><thead><tr><td><div class="runhead">프로젝트 기획서</div><div class="bar"></div></td></tr></thead><tbody><tr><td>
 <h3>하루 측정 흐름</h3>
-<p>근무 시작을 누르면 폰이 그날 시간표로 하루 스케줄을 만들어 워치에 보낸다. 아래는 기본값(작업 1시간 45분 / 휴식 15분)일 때이고, 판정 휴식은 하루 4번이다.</p>
+<p>근무 시작을 누르면 폰이 그날 시간표로 하루 스케줄을 만들어 워치에 보낸다. 아래는 이 과제의 현장 시간표(작업 1시간 40분 / 휴식 20분, 팀원의 공장 경험으로 정함)일 때이고, 판정 휴식은 하루 4번이다. 관리자가 아무것도 입력하지 않으면 초기값 50분 / 10분을 쓴다.</p>
 <div class="fig">
 <div class="day">
 <span class="above" style="left:0;transform:none">↓ 시작 기준선 2분</span>
 <div class="barline">
 <div class="seg base" style="flex:2"></div>
-<div class="seg work" style="flex:103">작업 (105초 / 15초)</div>
-<div class="seg rest" style="flex:15"></div>
-<div class="seg work" style="flex:105">작업</div>
-<div class="seg rest" style="flex:15"></div>
+<div class="seg work" style="flex:98">작업 (105초 / 15초)</div>
+<div class="seg rest" style="flex:20"></div>
+<div class="seg work" style="flex:100">작업</div>
+<div class="seg rest" style="flex:20"></div>
 <div class="seg lunch" style="flex:60">점심</div>
-<div class="seg work" style="flex:105">작업</div>
-<div class="seg rest" style="flex:15"></div>
-<div class="seg work" style="flex:105">작업</div>
-<div class="seg rest" style="flex:15"></div>
+<div class="seg work" style="flex:100">작업</div>
+<div class="seg rest" style="flex:20"></div>
+<div class="seg work" style="flex:100">작업</div>
+<div class="seg rest" style="flex:20"></div>
 </div>
 <div class="ticks">
 <span style="left:0%;transform:none">0:00</span>
-<span style="left:19.44%">1:45</span>
-<span style="left:41.67%">3:45</span>
+<span style="left:18.52%">1:40</span>
+<span style="left:40.74%">3:40</span>
 <span style="left:46.3%">4:00</span>
 <span style="left:55.56%">5:00</span>
-<span style="left:75%">6:45</span>
-<span style="left:97.22%">8:45</span>
+<span style="left:74.07%">6:40</span>
+<span style="left:96.3%">8:40</span>
 </div>
 <div class="slots">
 <span style="left:0;width:44.2%">오전 칸 (휴식 1·2)</span>
@@ -394,7 +395,7 @@ table.ov td.h { width: 22mm; }
 </div>
 </div>
 <div class="legend"><span><i style="background:#404040"></i>시작 기준선(앉아서 2분, 연속)</span><span><i style="background:#fff"></i>작업(105초 측정 / 15초 쉼)</span><span><i style="background:#9fb7cc"></i>휴식</span><span><i style="background:#d9d9d9"></i>점심(워치 충전 가능)</span></div>
-<div class="figcap">그림 2. 기본 시간표의 하루(근무 시작 기준 시각). 근무 종료를 누를 때까지 작업·휴식을 반복한다</div>
+<div class="figcap">그림 2. 이 과제의 현장 시간표(1시간 40분 / 20분)의 하루(근무 시작 기준 시각). 근무 종료를 누를 때까지 작업·휴식을 반복한다</div>
 </div>
 
 <div class="fig">
@@ -409,7 +410,7 @@ table.ov td.h { width: 22mm; }
 <span style="left:0%;transform:none">T − 2분</span>
 <span style="left:11.76%">T (휴식 예정)</span>
 <span style="left:52.94%">T + 7분</span>
-<span style="left:100%;transform:translateX(-100%)">T + 15분</span>
+<span style="left:100%;transform:translateX(-100%)">T + 20분</span>
 </div>
 </div>
 <div class="figcap">그림 3. 휴식 한 번의 측정. 회복 시작이 늦으면 남은 시간만 부분 채점하고, 창 안에서 못 찾으면 '휴식 미확인'으로 남긴다</div>
