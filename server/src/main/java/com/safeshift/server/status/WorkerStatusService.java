@@ -14,6 +14,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
@@ -31,6 +34,18 @@ public class WorkerStatusService {
     // 같은 작업자·같은 사유의 알림을 다시 만들지 않는 시간(docs/guide.md "같은 사유 재알림 억제").
     static final Duration REALERT_SUPPRESS = Duration.ofMinutes(5);
 
+    private static final Logger log = LoggerFactory.getLogger(WorkerStatusService.class);
+
+    // 폰 끊김(14단계, 2026-11-17 팀 결정): 근무 중인데 하트비트(1분 간격)가 이 시간 넘게 없으면 PHONE_OFFLINE을 연다.
+    static final Duration PHONE_OFFLINE_AFTER = Duration.ofMinutes(3);
+
+    // 이보다 오래 하트비트가 없는 근무 중 행은 근무 종료를 잊은 채 폰을 치운 것으로 보고 알리지 않는다. 서버를 새로 켜거나
+    // 이 기능을 처음 배포한 순간 오래된 시험 계정마다 알림이 쏟아지지 않게 한다.
+    static final Duration PHONE_OFFLINE_IGNORE_OLDER = Duration.ofHours(12);
+
+    // 근무 중으로 보는 단계(휴게 포함, 2026-11-05 결정).
+    private static final List<WorkPhase> ON_DUTY = List.of(WorkPhase.WORKING, WorkPhase.BREAK);
+
     // 동의가 없어 근무 시작을 거절할 때 응답 data.code. 폰은 이 값을 보고 근무 단계를 되돌린다(docs/guide.md "다시 동의 전의 틈").
     public static final String CONSENT_REQUIRED = "CONSENT_REQUIRED";
 
@@ -43,6 +58,11 @@ public class WorkerStatusService {
     // 새 알림을 알리는 이벤트. 커밋 뒤 push/AlertPushService가 받아 관리자에게 FCM을 보낸다(8단계).
     private final ApplicationEventPublisher events;
     private final Clock clock;
+
+    // 이 서버가 켜진 시각(14단계, PR #84 리뷰 1). 켜진 뒤 PHONE_OFFLINE_AFTER(3분)가 지나야 폰 끊김을 판정한다. 서버가 꺼져 있던
+    // 동안은 폰이 하트비트를 보낼 곳이 없었으므로 그 시간을 폰이 끊긴 시간으로 세면, 배포로 서버를 다시 켤 때마다 아직 첫 하트비트
+    // (60초 주기)를 못 보낸 작업자들에게 폰 끊김 알림이 잘못 나간다. 테스트는 [serverStartedAt]으로 바꾼다.
+    private Instant startedAt;
 
     @Autowired
     public WorkerStatusService(WorkerStatusRepository statuses, AlertRepository alerts, WorkShiftRepository shifts,
@@ -63,6 +83,17 @@ public class WorkerStatusService {
         this.meService = meService;
         this.events = events;
         this.clock = clock;
+        this.startedAt = clock.instant();
+    }
+
+    /** 서버가 켜진 시각을 바꾼다(테스트 전용). */
+    void serverStartedAt(Instant at) {
+        this.startedAt = at;
+    }
+
+    /** 서버가 켜진 뒤 [PHONE_OFFLINE_AFTER]가 아직 안 지났으면 참이다. 그동안은 폰 끊김을 판정하지 않는다. */
+    private boolean justStarted(Instant now) {
+        return startedAt.isAfter(now.minus(PHONE_OFFLINE_AFTER));
     }
 
     /**
@@ -313,6 +344,10 @@ public class WorkerStatusService {
         WorkerStatus row = lockOrCreate(userId, user);
         Instant now = clock.instant();
         row.heartbeat(now, input.watchConnected());
+        // 14단계: 폰이 다시 살아났으므로 서버가 연 폰 끊김을 닫는다. 폰이 보낸 상태(나머지 사유)는 그대로 둔다.
+        if (row.closeServerReason(ReasonCode.PHONE_OFFLINE)) {
+            log.info("작업자 {} 폰 끊김 해제(하트비트)", userId);
+        }
         // 범위를 벗어난 배터리 값은 400으로 하트비트 전체를 거절하지 않고 "배터리 없음"으로 본다(PR #46 리뷰 2).
         // 거절하면 마지막 하트비트 시각과 consentAgreed 응답까지 잃는다. 폰이 그 값을 받은 시각이 없으면 서버 시각을 쓴다(리뷰 4).
         Integer battery = input.watchBattery();
@@ -326,6 +361,49 @@ public class WorkerStatusService {
         Instant lastReceived = input.watchLastReceivedAt();
         row.watchLastReceived(lastReceived == null ? null : toServerClock(lastReceived, input.sentAt(), now));
         return user.isConsentAgreed();
+    }
+
+    /**
+     * 폰 끊김 후보 작업자 번호(14단계). 근무 중이고 하트비트가 3분~12시간 없고 아직 폰 끊김이 열리지 않은 작업자다. 잠그지 않고
+     * 읽는다. 서버가 켜진 지 3분이 안 됐으면 빈 목록이다(PR #84 리뷰 1).
+     */
+    @Transactional(readOnly = true)
+    public List<Long> phoneOfflineCandidates() {
+        Instant now = clock.instant();
+        if (justStarted(now)) {
+            return List.of();
+        }
+        return statuses.findOfflineCandidates(ON_DUTY, now.minus(PHONE_OFFLINE_AFTER), now.minus(PHONE_OFFLINE_IGNORE_OLDER));
+    }
+
+    /**
+     * 작업자 [userId]의 폰이 끊겼으면 PHONE_OFFLINE을 열고 알림을 만든다(14단계). 행을 잠근 뒤 조건(서버가 켜진 지 3분 지남, 근무 중,
+     * 하트비트 3분~12시간 없음, 아직 안 열림)을 다시 보므로 서버가 여러 대여도 한 번만 연다. 같은 사유 5분 재알림 억제는 폰 사유와 같게 적용한다.
+     * 새로 만든 알림 번호를, 열지 않았거나 억제됐으면 null을 돌려준다. 폰이 다시 하트비트나 상태 보고를 보내면 닫힌다.
+     */
+    @Transactional
+    public Long markPhoneOffline(long userId) {
+        WorkerStatus row = statuses.findForUpdate(userId).orElse(null);
+        if (row == null || !ON_DUTY.contains(row.getPhase()) || row.getLastHeartbeatAt() == null) {
+            return null;
+        }
+        Instant now = clock.instant();
+        Instant last = row.getLastHeartbeatAt();
+        if (justStarted(now) || last.isAfter(now.minus(PHONE_OFFLINE_AFTER))
+                || last.isBefore(now.minus(PHONE_OFFLINE_IGNORE_OLDER))) {
+            return null;
+        }
+        if (!row.openServerReason(ReasonCode.PHONE_OFFLINE)) {
+            return null;
+        }
+        log.info("작업자 {} 폰 끊김: 마지막 하트비트 {}", userId, last);
+        if (alerts.existsByUserIdAndReasonCodeAndReceivedAtAfter(userId, ReasonCode.PHONE_OFFLINE, now.minus(REALERT_SUPPRESS))) {
+            return null;
+        }
+        // 폰 보고가 아니므로 보고 번호는 서버가 새로 만든다. 발생 시각은 서버가 알아챈 시각이다.
+        Alert alert = alerts.save(new Alert(userId, UUID.randomUUID().toString(), ReasonCode.PHONE_OFFLINE, now, now));
+        events.publishEvent(new AlertCreatedEvent(alert.getId()));
+        return alert.getId();
     }
 
     /**

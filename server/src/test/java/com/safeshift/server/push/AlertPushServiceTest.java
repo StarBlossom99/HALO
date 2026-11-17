@@ -137,4 +137,29 @@ class AlertPushServiceTest {
         assertThat(gateway.lastData).containsEntry("urgent", "true").containsEntry("reasonCode", "SOS");
         verify(alerts, never()).save(any());
     }
+
+    // ---- 14단계 미확인 재알림: 같은 알림에 repeat 회차를 실어 다시 보낸다 ----
+
+    @Test
+    void repushCarriesRepeatAndKeepsFirstSentAt() {
+        AlertPushService service = new AlertPushService(alerts, users, Optional.of(gateway), Clock.fixed(NOW, ZoneOffset.UTC));
+        service.push(31L);
+        Instant firstSent = alert.getSentAt();
+        assertThat(gateway.lastData).doesNotContainKey("repeat");
+
+        int sent = service.send(31L, 2);
+
+        assertThat(sent).isEqualTo(2);
+        assertThat(gateway.lastData).containsEntry("repeat", "2").containsEntry("alertId", "31");
+        assertThat(alert.getSentAt()).isEqualTo(firstSent);
+    }
+
+    @Test
+    void repushIsDroppedIfAcknowledgedBeforeSending() {
+        AlertPushService service = new AlertPushService(alerts, users, Optional.of(gateway), Clock.fixed(NOW, ZoneOffset.UTC));
+        alert.acknowledge(9L, NOW);
+
+        assertThat(service.send(31L, 1)).isZero();
+        assertThat(gateway.calls).isEmpty();
+    }
 }

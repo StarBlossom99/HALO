@@ -106,6 +106,35 @@ public class WorkerStatus {
         this.statusEventId = eventId;
     }
 
+    /**
+     * 서버가 정하는 사유(14단계 PHONE_OFFLINE)를 연다. 폰 보고의 순서 판정 값(statusChangedAt·statusEventId)은 건드리지 않는다.
+     * 바꾸면 폰이 끊긴 동안 쌓아 둔 보고(그 전 시각)가 다시 연결된 뒤 오래된 보고로 버려지기 때문이다. 이미 열려 있으면 거짓이다.
+     */
+    public boolean openServerReason(ReasonCode reason) {
+        Set<ReasonCode> open = openReasons();
+        if (!open.add(reason)) {
+            return false;
+        }
+        setReasons(open);
+        return true;
+    }
+
+    /** 서버가 정하는 사유를 닫는다(폰 하트비트가 다시 옴). 열려 있지 않았으면 거짓이다. 순서 판정 값은 건드리지 않는다. */
+    public boolean closeServerReason(ReasonCode reason) {
+        Set<ReasonCode> open = openReasons();
+        if (!open.remove(reason)) {
+            return false;
+        }
+        setReasons(open);
+        return true;
+    }
+
+    /** 열린 사유 목록과 그에 맞는 상태를 저장한다. */
+    private void setReasons(Set<ReasonCode> open) {
+        this.status = open.isEmpty() ? Status.NORMAL : Status.WARNING;
+        this.reasons = open.stream().map(Enum::name).collect(Collectors.joining(","));
+    }
+
     /** 근무 단계 보고를 반영할지 정한다. 규칙은 [acceptsStatus]와 같다. */
     public boolean acceptsPhase(Instant changedAt, String eventId) {
         if (eventId.equals(phaseEventId)) {

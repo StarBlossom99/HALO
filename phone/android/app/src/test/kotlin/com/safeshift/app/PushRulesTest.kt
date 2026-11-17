@@ -81,4 +81,20 @@ class PushRulesTest {
         // SOS 푸시 읽기는 VITAL_RESOLVED를 SOS로 읽지 않는다.
         org.junit.Assert.assertNull(PushRules.parseSos(data))
     }
+
+    @Test
+    fun repeatPushIsReadAndKeyedPerRound() {
+        // 14단계: 서버 AlertPushService.payload의 repeat 키. 첫 알림에는 없다.
+        val base = mapOf("type" to "ALERT", "alertId" to "31", "reasonCode" to "SOS", "message" to "SOS 요청", "urgent" to "true")
+        org.junit.Assert.assertEquals(0, PushRules.parse(base)!!.repeat)
+        org.junit.Assert.assertEquals(2, PushRules.parse(base + ("repeat" to "2"))!!.repeat)
+        org.junit.Assert.assertEquals(0, PushRules.parse(base + ("repeat" to "x"))!!.repeat)
+        // 회차마다 기억 값이 달라 같은 알림이라도 회차마다 한 번씩 울리고, 같은 회차는 한 번만 울린다.
+        val k1 = PushRules.repeatKey(31, 1)
+        val k2 = PushRules.repeatKey(31, 2)
+        org.junit.Assert.assertNotEquals(k1, k2)
+        val once = PushRules.remember(emptyList(), k1)!!
+        org.junit.Assert.assertNull(PushRules.remember(once, k1))
+        org.junit.Assert.assertNotNull(PushRules.remember(once, k2))
+    }
 }
