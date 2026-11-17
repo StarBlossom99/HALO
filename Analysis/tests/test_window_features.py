@@ -87,9 +87,13 @@ def test_schedule_rejects_too_short_rest():
 
 
 def test_schedule_horizon_12h_like_dayplan():
-    # 끝을 안 주면 폰 DayPlan.HORIZON_MIN 처럼 근무 시작 + 12시간까지, 끝을 더 늦게 줘도 12시간에서 자름
+    # 끝을 안 주면 폰 DayPlan.HORIZON_MIN 처럼 근무 시작 + 12시간까지. 끝을 더 늦게 주면 자르지 않고 오류 (PR #77 3차 리뷰)
     assert day_schedule(ts("08:00"))[-1].end == ts("20:00")
-    assert day_schedule(ts("08:00"), shift_end=ts("23:00"))[-1].end == ts("20:00")
+    assert day_schedule(ts("08:00"), shift_end=ts("20:00"))[-1].end == ts("20:00")
+    with pytest.raises(ValueError, match="12시간"):
+        day_schedule(ts("08:00"), shift_end=ts("23:00"))
+    with pytest.raises(ValueError, match="6시간"):   # 문구는 horizon_min 에서 만든다
+        day_schedule(ts("08:00"), shift_end=ts("15:00"), settings=ScheduleSettings(horizon_min=360))
     # 휴식 창 시작이 12시간을 넘는 휴식은 만들지 않음 (DayPlan: t − 2 >= HORIZON 이면 멈춤)
     assert all(t - pd.Timedelta(minutes=2) < ts("20:00") for t in rest_times(day_schedule(ts("08:00"))))
 
@@ -137,7 +141,7 @@ def test_window_features_from_synthetic_set(tmp_path):
 
 def test_label_segments_and_hrr(tmp_path):
     rec = load_csv(make_csv(tmp_path / "s.csv", starts=("09:00:00",)))
-    iv = segments_from_labels(rec.rows, DEFAULTS["labels"])
+    iv, _ = segments_from_labels(rec.rows, DEFAULTS["labels"])
     assert [i.segment for i in iv] == [BASELINE, WORK, REST_WINDOW] and all(i.slot == "" for i in iv)
     w = window_features(rec.rows, DEFAULTS["ibi"], DEFAULTS["accel"], intervals=iv, birth_year=1996)
     assert list(w["segment"].iloc[:3]) == [BASELINE] * 3
@@ -209,7 +213,7 @@ def test_skin_temperature_only_status_zero():
 def test_label_segments_end_at_last_labeled_row(tmp_path):
     # 휴식 블록 뒤 라벨이 꺼진 시간은 REST_WINDOW 가 아니다 (전에는 다음 라벨 시작까지 늘어남)
     rec = load_csv(make_csv(tmp_path / "s.csv", starts=("09:00:00", "15:00:00")))
-    iv = segments_from_labels(rec.rows, DEFAULTS["labels"])
+    iv, _ = segments_from_labels(rec.rows, DEFAULTS["labels"])
     rests = [i for i in iv if i.segment == REST_WINDOW]
     assert len(rests) == 2
     assert rests[0].end < pd.Timestamp("2026-11-10 09:11:01")          # 휴식 330초 끝 ≈ 09:11:00
@@ -222,7 +226,7 @@ def test_label_segments_follow_skip_memos(tmp_path):
     # 아침 실내 자전거(skip_memos)는 세트 분석처럼 빠지고, 그 앞 기준선·뒤 휴식도 모드를 받지 않는다
     rec = load_csv(make_csv(tmp_path / "s.csv", starts=("07:00:00", "09:00:00"), memos={0: "실내 자전거"}))
     labels = {**DEFAULTS["labels"], "skip_memos": ["실내자전거"]}
-    iv = segments_from_labels(rec.rows, labels)
+    iv, _ = segments_from_labels(rec.rows, labels)
     assert [i.segment for i in iv] == [BASELINE, WORK, REST_WINDOW]
     assert all(i.start >= pd.Timestamp("2026-11-10 09:00") for i in iv)
     w = window_features(rec.rows, DEFAULTS["ibi"], DEFAULTS["accel"], intervals=iv)
@@ -245,9 +249,58 @@ def test_apply_label_fixes_shared_helper():
 def test_label_segments_skip_excluded_sets(tmp_path):
     # set_overrides '제외' 세트는 세트 분석처럼 모드를 받지 않아, 그 기준선이 뒤 분의 안정 심박이 되지 않는다
     rec = load_csv(make_csv(tmp_path / "s.csv", starts=("09:00:00", "11:00:00")))
-    iv = segments_from_labels(rec.rows, DEFAULTS["labels"], exclude_at=[pd.Timestamp("2026-11-10 09:05")])
+    iv, gone = segments_from_labels(rec.rows, DEFAULTS["labels"], exclude_at=[pd.Timestamp("2026-11-10 09:05")])
     assert [i.segment for i in iv] == [BASELINE, WORK, REST_WINDOW]
     assert all(i.start >= pd.Timestamp("2026-11-10 11:00") for i in iv)
+    assert [sw.number for sw in gone] == [1]                             # 실제로 뺀 세트를 돌려줌
+    _, none = segments_from_labels(rec.rows, DEFAULTS["labels"], exclude_at=[pd.Timestamp("2026-11-10 13:00")])
+    assert none == []                                                    # 아무 세트에도 안 걸린 시각
+
+
+def test_label_segments_exclude_first_chained_set(tmp_path):
+    # 연속 세트의 첫 세트를 빼면 뒤 세트가 이어받은 그 기준선도 BASELINE 으로 다시 들어가지 않는다 (PR #77 3차 리뷰)
+    rec = load_csv(make_csv(tmp_path / "c.csv", starts=("09:00:00", "09:11:00", "09:19:00"), no_baseline=(1, 2)))
+    iv, gone = segments_from_labels(rec.rows, DEFAULTS["labels"], exclude_at=[pd.Timestamp("2026-11-10 09:01")])
+    assert [sw.number for sw in gone] == [1]
+    assert BASELINE not in [i.segment for i in iv]
+    assert [i.segment for i in iv] == [WORK, REST_WINDOW, WORK, REST_WINDOW]
+    w = window_features(rec.rows, DEFAULTS["ibi"], DEFAULTS["accel"], intervals=iv)
+    assert w["hr_rest"].isna().all()                                     # 뒤 분의 안정 심박이 되지 않음
+
+
+def test_label_segments_exclude_uses_anchored_recovery(tmp_path):
+    # 휴식 버튼을 1분 먼저 누르고 마저 걸은 세트: 세트 분석은 회복을 걷기 멈춘 시각(09:05:30)부터 5분으로 옮긴다.
+    # '제외' 시각 09:10 은 옮긴 회복(~09:10:30) 안이라 세트 분석처럼 이 세트가 빠져야 한다 (PR #77 3차 리뷰)
+    rec = load_csv(make_csv(tmp_path / "s.csv", starts=("09:00:00", "11:00:00")))
+    rows = rec.rows.copy()
+    early = (rows["t"] >= pd.Timestamp("2026-11-10 09:04:30")) & (rows["t"] < pd.Timestamp("2026-11-10 09:05:30"))
+    rows.loc[early, "label_block"] = "휴식"
+    from resilience.sets import find_blocks, find_sets
+    button, _ = find_sets(find_blocks(rows), DEFAULTS["labels"], DEFAULTS["windows"])
+    at = pd.Timestamp("2026-11-10 09:10")
+    assert not button[0].covers(at)                                      # 버튼 기준이면 09:09:30 에 끝남
+    _, gone = segments_from_labels(rows, DEFAULTS["labels"], exclude_at=[at])
+    assert [sw.number for sw in gone] == [1]
+
+
+def test_excluded_overrides_pick_pid_date_and_exclude_only():
+    from resilience.config import parse_set_override
+    from window_features import excluded_overrides
+    ovr = [parse_set_override(t) for t in ("P1 2026-11-10 09:05 제외", "P1 2026-11-10 11:05 P1_D1_9",
+                                           "P2 2026-11-10 09:05 제외", "P1 2026-11-11 09:05 제외")]
+    assert [o.text for o in excluded_overrides(ovr, "P1", "2026-11-10")] == ["P1 2026-11-10 09:05 제외"]
+    assert excluded_overrides(ovr, None, "2026-11-10") == []
+
+
+@pytest.mark.parametrize("argv", [["x.csv", "--shift-start", "08:00", "--shift-end", "21:00"],
+                                  ["x.csv", "--shift-end", "18:00"],
+                                  ["x.csv", "--shift-start", "09:00", "--shift-end", "08:00"]])
+def test_cli_rejects_bad_schedule_options(argv, capsys):
+    from window_features import main
+    with pytest.raises(SystemExit) as e:
+        main(argv)
+    err = capsys.readouterr().err
+    assert e.value.code == 2 and ("시간표 옵션" in err or "--shift-end" in err)
 
 
 # ---------------------------------------------------------------- 1분 격자·no_data (PR #77 리뷰)
@@ -276,10 +329,14 @@ def test_grade_edges_from_config():
     assert window_features(_still_rows(), DEFAULTS["ibi"], accel)["grade"].iloc[0] == 1
 
 
-@pytest.mark.parametrize("edges", [[300, 60], [60], [60, 60]])
+@pytest.mark.parametrize("edges", [[300, 60], [60], [60, 60], 60, None, [0, 300], [-5, 300], ["a", 300]])
 def test_grade_edges_rejects_bad_values(edges):
-    with pytest.raises(ValueError):
-        WindowSettings.from_config({**DEFAULTS["accel"], "grade_edges": edges})
+    # 잘못된 값은 TypeError 가 아니라 같은 안내 문구의 ValueError (PR #77 3차 리뷰)
+    with pytest.raises(ValueError, match="grade_edges"):
+        WindowSettings(grade_edges=edges)
+    if edges is not None:   # config 에 빈칸(None)이면 기본 경계
+        with pytest.raises(ValueError, match="grade_edges"):
+            WindowSettings.from_config({**DEFAULTS["accel"], "grade_edges": edges})
 
 
 def test_temperature_only_minute_is_not_no_data():
@@ -317,6 +374,12 @@ def test_birth_years_from_local_config(tmp_path):
     local.write_text("birth_years:\n  P1: 19xx\n", encoding="utf-8")
     with pytest.raises(ValueError, match="숫자"):
         load_config(cfg)
+    local.write_text("birth_years:\n  P1: 1800\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="범위"):
+        load_config(cfg)
+    # 비워 둔 참가자(P1:)는 건너뛴다: 그 참가자 %HRR 만 빈칸이고 설정 읽기는 된다 (PR #77 3차 리뷰)
+    local.write_text("birth_years:\n  P1:\n", encoding="utf-8")
+    assert load_config(cfg).birth_years == {}
 
 
 def test_minute_rmssd_origin_and_boundary_pairs():

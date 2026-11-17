@@ -64,15 +64,28 @@ class WindowSettings:
     temp_ok_status: int = 0           # 피부 온도 유효 상태 코드 (step-plan 13단계 신호 품질)
 
     def __post_init__(self):
-        e = self.grade_edges
-        if len(e) != 2 or not float(e[0]) < float(e[1]):
-            raise ValueError(f"grade_edges {list(e)}: [정지 상한, 가벼움 상한] 두 값이고 앞 값 < 뒤 값이어야 함 (예: [60, 300])")
-        self.grade_edges = (float(e[0]), float(e[1]))
+        self.grade_edges = check_grade_edges(self.grade_edges)
 
     @classmethod
     def from_config(cls, accel_cfg: dict, **kw) -> "WindowSettings":
         """config accel.grade_edges 를 읽는다 (없으면 기본 경계)."""
-        return cls(grade_edges=tuple(accel_cfg.get("grade_edges") or ACC_GRADE_EDGES), **kw)
+        e = accel_cfg.get("grade_edges")
+        return cls(grade_edges=ACC_GRADE_EDGES if e is None else e, **kw)
+
+
+def check_grade_edges(e) -> tuple[float, float]:
+    """[정지 상한, 가벼움 상한] 두 수이고 0 < 앞 값 < 뒤 값인가. 틀리면 TypeError 대신 같은 안내 문구 (PR #77 3차 리뷰).
+    SD 는 0 이상이라 앞 값이 0 이하이면 정지(STATIC) 분이 하나도 나오지 않는다."""
+    msg = f"grade_edges {e!r}: [정지 상한, 가벼움 상한] 두 수이고 0 < 앞 값 < 뒤 값이어야 함 (예: [60, 300])"
+    if not isinstance(e, (list, tuple)) or len(e) != 2:
+        raise ValueError(msg)
+    try:
+        a, b = float(e[0]), float(e[1])
+    except (TypeError, ValueError):
+        raise ValueError(msg) from None
+    if not 0 < a < b:
+        raise ValueError(msg)
+    return a, b
 
 
 def tanaka_hr_max(age: float) -> float:

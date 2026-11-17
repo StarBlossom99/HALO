@@ -37,11 +37,13 @@ step-plan 13단계 '측정 사양'의 하루 시간표를 구간 목록으로 �
 from __future__ import annotations
 
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 import pandas as pd
 
 from resilience.config import DEFAULTS
-from resilience.sets import find_blocks, find_sets
+from resilience.metrics import anchor_recovery
+from resilience.sets import SetWindow, find_blocks, find_sets
 
 BASELINE, WORK, REST_WINDOW, SPO2, REST_LATE, LUNCH = "BASELINE", "WORK", "REST_WINDOW", "SPO2", "REST_LATE", "LUNCH"
 SEGMENTS = [BASELINE, WORK, REST_WINDOW, SPO2, REST_LATE, LUNCH]
@@ -84,9 +86,13 @@ def day_schedule(shift_start: pd.Timestamp, work_min: int = 50, rest_min: int = 
         raise ValueError(f"작업 {work_min}분이 시작 기준선 + 휴식 창 앞쪽보다 짧음 (n 은 30~110분)")
     end = s + pd.Timedelta(minutes=st.horizon_min)
     if shift_end is not None:
-        if pd.Timestamp(shift_end) <= s:
-            raise ValueError(f"근무 종료 {pd.Timestamp(shift_end):%H:%M} 가 근무 시작 {s:%H:%M} 보다 늦어야 함 (야간 근무는 다루지 않음)")
-        end = min(end, pd.Timestamp(shift_end))
+        e = pd.Timestamp(shift_end)
+        if e <= s:
+            raise ValueError(f"근무 종료 {e:%H:%M} 가 근무 시작 {s:%H:%M} 보다 늦어야 함 (야간 근무는 다루지 않음)")
+        if e > end:  # 말없이 자르지 않는다 (PR #77 3차 리뷰)
+            raise ValueError(f"근무 {s:%H:%M}–{e:%H:%M} 가 {st.horizon_min / 60:g}시간을 넘음 "
+                             f"(폰 DayPlan 은 근무 시작 + {st.horizon_min / 60:g}시간까지만 측정)")
+        end = e
     lunch_start = s + pd.Timedelta(minutes=st.lunch_after_min)
     lunch_end = lunch_start + pd.Timedelta(minutes=st.lunch_min)
 
@@ -130,27 +136,41 @@ def rest_times(intervals: list[Interval]) -> list[pd.Timestamp]:
 
 
 def segments_from_labels(rows: pd.DataFrame, labels: dict, windows: dict | None = None,
-                         break_s: float = 60, exclude_at: list[pd.Timestamp] = ()) -> list[Interval]:
-    """수집 데이터용: 계단 세트(resilience.sets.find_sets)의 블록을 모드로 바꾼다.
+                         break_s: float = 60, exclude_at: list[pd.Timestamp] = ()
+                         ) -> tuple[list[Interval], list[SetWindow]]:
+    """수집 데이터용: 계단 세트(resilience.sets.find_sets)의 블록을 모드로 바꾼다. 돌려주는 값: (구간, 뺀 세트).
 
     - 세트 분석과 같은 규칙을 쓴다: labels.skip_memos·only_memos·load_memo 로 뺀 부하 블록(P1 아침 실내 자전거 등)과
       그 앞뒤 기준선·휴식, 세트에 들지 않은 블록은 넣지 않는다 (PR #77 리뷰)
     - 구간 끝은 그 블록 마지막 줄 시각 + 1ms 다. 다음 라벨 블록 시작까지 늘리지 않으므로 라벨을 끈 시간은 빈칸으로 남는다
     - 연속 세트가 이어받은 기준선은 한 번만 넣는다
-    - exclude_at: config set_overrides 의 '제외' 시각. 세트 분석과 같은 규칙(SetWindow.covers)으로 그 세트를 빼서,
-      불량 기준선이 뒤 분의 안정 심박이 되지 않게 한다 (PR #77 2차 리뷰)
+    - exclude_at: config set_overrides 의 '제외' 시각. 세트 분석(analyze.py)처럼 회복 시작을 가속도로 옮긴 세트
+      (metrics.anchor_recovery)에 SetWindow.covers 를 써서 같은 세트를 뺀다 (PR #77 2·3차 리뷰).
+      뺀 세트의 블록은 다른 세트에도 넣지 않는다. 연속 세트의 첫 세트를 빼면 뒤 세트가 이어받은 그 기준선도 빠져,
+      불량 기준선이 뒤 분의 안정 심박이 되지 않는다
     """
     win = {**DEFAULTS["windows"], **(windows or {})}
     sets, _ = find_sets(find_blocks(rows, break_s), labels, win)
+    if exclude_at:
+        shim = SimpleNamespace(windows=win)   # anchor_recovery 는 cfg.windows 만 읽는다
+        anchored = [anchor_recovery(rows, sw, shim) for sw in sets]
+        excluded = [sw for sw in anchored if any(sw.covers(at) for at in exclude_at)]
+    else:
+        excluded = []
+    gone = {sw.number for sw in excluded}
+
+    def blocks(sw: SetWindow):
+        return sw.baseline, sw.load, sw.rest
+
+    seen: set[int] = {id(b) for sw in sets if sw.number in gone for b in blocks(sw) if b is not None}
     out: list[Interval] = []
-    seen: set[int] = set()
     one_ms = pd.Timedelta(milliseconds=1)
     for sw in sets:
-        if any(sw.covers(at) for at in exclude_at):
+        if sw.number in gone:
             continue
-        for blk, seg in ((sw.baseline, BASELINE), (sw.load, WORK), (sw.rest, REST_WINDOW)):
+        for blk, seg in zip(blocks(sw), (BASELINE, WORK, REST_WINDOW)):
             if blk is None or id(blk) in seen:
                 continue
             seen.add(id(blk))
             out.append(Interval(blk.start, blk.last_row + one_ms, seg))
-    return sorted(out, key=lambda iv: iv.start)
+    return sorted(out, key=lambda iv: iv.start), excluded

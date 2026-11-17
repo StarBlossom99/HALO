@@ -77,8 +77,6 @@ class Config:
     reports_dir: Path
     days: dict[str, str] = field(default_factory=dict)  # "2026-11-10" -> "D1"
     participants: dict[str, list[str]] = field(default_factory=dict)  # "P1" -> ["4ad4965f"]
-    # 참가자 → 출생연도. %HRR(HRmax = 208 − 0.7 × 나이) 계산용. 개인정보라 git 에서 빠지는 local_config 에 둔다
-    birth_years: dict[str, int] = field(default_factory=dict)
     day_overrides: dict[str, dict[str, str]] = field(default_factory=dict)  # "P2" -> {"2026-11-10": "D1"}
     set_overrides: list[SetOverride] = field(default_factory=list)
     label_fixes: list[LabelFix] = field(default_factory=list)
@@ -88,6 +86,8 @@ class Config:
     quality: dict = field(default_factory=dict)
     accel: dict = field(default_factory=dict)
     excel: dict = field(default_factory=dict)
+    # 참가자 → 출생연도. 출발 %HRR(HRmax = 208 − 0.7 × 나이) 계산용. 개인정보라 git 에서 빠지는 local_config 에 둔다
+    birth_years: dict[str, int] = field(default_factory=dict)
 
     def day_for(self, pid: str | None, date: str) -> str | None:
         """참가자별 예외(day_overrides)가 있으면 그것, 없으면 공통 days."""
@@ -156,6 +156,8 @@ def _birth_years(raw: dict, base: Path, participants: dict[str, list[str]]) -> d
     out: dict[str, int] = {}
     for pid, y in given.items():
         pid = str(pid)
+        if y is None:  # 'P2:' 처럼 비워 둔 참가자는 건너뜀 (그 참가자의 %HRR 만 빈칸, PR #77 3차 리뷰)
+            continue
         try:
             year = int(y)
         except (TypeError, ValueError):
@@ -179,9 +181,6 @@ def load_config(path: str | Path) -> Config:
             continue
         participants[str(pid)] = [str(k) for k in (keys if isinstance(keys, list) else [keys])]
 
-    # 출생연도는 local_config(git 제외)의 birth_years 만 합친다. 다른 키는 읽지 않는다 (PR #77 2차 리뷰)
-    birth_years = _birth_years(raw, base, participants)
-
     day_overrides = {str(pid): {str(k): str(v) for k, v in (d or {}).items()}
                      for pid, d in (raw.get("day_overrides") or {}).items()}
     set_overrides = [parse_set_override(t) for t in (raw.get("set_overrides") or [])]
@@ -199,7 +198,6 @@ def load_config(path: str | Path) -> Config:
         reports_dir=base / raw.get("reports_dir", "reports"),
         days={str(k): str(v) for k, v in (raw.get("days") or {}).items()},
         participants=participants,
-        birth_years=birth_years,
         day_overrides=day_overrides,
         set_overrides=set_overrides,
         label_fixes=label_fixes,
@@ -209,6 +207,7 @@ def load_config(path: str | Path) -> Config:
         quality=_merge(DEFAULTS["quality"], raw.get("quality")),
         accel=_merge(DEFAULTS["accel"], raw.get("accel")),
         excel=_merge(DEFAULTS["excel"], raw.get("excel")),
+        birth_years=_birth_years(raw, base, participants),
     )
 
 

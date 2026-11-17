@@ -30,8 +30,8 @@ import pandas as pd
 
 from analyze import collect_csvs, split_by_day
 from anomaly.features import WindowSettings, window_features
-from anomaly.schedule import SEGMENTS, ScheduleSettings, day_schedule, rest_times, segments_from_labels
-from resilience.config import apply_label_fixes, find_participant, load_config
+from anomaly.schedule import SEGMENTS, day_schedule, rest_times, segments_from_labels
+from resilience.config import SetOverride, apply_label_fixes, find_participant, load_config
 from resilience.loader import Recording, load_csv, merge_recordings
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -40,6 +40,11 @@ if hasattr(sys.stdout, "reconfigure"):
 
 def _hm(date: str, hm: str) -> pd.Timestamp:
     return pd.Timestamp(f"{date} {hm}")
+
+
+def excluded_overrides(overrides: list[SetOverride], pid: str | None, date: str) -> list[SetOverride]:
+    """config set_overrides 중 이 참가자·날짜의 '제외' 줄. ID 지정 줄은 모드에 영향이 없어 고르지 않는다."""
+    return [o for o in overrides if pid and o.pid == pid and o.date == date and o.exclude]
 
 
 def report(w: pd.DataFrame) -> None:
@@ -84,13 +89,8 @@ def main(argv: list[str] | None = None) -> int:
             probe = "2000-01-01"
             day_schedule(_hm(probe, args.shift_start), args.work_min, args.rest_min,
                          _hm(probe, args.shift_end) if args.shift_end else None)
-        except ValueError as e:
+        except ValueError as e:   # 근무 종료가 시작보다 이르거나 12시간을 넘는 것도 day_schedule 이 막는다
             ap.error(f"시간표 옵션: {e}")
-        if args.shift_end:
-            span = _hm(probe, args.shift_end) - _hm(probe, args.shift_start)
-            if span > pd.Timedelta(minutes=ScheduleSettings().horizon_min):
-                ap.error(f"시간표 옵션: 근무 {args.shift_start}–{args.shift_end} 가 12시간을 넘음 "
-                         "(폰 DayPlan 은 근무 시작 + 12시간까지만 측정, PR #77 2차 리뷰)")
 
     cfg = load_config(args.config)
     files = collect_csvs(args.inputs)
@@ -117,10 +117,10 @@ def main(argv: list[str] | None = None) -> int:
         rec = merge_recordings(recs)
         pid = who_pid[who]
         rows, applied = apply_label_fixes(rec.rows, cfg.label_fixes, pid, date)
-        for f, n in applied:
-            print(f"  [라벨 보정] {f.start:%H:%M:%S}–{f.end:%H:%M:%S} → '{f.label}' ({n:,}줄, config label_fixes)")
         by = cfg.birth_years.get(pid) if pid else None
         print(f"\n=== {who} · {date} · {len(rows):,}줄 · 측정 {rec.meta.get('measure_times', '?')}")
+        for f, n in applied:   # 머리줄 아래에 (analyze.py 와 같은 순서, PR #77 3차 리뷰)
+            print(f"  [라벨 보정] {f.start:%H:%M:%S}–{f.end:%H:%M:%S} → '{f.label}' ({n:,}줄, config label_fixes)")
         if args.shift_start:
             start = _hm(date, args.shift_start)
             end = _hm(date, args.shift_end) if args.shift_end else None
@@ -131,9 +131,15 @@ def main(argv: list[str] | None = None) -> int:
                   f"n {args.work_min}분 / m {args.rest_min}분 · 휴식 {', '.join(f'{t:%H:%M}' for t in rest_times(intervals))}")
             origin = start
         else:
-            excl = [o.at for o in cfg.set_overrides if pid and o.pid == pid and o.date == date and o.exclude]
-            intervals = segments_from_labels(rows, cfg.labels, cfg.windows, cfg.quality.get("label_break_s", 60), excl)
-            print(f"  라벨로 모드 정함: 구간 {len(intervals)}개" + (f" (set_overrides 제외 세트 {len(excl)}개 뺌)" if excl else ""))
+            excl = excluded_overrides(cfg.set_overrides, pid, date)
+            intervals, gone = segments_from_labels(rows, cfg.labels, cfg.windows, cfg.quality.get("label_break_s", 60),
+                                                   [o.at for o in excl])
+            print(f"  라벨로 모드 정함: 구간 {len(intervals)}개" + (f" (set_overrides 제외 세트 {len(gone)}개 뺌)" if gone else ""))
+            for sw in gone:
+                print(f"  [제외] {sw.start:%H:%M:%S}–{sw.end:%H:%M:%S} 세트 (config set_overrides) → 모드를 붙이지 않음")
+            for o in excl:   # analyze.py 와 같은 경고 (PR #77 3차 리뷰)
+                if not any(sw.covers(o.at) for sw in gone):
+                    print(f"  [경고] set_overrides '{o.text}': 그 시각에 걸리는 세트가 없음 (시각·날짜 확인)")
             origin = None
         if by is None:
             print("  [경고] 생년 없음 (config local_config 의 birth_years) → %HRR 빈칸")
