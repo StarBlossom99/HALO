@@ -71,17 +71,15 @@ def report(w: pd.DataFrame) -> None:
         print("  [참고] BASELINE 구간의 유효 HR 이 없어 %HRR 빈칸")
 
 
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="갤럭시워치 CSV → 1분 구간 요약 (13단계 window_features)")
-    ap.add_argument("inputs", nargs="+", help="CSV 파일 또는 폴더 (하위 폴더 포함)")
-    ap.add_argument("--config", default=str(Path(__file__).with_name("config.yaml")))
+def add_schedule_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--shift-start", help="근무 시작 HH:MM[:SS]. 주면 라벨 대신 시간표로 모드를 정함")
     ap.add_argument("--shift-end", help="근무 종료 HH:MM[:SS] (시간표 방식, 없으면 근무 시작 + 12시간)")
     ap.add_argument("--work-min", type=int, default=50, help="작업 n 분 (기본 50 = 관리자 입력 전 초기값, 현장 시간표는 100)")
     ap.add_argument("--rest-min", type=int, default=10, help="휴식 m 분 (기본 10, 현장 시간표는 20)")
-    ap.add_argument("--out", help="출력 폴더 (기본 <reports_dir>/window_features)")
-    args = ap.parse_args(argv)
-    # 시간표 옵션은 CSV 를 읽기 전에 한 번 검사한다 (PR #77 리뷰: 다 읽은 뒤 traceback 이 나던 문제)
+
+
+def check_schedule_args(ap: argparse.ArgumentParser, args) -> None:
+    """시간표 옵션은 CSV 를 읽기 전에 한 번 검사한다 (PR #77 리뷰: 다 읽은 뒤 traceback 이 나던 문제)."""
     if args.shift_end and not args.shift_start:
         ap.error("--shift-end 는 --shift-start 와 같이 써야 함")
     if args.shift_start:
@@ -92,14 +90,34 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as e:   # 근무 종료가 시작보다 이르거나 12시간을 넘는 것도 day_schedule 이 막는다
             ap.error(f"시간표 옵션: {e}")
 
-    cfg = load_config(args.config)
-    files = collect_csvs(args.inputs)
-    if not files:
-        print("처리할 CSV 없음")
-        return 1
-    out = Path(args.out) if args.out else cfg.reports_dir / "window_features"
-    out.mkdir(parents=True, exist_ok=True)
 
+def day_intervals(cfg, args, date: str, rows: pd.DataFrame, pid: str | None = None):
+    """하루 모드 구간. --shift-start 가 있으면 시간표, 없으면 라벨. (구간, 근무 끝까지 자른 줄, 1분 칸 기준 시각)
+    라벨 방식은 이 참가자·날짜의 set_overrides '제외' 세트를 뺀다 (PR #77 2·3차 리뷰)."""
+    if not args.shift_start:
+        excl = excluded_overrides(cfg.set_overrides, pid, date)
+        intervals, gone = segments_from_labels(rows, cfg.labels, cfg.windows, cfg.quality.get("label_break_s", 60),
+                                               [o.at for o in excl])
+        print(f"  라벨로 모드 정함: 구간 {len(intervals)}개" + (f" (set_overrides 제외 세트 {len(gone)}개 뺌)" if gone else ""))
+        for sw in gone:
+            print(f"  [제외] {sw.start:%H:%M:%S}–{sw.end:%H:%M:%S} 세트 (config set_overrides) → 모드를 붙이지 않음")
+        for o in excl:   # analyze.py 와 같은 경고 (PR #77 3차 리뷰)
+            if not any(sw.covers(o.at) for sw in gone):
+                print(f"  [경고] set_overrides '{o.text}': 그 시각에 걸리는 세트가 없음 (시각·날짜 확인)")
+        return intervals, rows, None
+    start = _hm(date, args.shift_start)
+    end = _hm(date, args.shift_end) if args.shift_end else None
+    intervals = day_schedule(start, args.work_min, args.rest_min, end)
+    if end is not None:
+        rows = rows[rows["t"] < end]
+    print(f"  시간표: 근무 {start:%H:%M}–{intervals[-1].end:%H:%M} · "
+          f"n {args.work_min}분 / m {args.rest_min}분 · 휴식 {', '.join(f'{t:%H:%M}' for t in rest_times(intervals))}")
+    return intervals, rows, start
+
+
+def iter_days(cfg, files: list[Path]):
+    """CSV → (참가자 또는 워치, 참가자, 날짜, 합친 기록, 라벨 보정한 줄). 같은 참가자·날짜 파일은 합친다 (analyze.py 와 같음).
+    묶음마다 '===' 머리줄과 그 아래 [라벨 보정] 줄을 여기서 찍는다 (window_features·recovery_events 공통)."""
     groups: dict[tuple[str, str], list[Recording]] = defaultdict(list)
     who_pid: dict[str, str | None] = {}
     for f in files:
@@ -111,36 +129,37 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[경고] {f.name}: 참가자 매핑 없음 (device_id='{rec.meta.get('device_id', '')}') → config participants 확인")
         for day, part in split_by_day(rec).items():
             groups[(who, day)].append(part)
-
-    ws = WindowSettings.from_config(cfg.accel)
     for (who, date), recs in sorted(groups.items()):
         rec = merge_recordings(recs)
         pid = who_pid[who]
         rows, applied = apply_label_fixes(rec.rows, cfg.label_fixes, pid, date)
-        by = cfg.birth_years.get(pid) if pid else None
         print(f"\n=== {who} · {date} · {len(rows):,}줄 · 측정 {rec.meta.get('measure_times', '?')}")
         for f, n in applied:   # 머리줄 아래에 (analyze.py 와 같은 순서, PR #77 3차 리뷰)
             print(f"  [라벨 보정] {f.start:%H:%M:%S}–{f.end:%H:%M:%S} → '{f.label}' ({n:,}줄, config label_fixes)")
-        if args.shift_start:
-            start = _hm(date, args.shift_start)
-            end = _hm(date, args.shift_end) if args.shift_end else None
-            intervals = day_schedule(start, args.work_min, args.rest_min, end)
-            if end is not None:
-                rows = rows[rows["t"] < end]
-            print(f"  시간표: 근무 {start:%H:%M}–{intervals[-1].end:%H:%M} · "
-                  f"n {args.work_min}분 / m {args.rest_min}분 · 휴식 {', '.join(f'{t:%H:%M}' for t in rest_times(intervals))}")
-            origin = start
-        else:
-            excl = excluded_overrides(cfg.set_overrides, pid, date)
-            intervals, gone = segments_from_labels(rows, cfg.labels, cfg.windows, cfg.quality.get("label_break_s", 60),
-                                                   [o.at for o in excl])
-            print(f"  라벨로 모드 정함: 구간 {len(intervals)}개" + (f" (set_overrides 제외 세트 {len(gone)}개 뺌)" if gone else ""))
-            for sw in gone:
-                print(f"  [제외] {sw.start:%H:%M:%S}–{sw.end:%H:%M:%S} 세트 (config set_overrides) → 모드를 붙이지 않음")
-            for o in excl:   # analyze.py 와 같은 경고 (PR #77 3차 리뷰)
-                if not any(sw.covers(o.at) for sw in gone):
-                    print(f"  [경고] set_overrides '{o.text}': 그 시각에 걸리는 세트가 없음 (시각·날짜 확인)")
-            origin = None
+        yield who, pid, date, rec, rows
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="갤럭시워치 CSV → 1분 구간 요약 (13단계 window_features)")
+    ap.add_argument("inputs", nargs="+", help="CSV 파일 또는 폴더 (하위 폴더 포함)")
+    ap.add_argument("--config", default=str(Path(__file__).with_name("config.yaml")))
+    add_schedule_args(ap)
+    ap.add_argument("--out", help="출력 폴더 (기본 <reports_dir>/window_features)")
+    args = ap.parse_args(argv)
+    check_schedule_args(ap, args)
+
+    cfg = load_config(args.config)
+    files = collect_csvs(args.inputs)
+    if not files:
+        print("처리할 CSV 없음")
+        return 1
+    out = Path(args.out) if args.out else cfg.reports_dir / "window_features"
+    out.mkdir(parents=True, exist_ok=True)
+
+    ws = WindowSettings.from_config(cfg.accel)
+    for who, pid, date, rec, rows in iter_days(cfg, files):
+        by = cfg.birth_years.get(pid) if pid else None
+        intervals, rows, origin = day_intervals(cfg, args, date, rows, pid)
         if by is None:
             print("  [경고] 생년 없음 (config local_config 의 birth_years) → %HRR 빈칸")
         w = window_features(rows, cfg.ibi, cfg.accel, ws, intervals=intervals, birth_year=by, origin=origin)

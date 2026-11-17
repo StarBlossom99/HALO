@@ -122,6 +122,23 @@ def _walking_runs(over: pd.Series, min_bins: int) -> pd.Series:
     return keep.reindex(over.index, fill_value=False)
 
 
+def walk_stop(rows: pd.DataFrame, lo, hi, walk_std: float, min_bins: int = 2) -> pd.Timestamp | None:
+    """[lo, hi) 안에서 걷기가 멈춘 시각: 2초 가속도 SD 가 walk_std 를 넘은 칸이 min_bins 개 이상 연달아 있는
+    마지막 칸의 마지막 가속도 샘플 시각. 걷기가 안 보이면 None. 계단 세트(anchor_recovery)와 13단계 휴식 요약
+    (anomaly/recovery.py)이 같이 쓴다."""
+    win = _between(rows, lo, hi)
+    bins = acc_std_bins(win, 2, 5)
+    if bins.empty:   # 창 안에 가속도가 없음 (미착용·끊김). 빈 Series 는 시각 인덱스가 아니라 비교할 수 없다
+        return None
+    bins = bins[(bins.index >= lo) & (bins.index < hi)]
+    big = bins[_walking_runs(bins > walk_std, min_bins)]
+    if big.empty:
+        return None
+    b0 = big.index[-1]
+    acc = win[win["acc_x"].notna() & (win["t"] >= b0) & (win["t"] < b0 + pd.Timedelta(seconds=2))]
+    return acc["t"].max()
+
+
 def anchor_recovery(rows: pd.DataFrame, s: SetWindow, cfg) -> SetWindow:
     """회복 시작을 휴식 버튼에서 '걷기가 멈춘 시각'으로 옮긴다 (C안, 11-10 결정, 분석설계_결정사항 2절).
 
@@ -137,16 +154,10 @@ def anchor_recovery(rows: pd.DataFrame, s: SetWindow, cfg) -> SetWindow:
     # 탐색 상한은 휴식 블록 끝을 넘지 않는다. 넘으면 멈춘 시각이 휴식 끝 뒤가 되어 회복 창이 거꾸로 됨 (PR #47 리뷰 2)
     lo = s.load_win[0]
     hi = min(button + pd.Timedelta(seconds=W["anchor_after_s"]), s.rest.end)
-    win = _between(rows, lo, hi)
-    bins = acc_std_bins(win, 2, 5)
-    bins = bins[(bins.index >= lo) & (bins.index < hi)]
-    big = bins[_walking_runs(bins > W["walk_std"], W.get("walk_min_bins", 2))]
-    if big.empty:
+    stop = walk_stop(rows, lo, hi, W["walk_std"], W.get("walk_min_bins", 2))
+    if stop is None:
         # 버튼 기준 그대로: find_sets 가 버튼 기준으로 낸 "회복 N초 (권장…)" 경고도 그대로 둔다 (리뷰 1)
         return replace(s, warnings=list(s.warnings) + ["가속도로 걷기 멈춘 시각을 못 찾음 → 휴식 버튼 기준"])
-    b0 = big.index[-1]
-    acc = win[win["acc_x"].notna() & (win["t"] >= b0) & (win["t"] < b0 + pd.Timedelta(seconds=2))]
-    stop = acc["t"].max()
     r_end = min(stop + pd.Timedelta(seconds=W["recovery_s"]), s.rest.end)
     if r_end - stop <= pd.Timedelta(seconds=2):  # 휴식 블록 끝(마지막 2초 칸)까지 걸음
         return replace(s, warnings=list(s.warnings) + ["휴식 블록이 끝날 때까지 걷기 → 휴식 버튼 기준 (라벨 확인)"])
@@ -157,6 +168,63 @@ def anchor_recovery(rows: pd.DataFrame, s: SetWindow, cfg) -> SetWindow:
     if off > 15:
         warnings.append(f"휴식 버튼 뒤 {off:.0f}초까지 걷기 → 그 시각부터 회복 (일어났다 앉았는지 그래프 확인)")
     return replace(s, recovery_win=(stop, r_end), warnings=warnings, recovery_button=button)
+
+
+def departure_peak(hr: pd.DataFrame, beats: pd.DataFrame, la, lb, stop_t, W: dict) -> dict:
+    """출발 심박(C안, 11-10·11-11): [la, lb] 안 유효 워치 HR 5개 이동 중앙값의 최고치.
+    멈춘 시각 stop_t 뒤 peak_hr_late_s 초 안에 유효 워치 HR 이 없으면(늦게 잡힘) 같은 창의 IBI 심박 최고치.
+    계단 세트(set_metrics)와 13단계 휴식 요약(anomaly/recovery.py)이 같이 쓴다.
+    반환: peak, time, source('hr' / 'ibi' / ''), watch_peak, ibi_peak, hr_first_after_stop_s"""
+    lw = _between(hr, la, lb)
+    sm = _smooth(lw, W["hr_smooth_samples"])
+    watch_peak = sm.max() if len(sm) else np.nan
+    watch_t = sm.idxmax() if len(sm) else None
+    # 워치 HR 이 늦게 잡힌 세트만 IBI 심박으로 (11-11 결정, 3안). 오르기만 하고 바로 앉으면 워치 HR 이 다시 잡히는 데
+    # 20~40초 걸려 창에 값이 없거나 올라오는 중간값만 잡힌다(11-11 리허설 P2 21초·P4 42초). 내려오고 멈춘 세트는 1초 안.
+    # IBI 심박 = 같은 창의 유효 박동(±20% 통과)을 60000/IBI 로 바꾼 5박 이동 중앙값의 최고치.
+    # 둘 다 있을 때 높은 값을 고르지 않는 이유: 같은 시각끼리 보면 IBI 심박과 워치 HR 은 거의 같지만(18세트 중앙값
+    # −0.3bpm), 창 안 최고치끼리는 세트마다 −18~+8bpm 으로 들쭉날쭉하다(멈춘 직후 박동이 걸러지면 IBI 가 낮고, 흔들림이
+    # 크면 높다). 높은 값을 고르면 IBI 가 높게 튄 세트만 올라간다(11-11 P4 오전 워치 117, IBI 125). PR #47 리뷰 답
+    ibi_peak, ibi_t = np.nan, None
+    if W.get("peak_use_ibi", True):
+        vb = _between(beats, la, lb)
+        vb = vb[vb["valid"]]
+        if len(vb) >= 3:
+            ih = (60000.0 / vb.set_index("t")["ibi"]).rolling(5, center=True, min_periods=3).median().dropna()
+            if len(ih):
+                ibi_peak, ibi_t = ih.max(), ih.idxmax()
+    early = _between(hr, stop_t, stop_t + pd.Timedelta(seconds=W.get("peak_hr_late_s", 10)))
+    watch_late = not early["usable"].any()
+    first = np.nan
+    after_stop = hr[(hr["t"] >= stop_t) & hr["usable"]]
+    if len(after_stop):
+        first = (after_stop["t"].iloc[0] - stop_t).total_seconds()
+    if not np.isnan(ibi_peak) and (np.isnan(watch_peak) or watch_late):
+        peak, t, src = ibi_peak, ibi_t, "ibi"
+    else:
+        peak, t, src = watch_peak, watch_t, ("hr" if watch_t is not None else "")
+    return {"peak": peak, "time": t, "source": src, "watch_peak": watch_peak, "ibi_peak": ibi_peak,
+            "hr_first_after_stop_s": first}
+
+
+def time_to_target(hw: pd.DataFrame, ra, target: float, peak_t, source: str, W: dict) -> float:
+    """회복 소요(초): 회복 시작 ra 부터, 다듬은 워치 HR 이 target 이하가 된 첫 시점까지. 못 내려오면 NaN.
+    hw 는 회복 구간의 hr_series. 계단 세트(set_metrics)와 13단계 휴식 요약(anomaly/recovery.py)이 같이 쓴다."""
+    sm = _smooth(hw, W["hr_smooth_samples"])
+    # 최고점이 휴식 시작 뒤(첫 30초)에 오면 그 전 값은 보지 않는다. 내려오는 동안 워치 HR 이 걸음 박자에
+    # 잠겨 낮게 찍히다가 멈춘 뒤에야 뛰어오르는 경우, 휴식 시작 순간이 목표 이하로 잡혀 0초가 됐다 (11-09 P2·P3).
+    # 시간은 그대로 휴식 시작부터 잰다
+    if peak_t is not None and peak_t > ra:
+        sm = sm[sm.index >= peak_t]
+    # 출발 심박을 IBI 로 잡은 세트(워치 HR 이 늦게 잡힘)는 워치 HR 이 다시 잡히며 낮은 값에서 올라오는 동안을
+    # 회복으로 보지 않는다. 멈춘 뒤 90초 안의 워치 HR 최고점부터 본다 (11-11 리허설 P2: 100 → 131 로 올라오는
+    # 첫 값 때문에 회복 소요 20초)
+    if source == "ibi":
+        early_sm = sm[sm.index < ra + pd.Timedelta(seconds=90)]
+        if len(early_sm):
+            sm = sm[sm.index >= early_sm.idxmax()]
+    hit = sm[sm <= target]
+    return (hit.index[0] - ra).total_seconds() if len(hit) else np.nan
 
 
 def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> dict:
@@ -222,38 +290,13 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
         la, lb = ra0 - pd.Timedelta(seconds=W["peak_before_s"]), ra0 + pd.Timedelta(seconds=W["peak_after_s"])
     else:
         la, lb = s.load_win
-    lw = _between(hr, la, lb)
-    sm = _smooth(lw, W["hr_smooth_samples"])
-    watch_peak = sm.max() if len(sm) else np.nan
-    watch_t = sm.idxmax() if len(sm) else None
-    # 워치 HR 이 늦게 잡힌 세트만 IBI 심박으로 (11-11 결정, 3안). 오르기만 하고 바로 앉으면 워치 HR 이 다시 잡히는 데
-    # 20~40초 걸려 창에 값이 없거나 올라오는 중간값만 잡힌다(11-11 리허설 P2 21초·P4 42초). 내려오고 멈춘 세트는 1초 안.
-    # IBI 심박 = 같은 창의 유효 박동(±20% 통과)을 60000/IBI 로 바꾼 5박 이동 중앙값의 최고치.
-    # 둘 다 있을 때 높은 값을 고르지 않는 이유: 같은 시각끼리 보면 IBI 심박과 워치 HR 은 거의 같지만(18세트 중앙값
-    # −0.3bpm), 창 안 최고치끼리는 세트마다 −18~+8bpm 으로 들쭉날쭉하다(멈춘 직후 박동이 걸러지면 IBI 가 낮고, 흔들림이
-    # 크면 높다). 높은 값을 고르면 IBI 가 높게 튄 세트만 올라간다(11-11 P4 오전 워치 117, IBI 125). PR #47 리뷰 답
-    ibi_peak, ibi_t = np.nan, None
-    if W.get("peak_use_ibi", True):
-        vb = _between(beats, la, lb)
-        vb = vb[vb["valid"]]
-        if len(vb) >= 3:
-            ih = (60000.0 / vb.set_index("t")["ibi"]).rolling(5, center=True, min_periods=3).median().dropna()
-            if len(ih):
-                ibi_peak, ibi_t = ih.max(), ih.idxmax()
-    m["load_peak_hr_watch"], m["load_peak_hr_ibi"] = watch_peak, ibi_peak
     stop_t = s.recovery_win[0] if s.recovery_win else la
-    early = _between(hr, stop_t, stop_t + pd.Timedelta(seconds=W.get("peak_hr_late_s", 10)))
-    watch_late = not early["usable"].any()
-    m["hr_first_after_stop_s"] = np.nan
-    after_stop = hr[(hr["t"] >= stop_t) & hr["usable"]]
-    if len(after_stop):
-        m["hr_first_after_stop_s"] = (after_stop["t"].iloc[0] - stop_t).total_seconds()
-    if not np.isnan(ibi_peak) and (np.isnan(watch_peak) or watch_late):
-        m["load_peak_hr"], peak_t, m["load_peak_source"] = ibi_peak, ibi_t, "ibi"
+    dp = departure_peak(hr, beats, la, lb, stop_t, W)
+    m["load_peak_hr_watch"], m["load_peak_hr_ibi"] = dp["watch_peak"], dp["ibi_peak"]
+    m["hr_first_after_stop_s"] = dp["hr_first_after_stop_s"]
+    m["load_peak_hr"], peak_t, m["load_peak_source"] = dp["peak"], dp["time"], dp["source"]
+    if dp["source"] == "ibi":
         notes.append(f"멈춘 뒤 {W.get('peak_hr_late_s', 10)}초 안에 워치 HR 없음 → 출발 심박은 IBI 심박")
-    else:
-        m["load_peak_hr"], peak_t = watch_peak, watch_t
-        m["load_peak_source"] = "hr" if watch_t is not None else ""
     m["load_peak_time"] = peak_t.strftime("%H:%M:%S") if peak_t is not None else ""
 
     # 부하 시간: 블록 길이(버튼 기준)와, 그 안에서 실제로 움직인 시간(가속도 2초 SD > movement_std 인
@@ -309,23 +352,8 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
             frac = W["recovered_fraction"]
             target = m["load_peak_hr"] - (m["load_peak_hr"] - m["baseline_hr"]) * frac
             m["recovery_target_hr"] = target
-            sm = _smooth(hw, W["hr_smooth_samples"])
-            # 최고점이 휴식 시작 뒤(첫 30초)에 오면 그 전 값은 보지 않는다. 내려오는 동안 워치 HR 이 걸음 박자에
-            # 잠겨 낮게 찍히다가 멈춘 뒤에야 뛰어오르는 경우, 휴식 시작 순간이 목표 이하로 잡혀 0초가 됐다 (11-09 P2·P3).
-            # 시간은 그대로 휴식 시작부터 잰다
-            if peak_t is not None and peak_t > ra:
-                sm = sm[sm.index >= peak_t]
-            # 출발 심박을 IBI 로 잡은 세트(워치 HR 이 늦게 잡힘)는 워치 HR 이 다시 잡히며 낮은 값에서 올라오는 동안을
-            # 회복으로 보지 않는다. 멈춘 뒤 90초 안의 워치 HR 최고점부터 본다 (11-11 리허설 P2: 100 → 131 로 올라오는
-            # 첫 값 때문에 회복 소요 20초)
-            if m["load_peak_source"] == "ibi":
-                early_sm = sm[sm.index < ra + pd.Timedelta(seconds=90)]
-                if len(early_sm):
-                    sm = sm[sm.index >= early_sm.idxmax()]
-            hit = sm[sm <= target]
-            if len(hit):
-                m["recovery_time_s"] = (hit.index[0] - ra).total_seconds()
-            else:
+            m["recovery_time_s"] = time_to_target(hw, ra, target, peak_t, m["load_peak_source"], W)
+            if np.isnan(m["recovery_time_s"]):
                 notes.append(f"회복 {int((rb - ra).total_seconds())}초 안에 {frac:.0%} 회복({target:.0f}bpm) 미도달")
 
         accw = acc[(acc.index >= ra) & (acc.index < rb)]

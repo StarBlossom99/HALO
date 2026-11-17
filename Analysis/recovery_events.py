@@ -1,0 +1,105 @@
+"""휴식 요약(recovery_events) 실행 — step-plan 13단계 3-1번, 13-A 회복 판정.
+
+원시 CSV를 참가자·날짜마다 휴식 1회 = 1행으로 요약하고, 근무일 정보(시작 기준선·점심 시각)를 1행씩 모은다.
+정의는 anomaly/recovery.py. 계단 세트 분석(analyze.py)·현황판과 별개이고 결과는 reports/recovery_events/ 에만 쓴다.
+
+휴식을 정하는 방법은 window_features.py 와 같다.
+  - 라벨 (기본): '휴식' 블록 = 휴식 1회. 휴식 버튼을 T 로 보고 T − 2분 ~ min(T + 7분, 블록 끝)에서 회복 시작을 찾는다.
+    기준선은 그 앞 '안정 앉음' 블록 마지막 90초
+  - 시간표 (--shift-start): 하루 시간표의 휴식 창마다. 기준선은 근무 시작 기준선 2분 중 뒤 90초
+
+판정의 정상/후보는 기준값이 있어야 한다. 직업군 기준선(13-A)이 아직 없으므로 --reference 로 YAML 을 준다:
+  rmssd_ratio: 0.6     # 판정 지표 → 기준값. 지표는 anomaly/recovery.py RecoverySettings.rule_metrics
+  frac_1min: 0.3
+기준값이 없으면 휴식 미확인·보류·부하 미달까지만 정하고, 나머지는 verdict 를 비운다.
+
+실행 (Analysis 폴더에서):
+  .\\.venv\\Scripts\\python recovery_events.py data/2026-11-12
+  .\\.venv\\Scripts\\python recovery_events.py data/weekend/2026-11-15 --shift-start 09:00 --shift-end 18:00
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+import pandas as pd
+import yaml
+
+from analyze import collect_csvs
+from anomaly.recovery import (DAY_COLUMNS, RecoverySettings, recovery_events, rests_from_labels,
+                              rests_from_schedule, workday_info)
+from resilience.config import load_config
+from window_features import add_schedule_args, check_schedule_args, day_intervals, iter_days
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+
+
+def _fmt(v, spec: str = ".0f") -> str:
+    return "–" if v is None or pd.isna(v) else format(v, spec)
+
+
+def report(ev: pd.DataFrame) -> None:
+    counts = ev["verdict"].replace("", "(비움)").value_counts()
+    print(f"  휴식 {len(ev)} · " + " · ".join(f"{k} {v}" for k, v in counts.items()))
+    for r in ev.itertuples(index=False):
+        start = f"{r.recovery_start:%H:%M:%S}" if pd.notna(r.recovery_start) else "–"
+        print(f"    {r.rest_no}. T {r.rest_time:%H:%M} {r.slot or ''} 시작 {start} ({_fmt(r.scored_s)}초)"
+              f" · 출발 {_fmt(r.departure_hr)}{'(IBI)' if r.departure_source == 'ibi' else ''}"
+              f" %HRR {_fmt(r.departure_hrr_pct)} · HRR60 {_fmt(r.hrr60)} · 1분 분율 {_fmt(r.frac_1min, '.2f')}"
+              f" · RMSSD 회복률 {_fmt(r.rmssd_ratio, '.2f')} · 절반 회복 "
+              f"{_fmt(r.half_recovery_s) + '초' if pd.notna(r.half_recovery_s) else (_fmt(r.half_recovery_over_s) + '초 초과' if pd.notna(r.half_recovery_over_s) else '–')}"
+              f" · 유효 IBI {_fmt(r.recovery_ibi_valid_ratio, '.0%')}"
+              f" → {r.verdict or '(비움)'}{' / ' + r.hold_reason if r.hold_reason else ''}{' · ' + r.notes if r.notes else ''}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="갤럭시워치 CSV → 휴식 요약 (13단계 recovery_events)")
+    ap.add_argument("inputs", nargs="+", help="CSV 파일 또는 폴더 (하위 폴더 포함)")
+    ap.add_argument("--config", default=str(Path(__file__).with_name("config.yaml")))
+    add_schedule_args(ap)
+    ap.add_argument("--reference", help="판정 지표 기준값 YAML (직업군 기준선). 없으면 정상/후보를 비움")
+    ap.add_argument("--out", help="출력 폴더 (기본 <reports_dir>/recovery_events)")
+    args = ap.parse_args(argv)
+    check_schedule_args(ap, args)
+
+    cfg = load_config(args.config)
+    files = collect_csvs(args.inputs)
+    if not files:
+        print("처리할 CSV 없음")
+        return 1
+    reference = yaml.safe_load(Path(args.reference).read_text(encoding="utf-8")) if args.reference else None
+    st = RecoverySettings()
+    if reference:
+        missing = [k for k in st.rule_metrics if k not in reference]
+        print(f"기준값: {reference}" + (f" · 판정 지표 중 기준값 없음 {missing}" if missing else ""))
+    out = Path(args.out) if args.out else cfg.reports_dir / "recovery_events"
+    out.mkdir(parents=True, exist_ok=True)
+
+    days = []
+    for who, pid, date, rec, rows in iter_days(cfg, files):
+        by = cfg.birth_years.get(pid) if pid else None   # 머리줄·라벨 보정 줄은 iter_days 가 찍는다
+        intervals, rows, _ = day_intervals(cfg, args, date, rows, pid)
+        rests = rests_from_schedule(intervals) if args.shift_start else rests_from_labels(intervals, st)
+        if by is None:
+            print("  [경고] 생년 없음 (config local_config 의 birth_years) → 출발 %HRR 빈칸, 부하 미달 확인 안 함")
+        ev = recovery_events(rows, rests, intervals, cfg.ibi, cfg.windows, birth_year=by, reference=reference, settings=st)
+        days.append({"participant": pid or who, "date": date,
+                     **workday_info(intervals, rows, ev, cfg.ibi, st)})
+        if ev.empty:
+            print("  휴식 없음")
+            continue
+        report(ev)
+        path = out / f"{pid or who}_{date}_휴식요약.csv"
+        ev.to_csv(path, index=False, encoding="utf-8-sig")
+        print(f"  저장: {path}")
+    if days:
+        path = out / "근무일.csv"
+        pd.DataFrame(days, columns=["participant", "date", *DAY_COLUMNS]).to_csv(path, index=False, encoding="utf-8-sig")
+        print(f"\n근무일 정보: {path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
