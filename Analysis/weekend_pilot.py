@@ -178,6 +178,8 @@ def analyse(path: Path, cfg) -> dict | None:
         "hr_n": hr_ok.resample("1min").count(),
         "ibi_valid": beat_t["valid"].resample("1min").sum(),
         "ibi_all": beat_t["valid"].resample("1min").count(),
+        # 기존 앱 주말 데이터 전용이라 PPG 줄로 센다(기존 앱은 측정 중 원시 PPG 를 늘 보냄). 제품(새 앱) 데이터의
+        # 잰 초 기준은 anomaly/features.py window_features 의 measured_s(가속도 줄)다 (PR #93)
         "measured_s": ppg_sec.resample("1min").sum(),
     })
     m["rmssd"] = minute_rmssd(beats, RMSSD_MIN_PAIRS)
