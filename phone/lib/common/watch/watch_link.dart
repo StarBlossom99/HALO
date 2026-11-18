@@ -137,6 +137,39 @@ class CollectLabel {
       );
 }
 
+/// 화면에 보일 시간표(네이티브 `ShiftSchedule.viewMap`). 근무 전이면 [start]가 null이다.
+class ShiftPlanView {
+  const ShiftPlanView({
+    this.start,
+    this.workMinutes = 50,
+    this.breakMinutes = 10,
+    this.lunchStartMinutes = 240,
+    this.lunchMinutes = 60,
+  });
+
+  /// 네이티브가 돌려준 Map을 읽는다. 값이 없으면 기본값(50분 / 10분)이다.
+  factory ShiftPlanView.fromMap(Map<Object?, Object?> map) {
+    int read(String key, int fallback) => (map[key] as num?)?.toInt() ?? fallback;
+    final startMs = (map['startMs'] as num?)?.toInt();
+    return ShiftPlanView(
+      start: startMs == null ? null : DateTime.fromMillisecondsSinceEpoch(startMs),
+      workMinutes: read('workMinutes', 50),
+      breakMinutes: read('breakMinutes', 10),
+      lunchStartMinutes: read('lunchStartMinutes', 240),
+      lunchMinutes: read('lunchMinutes', 60),
+    );
+  }
+
+  /// 진행 중인 근무의 시작 시각.
+  final DateTime? start;
+
+  /// 작업 n분, 휴식 m분, 점심 시작(근무 시작 뒤 분)과 길이.
+  final int workMinutes;
+  final int breakMinutes;
+  final int lunchStartMinutes;
+  final int lunchMinutes;
+}
+
 /// 근무 단계. 네이티브 `WorkPhase`와 서버 `WorkPhase`와 이름이 같다(6단계).
 enum WorkPhase {
   /// 근무를 한 번도 시작하지 않았다.
@@ -363,7 +396,7 @@ class WorkState {
 
 /// 워치 통신 MethodChannel 래퍼. 화면은 이 클래스만 부르고, 실제 메시지 처리는 네이티브 `WatchLink`가 맡는다.
 class WatchLink {
-  WatchLink._();
+  const WatchLink._();
 
   /// 앱 전체에서 하나만 쓰는 인스턴스.
   static final WatchLink instance = WatchLink._();
@@ -519,6 +552,12 @@ class WatchLink {
   Future<String?> checkWatchForWorkStart() => _channel.invokeMethod<String>('checkWatchForWorkStart');
 
   /// 마지막으로 받은 근무 구역 목록(JSON). 없으면 null이다. 서버에 닿지 못할 때 설문 블록에 쓴다(7단계).
+  /// 화면에 보일 시간표(시안 v8 홈의 회복 리듬 바, 2026-11-17). 근무 중이면 그 근무의 시작 시각과 값, 아니면 마지막으로 받은 값이다.
+  Future<ShiftPlanView> shiftPlan() async {
+    final map = await _channel.invokeMethod<Map<Object?, Object?>>('shiftPlan');
+    return ShiftPlanView.fromMap(map ?? const {});
+  }
+
   Future<String?> zoneCache() => _channel.invokeMethod<String>('zoneCache');
 
   /// 근무 구역 목록 캐시를 바꾼다.

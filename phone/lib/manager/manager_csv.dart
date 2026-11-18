@@ -63,11 +63,13 @@ Future<String> saveShiftsCsv({required DateTime from, required DateTime to, int?
 }
 
 /// [from] 이상 [to] 미만에 서버가 받은 알림과 처리 기록을 모두 받아 CSV로 저장하고 저장 경로를 돌려준다.
-Future<String> saveAlertsCsv({required DateTime from, required DateTime to}) async {
+/// [userId]를 주면 그 작업자의 알림만 저장한다(시안 v8 근무 기록의 작업자 필터, 2026-11-17).
+Future<String> saveAlertsCsv({required DateTime from, required DateTime to, int? userId}) async {
   final items = <AlertItem>[];
   int? cursor;
   do {
-    final page = await ManagerApi.instance.alerts(from: from, to: to, cursor: cursor, size: _pageSize);
+    final page =
+        await ManagerApi.instance.alerts(from: from, to: to, cursor: cursor, size: _pageSize, userId: userId);
     items.addAll(page.items);
     cursor = page.nextCursor;
   } while (cursor != null);
