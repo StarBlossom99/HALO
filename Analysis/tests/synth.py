@@ -65,7 +65,7 @@ def make_csv(path: Path, day: str = "2026-11-10", starts: tuple[str, ...] = ("09
                 if phase == "load" and i == 0 and (memos or {}).get(k, "중량계단"):
                     vals["memo"] = (memos or {}).get(k, "중량계단")
                 add(tt, **vals)
-            if ppg:   # 25Hz, 위상 = 심박 적분. 박동마다 값이 내려감 (녹색 PPG, resilience/ppg.py invert)
+            if ppg:   # 25Hz, 위상 = 심박 적분 (사인파 두 개, 피크·골 모양이 달라 검출 위치를 시험)
                 phi = 0.0
                 for i in range(int(dur * 25)):
                     s = i / 25
