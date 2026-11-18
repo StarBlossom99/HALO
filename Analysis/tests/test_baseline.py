@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 from anomaly.baseline import (NO_REFERENCE_NOTE, BaselineSettings, expected, if_cautions, if_flags, judge_personal,
-                              learn_baseline, mark_next_rest,
+                              learn_baseline, mahal_threshold, mark_next_rest,
                               mahalanobis_d2, training_rests)
 from anomaly.recovery import (ALERT_CANCELLED, ALERT_NONE, ALERT_SENT, CANDIDATE, LEARNING, NORMAL, RecoverySettings,
                               apply_learning)
@@ -103,16 +103,16 @@ def test_mahalanobis_covariance_and_threshold():
     d, ev = _noisy(20)
     bl = learn_baseline(ev, d, settings=BaselineSettings(min_rests=12))
     assert bl.mahal_n == 20 and np.array(bl.cov).shape == (3, 3)
-    assert bl.mahal_threshold == pytest.approx(11.34)   # 50개 미만이면 χ²(3) 99%
+    assert bl.mahal_threshold == pytest.approx(mahal_threshold(20))   # 학습 휴식 수에 맞춘 F 분포 문턱값
     usual = rest(d[0], AM, frac_1min=bl.usual["frac_1min"], rmssd_ratio=float(np.exp(bl.usual["ln_rmssd_ratio"])),
                  frac_3min=bl.usual["frac_3min"])
     assert mahalanobis_d2(bl, usual) == pytest.approx(0, abs=1e-6)
-    assert mahalanobis_d2(bl, {**usual, "frac_1min": 0.3}) > 11.34
+    assert mahalanobis_d2(bl, {**usual, "frac_1min": 0.3}) > bl.mahal_threshold
     assert np.isnan(mahalanobis_d2(bl, {**usual, "rmssd_ratio": np.nan}))
 
     d, ev = _noisy(60)
     bl = learn_baseline(ev, d, settings=BaselineSettings(min_rests=12, recent_days=60))
-    assert bl.mahal_n == 60 and bl.mahal_threshold != pytest.approx(11.34)   # 50개 이상이면 학습 d² 99% 분위
+    assert bl.mahal_n == 60 and bl.mahal_threshold == pytest.approx(mahal_threshold(60))   # 50개 이상도 같은 식
 
 
 # ---------------------------------------------------------------- ④ Isolation Forest
@@ -437,3 +437,26 @@ def test_learn_baseline_survives_day_without_rests():
     assert h["rmssd_ratio"].dtype == object
     bl = learn_baseline(h, d, settings=BaselineSettings(min_rests=4))
     assert bl.usual["frac_1min"] == pytest.approx(0.6)
+
+
+@pytest.mark.parametrize("n, want", [(12, 27.8), (20, 18.3), (30, 15.3), (50, 13.5)])
+def test_mahal_threshold_f_distribution(n, want):
+    # Hotelling 예측 구간 99% (p = 3). 학습 휴식이 적을수록 χ²(3) 99% = 11.34 보다 훨씬 높다 (PR #87·#95 리뷰)
+    assert mahal_threshold(n) == pytest.approx(want, abs=0.1)
+    assert mahal_threshold(100000) == pytest.approx(11.34, abs=0.01)   # n 이 크면 χ² 로 다가감
+    assert np.isnan(mahal_threshold(3))
+
+
+def test_mahal_threshold_false_alarm_near_one_percent():
+    # 정상 분포에서 Σ 를 n = 12 개로 추정했을 때 새 정상 휴식이 문턱값을 넘는 비율이 약 1% (χ² 문턱값이면 약 10%)
+    rng = np.random.default_rng(7)
+    n, p, trials = 12, 3, 4000
+    over_f = over_chi = 0
+    for _ in range(trials):
+        x = rng.normal(size=(n, p))
+        c = np.cov(x.T, ddof=1)
+        r = rng.normal(size=p) - x.mean(axis=0)
+        d2 = float(r @ np.linalg.inv(c) @ r)
+        over_f += d2 > mahal_threshold(n, p)
+        over_chi += d2 > 11.34
+    assert over_f / trials < 0.02 and over_chi / trials > 0.07

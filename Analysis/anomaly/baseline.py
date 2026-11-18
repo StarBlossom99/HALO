@@ -27,7 +27,10 @@
      점심 뒤 기준선을 다시 재지 않으므로 Isolation Forest 의 "안정 대비 심박"에 쓴다. 회복 규칙은 지표 자체의 칸 δ 로
      보정하므로 이 값을 쓰지 않는다
   ③ 마할라노비스 공분산 Σ: 특징 1분 회복분율 · ln(RMSSD 회복률) · 3분 회복분율의 ①② 잔차로 (칸끼리 공유).
-     문턱값은 학습 휴식이 mahal_min_n(50) 개 미만이면 χ²(3) 99% = 11.34, 이상이면 학습 휴식 d² 의 99% 분위
+     문턱값은 학습 휴식 수 n 에 맞춘 F 분포(Hotelling 예측 구간) 99%: p(n+1)(n−1) / (n(n−p)) × F(0.99; p, n−p), p = 3
+     (n = 12 → 27.8, 30 → 15.3, 50 → 13.5, n 이 커지면 χ²(3) 99% = 11.34 로 다가감). Σ 를 n 개로 추정한 값이라 새 휴식의
+     d² 는 χ² 가 아니라 F 를 따른다. 처음 쓴 χ² 문턱값은 n = 12 에서 정상 휴식의 약 9.7% 가, 50개 이상에서 쓴 학습 d² 99% 분위는
+     약 5% 가 넘었다 (목표 1%, PR #87·#95 리뷰). 칸 δ·β 까지 추정한 잔차라 실제로는 조금 더 보수적이어야 한다
   ④ Isolation Forest 3개(활동 등급 0 정지 / 1 가벼움 / 2 활동): 학습 날짜의 작업·휴식 후반 1분 요약 중 usable 인 분으로.
      특징 = (심박 − 기대 안정 심박, acc_log). 등급마다 if_min_minutes 분 이상일 때만 만든다
 
@@ -38,8 +41,10 @@
                      위험 방향 = 표준화 잔차(잔차 ÷ √Σ 대각) 합이 음수 (세 특징 모두 클수록 좋음. 평소보다 회복이 좋은
                      쪽으로 벗어난 휴식은 알리지 않음). Σ 가 없거나(학습 휴식 4개 미만 등) 특징이 비면 보지 않는다
   추세 규칙          그날 개인 기준선으로 판정한 휴식이 trend_min_rests(3)번 이상일 때, 판정 지표 하나라도
-                     연속 trend_drops(2)번 나빠지고 그날 첫 판정 휴식보다 trend_drop(15%) 이상 나쁨.
-                     칸마다 기대 값이 다르므로(오후는 원래 낮음) 값 대신 '값 ÷ 기대 값'으로 비교한다
+                     연속 trend_drops(2)번 나빠지고 그 지표 값이 있는 그날 첫 판정 휴식보다 trend_drop(15%) 이상 나쁨.
+                     칸마다 기대 값이 다르므로(오후는 원래 낮음) 값 대신 '값 ÷ 기대 값'으로 비교한다.
+                     걸린 뒤에도 계속 떨어지면 휴식마다 다시 건다 (같은 날 추세 알림을 한 번만 낼지는 폰 알림 단계
+                     CancelRules 와 함께 정함, PR #95 리뷰)
   Isolation Forest '주의' (작업 중 감시, if_cautions · mark_next_rest) — 혼자서는 알림 없음
                      작업(WORK) 1분 요약마다 그 활동 등급의 모델이 이상(predict −1)으로 보거나 hr_excess 가 그 등급
                      학습 분의 최댓값을 넘고, 심박이 그 등급 학습 분의 중앙값보다 높으면(움직임에 비해 심박이 높음)
@@ -77,9 +82,7 @@ class BaselineSettings:
     min_load_sd: float = 10.0      # 출발 %HRR SD 가 이보다 작으면 β = 0 (임시값. 처음 5 → PR #87 리뷰로 10:
                                    # 부하를 고정한 본 수집에서도 출발 심박 측정 오차·날마다 차이로 사람별 SD 1.5~7.7)
     delta_hr_cap: float = 10.0     # 기대 안정 심박 δ 상한 (+10bpm)
-    mahal_min_n: int = 50          # 이보다 적으면 χ²(3) 99% 문턱값
-    chi2_99: float = 11.34         # χ²(3) 99%
-    mahal_quantile: float = 0.99
+    mahal_level: float = 0.99      # 마할라노비스 문턱값의 F 분포 예측 구간 수준 (정상 휴식이 넘는 비율 1 − 이 값)
     if_min_minutes: int = 30       # 등급별 Isolation Forest 를 만들 최소 분 수 (임시값)
     if_trees: int = 100
     if_contamination: float = 0.05  # 학습 분 중 이상으로 볼 비율 (임시값, sklearn 기본 'auto' 대신 정해 둠)
@@ -263,7 +266,7 @@ def learn_baseline(history: pd.DataFrame, work_days: list, *, minutes: pd.DataFr
         learned_through=str(_dates(history["date"]).max().date()), n_rests=len(tr),
         days=sorted({str(d.date()) for d in _dates(tr["date"])}), usual=usual,
         delta={s: v for s, v in delta.items() if v}, slot_n={s: int(n) for s, n in counts.items()},
-        load_mean=load_mean, beta=beta, delta_hr=delta_hr, cov=None, mahal_n=0, mahal_threshold=st.chi2_99,
+        load_mean=load_mean, beta=beta, delta_hr=delta_hr, cov=None, mahal_n=0, mahal_threshold=np.nan,
         excluded=excluded)
 
     # ③ 마할라노비스: 칸 값·β 를 뺀 잔차의 공분산 (칸끼리 공유)
@@ -272,10 +275,7 @@ def learn_baseline(history: pd.DataFrame, work_days: list, *, minutes: pd.DataFr
         c = np.cov(res.to_numpy().T, ddof=1)
         if np.linalg.matrix_rank(c) == len(MAHAL_FEATURES):
             bl.cov, bl.mahal_n = c.tolist(), len(res)
-            if len(res) >= st.mahal_min_n:
-                inv = np.linalg.inv(c)
-                d2 = np.einsum("ij,jk,ik->i", res.to_numpy(), inv, res.to_numpy())
-                bl.mahal_threshold = float(np.quantile(d2, st.mahal_quantile))
+            bl.mahal_threshold = mahal_threshold(len(res), len(MAHAL_FEATURES), st.mahal_level)
 
     # ④ Isolation Forest (활동 등급별)
     if minutes is not None and len(minutes):
@@ -287,6 +287,15 @@ def if_features(minutes: pd.DataFrame, bl: PersonalBaseline) -> pd.DataFrame:
     """Isolation Forest 특징: 심박 − 기대 안정 심박(그날 근무 시작 기준선 + δ_hr[칸], 칸 δ 가 없으면 0), acc_log."""
     exp_rest = minutes["day_baseline_hr"] + minutes["slot"].map(bl.delta_hr).fillna(0.0)
     return pd.DataFrame({"hr_excess": minutes["hr_mean"] - exp_rest, "acc_log": minutes["acc_log"]}, index=minutes.index)
+
+
+def mahal_threshold(n: int, p: int = len(MAHAL_FEATURES), level: float = 0.99) -> float:
+    """Σ 를 n 개 휴식으로 추정했을 때 새 휴식 d² 의 예측 구간 문턱값 (Hotelling T², F 분포). n ≤ p 면 NaN."""
+    from scipy.stats import f
+
+    if n <= p:
+        return np.nan
+    return float(p * (n + 1) * (n - 1) / (n * (n - p)) * f.ppf(level, p, n - p))
 
 
 def _fit_iforests(minutes: pd.DataFrame, train_days: set, bl: PersonalBaseline, st: BaselineSettings):
