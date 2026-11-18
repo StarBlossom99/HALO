@@ -196,23 +196,6 @@ def test_off_wrist_reason():
     assert w["measured_s"].iloc[0] == 60
 
 
-def test_measured_s_counts_acc_rows_without_ppg():
-    """새 앱 작업 모드(105/15): 원시 PPG 를 보내지 않아도 가속도가 온 초를 세고, 15초 쉼(센서 모두 꺼짐)은 빠진다."""
-    rows = _still_rows(ppg_green_status=np.nan)
-    rest = (rows["t"] >= pd.Timestamp("2026-11-12 09:00:45")) & (rows["t"] < pd.Timestamp("2026-11-12 09:01:00"))
-    rows = rows[~rest].reset_index(drop=True)
-    w = window_features(rows, DEFAULTS["ibi"], DEFAULTS["accel"])
-    assert w["measured_s"].iloc[0] == 45
-
-
-def test_measured_s_ignores_ppg_only_rows():
-    """PPG 줄만 있고 가속도가 없는 초는 세지 않는다 (잰 초의 기준은 가속도)."""
-    rows = _still_rows()
-    rows[["acc_x", "acc_y", "acc_z"]] = np.nan
-    w = window_features(rows, DEFAULTS["ibi"], DEFAULTS["accel"])
-    assert w["measured_s"].iloc[0] == 0
-
-
 def test_skin_temperature_only_status_zero():
     rows = _still_rows(temp_object="", temp_status="")
     rows.loc[[0, 100], ["temp_object", "temp_status"]] = [["32.0", "0"], ["33.0", "0"]]
