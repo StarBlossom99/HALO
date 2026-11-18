@@ -252,3 +252,84 @@ def test_cli_warns_unknown_alert_day_worker(tmp_path, capsys):
     assert main([str(tmp_path / "in"), "--config", str(cfg), "--out", str(tmp_path / "o"), "--no-iforest",
                  "--alert-day", "NOBODY:2026-11-10"]) == 0
     assert "--alert-day 작업자 'NOBODY' 가 데이터에 없음" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- 5번 판정: 마할라노비스 · 추세 규칙
+
+def _flat(slots=(AM,), n=4, **vals):
+    """칸마다 같은 값 휴식 n개 → Σ 없음(잔차 0), 기대 값 = 그 값."""
+    d = days(n)
+    return learn_baseline(history([rest(x, s, **vals.get(s, {})) for x in d for s in slots]), d,
+                          settings=BaselineSettings(min_rests=n))
+
+
+def test_mahalanobis_candidate_only_when_worse():
+    d, ev = _noisy(20)
+    bl = learn_baseline(ev, d, settings=BaselineSettings(min_rests=12))
+    e = expected(bl, AM, 60)
+    rr = float(np.exp(e["ln_rmssd_ratio"]))
+    # 회복 규칙(20%)에는 안 걸리지만 1분·3분 회복분율이 함께 낮음 → d² 가 문턱값을 넘고 위험 방향
+    worse = rest(d[0], AM, frac_1min=e["frac_1min"] - 0.09, rmssd_ratio=rr, frac_3min=e["frac_3min"] - 0.1)
+    better = rest(d[0], AM, frac_1min=e["frac_1min"] + 0.09, rmssd_ratio=rr, frac_3min=e["frac_3min"] + 0.1)
+    assert mahalanobis_d2(bl, worse) > bl.mahal_threshold and mahalanobis_d2(bl, better) > bl.mahal_threshold
+    out = judge_personal(pd.DataFrame([worse, better]), bl, RecoverySettings())
+    assert list(out["verdict"]) == [CANDIDATE, NORMAL]
+    assert list(out["triggers"]) == ["마할라노비스", ""]
+    assert "마할라노비스 d²" in out["notes"][0] and out["alerted"][0] == ALERT_SENT
+    assert out["mahal_d2"][1] > bl.mahal_threshold   # 좋은 쪽으로 벗어나도 d² 는 기록
+
+
+def test_mahalanobis_skipped_without_covariance():
+    bl = _flat()
+    assert bl.cov is None
+    out = judge_personal(pd.DataFrame([rest("2026-11-02", AM, frac_1min=0.45)]), bl, RecoverySettings())
+    assert out["verdict"][0] == CANDIDATE and out["triggers"][0] == "회복 규칙" and np.isnan(out["mahal_d2"][0])
+
+
+def test_rule_and_mahalanobis_both_listed():
+    d, ev = _noisy(20)
+    bl = learn_baseline(ev, d, settings=BaselineSettings(min_rests=12))
+    e = expected(bl, AM, 60)
+    r = rest(d[0], AM, frac_1min=e["frac_1min"] * 0.5, rmssd_ratio=float(np.exp(e["ln_rmssd_ratio"])),
+             frac_3min=e["frac_3min"] - 0.1)
+    out = judge_personal(pd.DataFrame([r]), bl, RecoverySettings())
+    assert out["triggers"][0] == "회복 규칙;마할라노비스"
+
+
+@pytest.mark.parametrize("values, hit", [
+    ([0.60, 0.56, 0.50], True),           # 두 번 연속 하락, 첫 휴식 대비 −17%
+    ([0.60, 0.50], False),                # 판정 휴식 2번뿐
+    ([0.60, 0.58, 0.56], False),          # 연속 하락이지만 −7%
+    ([0.60, 0.50, 0.55, 0.50], False),    # 마지막 두 번 중 한 번은 오름
+    ([0.60, 0.62, 0.56, 0.50], True),     # 첫 판정 휴식(0.60) 대비 −17%, 끝 두 번 하락
+])
+def test_trend_rule(values, hit):
+    bl = _flat()   # 기대 값 0.6, Σ 없음 → 회복 규칙(−20%)·마할라노비스는 안 걸림
+    out = judge_personal(pd.DataFrame([rest("2026-11-02", AM, frac_1min=v) for v in values]), bl, RecoverySettings())
+    assert out["verdict"].iloc[-1] == (CANDIDATE if hit else NORMAL)
+    assert (out["triggers"].iloc[-1] == "추세") == hit
+    assert list(out["verdict"].iloc[:-1]) == [NORMAL] * (len(values) - 1)
+    if hit:
+        assert "추세: frac_1min 2번 연속 하락, 첫 휴식 대비 -17%" in out["notes"].iloc[-1]
+
+
+def test_trend_compares_with_slot_expected_values():
+    # 오후 칸 기대 값이 원래 낮음(0.4): 오전 0.6 → 오후 0.42 → 0.41 은 값으로는 −32% 지만 기대 값 대비로는 하락 아님
+    bl = _flat(slots=(AM, PM), **{AM: {"frac_1min": 0.6}, PM: {"frac_1min": 0.4}})
+    ev = pd.DataFrame([rest("2026-11-02", AM, frac_1min=0.6), rest("2026-11-02", PM, frac_1min=0.42),
+                       rest("2026-11-02", PM, frac_1min=0.41)])
+    assert list(judge_personal(ev, bl, RecoverySettings())["verdict"]) == [NORMAL] * 3
+
+
+def test_trend_ignores_learning_and_unjudged_rests():
+    bl = _flat()
+    ev = pd.DataFrame([rest("2026-11-02", AM, frac_1min=0.6, verdict=LEARNING, alerted=ALERT_NONE),
+                       rest("2026-11-02", AM, frac_1min=0.56), rest("2026-11-02", AM, judgeable=False, verdict="보류"),
+                       rest("2026-11-02", AM, frac_1min=0.50)])
+    out = judge_personal(ev, bl, RecoverySettings())
+    assert list(out["verdict"]) == [LEARNING, NORMAL, "보류", NORMAL]   # 판정 휴식 2번뿐 → 추세 안 봄
+
+
+def test_judge_columns_exist_without_baseline():
+    out = judge_personal(pd.DataFrame([rest("2026-11-02")]), None, RecoverySettings())
+    assert "mahal_d2" in out and out["triggers"][0] == ""
