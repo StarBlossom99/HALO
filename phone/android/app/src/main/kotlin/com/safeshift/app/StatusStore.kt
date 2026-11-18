@@ -440,6 +440,24 @@ object StatusStore {
             type to cursor.getLong(1)
         }
 
+    /**
+     * [userId] 계정의 최근 근무 기록 [limit]개를 기록 순서(오래된 것부터)로 (종류, 시각) 목록으로 돌려준다.
+     * 워치에서 늦게 온 측정값이 근무 중에 잰 것인지 볼 때 쓴다([DutyWindows], 2026-11-18). 워치는 못 보낸 값을
+     * 12시간 보관하므로 하루치면 충분하고, 근무 기록은 하루 수십 개라 100개면 넉넉하다. 모르는 종류는 건너뛴다.
+     */
+    fun recentWorkEvents(context: Context, userId: Long, limit: Int = 100): List<Pair<WorkEventType, Long>> =
+        database(context).rawQuery(
+            "SELECT type, at_millis FROM work_events WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+            arrayOf(userId.toString(), limit.toString()),
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    val type = runCatching { WorkEventType.valueOf(cursor.getString(0)) }.getOrNull() ?: continue
+                    add(type to cursor.getLong(1))
+                }
+            }.asReversed()
+        }
+
     /** [since] 이후의 근무 기록을 오래된 것부터 {type, at} 목록으로 돌려준다. 디버그 화면용이다. */
     fun workEvents(context: Context, userId: Long, since: Long): List<Map<String, Any>> =
         database(context).rawQuery(

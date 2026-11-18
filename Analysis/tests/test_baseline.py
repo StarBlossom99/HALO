@@ -38,7 +38,7 @@ def test_training_rests_excludes_feedback_and_alert_days():
     tr, why = training_rests(ev, d, alert_days=[d[2]])
     assert len(tr) == 2   # d0 판정 가능 1 + d1 알림 없음 1
     assert why == {"판정 못 함 (휴식 미확인·보류·부하 미달·기준선 없음)": 1, "상시 감시 알림이 난 날": 2,
-                   "알림·취소된 휴식": 2}
+                   "후보·알림·취소된 휴식": 2}
 
 
 def test_training_window_is_recent_20_work_days_plus_first_4_weeks():
@@ -253,6 +253,26 @@ def test_cli_warns_unknown_alert_day_worker(tmp_path, capsys):
                  "--alert-day", "NOBODY:2026-11-10"]) == 0
     assert "--alert-day 작업자 'NOBODY' 가 데이터에 없음" in capsys.readouterr().out
 
+
+def test_candidate_without_alert_is_not_trained():
+    # 폰에서 중복 알림을 막아 후보인데 alerted 가 '없음'인 휴식도 학습에서 뺀다 (PR #87 리뷰)
+    d = days(2)
+    ev = history([rest(d[0]), rest(d[0], verdict=CANDIDATE, alerted=ALERT_NONE), rest(d[1])])
+    tr, why = training_rests(ev, d)
+    assert len(tr) == 2 and why == {"후보·알림·취소된 휴식": 1}
+
+
+def test_beta_off_for_fixed_load_noise():
+    # 부하를 고정한 본 수집처럼 출발 %HRR SD 가 7~8 (측정 오차·날마다 차이)이면 β 를 켜지 않는다 (SD 기준 10, PR #87 리뷰)
+    rng = np.random.default_rng(3)
+    d = days(12)
+    z = np.linspace(-1, 1, 12)
+    loads = 60 + z / z.std(ddof=1) * 7.7   # SD 7.7 (본 수집 P1)
+    rows = [rest(x, AM, frac_1min=0.6 + rng.normal(0, 0.05), load=h) for x, h in zip(d, loads)]
+    sd = float(np.std([r["departure_hrr_pct"] for r in rows], ddof=1))
+    assert 5 <= sd < 10   # 처음 기준(5)이면 켜졌을 흔들림
+    bl = learn_baseline(history(rows), d, settings=BaselineSettings(min_rests=12))
+    assert bl.beta == {}
 
 # ---------------------------------------------------------------- 5번 판정: 마할라노비스 · 추세 규칙
 

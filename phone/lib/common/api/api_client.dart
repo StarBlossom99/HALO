@@ -53,6 +53,11 @@ class ApiClient {
     return _send('PATCH', path, body, parse);
   }
 
+  /// PUT 요청을 보내고 `data`를 [parse]로 바꿔 돌려준다. 관리자 근무 시간표 입력에 쓴다(2026-11-17 시안 v8 '시간표' 탭).
+  Future<T> put<T>(String path, Object? body, T Function(dynamic data) parse) {
+    return _send('PUT', path, body, parse);
+  }
+
   /// 요청을 보낸다. 401 재시도는 [isRetry]로 한 번만 한다.
   Future<T> _send<T>(
     String method,
@@ -80,6 +85,7 @@ class ApiClient {
         'GET' => http.get(uri, headers: headers),
         'POST' => http.post(uri, headers: headers, body: body == null ? null : jsonEncode(body)),
         'PATCH' => http.patch(uri, headers: headers, body: body == null ? null : jsonEncode(body)),
+        'PUT' => http.put(uri, headers: headers, body: body == null ? null : jsonEncode(body)),
         _ => throw UnsupportedError('지원하지 않는 메서드: $method'),
       }.timeout(const Duration(seconds: 10));
     } on UnsupportedError {

@@ -7,6 +7,7 @@
   - 휴식 블록은 10번째 박동마다 status −1 → 회복 구간 유효 IBI ≈ 90%
 
 연속 세트(no_baseline 에 넣은 세트 번호, 0부터)는 기준선 없이 t0 에 바로 부하를 시작한다.
+ppg=True 면 25Hz 원시 PPG(status 0)를 같은 심박으로 넣는다 (박동마다 한 번 내려가는 파형, 신호 품질 지도 시험용).
 memos 로 세트별 메모 문구를 바꿀 수 있다 (철자 오류 확인용).
 """
 from __future__ import annotations
@@ -36,7 +37,7 @@ def hr_at(phase: str, t: float) -> float:
 
 def make_csv(path: Path, day: str = "2026-11-10", starts: tuple[str, ...] = ("09:00:00", "16:00:00"),
              device: str = "Galaxy Watch8 (TEST) (abcd1234)", no_baseline: tuple[int, ...] = (),
-             memos: dict[int, str] | None = None, load_label: str = "기타") -> Path:
+             memos: dict[int, str] | None = None, load_label: str = "기타", ppg: bool = False) -> Path:
     rows: list[dict] = []
 
     def add(t: datetime, **vals):
@@ -64,6 +65,14 @@ def make_csv(path: Path, day: str = "2026-11-10", starts: tuple[str, ...] = ("09
                 if phase == "load" and i == 0 and (memos or {}).get(k, "중량계단"):
                     vals["memo"] = (memos or {}).get(k, "중량계단")
                 add(tt, **vals)
+            if ppg:   # 25Hz, 위상 = 심박 적분 (사인파 두 개, 피크·골 모양이 달라 검출 위치를 시험)
+                phi = 0.0
+                for i in range(int(dur * 25)):
+                    s = i / 25
+                    phi += 2 * math.pi * hr_at(phase, s) / 60 / 25
+                    x = 50000 - 3000 * math.sin(phi) - 1000 * math.sin(2 * phi + 0.8)
+                    add(p0 + timedelta(seconds=s, milliseconds=7),
+                        **{"ppg_green[raw]": f"{x:.0f}", "ppg_green_status[code]": "0", "label_block": label})
             # HR 1Hz
             for s in range(dur):
                 add(p0 + timedelta(seconds=s, milliseconds=500),

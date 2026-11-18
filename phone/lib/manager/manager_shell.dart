@@ -7,12 +7,14 @@ import 'alerts_tab.dart';
 import 'dashboard_tab.dart';
 import 'manager_api.dart';
 import 'manager_controller.dart';
+import '../common/ui/ss.dart';
 import 'manager_push.dart';
-import 'records_tab.dart';
+import 'schedule_tab.dart';
 import 'settings_tab.dart';
 import 'workers_tab.dart';
 
-/// 관리자 화면(7단계). 탭 구성은 safe-shift-v5 시안과 같다: 현장 현황, 작업자, 위험 알림, 근무 기록, 설정.
+/// 관리자 화면(7단계). 탭 구성은 2026-11-17 시안 v8과 같다: 현황, 알림(확인 필요 수 빨간 숫자), 작업자, 시간표, 더보기
+/// (근무 기록·구역 관리·담당 구역은 더보기 안).
 /// 화면이 뜨면 담당 구역을 읽어 처음 볼 구역을 정한다. 8단계부터 새 알림 푸시를 받으면 바로 새로고침하고,
 /// 푸시 알림을 누르면 그 알림 상세를 연다(manager_push.dart).
 class ManagerShell extends StatefulWidget {
@@ -24,8 +26,8 @@ class ManagerShell extends StatefulWidget {
 
 class _ManagerShellState extends State<ManagerShell> {
   // 탭 번호. 현황 화면의 숫자 칸을 누르면 해당 탭으로 옮긴다.
-  static const int _workersTab = 1;
-  static const int _alertsTab = 2;
+  static const int _alertsTab = 1;
+  static const int _workersTab = 2;
 
   final GlobalKey<RoleShellState> _shell = GlobalKey<RoleShellState>();
 
@@ -53,28 +55,33 @@ class _ManagerShellState extends State<ManagerShell> {
       await openAlertDetail(context, alert);
     } on ApiException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('알림을 열지 못했습니다: ${e.message}')));
+      ssToast(context, '알림을 열지 못했어요: ${e.message}');
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return RoleShell(
-      key: _shell,
-      tabs: [
-        RoleTab(
-          '현장 현황',
-          Icons.dashboard_outlined,
-          child: DashboardTab(
-            onOpenAlerts: () => _shell.currentState?.selectTab(_alertsTab),
-            onOpenWorkers: () => _shell.currentState?.selectTab(_workersTab),
+    return ListenableBuilder(
+      listenable: ManagerController.instance,
+      builder: (context, _) => RoleShell(
+        key: _shell,
+        // '알림' 탭의 빨간 숫자는 확인 전 알림 수다(시안 mTabs badge).
+        badges: {_alertsTab: ManagerController.instance.dashboard?.openAlerts ?? 0},
+        tabs: [
+          RoleTab(
+            '현황',
+            Icons.home_outlined,
+            child: DashboardTab(
+              onOpenAlerts: () => _shell.currentState?.selectTab(_alertsTab),
+              onOpenWorkers: () => _shell.currentState?.selectTab(_workersTab),
+            ),
           ),
-        ),
-        const RoleTab('작업자', Icons.groups_outlined, child: WorkersTab()),
-        const RoleTab('위험 알림', Icons.notifications_outlined, child: AlertsTab()),
-        const RoleTab('근무 기록', Icons.history, child: RecordsTab()),
-        const RoleTab('설정', Icons.settings_outlined, child: SettingsTab()),
-      ],
+          const RoleTab('알림', Icons.notifications_none, child: AlertsTab()),
+          const RoleTab('작업자', Icons.groups_outlined, child: WorkersTab()),
+          const RoleTab('시간표', Icons.calendar_today_outlined, child: ScheduleTab()),
+          const RoleTab('더보기', Icons.more_horiz, child: SettingsTab()),
+        ],
+      ),
     );
   }
 }

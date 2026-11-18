@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../common/api/api_client.dart';
 import '../common/theme/app_colors.dart';
-import '../common/theme/app_text_styles.dart';
+import '../common/ui/ss.dart';
 import 'manager_api.dart';
 import 'manager_controller.dart';
 import 'manager_widgets.dart';
 
-/// 구역 관리(7단계). 구역을 추가하고 이름을 고치며 사용을 끄고 켠다. 지우는 기능은 없다(지난 근무 기록이 구역을 가리킴).
+/// 구역 관리(7단계, 2026-11-17 시안 v8 mZones). 구역을 추가하고 이름을 고치며 사용을 끄고 켠다. 지우는 기능은 없다(지난 근무 기록이 구역을 가리킴).
 /// 끈 구역은 작업자 근무 시작 설문 블록에서만 사라지고 지난 근무 기록에는 이름이 남는다.
 class ZoneManageScreen extends StatefulWidget {
   const ZoneManageScreen({super.key});
@@ -45,9 +45,9 @@ class _ZoneManageScreenState extends State<ZoneManageScreen> {
       await action();
       await _load();
       await ManagerController.instance.refresh();
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(done)));
+      if (mounted) ssToast(context, done);
     } on ApiException catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      if (mounted) ssToast(context, e.message);
     }
   }
 
@@ -76,41 +76,39 @@ class _ZoneManageScreenState extends State<ZoneManageScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('구역 관리')),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _add,
-        icon: const Icon(Icons.add),
-        label: const Text('구역 추가'),
-      ),
-      body: RefreshIndicator(
-        onRefresh: _load,
-        child: ListView(
-          // 구역 추가 버튼과 시스템 내비게이션 바에 마지막 줄이 가려지지 않게 띄운다.
-          padding: EdgeInsets.only(bottom: 96 + MediaQuery.paddingOf(context).bottom),
-          children: [
-            if (_error != null) ErrorBanner(_error!),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text('끈 구역은 작업자의 근무 시작 설문에서 사라집니다. 지난 근무 기록에는 이름이 그대로 남고, '
-                  '이름을 고치면 지난 기록에 보이는 이름도 함께 바뀝니다.', style: AppTextStyles.labelSm),
-            ),
-            if (_zones.isEmpty) EmptyNote(_loading ? '불러오는 중...' : '구역이 없습니다'),
+    // 시안: 구역마다 이름(누르면 수정)·사용 여부·켜고 끄기, 아래에 새 구역 이름 칸과 '추가', 안내.
+    return SsPage(
+      scaffold: true,
+      header: const SsHeader(title: '구역 관리', back: true),
+      children: [
+        if (_error != null) ErrorBanner(_error!),
+        SsList(children: [
+          if (_zones.isEmpty)
+            _loading
+                ? const Padding(padding: EdgeInsets.all(30), child: Center(child: CircularProgressIndicator()))
+                : const SsEmpty(icon: Icons.map_outlined, text: '구역이 없어요', compact: true)
+          else
             for (final zone in _zones)
-              ListTile(
-                title: Text(zone.name,
-                    style: AppTextStyles.bodyLg.copyWith(color: zone.active ? null : AppColors.onSurfaceVariant)),
-                subtitle: Text(zone.active ? '사용 중' : '사용 안 함'),
-                leading: IconButton(
-                  tooltip: '이름 수정',
-                  icon: const Icon(Icons.edit_outlined),
-                  onPressed: () => _rename(zone),
+              SsListItem(
+                title: zone.name,
+                titleStyle: TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w700,
+                  color: zone.active ? AppColors.ink : AppColors.sub,
                 ),
+                subtitle: zone.active ? '사용 중 · 눌러서 이름 수정' : '사용 안 함 · 근무 시작 체크인에서 숨김',
+                onTap: () => _rename(zone),
                 trailing: Switch(value: zone.active, onChanged: (value) => _toggle(zone, value)),
               ),
-          ],
+        ]),
+        SsButton('구역 추가', kind: SsButtonKind.ghost, icon: Icons.add, onPressed: _add),
+        const SizedBox(height: 12),
+        const SsInfo(
+          icon: Icons.info_outline,
+          child: Text('끈 구역은 작업자의 근무 시작 체크인에서만 사라져요. 지난 근무 기록에는 이름이 그대로 남고, '
+              '이름을 고치면 지난 기록에 보이는 이름도 함께 바뀌어요.'),
         ),
-      ),
+      ],
     );
   }
 }

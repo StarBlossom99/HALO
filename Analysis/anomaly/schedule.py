@@ -148,9 +148,13 @@ def segments_from_labels(rows: pd.DataFrame, labels: dict, windows: dict | None 
       (metrics.anchor_recovery)에 SetWindow.covers 를 써서 같은 세트를 뺀다 (PR #77 2·3차 리뷰).
       뺀 세트의 블록은 다른 세트에도 넣지 않는다. 연속 세트의 첫 세트를 빼면 뒤 세트가 이어받은 그 기준선도 빠져,
       불량 기준선이 뒤 분의 안정 심박이 되지 않는다
+    - 세트에 들지 않은 '안정 앉음' 블록 중 첫 세트보다 앞에 끝나고 라벨을 windows.standalone_baseline_min_s(기본 120)초
+      이상 켠 것은 BASELINE 으로 넣는다 (11-18~ 수·금 오전 기준선 3분). 그날 첫 BASELINE 이 근무 시작 기준선이다.
+      바로 뒤가 부하 블록인 것(세트에서 뺀 부하의 기준선, 예: 아침 실내 자전거)은 넣지 않는다
     """
     win = {**DEFAULTS["windows"], **(windows or {})}
-    sets, _ = find_sets(find_blocks(rows, break_s), labels, win)
+    all_blocks = find_blocks(rows, break_s)
+    sets, _ = find_sets(all_blocks, labels, win)
     if exclude_at:
         shim = SimpleNamespace(windows=win)   # anchor_recovery 는 cfg.windows 만 읽는다
         anchored = [anchor_recovery(rows, sw, shim) for sw in sets]
@@ -173,4 +177,22 @@ def segments_from_labels(rows: pd.DataFrame, labels: dict, windows: dict | None 
                 continue
             seen.add(id(blk))
             out.append(Interval(blk.start, blk.last_row + one_ms, seg))
+    # 첫 세트 앞에 따로 잰 '안정 앉음'(11-18~ 수·금 오전 기준선 3분)도 기준선 구간으로 넣는다. 그날 첫 BASELINE 이
+    # 근무 시작 기준선이 되므로(recovery.baseline_before) 오후 세트를 오전 기준선과 비교할 수 있다 (수집 계획표 11-17 결정).
+    # 라벨을 켠 시간이 standalone_baseline_min_s 보다 짧은 조각은 뺀다
+    kept = [sw for sw in sets if sw.number not in gone]
+    first = min((sw.start for sw in kept), default=None)
+    min_s = win.get("standalone_baseline_min_s", 120)
+    loads = labels.get("load", [])
+    loads = [loads] if isinstance(loads, str) else list(loads)
+    for i, blk in enumerate(all_blocks):
+        if id(blk) in seen or (blk.label != labels.get("baseline") or (blk.last_row - blk.start).total_seconds() < min_s
+                or (first is not None and blk.last_row >= first)):
+            continue
+        # 바로 뒤가 부하 블록이면 세트에서 뺀 부하(skip_memos 의 P1 아침 실내 자전거 등)의 기준선이라 넣지 않는다
+        if i + 1 < len(all_blocks) and all_blocks[i + 1].label in loads:
+            continue
+        if any(sw.covers(blk.start) for sw in excluded):
+            continue
+        out.append(Interval(blk.start, blk.last_row + one_ms, BASELINE))
     return sorted(out, key=lambda iv: iv.start), excluded

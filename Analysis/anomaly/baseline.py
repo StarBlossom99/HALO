@@ -6,7 +6,8 @@
 학습에 쓰는 휴식 (training_rests)
   - 휴식 요약(recovery.py)의 판정 가능한 휴식(judgeable)만: 휴식 미확인·보류·부하 미달·근무 시작 기준선 없음·
     판정 지표 없음은 뺀다
-  - 알림이 난 휴식(alerted '알림'), 작업자가 취소한 휴식('취소')은 뺀다 (2026-11-13)
+  - 알림이 난 휴식(alerted '알림'), 작업자가 취소한 휴식('취소')은 뺀다 (2026-11-13). 후보(verdict '후보')도 알림이
+    안 갔어도 뺀다 (폰은 중복 알림을 막아 후보인데 alerted 가 '없음'인 휴식이 생길 수 있음, PR #87 리뷰)
   - 상시 감시 알림(최소 안전선·맥박 신호 소실·SOS)이 난 날의 휴식은 모두 뺀다 (2026-11-16. 학습 기간에는 회복
     판정 알림이 없어 나쁜 휴식이 섞일 수 있음). 그 날짜는 부르는 쪽이 alert_days 로 준다
   - 기간: 최근 recent_days(20) 근무일 + 첫 anchor_days(28)일 장기 앵커. 최근 값만 쓰면 천천히 나빠지는 변화(피로 누적)를
@@ -65,7 +66,8 @@ class BaselineSettings:
     anchor_days: int = 28          # 첫 4주 장기 앵커 (첫 근무일부터 달력 날짜)
     min_slot_rests: int = 3        # 칸 δ 를 만들 최소 휴식 수 (임시값)
     min_beta_rests: int = 10       # 부하 보정 β 를 넣을 최소 휴식 수 (임시값)
-    min_load_sd: float = 5.0       # 출발 %HRR SD 가 이보다 작으면 β = 0 (임시값)
+    min_load_sd: float = 10.0      # 출발 %HRR SD 가 이보다 작으면 β = 0 (임시값. 처음 5 → PR #87 리뷰로 10:
+                                   # 부하를 고정한 본 수집에서도 출발 심박 측정 오차·날마다 차이로 사람별 SD 1.5~7.7)
     delta_hr_cap: float = 10.0     # 기대 안정 심박 δ 상한 (+10bpm)
     mahal_min_n: int = 50          # 이보다 적으면 χ²(3) 99% 문턱값
     chi2_99: float = 11.34         # χ²(3) 99%
@@ -149,11 +151,11 @@ def training_rests(history: pd.DataFrame, work_days: list, alert_days=(),
     in_window = day.isin(window_days(work_days, st))
     alert = day.isin(_day_set(alert_days))
     judgeable = ev["judgeable"].fillna(False).astype(bool)
-    alerted = ev["alerted"].isin([ALERT_SENT, ALERT_CANCELLED])
+    alerted = ev["alerted"].isin([ALERT_SENT, ALERT_CANCELLED]) | ev["verdict"].eq(CANDIDATE)
 
     reasons = [("판정 못 함 (휴식 미확인·보류·부하 미달·기준선 없음)", ~judgeable),
                ("상시 감시 알림이 난 날", alert),
-               ("알림·취소된 휴식", alerted),
+               ("후보·알림·취소된 휴식", alerted),
                ("학습 기간 밖 (최근 근무일·첫 4주 아님)", ~in_window)]
     keep = pd.Series(True, index=ev.index)
     excluded: dict[str, int] = {}
