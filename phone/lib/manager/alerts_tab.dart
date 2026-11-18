@@ -2,12 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../common/api/api_client.dart';
 import '../common/theme/app_colors.dart';
-import 'alert_detail_screen.dart';
+import '../common/ui/ss.dart';
 import 'manager_api.dart';
 import 'manager_controller.dart';
 import 'manager_widgets.dart';
 
-/// 관리자 '위험 알림' 탭(7단계). 최신순 목록과 처리 단계 배지를 보이고, 처리 단계로 거를 수 있다.
+/// 관리자 '알림' 탭(7단계, 2026-11-17 시안 v8 mAlerts). 최신순 목록과 처리 단계 알약을 보이고, 처리 단계 칩으로 거른다.
+/// '확인 필요' 알림은 왼쪽으로 밀어 바로 확인한다.
 /// 알림은 구역과 상관없이 모든 관리자가 본다. 15초마다 첫 쪽을 다시 읽고, 더 보기로 이전 알림을 이어 읽는다.
 class AlertsTab extends StatefulWidget {
   const AlertsTab({super.key});
@@ -98,71 +99,52 @@ class _AlertsTabState extends State<AlertsTab> {
       ('확인 필요', AlertState.open),
       ('대응 중', AlertState.acknowledged),
       ('대응 완료', AlertState.resolved),
+      ('자동 해제', AlertState.autoCleared),
       // 작업자가 직접 취소한 SOS(9단계).
       ('작업자 취소', AlertState.cancelled),
     ];
+    final openCount = _controller.dashboard?.openAlerts;
     return Column(
       children: [
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: Row(
-            children: [
-              for (final (label, value) in filters)
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    label: Text(label),
-                    selected: _filter == value,
-                    onSelected: (_) => _setFilter(value),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: ErrorBanner(_error!)),
+        const SsHeader(title: '위험 알림'),
         Expanded(
           child: RefreshIndicator(
             onRefresh: () async {
               await _controller.refresh();
               await _reload();
             },
-            child: ListView.separated(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              itemCount: _items.isEmpty ? 1 : _items.length + 1,
-              separatorBuilder: (_, _) => const Divider(height: 1),
-              itemBuilder: (context, index) {
-                if (_items.isEmpty) {
-                  return EmptyNote(_loading ? '불러오는 중...' : '알림이 없습니다');
-                }
-                if (index == _items.length) {
-                  return _nextCursor == null
-                      ? const SizedBox(height: 24)
-                      : Center(
-                          child: TextButton(
-                            onPressed: _loading ? null : () => _load(reset: false),
-                            child: const Text('이전 알림 더 보기'),
-                          ),
-                        );
-                }
-                final alert = _items[index];
-                return ListTile(
-                  leading: Icon(
-                    alert.urgent ? Icons.sos : Icons.warning_amber_rounded,
-                    color: alert.urgent ? AppColors.error : AppColors.secondary,
-                  ),
-                  title: Text('${alert.workerName} · ${alert.message}'),
-                  subtitle: Text([
-                    '${dayHm(alert.receivedAt)} 수신',
-                    if (alert.resolution != null) alert.resolution!.label,
-                  ].join(' · ')),
-                  trailing: alertStatePill(alert.state),
-                  onTap: () async {
-                    await openAlertDetail(context, alert);
-                    await _reload();
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(ssPad, 0, ssPad, 24),
+              children: [
+                SsChips<AlertState?>(
+                  items: [for (final (_, v) in filters) v],
+                  selected: _filter,
+                  label: (v) {
+                    final label = filters.firstWhere((f) => f.$2 == v).$1;
+                    return v == AlertState.open && openCount != null ? '$label $openCount' : label;
                   },
-                );
-              },
+                  onSelect: _setFilter,
+                ),
+                if (_error != null) ErrorBanner(_error!),
+                if (_items.isEmpty)
+                  SsList(children: [
+                    _loading
+                        ? const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator()))
+                        : const SsEmpty(icon: Icons.notifications_none, text: '알림이 없어요'),
+                  ])
+                else ...[
+                  if (_items.any((a) => a.state == AlertState.open))
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(4, 0, 4, 8),
+                      child: Text("← '확인 필요' 알림은 왼쪽으로 밀어서 바로 확인할 수 있어요",
+                          style: TextStyle(fontSize: 12, color: AppColors.sub)),
+                    ),
+                  SsList(children: [for (final alert in _items) AlertRow(alert: alert, onChanged: _reload)]),
+                  if (_nextCursor != null)
+                    SsButton('이전 알림 더 보기', kind: SsButtonKind.ghost, onPressed: _loading ? null : () => _load(reset: false)),
+                ],
+              ],
             ),
           ),
         ),

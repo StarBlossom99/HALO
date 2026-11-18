@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 
 import '../common/theme/app_colors.dart';
-import '../common/theme/app_text_styles.dart';
+import '../common/ui/ss.dart';
 import 'manager_api.dart';
 import 'manager_controller.dart';
 import 'manager_widgets.dart';
 import 'worker_detail_screen.dart';
 
-/// 관리자 '작업자' 탭(7단계). 지금 보는 구역의 작업자를 경고 먼저 보이고, 근무 단계로 거를 수 있다.
+/// 관리자 '작업자' 탭(7단계, 2026-11-17 시안 v8 mWorkers). 이름 검색, 거르기 칩(전체·경고·근무 중·기기 확인), 구역 칩,
+/// 작업자 줄(이름·나이, 근무 단계·구역·워치, 상태 알약). 지금 보는 구역의 작업자를 경고 먼저 보인다.
 /// 구역을 고르면 그 구역에서 근무 중인 작업자만 보인다(근무 중이 아닌 작업자는 '전체 구역'에서만 보임).
 class WorkersTab extends StatefulWidget {
   const WorkersTab({super.key});
@@ -37,52 +38,59 @@ enum _WorkerFilter {
 
 class _WorkersTabState extends State<WorkersTab> {
   _WorkerFilter _filter = _WorkerFilter.all;
+  String _query = '';
 
   @override
   Widget build(BuildContext context) {
     final controller = ManagerController.instance;
     return Column(
       children: [
-        const ZoneScopeBar(),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: Row(
-            children: [
-              for (final filter in _WorkerFilter.values)
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    label: Text(filter.label),
-                    selected: _filter == filter,
-                    onSelected: (_) => setState(() => _filter = filter),
-                  ),
-                ),
-            ],
-          ),
-        ),
+        const SsHeader(title: '작업자'),
         Expanded(
           child: ListenableBuilder(
             listenable: controller,
             builder: (context, _) {
-              final workers = controller.workers.where(_filter.matches).toList();
+              final q = _query.trim().toLowerCase();
+              final workers = controller.workers
+                  .where(_filter.matches)
+                  .where((w) => q.isEmpty || w.name.toLowerCase().contains(q))
+                  .toList();
               return RefreshIndicator(
                 onRefresh: controller.refresh,
-                child: ListView.separated(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  itemCount: workers.isEmpty ? 1 : workers.length,
-                  separatorBuilder: (_, _) => const Divider(height: 1),
-                  itemBuilder: (context, index) {
-                    if (workers.isEmpty) {
-                      return Column(
-                        children: [
-                          if (controller.error != null) ErrorBanner(controller.error!),
-                          EmptyNote(controller.dashboard == null ? '불러오는 중...' : '해당하는 작업자가 없습니다'),
-                        ],
-                      );
-                    }
-                    return _WorkerTile(worker: workers[index]);
-                  },
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(ssPad, 0, ssPad, 24),
+                  children: [
+                    // 시안 .worker-search: 이름으로 거른다(폰 안에서만, 서버에 묻지 않음).
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: TextField(
+                        onChanged: (v) => setState(() => _query = v),
+                        style: const TextStyle(fontSize: 14),
+                        decoration: InputDecoration(
+                          hintText: '작업자 이름 검색',
+                          prefixIcon: Icon(Icons.search, size: 20, color: AppColors.faint),
+                          contentPadding: EdgeInsets.symmetric(vertical: 12),
+                        ),
+                      ),
+                    ),
+                    SsChips<_WorkerFilter>(
+                      items: _WorkerFilter.values,
+                      selected: _filter,
+                      label: (f) => f.label,
+                      onSelect: (f) => setState(() => _filter = f),
+                    ),
+                    const ZoneChips(),
+                    if (controller.error != null) ErrorBanner(controller.error!),
+                    SsList(children: [
+                      if (workers.isEmpty)
+                        controller.dashboard == null
+                            ? const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator()))
+                            : const SsEmpty(icon: Icons.groups_outlined, text: '해당하는 작업자가 없어요')
+                      else
+                        for (final worker in workers) _WorkerRow(worker: worker),
+                    ]),
+                  ],
                 ),
               );
             },
@@ -93,48 +101,65 @@ class _WorkersTabState extends State<WorkersTab> {
   }
 }
 
-/// 작업자 한 줄: 이름·상태 배지, 근무 단계·구역, 사유 또는 워치 상태.
-class _WorkerTile extends StatelessWidget {
-  const _WorkerTile({required this.worker});
+/// 작업자 한 줄(시안 aligned-worker): 이름·나이, '근무 단계 · 구역 · 워치 연결 배터리', 상태 알약.
+class _WorkerRow extends StatelessWidget {
+  const _WorkerRow({required this.worker});
 
   final WorkerSummary worker;
 
   @override
   Widget build(BuildContext context) {
-    final where = [worker.phase.label, ?worker.zoneName].join(' · ');
-    // 사유가 있으면 사유를, 없으면 워치 연결·배터리를 보인다.
+    // 사유가 있으면 사유를, 없으면 근무 단계·구역·워치를 보인다.
     final detail = worker.reasons.isNotEmpty
-        ? worker.reasons.map((reason) => reason.label).join(', ')
-        : '워치 ${watchText(worker)} · 배터리 ${batteryText(worker)}';
-    return ListTile(
-      title: Row(
-        children: [
-          // 이름 옆에 나이를 붙인다(출생연도가 있을 때만).
-          Flexible(
-            child: Text(worker.age == null ? worker.name : '${worker.name} · ${worker.age}세',
-                overflow: TextOverflow.ellipsis),
-          ),
-          const SizedBox(width: 8),
-          statusPill(worker.warning),
-        ],
-      ),
-      subtitle: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(where),
-          Text(
-            detail,
-            style: AppTextStyles.bodyMd.copyWith(
-              color: worker.warning || worker.silentSince != null ? AppColors.error : AppColors.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-      trailing: const Icon(Icons.chevron_right),
+        ? worker.reasons.map((reason) => reason.label).join(' · ')
+        : [worker.phase.label, ?worker.zoneName, '워치 ${watchText(worker)} ${batteryText(worker)}'].join(' · ');
+    return InkWell(
       onTap: () async {
         await openWorkerDetail(context, worker.userId);
         await ManagerController.instance.refresh();
       },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Flexible(
+                        child: Text(worker.name,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.ink)),
+                      ),
+                      if (worker.age != null) ...[
+                        const SizedBox(width: 6),
+                        Text('${worker.age}세',
+                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppColors.sub)),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    detail,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: worker.warning || worker.silentSince != null ? AppColors.warnInk : AppColors.sub,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 9),
+            statusPill(worker, small: true),
+          ],
+        ),
+      ),
     );
   }
 }

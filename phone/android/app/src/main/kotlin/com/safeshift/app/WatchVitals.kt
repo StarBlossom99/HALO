@@ -56,6 +56,9 @@ object WatchVitals {
     // 청크를 받은 뒤 이만큼 기다렸다가 ACK를 한 번에 보낸다.
     private const val ACK_DELAY_MS = 300L
 
+    // 근무 구간 캐시를 다시 읽는 간격(ms).
+    private const val DUTY_CACHE_MS = 5_000L
+
     // Flutter로 최신값을 보내는 최소 간격.
     private const val PUBLISH_INTERVAL_MS = 1_000L
 
@@ -123,6 +126,12 @@ object WatchVitals {
 
     // 워치별로 아직 보내지 않은 ACK 청크 번호.
     private val pendingAcks = mutableMapOf<String, MutableList<Long>>()
+
+    // 근무 종료 뒤 구간([DutyWindows]) 캐시. 청크마다 DB를 읽지 않으려고 [DUTY_CACHE_MS] 동안 쓴다. 근무 시작·종료 직후
+    // 몇 초 늦게 반영돼도 DutyWindows.CLOCK_SLACK_MS(1분) 여유 안이라 결과가 같다.
+    private var dutyWindows: List<DutyWindows.Window> = emptyList()
+    private var dutyWindowsUserId: Long? = null
+    private var dutyWindowsAt = 0L
 
     // 신호별 최신값.
     private val hr = Signal(HR_STATUS_VALID)
@@ -413,9 +422,30 @@ object WatchVitals {
         save(rows, all)
     }
 
-    /** [collected]를 [rows]에 모으거나, [rows]가 없으면(청크가 아닌 메시지) 바로 저장한다. */
+    /**
+     * [collected]를 [rows]에 모으거나, [rows]가 없으면(청크가 아닌 메시지) 바로 저장한다.
+     * 근무 종료 뒤(OFF_WORK)에 잰 생체 신호는 저장하지 않는다([DutyWindows], 2026-11-18). 근무 전(BEFORE_WORK) 수집은
+     * 그대로 저장한다. 청크는 그래도 ACK되어 워치가 지운다.
+     */
     private fun save(rows: MutableList<VitalsStore.Row>?, collected: List<VitalsStore.Row>) {
-        if (rows != null) rows += collected else VitalsStore.insert(appContext, collected)
+        val (kept, dropped) = DutyWindows.keep(collected, currentDutyWindows())
+        if (dropped > 0) counts["off_duty_dropped"] = (counts["off_duty_dropped"] ?: 0) + dropped
+        if (rows != null) rows += kept else if (kept.isNotEmpty()) VitalsStore.insert(appContext, kept)
+    }
+
+    /**
+     * 지금 로그인한 작업자의 근무 종료 뒤 구간. [DUTY_CACHE_MS] 동안은 캐시를 쓴다. 세션을 못 읽으면 빈 목록(거르지 않음)이지만,
+     * 그때는 [WorkerSession.accepts]가 먼저 메시지를 받지 않으므로 여기까지 오지 않는다.
+     */
+    private fun currentDutyWindows(): List<DutyWindows.Window> {
+        val userId = AuthSession.get(appContext).current()?.userId ?: return emptyList()
+        val now = System.currentTimeMillis()
+        if (userId != dutyWindowsUserId || now - dutyWindowsAt > DUTY_CACHE_MS) {
+            dutyWindows = DutyWindows.offWindows(StatusStore.recentWorkEvents(appContext, userId))
+            dutyWindowsUserId = userId
+            dutyWindowsAt = now
+        }
+        return dutyWindows
     }
 
     /** HR 표본 [sample]의 IBI를 박동마다 한 행으로 바꾼다. 상태 코드는 워치가 보낸 값 그대로 둔다. */
