@@ -1,6 +1,12 @@
-"""개인 기준선 이상 탐지 초안 (13단계 분석기 설계용).
+"""13단계 분석기의 Python 버전 (step-plan 13단계, 2026-11-13 측정 사양). 폰 Kotlin 이식의 기준이다.
 
-1분 구간 요약(window_features) → 활동 등급별 마할라노비스 거리 / Isolation Forest → 위험 방향·지속 조건.
-폰 Kotlin 이식의 기준이다. 하루 시간표는 phone/android/app/src/main/kotlin/com/safeshift/app/DayPlan.kt 와 같고,
-폰 분석기(1분 요약·판정)는 아직 없다.
+  schedule.py   하루 시간표 → 측정 모드(segment)·시간대 칸(slot) 구간. 폰 DayPlan.kt 와 같은 규칙
+  features.py   원시 CSV → 1분 구간 요약(window_features)
+  recovery.py   휴식 요약(recovery_events): 회복 지표·품질·13-A 판정·학습 기간
+  baseline.py   13-B 개인 기준선 학습: 지표별 평소 값·칸별 δ, 부하 보정 β, 마할라노비스 Σ(휴식 1회 단위,
+                회복 특징 3개의 잔차), 활동 등급별 Isolation Forest 3개(작업 중 감시, 혼자서는 알림 없음)
+  reference.py  직업군 기준값 계산과 검증 (지금은 판정에 쓰지 않음, 2026-11-16 결정)
+
+판정의 메인은 회복 규칙이다. 마할라노비스 판정, 추세 규칙, Isolation Forest '주의'는 아직 없고,
+폰 분석기(1분 요약·판정)도 아직 없다.
 """
