@@ -27,12 +27,26 @@
      점심 뒤 기준선을 다시 재지 않으므로 Isolation Forest 의 "안정 대비 심박"에 쓴다. 회복 규칙은 지표 자체의 칸 δ 로
      보정하므로 이 값을 쓰지 않는다
   ③ 마할라노비스 공분산 Σ: 특징 1분 회복분율 · ln(RMSSD 회복률) · 3분 회복분율의 ①② 잔차로 (칸끼리 공유).
-     문턱값은 학습 휴식이 mahal_min_n(50) 개 미만이면 χ²(3) 99% = 11.34, 이상이면 학습 휴식 d² 의 99% 분위
+     문턱값은 학습 휴식 수 n 에 맞춘 F 분포(Hotelling 예측 구간) 99%: p(n+1)(n−1) / (n(n−p)) × F(0.99; p, n−p), p = 3
+     (n = 12 → 27.8, 30 → 15.3, 50 → 13.5, n 이 커지면 χ²(3) 99% = 11.34 로 다가감). Σ 를 n 개로 추정한 값이라 새 휴식의
+     d² 는 χ² 가 아니라 F 를 따른다. 처음 쓴 χ² 문턱값은 n = 12 에서 정상 휴식의 약 9.7% 가, 50개 이상에서 쓴 학습 d² 99% 분위는
+     약 5% 가 넘었다 (목표 1%, PR #87·#95 리뷰). 칸 δ·β 까지 추정한 잔차라 실제로는 조금 더 보수적이어야 한다
   ④ Isolation Forest 3개(활동 등급 0 정지 / 1 가벼움 / 2 활동): 학습 날짜의 작업·휴식 후반 1분 요약 중 usable 인 분으로.
      특징 = (심박 − 기대 안정 심박, acc_log). 등급마다 if_min_minutes 분 이상일 때만 만든다
 
-판정(5번: 회복 규칙 · 마할라노비스 · 추세 · IF '주의')은 이 기준선을 읽어서 한다. 지금 코드에는 회복 규칙만
-judge_personal 로 연결했다.
+판정 (step-plan 13-B 5번, judge_personal) — 셋 중 하나라도 걸리면 후보(VITAL_ANOMALY 10초 취소)
+  기대 값 = 그 휴식 칸·출발 %HRR 의 expected (칸 값 + β 보정). 그 칸 δ 가 없으면 셋 다 보지 않는다
+  회복 규칙 (메인)   판정 지표(RecoverySettings.rule_metrics) 하나라도 기대 값 대비 rule_drop(20%) 이상 나쁨
+  마할라노비스       특징 3개의 잔차(값 − 기대 값) d² 가 문턱값(mahal_threshold)을 넘고, 위험 방향일 때만.
+                     위험 방향 = 표준화 잔차(잔차 ÷ √Σ 대각) 합이 음수 (세 특징 모두 클수록 좋음. 평소보다 회복이 좋은
+                     쪽으로 벗어난 휴식은 알리지 않음). Σ 가 없거나(학습 휴식 4개 미만 등) 특징이 비면 보지 않는다
+  추세 규칙          그날 개인 기준선으로 판정한 휴식이 trend_min_rests(3)번 이상일 때, 판정 지표 하나라도
+                     연속 trend_drops(2)번 나빠지고 그 지표 값이 있는 그날 첫 판정 휴식보다 trend_drop(15%) 이상 나쁨.
+                     칸마다 기대 값이 다르므로(오후는 원래 낮음) 값 대신 '값 ÷ 기대 값'으로 비교한다.
+                     걸린 뒤에도 계속 떨어지면 휴식마다 다시 건다 (같은 날 추세 알림을 한 번만 낼지는 폰 알림 단계
+                     CancelRules 와 함께 정함, PR #95 리뷰)
+  Isolation Forest '주의'(작업 중 감시, 다음 휴식 기준 10%로 낮춤)는 아직 판정에 연결하지 않았다
+  열: mahal_d2 (마할라노비스 d², 못 구하면 빈칸), triggers (걸린 규칙 '회복 규칙;마할라노비스;추세', 없으면 빈칸)
 """
 from __future__ import annotations
 
@@ -60,12 +74,16 @@ class BaselineSettings:
     min_load_sd: float = 10.0      # 출발 %HRR SD 가 이보다 작으면 β = 0 (임시값. 처음 5 → PR #87 리뷰로 10:
                                    # 부하를 고정한 본 수집에서도 출발 심박 측정 오차·날마다 차이로 사람별 SD 1.5~7.7)
     delta_hr_cap: float = 10.0     # 기대 안정 심박 δ 상한 (+10bpm)
-    mahal_min_n: int = 50          # 이보다 적으면 χ²(3) 99% 문턱값
-    chi2_99: float = 11.34         # χ²(3) 99%
-    mahal_quantile: float = 0.99
+    mahal_level: float = 0.99      # 마할라노비스 문턱값의 F 분포 예측 구간 수준 (정상 휴식이 넘는 비율 1 − 이 값)
     if_min_minutes: int = 30       # 등급별 Isolation Forest 를 만들 최소 분 수 (임시값)
     if_trees: int = 100
     seed: int = 0
+    trend_min_rests: int = 3       # 추세 규칙: 그날 판정 휴식이 이만큼 있어야 봄
+    trend_drops: int = 2           # 연속 하락 횟수
+    trend_drop: float = 0.15       # 그날 첫 판정 휴식 대비 이만큼 나쁨 (임시값)
+
+
+RULE, MAHAL, TREND = "회복 규칙", "마할라노비스", "추세"
 
 
 @dataclass
@@ -231,7 +249,7 @@ def learn_baseline(history: pd.DataFrame, work_days: list, *, minutes: pd.DataFr
         learned_through=str(_dates(history["date"]).max().date()), n_rests=len(tr),
         days=sorted({str(d.date()) for d in _dates(tr["date"])}), usual=usual,
         delta={s: v for s, v in delta.items() if v}, slot_n={s: int(n) for s, n in counts.items()},
-        load_mean=load_mean, beta=beta, delta_hr=delta_hr, cov=None, mahal_n=0, mahal_threshold=st.chi2_99,
+        load_mean=load_mean, beta=beta, delta_hr=delta_hr, cov=None, mahal_n=0, mahal_threshold=np.nan,
         excluded=excluded)
 
     # ③ 마할라노비스: 칸 값·β 를 뺀 잔차의 공분산 (칸끼리 공유)
@@ -240,10 +258,7 @@ def learn_baseline(history: pd.DataFrame, work_days: list, *, minutes: pd.DataFr
         c = np.cov(res.to_numpy().T, ddof=1)
         if np.linalg.matrix_rank(c) == len(MAHAL_FEATURES):
             bl.cov, bl.mahal_n = c.tolist(), len(res)
-            if len(res) >= st.mahal_min_n:
-                inv = np.linalg.inv(c)
-                d2 = np.einsum("ij,jk,ik->i", res.to_numpy(), inv, res.to_numpy())
-                bl.mahal_threshold = float(np.quantile(d2, st.mahal_quantile))
+            bl.mahal_threshold = mahal_threshold(len(res), len(MAHAL_FEATURES), st.mahal_level)
 
     # ④ Isolation Forest (활동 등급별)
     if minutes is not None and len(minutes):
@@ -255,6 +270,15 @@ def if_features(minutes: pd.DataFrame, bl: PersonalBaseline) -> pd.DataFrame:
     """Isolation Forest 특징: 심박 − 기대 안정 심박(그날 근무 시작 기준선 + δ_hr[칸], 칸 δ 가 없으면 0), acc_log."""
     exp_rest = minutes["day_baseline_hr"] + minutes["slot"].map(bl.delta_hr).fillna(0.0)
     return pd.DataFrame({"hr_excess": minutes["hr_mean"] - exp_rest, "acc_log": minutes["acc_log"]}, index=minutes.index)
+
+
+def mahal_threshold(n: int, p: int = len(MAHAL_FEATURES), level: float = 0.99) -> float:
+    """Σ 를 n 개 휴식으로 추정했을 때 새 휴식 d² 의 예측 구간 문턱값 (Hotelling T², F 분포). n ≤ p 면 NaN."""
+    from scipy.stats import f
+
+    if n <= p:
+        return np.nan
+    return float(p * (n + 1) * (n - 1) / (n * (n - p)) * f.ppf(level, p, n - p))
 
 
 def _fit_iforests(minutes: pd.DataFrame, train_days: set, bl: PersonalBaseline, st: BaselineSettings):
@@ -298,44 +322,107 @@ def expected_series(bl: PersonalBaseline, ev: pd.DataFrame, k: str) -> pd.Series
     return pd.Series(vals, index=ev.index, dtype=float)
 
 
-def mahalanobis_d2(bl: PersonalBaseline, row: dict) -> float:
-    """휴식 1행의 마할라노비스 d² (잔차 = 값 − expected). Σ 나 특징이 없으면 NaN. 판정(5번)에 쓴다."""
+def _mahal_residual(bl: PersonalBaseline, row: dict) -> np.ndarray | None:
+    """특징 3개의 잔차(값 − expected). Σ·칸 값·특징 중 하나라도 없으면 None."""
     if bl.cov is None:
-        return np.nan
+        return None
     e = expected(bl, row.get("slot") or "", row.get("departure_hrr_pct"))
     if e is None:
-        return np.nan
+        return None
     r = dict(row)
     rr = r.get("rmssd_ratio")
     r["ln_rmssd_ratio"] = np.log(rr) if rr is not None and not pd.isna(rr) and rr > 0 else np.nan
     x = np.array([r.get(k, np.nan) - e.get(k, np.nan) for k in MAHAL_FEATURES], dtype=float)
-    if np.isnan(x).any():
-        return np.nan
-    return float(x @ np.linalg.inv(np.array(bl.cov)) @ x)
+    return None if np.isnan(x).any() else x
+
+
+def mahalanobis_d2(bl: PersonalBaseline, row: dict) -> float:
+    """휴식 1행의 마할라노비스 d² (잔차 = 값 − expected). Σ 나 특징이 없으면 NaN."""
+    x = _mahal_residual(bl, row)
+    return np.nan if x is None else float(x @ np.linalg.inv(np.array(bl.cov)) @ x)
+
+
+def mahalanobis_worse(bl: PersonalBaseline, row: dict) -> bool:
+    """위험 방향인지: 표준화 잔차(잔차 ÷ √Σ 대각) 합이 음수. 세 특징 모두 클수록 좋은 지표다."""
+    x = _mahal_residual(bl, row)
+    if x is None:
+        return False
+    return bool((x / np.sqrt(np.diag(np.array(bl.cov)))).sum() < 0)
+
+
+def _trend_hit(points: list[tuple[float, float]], k: str, bst: BaselineSettings) -> str:
+    """points: 그날 판정 휴식의 (값, 기대 값) 순서대로, 마지막이 지금 휴식. 걸리면 이유, 아니면 ''."""
+    def ok(v, e):
+        return v is not None and e is not None and not pd.isna(v) and not pd.isna(e) and e != 0
+
+    # 판정 휴식 수는 모두 세고, 하락은 그 지표 값이 있는 휴식끼리 본다. 지금 휴식에 값이 없으면 보지 않는다
+    if len(points) < bst.trend_min_rests or not ok(*points[-1]):
+        return ""
+    ratios = [v / e for v, e in points if ok(v, e)]
+    if len(ratios) < bst.trend_drops + 1:
+        return ""
+    d = DIRECTIONS.get(k, 1)
+    tail = ratios[-(bst.trend_drops + 1):]
+    falling = all((b - a) * d < 0 for a, b in zip(tail, tail[1:]))
+    change = (ratios[-1] - ratios[0]) / abs(ratios[0]) * d
+    if falling and round(change, 9) <= -bst.trend_drop:
+        return f"{k} {bst.trend_drops}번 연속 하락, 첫 휴식 대비 {change:+.0%}"
+    return ""
 
 
 def judge_personal(events: pd.DataFrame, bl: PersonalBaseline | None,
-                   settings: RecoverySettings | None = None) -> pd.DataFrame:
-    """학습 기간이 끝난 판정 가능한 휴식을 개인 기준선(그 칸·출발 부하의 기대 값)의 회복 규칙으로 판정한다.
+                   settings: RecoverySettings | None = None,
+                   baseline_settings: BaselineSettings | None = None) -> pd.DataFrame:
+    """학습 기간이 끝난 판정 가능한 휴식을 개인 기준선으로 판정한다 (회복 규칙 · 마할라노비스 · 추세, 맨 위 설명).
+    events 는 한 작업자의 하루 휴식 요약(시간 순)이다. 추세 규칙이 그날 판정한 휴식만 보기 때문이다.
     학습 중·판정 못 하는 휴식은 그대로 둔다. 기준선이 없으면(근무 종료 뒤 학습 전) verdict 를 비우고 이유를 적는다.
-    오프라인이라 취소를 모르므로 후보 = '알림'."""
+    오프라인이라 취소를 모르므로 후보 = '알림'. mahal_d2·triggers 열은 늘 만든다 (CSV 열을 날마다 같게)."""
     st = settings or RecoverySettings()
+    bst = baseline_settings or BaselineSettings()
     ev = events.copy()
+    if "mahal_d2" not in ev:
+        ev["mahal_d2"] = np.nan
+    if "triggers" not in ev:
+        ev["triggers"] = ""
+    ev["triggers"] = ev["triggers"].fillna("")
     todo = ev["judgeable"].fillna(False).astype(bool) & ev["verdict"].fillna("").eq("")   # 학습 중·보류 등은 verdict 가 있음
+    judged: list[tuple[dict, dict]] = []   # 그날 판정한 휴식 (행, 기대 값), 추세 규칙용
     for i in ev.index[todo]:
         notes = [n for n in str(ev.at[i, "notes"] or "").split("; ") if n and n != NO_REFERENCE_NOTE]
+        hits: list[str] = []
         if bl is None:
-            verdict, why = "", "개인 기준선 아직 없음 (근무 종료 뒤 학습, 다음 근무일부터 판정)"
+            verdict, why = "", ["개인 기준선 아직 없음 (근무 종료 뒤 학습, 다음 근무일부터 판정)"]
         else:
-            ref = expected(bl, ev.at[i, "slot"] or "", ev.at[i, "departure_hrr_pct"])
+            row = ev.loc[i].to_dict()
+            ref = expected(bl, row.get("slot") or "", row.get("departure_hrr_pct"))
             if ref is None:
-                verdict, why = "", f"이 시간대({ev.at[i, 'slot'] or '칸 없음'}) 개인 기준값 없음 (학습 휴식 {bl.slot_n.get(ev.at[i, 'slot'] or '', 0)}개)"
+                verdict, why = "", [f"이 시간대({row.get('slot') or '칸 없음'}) 개인 기준값 없음 "
+                                    f"(학습 휴식 {bl.slot_n.get(row.get('slot') or '', 0)}개)"]
             else:
-                verdict, why = judge(ev.loc[i].to_dict(), ref, st)
-                why = "개인 " + why if why.startswith("기준 대비") else why
+                verdict, w = judge(row, ref, st)
+                why = []
+                if verdict == CANDIDATE:
+                    hits.append(RULE)
+                    why.append("개인 " + w)
+                elif w:
+                    why.append(w)
+                d2 = mahalanobis_d2(bl, row)
+                ev.at[i, "mahal_d2"] = d2
+                if verdict and not np.isnan(d2) and d2 > bl.mahal_threshold and mahalanobis_worse(bl, row):
+                    hits.append(MAHAL)
+                    why.append(f"마할라노비스 d² {d2:.1f} > {bl.mahal_threshold:.2f}")
+                if verdict:   # 판정 지표를 구한 휴식만 추세에 넣는다
+                    judged.append((row, ref))
+                    for k in st.rule_metrics:
+                        t = _trend_hit([(r.get(k), e.get(k)) for r, e in judged], k, bst)
+                        if t:
+                            hits.append(TREND)
+                            why.append("추세: " + t)
+                            break
+                if hits:
+                    verdict = CANDIDATE
         ev.at[i, "verdict"] = verdict
         ev.at[i, "alerted"] = ALERT_SENT if verdict == CANDIDATE else (ALERT_NONE if verdict else "")
-        if why:
-            notes.append(why)
-        ev.at[i, "notes"] = "; ".join(notes)
+        ev.at[i, "triggers"] = ";".join(hits)
+        ev.at[i, "notes"] = "; ".join(notes + why)
     return ev
