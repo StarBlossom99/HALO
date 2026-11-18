@@ -409,3 +409,32 @@ def test_minute_rmssd_origin_and_boundary_pairs():
     shifted = minute_rmssd(beats, 10, origin=pd.Timestamp("2026-11-12 09:00:20"))
     assert np.allclose(clock.to_numpy(), 20.0) and (clock.index.second == 0).all()
     assert (shifted.index.second == 20).all()
+
+
+def _morning_baseline_only(tmp_path, short_s: float | None = None):
+    """09:00 세트의 부하·휴식 줄을 지워 '오전 기준선 3분만 + 15:00 세트'인 날을 만든다 (11-18~ 수·금).
+    short_s 를 주면 오전 기준선 라벨을 그 초만 남긴다."""
+    rows = load_csv(make_csv(tmp_path / "s.csv", starts=("09:00:00", "15:00:00"))).rows
+    t0 = pd.Timestamp("2026-11-10 09:00")
+    cut = t0 + pd.Timedelta(seconds=short_s if short_s is not None else 180)
+    keep = (rows["t"] < cut) | (rows["t"] >= pd.Timestamp("2026-11-10 15:00"))
+    return rows[keep].reset_index(drop=True)
+
+
+def test_standalone_morning_baseline_becomes_first_baseline(tmp_path):
+    rows = _morning_baseline_only(tmp_path)
+    iv, _ = segments_from_labels(rows, DEFAULTS["labels"])
+    assert [i.segment for i in iv] == [BASELINE, BASELINE, WORK, REST_WINDOW]
+    assert iv[0].start == pd.Timestamp("2026-11-10 09:00") and iv[0].end < pd.Timestamp("2026-11-10 09:03:01")
+    # 휴식 요약의 근무 시작 기준선 = 오전 것 (합성 기준선 HR 70)
+    from anomaly.recovery import recovery_events, rests_from_labels, workday_info
+    ev = recovery_events(rows, rests_from_labels(iv), iv, DEFAULTS["ibi"], DEFAULTS["windows"])
+    assert ev.iloc[0]["baseline_hr"] == 70
+    assert workday_info(iv, rows, ev, DEFAULTS["ibi"])["shift_start"] == pd.Timestamp("2026-11-10 09:00")
+
+
+def test_short_standalone_baseline_is_ignored(tmp_path):
+    rows = _morning_baseline_only(tmp_path, short_s=60)   # 라벨 1분만 → standalone_baseline_min_s(120) 미만
+    iv, _ = segments_from_labels(rows, DEFAULTS["labels"])
+    assert [i.segment for i in iv] == [BASELINE, WORK, REST_WINDOW]
+    assert iv[0].start >= pd.Timestamp("2026-11-10 15:00")

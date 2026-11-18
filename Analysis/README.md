@@ -89,7 +89,7 @@ step-plan 13단계 3-1번 "휴식 요약"과 회복 판정·학습 기간의 Pyt
 - 회복 시작: 걷기(2초 가속도 SD > 300이 2칸 이상)가 끝나고 60초(`walk_still_s`) 동안 다시 걷지 않은 첫 지점. 그런 지점이 없으면 마지막 걷기 끝. 쉬다가 화장실·엘리베이터로 잠깐 걸어도 회복 구간을 버리지 않는다(PR #79 리뷰, 계단 세트 `anchor_recovery`도 같은 함수이고 11-10~11-16 25세트 세트요약 값 그대로)
 - 회복 시작 찾는 창: 시간표는 T − 2분 ~ T + 7분(사양). **라벨 휴식은 버튼 + 60초까지만**(계단 세트 `anchor_after_s`와 같음)
 - 채점: 회복 시작부터 5분 10초, 휴식 창 끝(T + 7분)을 넘지 않는다. 회복 시작이 늦으면 남은 시간만 채점(`partial`)하고, 1분 심박(+60초 ±5초)을 못 구하는 65초 미만이면 휴식 미확인
-- 기준선: **라벨 방식도 그날 첫 기준선(근무 시작 기준선) 하나와 비교한다.** 세트마다 재는 `안정 앉음`은 수집 프로토콜일 뿐이고 제품은 근무 시작 때 한 번만 잰다. 오후 보정(시간대 칸 δ)은 13-B다. 첫 세트를 `set_overrides`로 뺀 날은 남은 첫 기준선을 쓰고 notes에 적는다. 계단 세트 분석(`analyze.py`·현황판)의 세트별 기준선은 그대로다
+- 기준선: **라벨 방식도 그날 첫 기준선(근무 시작 기준선) 하나와 비교한다.** 세트에 들지 않아도 첫 세트보다 앞에 잰 `안정 앉음`(라벨 120초 이상, 바로 뒤가 부하 블록이 아님)이면 그것이 첫 기준선이다(11-18~ 수·금 오전 기준선 3분, [기록](troubleshooting/2026-11-18_오전기준선_분석에_안_쓰임.md)). 세트마다 재는 `안정 앉음`은 수집 프로토콜일 뿐이고 제품은 근무 시작 때 한 번만 잰다. 오후 보정(시간대 칸 δ)은 13-B다. 첫 세트를 `set_overrides`로 뺀 날은 남은 첫 기준선을 쓰고 notes에 적는다. 계단 세트 분석(`analyze.py`·현황판)의 세트별 기준선은 그대로다
 - 판정 순서: 보류(미착용, 회복 시작보다 먼저 봄) → 휴식 미확인 → 보류(유효 IBI 70% 미만: 접촉·박동 불규칙) → 근무 시작 기준선 없음(판정 빈칸, 품질 보류 아님) → 부하 미달(출발 %HRR < 30) → 정상·후보(기준값 대비 판정 지표 하나라도 20% 이상 나쁨). 판정 지표는 임시로 RMSSD 회복률·1분 회복분율이다(`RecoverySettings.rule_metrics`)
 - **13-A 판정과 직업군 기준값은 휴식 요약(`recovery_events`) 정의로 만든다.** 세트요약·현황판 값(`set_metrics`, 기준선 = 안정 앉음 마지막 3분 평균)은 문헌 비교·현황판용이라 기준값에 쓰지 않는다. 1분·3분 심박(`hr_at`)과 회복 비율(`recovery_fraction`)은 두 분석이 같은 함수를 쓴다
 - 절반 회복: 못 내려왔을 때 `half_recovery_over_s`(채점한 초)는 채점 끝 30초 안에 유효 HR이 있을 때만 쓴다. 심박이 끝까지 없으면 빈칸 + notes "절반 회복 모름"
@@ -108,6 +108,38 @@ step-plan 13단계 3-1번 "휴식 요약"과 회복 판정·학습 기간의 Pyt
   ```powershell
   .\.venv\Scripts\python recovery_events.py data/2026-11-12
   .\.venv\Scripts\python recovery_events.py data/2026-11-12 --reference ref.yaml --learning-rests 0
+  ```
+
+## 신호 품질 지도·휴식 보기 (13단계 SQI 기록, 11-18~)
+
+step-plan 13단계 "SQI는 ①·③ 구간에서 계산·기록만"의 Python 버전이다. **판정·알림·현황판에는 쓰지 않는다.** 원시 PPG를 보내는 구간(시작 기준선, 휴식 창)을 짧은 창으로 밀며 창마다 신호가 좋은지 매긴다. 멘토 SQA 도구(11-18 받음, `mentor_ref/`·git 제외)의 방식을 참고해 다시 짰고 코드는 가져오지 않았다. 개선안 전체와 근거는 [분석툴_개선안.md](../docs/분석관련문서/분석툴_개선안.md)에 있다.
+
+- 박동: [resilience/ppg.py](resilience/ppg.py). 원시 PPG(status 0, 값 ≠ 0)를 0.12초 넘는 공백과 **값 뜀**(표본 사이 변화가 구간 중앙값의 50배 초과, [기록](troubleshooting/2026-11-18_PPG_상태0_값_뜀.md))에서 조각으로 끊는다. 조각마다 0.5–4Hz 대역 필터 → 피크(뒤집지 않음, 포물선 보간) → PPI → 삼성 IBI와 같은 필터(300~2000ms, ±20%)를 거친다. 기준선에서 유효 박동 93~98%, 삼성 IBI 심박과 차이 중앙값 0.2~0.3bpm이다. **HRV는 삼성 IBI로 둔다**: PPG 박동 RMSSD는 상관 0.89~0.90이지만 1.15~1.24배로 높다. 처음엔 신호를 뒤집어 잡아 틀린 결론을 냈다([기록](troubleshooting/2026-11-18_PPG_뒤집기_설정_오판.md))
+- 창 품질: [anomaly/quality.py](anomaly/quality.py). 기본 30초 창 · 10초 이동이다. 판정 항목은 멘토 도구의 4가지(신호 불량 30%, PPI 공백 20%, PPI 이상값 20%, 워치 HR과 25bpm 차이)에 값 뜀·가속도 움직임(2초 SD > 300이 30%)·삼성 유효 IBI 70%를 더했다. 열 정의는 파일 맨 위에 있다
+- `cover_ibi_fixed60`은 구간 시작부터 1분 고정 칸으로 잘라 칸을 통째로 쓰거나 버릴 때의 덮임이다. 슬라이딩(`cover_ibi`)·PPG 창(`cover_ppg`)과 비교해 "1분 요약이면 얼마나 잃나"를 숫자로 본다
+- 11-12·13·16 계단 세트 휴식 32개, 채점 구간 덮임 중앙값: 1분 칸 81% → 30초 창 87% → PPG 창 95%. 60초/10초, 30초/5초로 바꿔도 거의 같았다(89%·100%, 88%·98%). 보류 6개(모두 Watch6)는 PPG 창 덮임이 68~97%였다. 다만 PPG 창이 좋다고 박동이 맞다는 보장은 없다. 워치 HR이 없는 구간에서는 HR 불일치를 볼 수 없다
+- 실행 (결과는 `reports/signal_quality/`의 `<P>_<날짜>_창품질.csv`(창 1행), `구간품질.csv`(기준선·휴식 1행, 휴식은 휴식 요약 판정과 채점 구간 덮임을 같이 둠)):
+
+  ```powershell
+  .\.venv\Scripts\python signal_quality.py data/2026-11-12 data/2026-11-13 data/2026-11-16
+  .\.venv\Scripts\python signal_quality.py data/2026-11-16 --win 60 --step 10 --out reports/signal_quality_w60
+  ```
+
+- 휴식 보기 그림: [rest_viewer.py](rest_viewer.py). 휴식마다 5단 그림(필터한 PPG와 피크, 워치 HR·PPG 심박·삼성 IBI 심박, 박동 간격, 가속도, 좋은 창 띠)에 T·회복 시작·+1분·+3분을 표시한다. `--zoom`은 회복 시작 −10초 ~ +30초 확대 그림을 더 그린다. 결과는 `reports/rest_viewer/<날짜>/<P>_휴식<n>.png`
+
+  ```powershell
+  .\.venv\Scripts\python rest_viewer.py data/2026-11-16
+  .\.venv\Scripts\python rest_viewer.py data/2026-11-16 --participant P4 --rest 3 --zoom
+  ```
+
+- 심박 보조 비교: [anomaly/hr_fallback.py](anomaly/hr_fallback.py) + [hr_fallback_compare.py](hr_fallback_compare.py). **휴식 요약 값은 바꾸지 않고** 새 방식 값을 옆 열(`*_v2`, 출처 `hr`/`ibi`/`ppg`)로 구해 비교한다. 순서는 워치 HR → 삼성 IBI 심박 → PPG 심박(11-11 결정 'HR이 늦으면 IBI'를 이어 PPG를 세 번째로)이다. PPG 값은 ±15초 안 워치 HR(없으면 IBI)과 25bpm 넘게 어긋나면 버린다. 검증 결과(11-12·13·16 휴식 32개, 기준 장비 없음 → 일치도):
+  - 워치 HR이 있는 시점 293개에서 워치 HR을 지웠다고 치고 되살림: IBI 심박 90% 채움·차이 절대값 중앙 1.4bpm·5bpm 안 91%, PPG 심박 89%·1.6bpm·92%, 25bpm 넘는 큰 실패 0%. IBI가 빈 시점까지 PPG로 채우면 90% → 95%
+  - 옛 값 대 새 값: 1분 심박 빈칸 5 → 0(모두 IBI로 채움), 1분 회복분율 빈칸 9 → 7. 이미 있던 값은 하나도 바뀌지 않음
+  - 출발 심박 빈칸 7개(11-16 연속 세트)는 PPG로도 못 채웠다: 멈춘 직후 30초 PPG 박동이 70% 유효 기준을 못 넘었다. 워치로 잡은 출발 심박과 PPG 출발 심박의 차이는 절대값 중앙 7.5bpm(8개 중 3개가 10bpm 넘음)이라 출발 심박에는 PPG를 아직 믿기 어렵다
+  - 결과는 `reports/hr_fallback/`의 `휴식별_비교.csv`, `검증_시점별.csv`, `검증_일치도.csv`
+
+  ```powershell
+  .\.venv\Scripts\python hr_fallback_compare.py data/2026-11-12 data/2026-11-13 data/2026-11-16
   ```
 
 ## 직업군 기준값 (앱 판정에는 안 씀, 11-16~)
@@ -243,6 +275,7 @@ python -m pytest -q
 ```
 
 - 정답을 아는 합성 세트 CSV([tests/synth.py](tests/synth.py))로 세트 분할, 각 지표, 엑셀에서 허용한 칸만 바뀌는지 확인한다
+- 신호 품질 지도는 합성 PPG(25Hz, `make_csv(..., ppg=True)`)로 박동 간격·보간(77bpm에서 보간이 없으면 PPI SD 20ms, 있으면 5ms 미만)·값 뜀·공백·평평·HR 불일치·움직임과 1분 칸 대 슬라이딩 덮임을 확인한다([tests/test_signal_quality.py](tests/test_signal_quality.py))
 - `data/test/`의 11-06 사전 테스트 CSV가 있으면 "세트 없음" 처리와 구간별 유효 IBI 비율도 확인한다 (없으면 건너뜀)
 
 11-06 사전 테스트 CSV 결과 (`python analyze.py data/test --config config.test.yaml --no-excel`):
