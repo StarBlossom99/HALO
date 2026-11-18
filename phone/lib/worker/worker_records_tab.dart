@@ -317,12 +317,17 @@ class _Legend extends StatelessWidget {
   }
 }
 
-/// 범례의 빗금 칸.
+/// 범례의 빗금 칸. 만들 때 색을 받아 두어, 폰 모드가 바뀌면 새 색으로 다시 그린다(PR #91 리뷰).
 class _HatchSwatch extends CustomPainter {
+  _HatchSwatch() : color = _graphHatch;
+
+  // 빗금 색(밝은·어두운 모드별).
+  final Color color;
+
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = _graphHatch
+      ..color = color
       ..strokeWidth = 1;
     for (double x = -size.height; x < size.width; x += 4) {
       canvas.drawLine(Offset(x, size.height), Offset(x + size.height, 0), paint);
@@ -330,7 +335,7 @@ class _HatchSwatch extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _HatchSwatch oldDelegate) => oldDelegate.color != color;
 }
 
 /// 30분마다의 평균 표(시안 '표로 보기').

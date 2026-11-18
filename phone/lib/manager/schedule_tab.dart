@@ -31,8 +31,9 @@ class _ScheduleTabState extends State<ScheduleTab> {
   static const int _minBreak = 10;
   static const int _maxBreak = 30;
 
-  // '직전 날짜 값'을 찾으려고 이만큼 앞 날짜까지 읽는다(서버는 366일까지 허용).
-  static const int _lookBackDays = 120;
+  // '직전 날짜 값'을 찾으려고 이만큼 앞 날짜까지 읽는다. 서버 한도(from~to 사이 366일 미만)에 맞춰 최대로 잡는다:
+  // 359 + 앞으로 6일 = 365일. 이보다 오래된 값은 화면에 기본값으로 보일 수 있다(PR #91 리뷰, 전에는 120일).
+  static const int _lookBackDays = 359;
 
   late final DateTime _today = _dateOnly(DateTime.now());
   int _dayIndex = 0;

@@ -164,7 +164,6 @@ class _WorkerHomeTabState extends State<WorkerHomeTab> {
         final vitals = vitalsController.vitals;
         final now = DateTime.now();
         final onDuty = work.phase == WorkPhase.working || work.phase == WorkPhase.onBreak;
-        final showSos = work.phase != WorkPhase.offWork;
         return Column(
           children: [
             Expanded(
@@ -202,7 +201,7 @@ class _WorkerHomeTabState extends State<WorkerHomeTab> {
                 ],
               ),
             ),
-            if (showSos) const SosDock(),
+            // SOS 줄은 작업자 탭 공통 뼈대(WorkerShell)에 있다.
           ],
         );
       },
