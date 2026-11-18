@@ -110,6 +110,28 @@ step-plan 13단계 3-1번 "휴식 요약"과 회복 판정·학습 기간의 Pyt
   .\.venv\Scripts\python recovery_events.py data/2026-11-12 --reference ref.yaml --learning-rests 0
   ```
 
+## 신호 품질 지도·휴식 보기 (13단계 SQI 기록, 11-18~)
+
+step-plan 13단계 "SQI는 ①·③ 구간에서 계산·기록만"의 Python 버전이다. **판정·알림·현황판에는 쓰지 않는다.** 원시 PPG를 보내는 구간(시작 기준선, 휴식 창)을 짧은 창으로 밀며 창마다 신호가 좋은지 매긴다. 멘토 SQA 도구(11-18 받음, `mentor_ref/`·git 제외)의 방식을 참고해 다시 짰고 코드는 가져오지 않았다. 개선안 전체와 근거는 [분석툴_개선안.md](../docs/분석관련문서/분석툴_개선안.md)에 있다.
+
+- 박동: [resilience/ppg.py](resilience/ppg.py). 원시 PPG(status 0, 값 ≠ 0)를 0.12초 넘는 공백과 **값 뜀**(표본 사이 변화가 구간 중앙값의 50배 초과, [기록](troubleshooting/2026-11-18_PPG_상태0_값_뜀.md))에서 조각으로 끊는다. 조각마다 0.5–4Hz 대역 필터 → 피크(포물선 보간) → PPI → 삼성 IBI와 같은 필터(300~2000ms, ±20%)를 거친다. **PPG 박동은 HRV에 쓰지 않는다**(RMSSD가 삼성 IBI의 약 1.8배)
+- 창 품질: [anomaly/quality.py](anomaly/quality.py). 기본 30초 창 · 10초 이동이다. 판정 항목은 멘토 도구의 4가지(신호 불량 30%, PPI 공백 20%, PPI 이상값 20%, 워치 HR과 25bpm 차이)에 값 뜀·가속도 움직임(2초 SD > 300이 30%)·삼성 유효 IBI 70%를 더했다. 열 정의는 파일 맨 위에 있다
+- `cover_ibi_fixed60`은 구간 시작부터 1분 고정 칸으로 잘라 칸을 통째로 쓰거나 버릴 때의 덮임이다. 슬라이딩(`cover_ibi`)·PPG 창(`cover_ppg`)과 비교해 "1분 요약이면 얼마나 잃나"를 숫자로 본다
+- 11-12·13·16 계단 세트 휴식 32개, 채점 구간 덮임 중앙값: 1분 칸 81% → 30초 창 87% → PPG 창 97%. 60초/10초, 30초/5초로 바꿔도 거의 같았다(89%·100%, 88%·99%). 보류 6개(모두 Watch6)는 PPG 창 덮임이 71~100%였다. 다만 PPG 창이 좋다고 박동이 맞다는 보장은 없다. 워치 HR이 없는 구간에서는 HR 불일치를 볼 수 없다
+- 실행 (결과는 `reports/signal_quality/`의 `<P>_<날짜>_창품질.csv`(창 1행), `구간품질.csv`(기준선·휴식 1행, 휴식은 휴식 요약 판정과 채점 구간 덮임을 같이 둠)):
+
+  ```powershell
+  .\.venv\Scripts\python signal_quality.py data/2026-11-12 data/2026-11-13 data/2026-11-16
+  .\.venv\Scripts\python signal_quality.py data/2026-11-16 --win 60 --step 10 --out reports/signal_quality_w60
+  ```
+
+- 휴식 보기 그림: [rest_viewer.py](rest_viewer.py). 휴식마다 5단 그림(필터한 PPG와 피크, 워치 HR·PPG 심박·삼성 IBI 심박, 박동 간격, 가속도, 좋은 창 띠)에 T·회복 시작·+1분·+3분을 표시한다. `--zoom`은 회복 시작 −10초 ~ +30초 확대 그림을 더 그린다. 결과는 `reports/rest_viewer/<날짜>/<P>_휴식<n>.png`
+
+  ```powershell
+  .\.venv\Scripts\python rest_viewer.py data/2026-11-16
+  .\.venv\Scripts\python rest_viewer.py data/2026-11-16 --participant P4 --rest 3 --zoom
+  ```
+
 ## 직업군 기준값 (앱 판정에는 안 씀, 11-16~)
 
 계단 세트를 휴식 요약으로 채점해 직업군 기준값을 만들고, 한 사람 빼기로 검증한다. 정의는 [anomaly/reference.py](anomaly/reference.py) 맨 위에 있다. **이번 과제의 앱은 직업군 기준선으로 판정하지 않는다**(11-16 팀 결정, [분석설계_결정사항](../docs/분석관련문서/분석설계_결정사항.md) 8-4). 학습 기간에는 상시 감시만 알리고, 직업군 기준선은 기업에 적용해 현장 데이터가 충분히 모인 뒤에 쓴다. 이 스크립트는 그때 쓸 만드는 방법과, 지금 쓰지 않기로 한 근거(11-12·13·16 한 사람 빼기 오알림)를 남긴다. 학생 4명 데이터라 실제 직업군을 대표하지 않는다.
@@ -243,6 +265,7 @@ python -m pytest -q
 ```
 
 - 정답을 아는 합성 세트 CSV([tests/synth.py](tests/synth.py))로 세트 분할, 각 지표, 엑셀에서 허용한 칸만 바뀌는지 확인한다
+- 신호 품질 지도는 합성 PPG(25Hz, `make_csv(..., ppg=True)`)로 박동 간격·보간(77bpm에서 보간이 없으면 PPI SD 20ms, 있으면 5ms 미만)·값 뜀·공백·평평·HR 불일치·움직임과 1분 칸 대 슬라이딩 덮임을 확인한다([tests/test_signal_quality.py](tests/test_signal_quality.py))
 - `data/test/`의 11-06 사전 테스트 CSV가 있으면 "세트 없음" 처리와 구간별 유효 IBI 비율도 확인한다 (없으면 건너뜀)
 
 11-06 사전 테스트 CSV 결과 (`python analyze.py data/test --config config.test.yaml --no-excel`):
