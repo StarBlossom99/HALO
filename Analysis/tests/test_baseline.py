@@ -5,7 +5,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from anomaly.baseline import (NO_REFERENCE_NOTE, BaselineSettings, expected, judge_personal, learn_baseline,
+from anomaly.baseline import (NO_REFERENCE_NOTE, BaselineSettings, expected, if_cautions, if_flags, judge_personal,
+                              learn_baseline, mark_next_rest,
                               mahalanobis_d2, training_rests)
 from anomaly.recovery import (ALERT_CANCELLED, ALERT_NONE, ALERT_SENT, CANDIDATE, LEARNING, NORMAL, RecoverySettings,
                               apply_learning)
@@ -353,3 +354,86 @@ def test_trend_ignores_learning_and_unjudged_rests():
 def test_judge_columns_exist_without_baseline():
     out = judge_personal(pd.DataFrame([rest("2026-11-02")]), None, RecoverySettings())
     assert "mahal_d2" in out and out["triggers"][0] == ""
+
+
+# ---------------------------------------------------------------- 5번 판정: Isolation Forest '주의'
+
+def _if_baseline():
+    """정지 등급(0) 작업 분 60개(심박 90 ± 3, 근무 시작 기준선 70)로 학습한 기준선. 1·2 등급 모델은 없음."""
+    d = days(4)
+    rng = np.random.default_rng(0)
+    m = pd.DataFrame({"date": np.repeat(d, 15), "segment": WORK, "slot": AM, "usable": True, "grade": 0,
+                      "hr_mean": 90 + rng.normal(0, 3, 60), "acc_log": 3 + rng.normal(0, 0.3, 60), "day_baseline_hr": 70.0})
+    return learn_baseline(history([rest(x) for x in d]), d, minutes=m,
+                          settings=BaselineSettings(min_rests=4, if_min_minutes=30))
+
+
+def _day_minutes(hr, start="2026-11-06 09:00", grade=0, segment=WORK):
+    n = len(hr)
+    return pd.DataFrame({"minute": pd.date_range(start, periods=n, freq="min"), "segment": segment, "slot": AM,
+                         "usable": True, "grade": grade, "hr_mean": hr, "acc_log": 3.0, "day_baseline_hr": 70.0})
+
+
+def test_if_flags_only_high_heart_rate_for_movement():
+    bl = _if_baseline()
+    assert set(bl.models) == {0} and bl.if_hr_median[0] == pytest.approx(90 - 76, abs=1.5)   # 90 − (70 + δ_hr 6)
+    m = _day_minutes([90, 130, 50])   # 평소 / 움직임에 비해 높음 / 낮음(이상이지만 위험 방향 아님)
+    # 130 은 학습 범위(약 97) 밖이라 IF 점수만으로는 범위 끝 값과 같아 정상으로 나온다 → 최댓값 규칙이 잡는다
+    assert bl.models[0].predict([[130 - 76, 3.0]])[0] == 1 and 130 - 76 > bl.if_hr_max[0]
+    assert list(if_flags(m, bl)) == [False, True, False]
+    assert not if_flags(_day_minutes([130], segment=REST_LATE), bl).any()   # 작업 중만 본다
+    assert not if_flags(_day_minutes([130], grade=2), bl).any()             # 그 등급 모델 없음
+    assert not if_flags(_day_minutes([130]).assign(usable=False), bl).any()
+
+
+def test_if_caution_three_of_five_minutes_once_per_run():
+    bl = _if_baseline()
+    hr = [90] * 20
+    for i in (1, 3, 5, 6, 14, 15, 16):   # 1·3·5 → 5분에 주의(그 뒤 이어지는 주의는 한 번), 14·15·16 → 16분에 다시
+        hr[i] = 130
+    m = _day_minutes(hr)
+    assert if_cautions(m, bl) == [pd.Timestamp("2026-11-06 09:05"), pd.Timestamp("2026-11-06 09:16")]
+    assert if_cautions(_day_minutes([130, 90, 90, 90, 130] + [90] * 5), bl) == []   # 5분 안에 2분뿐
+
+
+def test_caution_marks_only_next_rest():
+    ev = pd.DataFrame([rest("2026-11-06", rest_time=pd.Timestamp(t)) for t in ("2026-11-06 09:00", "2026-11-06 10:00",
+                                                                             "2026-11-06 11:00")])
+    out = mark_next_rest(ev, [pd.Timestamp("2026-11-06 09:05"), pd.Timestamp("2026-11-06 09:16"),
+                              pd.Timestamp("2026-11-06 11:30")])
+    assert list(out["if_caution"]) == ["", "09:05,09:16", ""]   # 마지막 휴식 뒤 주의는 다음 날로 넘기지 않음
+
+
+def test_caution_lowers_rule_threshold_to_10_percent():
+    bl = _flat()   # 기대 frac_1min 0.6
+    r = rest("2026-11-02", AM, frac_1min=0.51)   # −15%: 평소에는 정상, 주의 뒤에는 후보
+    out = judge_personal(pd.DataFrame([r, {**r, "if_caution": "09:05"}]), bl, RecoverySettings())
+    assert list(out["verdict"]) == [NORMAL, CANDIDATE]
+    assert list(out["triggers"]) == ["", "회복 규칙"]
+    assert "IF 주의 09:05 → 회복 규칙 기준 10%" in out["notes"][1]
+    alone = judge_personal(pd.DataFrame([{**rest("2026-11-02", AM), "if_caution": "09:05"}]), bl, RecoverySettings())
+    assert alone["verdict"][0] == NORMAL and alone["alerted"][0] == ALERT_NONE   # 주의만으로는 알림 없음
+
+
+def test_cli_with_iforest_writes_caution_column(tmp_path):
+    from recovery_events import main
+    (tmp_path / "in").mkdir()
+    for i, day in enumerate(days(4, "2026-11-10")):
+        make_csv(tmp_path / "in" / f"d{i}.csv", day=day, starts=("09:00:00", "14:00:00"))
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"reports_dir: {tmp_path / 'r'}\n", encoding="utf-8")
+    out = tmp_path / "o"
+    assert main([str(tmp_path / "in"), "--config", str(cfg), "--out", str(out), "--learning-rests", "1"]) == 0
+    ev = pd.read_csv(sorted(out.glob("*_휴식요약.csv"))[-1], keep_default_na=False)
+    assert "if_caution" in ev and list(ev["verdict"]) == [NORMAL, NORMAL]
+
+
+def test_learn_baseline_survives_day_without_rests():
+    # 휴식이 없던 날(주말 등)의 빈 휴식 요약이 섞여 열이 object 가 돼도 학습한다
+    from anomaly.recovery import COLUMNS
+    d = days(4)
+    empty = pd.DataFrame(columns=[*COLUMNS, "date"])
+    h = pd.concat([empty, history([rest(x) for x in d])], ignore_index=True)
+    assert h["rmssd_ratio"].dtype == object
+    bl = learn_baseline(h, d, settings=BaselineSettings(min_rests=4))
+    assert bl.usual["frac_1min"] == pytest.approx(0.6)
