@@ -39,7 +39,7 @@ import pandas as pd
 import yaml
 
 from analyze import collect_csvs
-from anomaly.baseline import BaselineSettings, judge_personal, learn_baseline
+from anomaly.baseline import BaselineSettings, judge_personal, learn_baseline, training_rests
 from anomaly.features import window_features
 from anomaly.recovery import (DAY_COLUMNS, RecoverySettings, apply_learning, check_reference, day_signals,
                               recovery_events, rests_from_labels,
@@ -190,6 +190,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  개인 기준선 학습 (근무 종료 뒤): 휴식 {bl.n_rests}개 · 칸 {bl.slot_n}"
                       + (f" · 뺀 휴식 {bl.excluded}" if bl.excluded else "")
                       + f" · β {'있음' if bl.beta else '없음'} · Σ {bl.mahal_n}개 · IF 분 수 {bl.if_minutes or '–'}")
+            else:   # 학습 셈은 찼지만 학습에 쓸 휴식이 모자람 (기간 밖·알림 난 날·후보 등으로 빠짐, PR #87 리뷰)
+                tr, why = training_rests(pd.concat(history[key], ignore_index=True), work_days[key],
+                                         sorted(alert_days.get(key, ())), bst)
+                print(f"  개인 기준선 못 만듦: 학습에 쓸 휴식 {len(tr)}개 < {bst.min_rests}개"
+                      + (f" · 뺀 휴식 {why}" if why else "") + " (지금 쓰는 기준선은 그대로)")
         if ev.empty:
             print("  휴식 없음")
             continue
