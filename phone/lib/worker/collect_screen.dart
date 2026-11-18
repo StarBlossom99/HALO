@@ -228,7 +228,7 @@ class _CollectScreenState extends State<CollectScreen> {
   Widget _wristCard() => _card(
         Row(
           children: [
-            const Expanded(child: Text('착용 손목', style: AppTextStyles.bodyLg)),
+            Expanded(child: Text('착용 손목', style: AppTextStyles.bodyLg)),
             for (final side in const ['왼쪽', '오른쪽'])
               Padding(
                 padding: const EdgeInsets.only(left: 8),
@@ -254,7 +254,7 @@ class _CollectScreenState extends State<CollectScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('지금 블록', style: AppTextStyles.labelSm),
+          Text('지금 블록', style: AppTextStyles.labelSm),
           const SizedBox(height: 4),
           Text(
             running?.kind ?? '진행 중인 블록 없음',
@@ -286,7 +286,7 @@ class _CollectScreenState extends State<CollectScreen> {
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('블록 시작', style: AppTextStyles.bodyLg),
+            Text('블록 시작', style: AppTextStyles.bodyLg),
             const SizedBox(height: 4),
             Text(
               '누르면 지금 시각에 시작합니다. 다른 블록을 누르면 앞 블록은 그 시각에 자동으로 끝납니다.',
@@ -327,7 +327,7 @@ class _CollectScreenState extends State<CollectScreen> {
             for (final label in _labels)
               Container(
                 padding: const EdgeInsets.symmetric(vertical: 4),
-                decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.outlineVariant))),
+                decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.outlineVariant))),
                 child: Row(
                   children: [
                     Expanded(child: Text(_describe(label), style: AppTextStyles.bodyMd)),

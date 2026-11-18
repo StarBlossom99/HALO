@@ -96,6 +96,24 @@ object ShiftSchedule {
         }.getOrNull()
     }
 
+    /**
+     * 화면에 보일 시간표(2026-11-17 시안 v8 홈의 회복 리듬 바). 근무 중이면 그 근무의 시작 시각과 값을, 아니면 마지막으로 받은
+     * 값(없으면 기본값)을 돌려준다. 근무 전에는 시작 시각이 없다(null). 서버를 부르지 않고 저장된 값만 읽는다.
+     */
+    fun viewMap(context: Context): Map<String, Any?> {
+        val active = active(context)
+        val params = active?.params
+            ?: prefs(context).getString(KEY_LAST, null)?.let { runCatching { parse(JSONObject(it)).params }.getOrNull() }
+            ?: DayPlan.Params(DEFAULT_WORK_MINUTES, DEFAULT_BREAK_MINUTES)
+        return mapOf(
+            "startMs" to active?.startMs,
+            "workMinutes" to params.workMinutes,
+            "breakMinutes" to params.breakMinutes,
+            "lunchStartMinutes" to params.lunchStartMinutes,
+            "lunchMinutes" to params.lunchMinutes,
+        )
+    }
+
     /** 근무가 끝났다. */
     fun clear(context: Context) {
         prefs(context).edit().remove(KEY_ACTIVE).apply()

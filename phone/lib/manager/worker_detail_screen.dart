@@ -4,8 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../common/api/api_client.dart';
 import '../common/theme/app_colors.dart';
-import '../common/theme/app_text_styles.dart';
-import 'alert_detail_screen.dart';
+import '../common/ui/ss.dart';
 import 'manager_api.dart';
 import 'manager_widgets.dart';
 
@@ -31,8 +30,8 @@ String watchText(WorkerSummary worker) {
   };
 }
 
-/// 작업자 상세(7단계). 상태·사유·근무 단계·구역·워치 연결·배터리·마지막 수신 시각과 최근 알림을 보인다.
-/// 생체 수치는 서버에 없으므로 보이지 않는다. 열려 있는 동안 15초마다 다시 읽는다.
+/// 작업자 상세(7단계, 2026-11-17 시안 v8 mWorker). 큰 상태 카드, 나이·구역·근무 시작·근무 단계, 워치 카드,
+/// '생체 수치는 작업자 폰에만' 안내, 최근 알림. 생체 수치는 서버에 없으므로 보이지 않는다. 열려 있는 동안 15초마다 다시 읽는다.
 class WorkerDetailScreen extends StatefulWidget {
   const WorkerDetailScreen({super.key, required this.userId});
 
@@ -85,118 +84,83 @@ class _WorkerDetailScreenState extends State<WorkerDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final worker = _worker;
-    return Scaffold(
-      appBar: AppBar(title: Text(worker?.name ?? '작업자 상세')),
-      body: RefreshIndicator(
-        onRefresh: _load,
-        child: ListView(
-          // 마지막 카드가 시스템 내비게이션 바에 가려지지 않게 그 높이만큼 더 띄운다.
-          padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.paddingOf(context).bottom),
-          children: [
-            if (_error != null) ...[ErrorBanner(_error!), const SizedBox(height: 12)],
-            if (worker == null)
-              const EmptyNote('불러오는 중...')
-            else ...[
-              _StatusCard(worker: worker),
-              SectionCard(
-                title: '근무',
-                child: Column(
-                  children: [
-                    InfoRow('근무 단계', worker.phase.label),
-                    InfoRow('단계 바뀐 시각', worker.phaseChangedAt == null ? '-' : dayHm(worker.phaseChangedAt!)),
-                    InfoRow('작업 구역', worker.zoneName ?? (worker.phase.isOnDuty ? '구역 없음' : '-')),
-                    InfoRow('근무 시작', worker.shiftStartedAt == null ? '-' : dayHm(worker.shiftStartedAt!)),
-                  ],
-                ),
-              ),
-              SectionCard(
-                title: '워치',
-                child: Column(
-                  children: [
-                    InfoRow('연결', watchText(worker),
-                        valueColor: worker.silentSince != null ? AppColors.error : null),
-                    InfoRow('배터리', batteryText(worker),
-                        valueColor: (worker.watchBattery ?? 100) <= 10 && worker.watchCharging != true
-                            ? AppColors.error
-                            : null),
-                    InfoRow('배터리 시각', worker.watchBatteryAt == null ? '-' : dayHm(worker.watchBatteryAt!)),
-                    InfoRow('마지막 워치 수신',
-                        worker.watchLastReceivedAt == null ? '-' : dayHm(worker.watchLastReceivedAt!)),
-                    InfoRow('마지막 하트비트',
-                        worker.lastHeartbeatAt == null ? '-' : '${dayHm(worker.lastHeartbeatAt!)} (서버 기준)'),
-                  ],
-                ),
-              ),
-              Text('워치 값은 작업자 폰이 1분마다 보내므로 최대 1분 늦게 보입니다. 생체 수치는 서버에 저장하지 않아 보이지 않습니다.',
-                  style: AppTextStyles.labelSm),
-              const SizedBox(height: 12),
-              SectionCard(
-                title: '최근 알림',
-                child: _alerts.isEmpty
-                    ? Text('알림이 없습니다', style: AppTextStyles.bodyMd.copyWith(color: AppColors.onSurfaceVariant))
-                    : Column(
-                        children: [
-                          for (final alert in _alerts)
-                            ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              title: Text(alert.message),
-                              subtitle: Text('${dayHm(alert.receivedAt)} 수신'),
-                              trailing: alertStatePill(alert.state),
-                              onTap: () async {
-                                await openAlertDetail(context, alert);
-                                await _load();
-                              },
-                            ),
-                        ],
-                      ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 맨 위 상태 카드: 정상·경고와 열린 사유 문구.
-class _StatusCard extends StatelessWidget {
-  const _StatusCard({required this.worker});
-
-  final WorkerSummary worker;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: worker.warning ? AppColors.errorContainer : AppColors.surfaceContainer,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    if (worker == null) {
+      return SsPage(
+        scaffold: true,
+        header: const SsHeader(title: '작업자 상세', back: true),
         children: [
-          Row(
+          if (_error != null) ErrorBanner(_error!),
+          if (_error == null) const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator())),
+        ],
+      );
+    }
+    final sos = worker.reasons.contains(Reason.sos);
+    final lowBattery = (worker.watchBattery ?? 100) <= 10 && worker.watchCharging != true;
+    final phoneOff = worker.reasons.contains(Reason.phoneOffline);
+    return SsPage(
+      scaffold: true,
+      header: SsHeader(title: worker.name, back: true),
+      children: [
+        if (_error != null) ErrorBanner(_error!),
+        SsHero(
+          tone: !worker.warning ? SsTone.ok : (sos ? SsTone.sos : SsTone.warn),
+          icon: worker.warning ? Icons.warning_amber_rounded : Icons.check,
+          title: worker.warning ? worker.reasons.map((r) => r.label).join(' · ') : '정상이에요',
+          subtitle: [
+            if (worker.statusChangedAt != null) '${dayHm(worker.statusChangedAt!)}부터',
+            worker.phase.label,
+          ].join(' · '),
+        ),
+        SsCard(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+          child: SsKvList([
+            SsKv('사번', worker.employeeNo),
+            if (worker.age != null) SsKv('나이', '${worker.age}세'),
+            SsKv('작업 구역', worker.zoneName ?? (worker.phase.isOnDuty ? '구역 없음' : '-')),
+            SsKv('근무 시작', worker.shiftStartedAt == null ? '-' : dayHm(worker.shiftStartedAt!)),
+            SsKv('근무 단계', worker.phase.label),
+          ]),
+        ),
+        SsCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 이름 옆에 사번과 나이를 보인다(나이는 출생연도가 있을 때만).
-              Expanded(
-                child: Text(
-                  '${worker.name} (${[worker.employeeNo, if (worker.age != null) '${worker.age}세'].join(' · ')})',
-                  style: AppTextStyles.headlineSm,
+              const SsCardTitle('워치', icon: Icons.watch_outlined),
+              SsKvList([
+                SsKv('연결', watchText(worker), valueColor: worker.silentSince != null ? AppColors.warnInk : null),
+                SsKv('배터리', batteryText(worker), valueColor: lowBattery ? AppColors.warnInk : null),
+                SsKv('마지막 워치 수신', worker.watchLastReceivedAt == null ? '-' : dayHm(worker.watchLastReceivedAt!)),
+                SsKv(
+                  '마지막 하트비트',
+                  worker.lastHeartbeatAt == null
+                      ? '-'
+                      : '${dayHm(worker.lastHeartbeatAt!)} (서버 기준)${phoneOff ? ' · 폰 연결 끊김' : ''}',
+                  valueColor: phoneOff ? AppColors.warnInk : null,
                 ),
-              ),
-              statusPill(worker.warning),
+              ]),
             ],
           ),
-          const SizedBox(height: 8),
-          Text(
-            worker.reasons.isEmpty ? '열린 사유 없음' : worker.reasons.map((reason) => reason.label).join(', '),
-            style: AppTextStyles.bodyLg.copyWith(color: worker.warning ? AppColors.onErrorContainer : null),
+        ),
+        const SsInfo(
+          icon: Icons.lock_outline,
+          tone: SsTone.brand,
+          child: Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(text: '생체 수치는 작업자 폰에만 있어요.\n', style: TextStyle(fontWeight: FontWeight.w700)),
+                TextSpan(text: 'SAFE SHIFT는 심박 같은 값을 서버로 보내지 않아요. 관리자는 상태와 알림 사유로 판단해요. 워치 값은 작업자 폰이 1분마다 보내요.'),
+              ],
+            ),
           ),
-          if (worker.statusChangedAt != null)
-            Text('${dayHm(worker.statusChangedAt!)}부터', style: AppTextStyles.labelSm),
-        ],
-      ),
+        ),
+        const SsSection('최근 알림'),
+        SsList(children: [
+          if (_alerts.isEmpty)
+            const SsEmpty(icon: Icons.notifications_none, text: '알림이 없어요', compact: true)
+          else
+            for (final alert in _alerts) AlertRow(alert: alert, swipe: false, onChanged: _load),
+        ]),
+      ],
     );
   }
 }
