@@ -77,6 +77,7 @@ from .schedule import AM, BASELINE, LUNCH, PM, POST_LUNCH, REST_LATE, REST_WINDO
 
 NORMAL, CANDIDATE, HOLD, LOW_LOAD, NO_REST = "정상", "후보", "보류", "부하 미달", "휴식 미확인"
 LEARNING = "학습 중"
+NO_REFERENCE_NOTE = "기준값 없음 (정상/후보 판정 안 함)"   # judge 가 기준값 없이 남기는 말 (baseline.judge_personal 이 지움)
 VERDICTS = [NORMAL, CANDIDATE, HOLD, LOW_LOAD, NO_REST, LEARNING]
 HOLD_CONTACT, HOLD_IRREGULAR, HOLD_OFF_WRIST = "접촉", "박동 불규칙", "미착용"
 ALERT_NONE, ALERT_CANCELLED, ALERT_SENT = "없음", "취소", "알림"
@@ -252,7 +253,7 @@ def day_signals(rows: pd.DataFrame, ibi_cfg: dict) -> DaySignals:
 def judge(row: dict, reference: dict | None, st: RecoverySettings) -> tuple[str, str]:
     """회복 규칙: 판정 지표 중 하나라도 기준값 대비 rule_drop 이상 나쁘면 후보. (verdict, note)"""
     if not reference:
-        return "", "기준값 없음 (정상/후보 판정 안 함)"
+        return "", NO_REFERENCE_NOTE
     worse, used = [], []
     for k in st.rule_metrics:
         v, ref = row.get(k), reference.get(k)

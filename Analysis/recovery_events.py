@@ -31,6 +31,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -79,12 +80,39 @@ def first_baseline_note(intervals, gone) -> str:
     return f"첫 세트({min(sw.start for sw in early):%H:%M})를 제외해 {first:%H:%M} 기준선을 근무 시작 기준선으로 씀" if early else ""
 
 
+ALERT_DAY = re.compile(r"^([^:\s]+):(\d{4}-\d{2}-\d{2})$")
+
+
+def parse_alert_days(ap: argparse.ArgumentParser, values: list[str]) -> dict[str, set[str]]:
+    """--alert-day 작업자:YYYY-MM-DD 목록 → {작업자: {날짜}}. 꼴이 틀리면 멈춘다 (PR #87 리뷰: 작업자를 빠뜨리거나
+    날짜 꼴이 다르면 그날 휴식이 조용히 학습에 들어감)."""
+    out: dict[str, set[str]] = {}
+    for a in values:
+        m = ALERT_DAY.match(a.strip())
+        d = pd.to_datetime(m.group(2), format="%Y-%m-%d", errors="coerce") if m else pd.NaT
+        if pd.isna(d):
+            ap.error(f"--alert-day '{a}': 작업자:YYYY-MM-DD 꼴이어야 함 (예: P1:2026-11-12)")
+        out.setdefault(m.group(1), set()).add(str(d.date()))
+    return out
+
+
+def warn_unused_alert_days(alert_days: dict[str, set[str]], work_days: dict[str, list[str]]) -> None:
+    """--alert-day 의 작업자·날짜가 읽은 데이터에 없으면 알린다 (그 날은 학습에서 빠지지 않은 것이 아니라 원래 없음)."""
+    for who, ds in sorted(alert_days.items()):
+        if who not in work_days:
+            print(f"[경고] --alert-day 작업자 '{who}' 가 데이터에 없음 (있는 작업자: {', '.join(sorted(work_days)) or '없음'})")
+            continue
+        missing = sorted(ds - set(work_days[who]))
+        if missing:
+            print(f"[경고] --alert-day {who}: 근무일이 아닌 날짜 {', '.join(missing)}")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="갤럭시워치 CSV → 휴식 요약 (13단계 recovery_events)")
     ap.add_argument("inputs", nargs="+", help="CSV 파일 또는 폴더 (하위 폴더 포함)")
     ap.add_argument("--config", default=str(Path(__file__).with_name("config.yaml")))
     add_schedule_args(ap)
-    ap.add_argument("--reference", help="판정 지표 기준값 YAML (시험용). 없으면 정상/후보를 비움")
+    ap.add_argument("--reference", help="판정 지표 기준값 YAML (직업군 기준값 시험용). 없으면 학습 기간이 끝난 뒤 개인 기준선으로 판정")
     ap.add_argument("--learning-rests", type=int, default=RecoverySettings().learning_rests,
                     help="학습 기간 = 판정 가능한 휴식 수 (기본 %(default)s, 0 이면 학습 기간 없음)")
     ap.add_argument("--alert-day", action="append", default=[], metavar="작업자:YYYY-MM-DD",
@@ -93,13 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", help="출력 폴더 (기본 <reports_dir>/recovery_events)")
     args = ap.parse_args(argv)
     check_schedule_args(ap, args)
-    alert_days: dict[str, set[str]] = {}
-    for a in args.alert_day:
-        who, _, d = a.partition(":")
-        try:
-            alert_days.setdefault(who, set()).add(str(pd.Timestamp(d).date()))
-        except ValueError:
-            ap.error(f"--alert-day '{a}': 작업자:YYYY-MM-DD 꼴이어야 함")
+    alert_days = parse_alert_days(ap, args.alert_day)
     reference = None
     if args.reference:   # CSV 를 읽기 전에 검사한다 (PR #79 리뷰)
         try:
@@ -175,6 +197,7 @@ def main(argv: list[str] | None = None) -> int:
         path = out / f"{pid or who}_{date}_휴식요약.csv"
         ev.to_csv(path, index=False, encoding="utf-8-sig")
         print(f"  저장: {path}")
+    warn_unused_alert_days(alert_days, work_days)
     if days:
         path = out / "근무일.csv"
         pd.DataFrame(days, columns=["participant", "date", *DAY_COLUMNS]).to_csv(path, index=False, encoding="utf-8-sig")

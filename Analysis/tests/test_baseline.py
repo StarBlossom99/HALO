@@ -64,7 +64,7 @@ def test_usual_and_slot_delta():
     assert bl.usual["frac_1min"] == pytest.approx((0.6 * 5 + 0.4 * 4) / 9)
     assert bl.usual["frac_1min"] + bl.delta[AM]["frac_1min"] == pytest.approx(0.6)
     assert bl.usual["frac_1min"] + bl.delta[PM]["frac_1min"] == pytest.approx(0.4)
-    assert bl.slot_n == {AM: 4, PM: 4} and POST_LUNCH not in bl.delta   # 휴식 1개뿐인 칸은 δ 없음
+    assert bl.slot_n == {AM: 4, PM: 4, POST_LUNCH: 1} and POST_LUNCH not in bl.delta   # 휴식 1개뿐인 칸은 δ 없음 (개수는 남김)
     assert expected(bl, POST_LUNCH, 60) is None
     assert expected(bl, PM, 60)["frac_1min"] == pytest.approx(0.4)
     assert bl.beta == {}   # 부하가 모두 같으면 β 없음
@@ -177,3 +177,78 @@ def test_cli_learns_after_shift_and_judges_next_days(tmp_path, capsys):
     assert list(ev[3]["verdict"]) == [NORMAL, NORMAL]   # 3일치(칸마다 3개)로 학습한 뒤
     assert (out / "개인기준선").is_dir() and len(list((out / "개인기준선").glob("*.yaml"))) == 1
     assert "개인 기준선 학습 (근무 종료 뒤)" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- PR #87 리뷰 재현
+
+def test_beta_not_switched_on_by_rests_outside_fitted_slots():
+    # 1번: AM 휴식 12개는 부하가 거의 같고(60 ± 0.3), 부하가 크게 다른 PM 휴식 2개는 δ 를 만들지 않는 칸.
+    # β 를 구하는 휴식(AM)의 부하 SD 가 5 미만이므로 β 를 켜지 않아야 한다 (전에는 켜져 기대 값 1.68)
+    rng = np.random.default_rng(0)
+    d = days(14)
+    rows = [rest(x, AM, frac_1min=0.6 + rng.normal(0, 0.05), load=60 + rng.normal(0, 0.3)) for x in d[:12]]
+    rows += [rest(d[12], PM, load=20.0), rest(d[13], PM, load=100.0)]
+    bl = learn_baseline(history(rows), d, settings=BaselineSettings(min_rests=12))
+    assert bl.beta == {} and np.isnan(bl.load_mean)
+    assert expected(bl, AM, 70)["frac_1min"] == pytest.approx(np.mean([r["frac_1min"] for r in rows[:12]]))
+
+
+def test_slot_rest_count_is_per_metric():
+    # 3번: AM 휴식 4개 중 frac_1min 값이 있는 휴식은 1개뿐 → AM 의 frac_1min 칸 값을 만들지 않는다
+    d = days(4)
+    rows = [rest(d[0], AM, frac_1min=0.9)] + [rest(x, AM, frac_1min=np.nan) for x in d[1:]]
+    bl = learn_baseline(history(rows), d, settings=BaselineSettings(min_rests=4))
+    e = expected(bl, AM, 60)
+    assert "frac_1min" not in e and "rmssd_ratio" in e
+    out = judge_personal(pd.DataFrame([rest(d[0], AM, frac_1min=0.65)]), bl, RecoverySettings())
+    assert out["verdict"][0] == NORMAL   # 전에는 0.9 하나와 비교해 −28% 로 후보
+
+
+def test_slot_rest_count_with_beta_drops_rests_without_load():
+    # 3번(β): 부하가 다양한 AM 휴식 12개 중 출발 %HRR 이 있는 휴식은 PM 2개뿐이면, PM 칸 값은 만들지 않는다
+    d = days(14)
+    loads = np.linspace(40, 80, 12)
+    rows = [rest(x, AM, frac_1min=0.4 + 0.005 * (h - 60), load=h) for x, h in zip(d[:12], loads)]
+    rows += [rest(d[12], PM, frac_1min=0.3, load=np.nan), rest(d[13], PM, frac_1min=0.3, load=np.nan),
+             rest(d[13], PM, frac_1min=0.3, load=50.0)]
+    bl = learn_baseline(history(rows), d, settings=BaselineSettings(min_rests=10))
+    assert bl.beta["frac_1min"] == pytest.approx(0.005)
+    assert PM not in bl.delta   # 부하가 있는 PM 휴식은 1개뿐
+
+
+def test_no_slot_value_note_counts_rests():
+    # 4번: 학습 휴식 2개인 칸의 '칸 값 없음' 메모가 0개가 아니라 2개
+    d = days(4)
+    bl = learn_baseline(history([rest(x, AM) for x in d] + [rest(d[0], PM), rest(d[1], PM)]), d,
+                        settings=BaselineSettings(min_rests=4))
+    out = judge_personal(pd.DataFrame([rest(d[2], PM)]), bl, RecoverySettings())
+    assert "이 시간대(PM) 개인 기준값 없음 (학습 휴식 2개)" in out["notes"][0]
+
+
+def test_yaml_keeps_small_covariance_precise():
+    # 5번: 1e-5 크기 공분산이 소수 6자리 반올림으로 틀어지지 않는다
+    d, ev = _noisy(20)
+    bl = learn_baseline(ev, d, settings=BaselineSettings(min_rests=12))
+    bl.cov = [[1.234567e-5, 2.5e-6, 0.0], [2.5e-6, 4.4e-3, 1e-7], [0.0, 1e-7, 9.87654321e-6]]
+    cov = bl.to_dict()["cov"]
+    assert np.allclose(cov, bl.cov, rtol=1e-9, atol=0)
+
+
+@pytest.mark.parametrize("bad", ["2026-11-12", "P1:11/12", "P1:2026-13-01", "P1:2026-11-12x", ":2026-11-12"])
+def test_cli_rejects_bad_alert_day(bad, tmp_path):
+    # 2번: 꼴이 틀린 --alert-day 는 CSV 를 읽기 전에 멈춘다
+    from recovery_events import main
+    with pytest.raises(SystemExit) as e:
+        main([str(tmp_path), "--alert-day", bad])
+    assert e.value.code == 2
+
+
+def test_cli_warns_unknown_alert_day_worker(tmp_path, capsys):
+    from recovery_events import main
+    (tmp_path / "in").mkdir()
+    make_csv(tmp_path / "in" / "d0.csv", day="2026-11-10", starts=("09:00:00",))
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"reports_dir: {tmp_path / 'r'}\n", encoding="utf-8")
+    assert main([str(tmp_path / "in"), "--config", str(cfg), "--out", str(tmp_path / "o"), "--no-iforest",
+                 "--alert-day", "NOBODY:2026-11-10"]) == 0
+    assert "--alert-day 작업자 'NOBODY' 가 데이터에 없음" in capsys.readouterr().out
