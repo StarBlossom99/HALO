@@ -413,6 +413,40 @@ class ShiftPage {
 }
 
 /// 관리자 API 호출 모음. 응답 봉투와 토큰 갱신은 [ApiClient]가 처리한다.
+/// 날짜만 yyyy-MM-dd로(시간표 API의 날짜).
+String ymdDate(DateTime date) =>
+    '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+
+/// 관리자 근무 시간표 한 행(서버 ScheduleService.ManagerScheduleView). [zoneId]가 null이면 전체 값이다.
+class ManagerSchedule {
+  const ManagerSchedule({
+    required this.workDate,
+    this.zoneId,
+    required this.workMinutes,
+    required this.breakMinutes,
+    this.createdByName,
+  });
+
+  factory ManagerSchedule.fromJson(Map<String, dynamic> json) {
+    final parts = (json['workDate'] as String).split('-').map(int.parse).toList();
+    return ManagerSchedule(
+      workDate: DateTime(parts[0], parts[1], parts[2]),
+      zoneId: (json['zoneId'] as num?)?.toInt(),
+      workMinutes: (json['workMinutes'] as num).toInt(),
+      breakMinutes: (json['breakMinutes'] as num).toInt(),
+      createdByName: json['createdByName'] as String?,
+    );
+  }
+
+  final DateTime workDate;
+  final int? zoneId;
+  final int workMinutes;
+  final int breakMinutes;
+
+  /// 입력한 관리자 이름.
+  final String? createdByName;
+}
+
 class ManagerApi {
   ManagerApi._();
 
@@ -527,6 +561,22 @@ class ManagerApi {
           'active': ?active,
         },
         (data) => Zone.fromJson(data as Map<String, dynamic>),
+      );
+
+  /// 근무 시간표 조회(V9, 2026-11-17 시안 v8 '시간표' 탭): [from]~[to] 날짜의 날짜·구역별 최신 값. [zoneId]를 주면 그 구역 값과
+  /// 전체 값만 온다(서버 `GET /api/manager/schedules`).
+  Future<List<ManagerSchedule>> schedules({required DateTime from, required DateTime to, int? zoneId}) => _client.get(
+        '/api/manager/schedules${_query({'from': ymdDate(from), 'to': ymdDate(to), 'zoneId': zoneId})}',
+        (data) => _list(data).map(ManagerSchedule.fromJson).toList(),
+      );
+
+  /// 근무 시간표 입력: [date]의 [zoneId] 구역(null이면 전체)에 작업 [workMinutes]분·휴식 [breakMinutes]분을 남긴다.
+  /// 오늘·앞으로의 날짜만, 작업 30~110분(10분 단위)·휴식 10~30분이다(서버 `PUT /api/manager/schedules/{date}`).
+  Future<ManagerSchedule> putSchedule(DateTime date, {int? zoneId, required int workMinutes, required int breakMinutes}) =>
+      _client.put(
+        '/api/manager/schedules/${ymdDate(date)}',
+        {'zoneId': zoneId, 'workMinutes': workMinutes, 'breakMinutes': breakMinutes},
+        (data) => ManagerSchedule.fromJson(data as Map<String, dynamic>),
       );
 
   /// 담당 구역을 바꾼다. null이면 담당 구역 없음(처음부터 전체)이다.

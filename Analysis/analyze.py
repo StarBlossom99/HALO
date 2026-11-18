@@ -165,7 +165,12 @@ def main(argv=None) -> int:
         print("  블록:")
         for blk in blocks:
             memo = f"  메모: {', '.join(blk.memos)}" if blk.memos else ""
-            print(f"    {blk.start:%H:%M:%S}–{blk.end:%H:%M:%S} {blk.label} ({int(blk.duration_s)}초){memo}")
+            # 끝은 마지막 라벨 줄 시각. 라벨을 끈 뒤 다음 블록까지 1분 넘게 비면 그 길이를 따로 적는다 (11-18: 오전 기준선 뒤
+            # 라벨을 껐는데 끝을 다음 블록 시작으로 찍어 15:15까지 이어진 것처럼 보였음)
+            on_s = (blk.last_row - blk.start).total_seconds()
+            off_s = (blk.end - blk.last_row).total_seconds()
+            off = f" · 뒤로 라벨 없음 {off_s / 60:.0f}분" if off_s > 60 else ""
+            print(f"    {blk.start:%H:%M:%S}–{blk.last_row:%H:%M:%S} {blk.label} ({int(on_s)}초{off}){memo}")
 
         seg = segment_summary(rows, beats, blocks, cfg)
         safe_who = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in who)
