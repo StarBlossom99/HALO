@@ -248,6 +248,8 @@ class MainActivity : FlutterActivity() {
                         runOnUiThread { result.success(it) }
                     }
                     // 근무 시작 설문의 구역 목록 캐시(7단계). 서버에 닿지 못해도 설문 블록을 보여 주려고 마지막으로 받은 목록(JSON)을 둔다.
+                    // 화면에 보일 시간표(시안 v8 홈의 회복 리듬 바, 2026-11-17). 저장된 값만 읽는다.
+                    "shiftPlan" -> result.success(ShiftSchedule.viewMap(applicationContext))
                     "zoneCache" -> result.success(
                         getSharedPreferences(ZONE_CACHE_PREFS, MODE_PRIVATE).getString(ZONE_CACHE_KEY, null),
                     )

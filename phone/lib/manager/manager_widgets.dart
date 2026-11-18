@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../common/api/api_client.dart';
 import '../common/theme/app_colors.dart';
-import '../common/theme/app_text_styles.dart';
+import '../common/ui/ss.dart';
+import 'alert_detail_screen.dart';
 import 'manager_api.dart';
 import 'manager_controller.dart';
 
-// 관리자 화면 여러 곳에서 같이 쓰는 표시 도구: 시각·기간 문구, 상태 배지, 지금 보는 구역 막대, 빈 화면·오류 문구.
+// 관리자 화면 여러 곳에서 같이 쓰는 표시 도구(2026-11-17 시안 v8): 시각·기간 문구, 상태 알약, 구역 칩 줄, 알림 한 줄, 오류 상자.
 
 String _two(int value) => value.toString().padLeft(2, '0');
 
@@ -33,107 +35,169 @@ String durationKo(int seconds) {
   return rest == 0 ? '${minutes ~/ 60}시간' : '${minutes ~/ 60}시간 $rest분';
 }
 
-/// 작은 색 배지. 상태·처리 단계·긴급 표시에 쓴다.
-class Pill extends StatelessWidget {
-  const Pill(this.text, {super.key, required this.color, this.onColor});
-
-  final String text;
-  final Color color;
-  final Color? onColor;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(999)),
-      child: Text(text, style: AppTextStyles.labelSm.copyWith(color: onColor ?? AppColors.surface)),
-    );
-  }
+/// '방금', 'N분 전', 'N시간 전', 'N일 전'(시안 ago).
+String ago(DateTime time) {
+  final seconds = DateTime.now().difference(time).inSeconds;
+  if (seconds < 60) return '방금';
+  final minutes = seconds ~/ 60;
+  if (minutes < 60) return '$minutes분 전';
+  final hours = minutes ~/ 60;
+  if (hours < 24) return '$hours시간 전';
+  return '${hours ~/ 24}일 전';
 }
 
-/// 작업자 상태 배지(정상·경고).
-Pill statusPill(bool warning) =>
-    warning ? const Pill('경고', color: AppColors.error) : const Pill('정상', color: AppColors.primary);
+/// 작업자 상태 알약(정상·경고). SOS가 열려 있으면 빨간 경고다. 시안의 '기기 확인' 상태는 팀 결정 전이라 쓰지 않는다.
+SsPill statusPill(WorkerSummary worker, {bool small = false}) {
+  if (!worker.warning) return SsPill('정상', tone: SsTone.ok, small: small);
+  final sos = worker.reasons.contains(Reason.sos);
+  return SsPill(sos ? 'SOS' : '경고', tone: sos ? SsTone.sos : SsTone.warn, small: small);
+}
 
-/// 알림 처리 단계 배지(확인 필요 / 대응 중 / 대응 완료 / 작업자 취소).
-Pill alertStatePill(AlertState state) => switch (state) {
-  AlertState.open => Pill(state.label, color: AppColors.error),
-  AlertState.acknowledged => Pill(state.label, color: AppColors.secondary),
-  AlertState.resolved || AlertState.autoCleared || AlertState.cancelled => Pill(state.label, color: AppColors.outline),
-};
-
-/// 화면 위의 '지금 보는 구역' 막대. 누르면 담당 구역·전체·다른 구역 중에서 고른다(step-plan 7단계).
-class ZoneScopeBar extends StatelessWidget {
-  const ZoneScopeBar({super.key});
-
-  /// 구역 고르기 시트. 담당 구역, 전체, 사용 중인 다른 구역 순으로 보인다.
-  Future<void> _pick(BuildContext context) async {
-    final controller = ManagerController.instance;
-    final managed = controller.managedZoneId;
-    // 고른 값을 감싸서 '전체(null)'와 '닫음(시트가 null 반환)'을 구분한다.
-    final picked = await showModalBottomSheet<({int? zoneId})>(
-      context: context,
-      backgroundColor: AppColors.surfaceContainer,
-      builder: (sheetContext) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            const ListTile(title: Text('볼 구역', style: AppTextStyles.headlineSm)),
-            if (managed != null)
-              ListTile(
-                leading: const Icon(Icons.star_outline),
-                title: Text('담당 구역 · ${controller.zoneName(managed) ?? '구역 $managed'}'),
-                onTap: () => Navigator.of(sheetContext).pop((zoneId: managed)),
-              ),
-            ListTile(
-              leading: const Icon(Icons.public),
-              title: const Text('전체 구역'),
-              onTap: () => Navigator.of(sheetContext).pop((zoneId: null)),
-            ),
-            for (final zone in controller.activeZones)
-              if (zone.id != managed)
-                ListTile(
-                  leading: const Icon(Icons.place_outlined),
-                  title: Text(zone.name),
-                  onTap: () => Navigator.of(sheetContext).pop((zoneId: zone.id)),
-                ),
-          ],
-        ),
-      ),
+/// 알림 처리 단계 알약(시안 ASTAT: 확인 필요 주황, 대응 중 파랑, 대응 완료 초록, 자동 해제·작업자 취소 회색).
+SsPill alertStatePill(AlertState state, {bool small = false}) => SsPill(
+      state.label,
+      small: small,
+      tone: switch (state) {
+        AlertState.open => SsTone.warn,
+        AlertState.acknowledged => SsTone.brand,
+        AlertState.resolved => SsTone.ok,
+        AlertState.autoCleared || AlertState.cancelled => SsTone.mute,
+      },
     );
-    if (picked != null) await controller.setScope(picked.zoneId);
-  }
+
+/// 사유 아이콘(시안 REASON.ico).
+IconData reasonIcon(String code) => switch (code) {
+      'SOS' => Icons.warning_amber_rounded,
+      'VITAL_ANOMALY' => Icons.favorite_border,
+      'LOW_BATTERY' => Icons.battery_alert_outlined,
+      'OFF_WRIST' => Icons.watch_off_outlined,
+      'WATCH_DISCONNECTED' => Icons.link_off,
+      'PHONE_OFFLINE' => Icons.phonelink_erase_outlined,
+      _ => Icons.monitor_heart_outlined,
+    };
+
+/// 구역 칩 줄(시안 zoneChips). '전체 구역'과 사용 중인 구역, 담당 구역 앞에는 '담당 · '을 붙인다. 고르면 지금 보는 구역이 바뀐다.
+class ZoneChips extends StatelessWidget {
+  const ZoneChips({super.key});
 
   @override
   Widget build(BuildContext context) {
     final controller = ManagerController.instance;
     return ListenableBuilder(
       listenable: controller,
-      builder: (context, _) => Material(
-        color: AppColors.surfaceContainerLow,
-        child: InkWell(
-          onTap: () => _pick(context),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            child: Row(
-              children: [
-                const Icon(Icons.place_outlined, size: 18, color: AppColors.primary),
-                const SizedBox(width: 8),
-                Expanded(child: Text(controller.scopeLabel, style: AppTextStyles.bodyMd)),
-                if (controller.loading)
-                  const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                else
-                  const Icon(Icons.expand_more, size: 20),
-              ],
-            ),
-          ),
-        ),
-      ),
+      builder: (context, _) {
+        final managed = controller.managedZoneId;
+        final items = <int?>[null, for (final zone in controller.activeZones) zone.id];
+        return SsChips<int?>(
+          items: items,
+          selected: controller.scopeZoneId,
+          label: (id) => id == null
+              ? '전체 구역'
+              : '${id == managed ? '담당 · ' : ''}${controller.zoneName(id) ?? '구역 $id'}',
+          onSelect: controller.setScope,
+        );
+      },
     );
   }
 }
 
-/// 새로고침이 실패했을 때 목록 위에 보이는 한 줄. 앞 값은 그대로 보인다.
+/// 알림 한 줄(시안 alertRow). 왼쪽에 사유·작업자, 오른쪽에 처리 단계·지난 시간.
+/// [swipe]면 '확인 필요' 알림을 왼쪽으로 밀어 바로 확인할 수 있다(시안 bindSwipe, 2026-11-17).
+class AlertRow extends StatelessWidget {
+  const AlertRow({super.key, required this.alert, this.swipe = true, this.onChanged});
+
+  final AlertItem alert;
+  final bool swipe;
+
+  /// 상세에서 돌아오거나 밀어서 확인한 뒤 부른다(목록 다시 읽기).
+  final VoidCallback? onChanged;
+
+  /// 밀어서 확인. 실패하면(다른 관리자가 먼저 처리 등) 이유를 알린다. 줄은 지우지 않고 다시 읽는다.
+  Future<bool> _ack(BuildContext context) async {
+    try {
+      await ManagerApi.instance.updateAlert(alert.id, AlertState.acknowledged);
+      if (context.mounted) ssToast(context, '${alert.workerName} · ${alert.message} 확인했어요');
+    } on ApiException catch (e) {
+      if (context.mounted) ssToast(context, e.message);
+    }
+    await ManagerController.instance.refresh();
+    onChanged?.call();
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final row = InkWell(
+      onTap: () async {
+        await openAlertDetail(context, alert);
+        onChanged?.call();
+      },
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SsAvatar(
+              icon: reasonIcon(alert.reasonCode),
+              tone: alert.state.isClosed ? SsTone.mute : (alert.urgent ? SsTone.sos : SsTone.warn),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(alert.message,
+                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: AppColors.ink)),
+                  const SizedBox(height: 2),
+                  Text(alert.workerName,
+                      style: TextStyle(
+                          fontSize: 16.5, fontWeight: FontWeight.w800, letterSpacing: -0.33, color: AppColors.ink)),
+                  if (alert.resolution != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Text(alert.resolution!.label, style: TextStyle(fontSize: 11, color: AppColors.sub)),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                alertStatePill(alert.state, small: true),
+                const SizedBox(height: 6),
+                Text(ago(alert.receivedAt), style: TextStyle(fontSize: 11, color: AppColors.sub)),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!swipe || alert.state != AlertState.open) return row;
+    return Dismissible(
+      key: ValueKey('alert-${alert.id}-${alert.state.code}'),
+      direction: DismissDirection.endToStart,
+      confirmDismiss: (_) => _ack(context),
+      // 시안 .swipe .under: 초록 바탕 오른쪽에 '확인'.
+      background: Container(
+        color: AppColors.ok,
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.only(right: 22),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.check, size: 16, color: AppColors.onStrong),
+            SizedBox(width: 6),
+            Text('확인', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.onStrong)),
+          ],
+        ),
+      ),
+      child: row,
+    );
+  }
+}
+
+/// 서버에 닿지 못했을 때 목록 위 상자(시안 stateGate의 .err). 앞 값은 그대로 보인다.
 class ErrorBanner extends StatelessWidget {
   const ErrorBanner(this.message, {super.key});
 
@@ -141,94 +205,15 @@ class ErrorBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      color: AppColors.errorContainer,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Text('새로고침 실패: $message', style: AppTextStyles.bodyMd.copyWith(color: AppColors.onErrorContainer)),
-    );
-  }
-}
-
-/// 목록이 비었을 때의 안내. 당겨서 새로고침이 되도록 스크롤 가능한 영역 안에 둔다.
-class EmptyNote extends StatelessWidget {
-  const EmptyNote(this.text, {super.key});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 48),
-      child: Center(
-        child: Text(text, style: AppTextStyles.bodyMd.copyWith(color: AppColors.onSurfaceVariant)),
-      ),
-    );
-  }
-}
-
-/// 카드 모양 묶음. 현황·상세 화면의 구역 나눔에 쓴다.
-class SectionCard extends StatelessWidget {
-  const SectionCard({super.key, required this.title, required this.child, this.trailing});
-
-  final String title;
-  final Widget child;
-  final Widget? trailing;
-
-  @override
-  Widget build(BuildContext context) {
-    // 안에 ListTile이 들어가므로 누를 때 물결이 보이게 Material로 칠한다.
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Material(
-        color: AppColors.surfaceContainer,
-        borderRadius: BorderRadius.circular(16),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(title, style: AppTextStyles.bodyLg.copyWith(fontWeight: FontWeight.w600)),
-                  ),
-                  ?trailing,
-                ],
-              ),
-              const SizedBox(height: 12),
-              child,
-            ],
-          ),
+    return SsAlertBox(
+      icon: Icons.link_off,
+      child: Text.rich(
+        TextSpan(
+          text: '서버에 연결할 수 없어요.\n',
+          children: [
+            TextSpan(text: '마지막으로 받은 내용을 보여 드려요 · $message', style: const TextStyle(fontWeight: FontWeight.w500)),
+          ],
         ),
-      ),
-    );
-  }
-}
-
-/// 이름 - 값 한 줄. 상세 화면에서 쓴다.
-class InfoRow extends StatelessWidget {
-  const InfoRow(this.label, this.value, {super.key, this.valueColor});
-
-  final String label;
-  final String value;
-  final Color? valueColor;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 110,
-            child: Text(label, style: AppTextStyles.bodyMd.copyWith(color: AppColors.onSurfaceVariant)),
-          ),
-          Expanded(
-            child: Text(value, style: AppTextStyles.bodyMd.copyWith(color: valueColor)),
-          ),
-        ],
       ),
     );
   }

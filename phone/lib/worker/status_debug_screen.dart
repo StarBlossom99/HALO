@@ -35,14 +35,15 @@ class StatusDebugScreen extends StatelessWidget {
           final state = controller.state;
           final open = {for (final r in state.reasons) r.code: r};
           return ListView(
-            padding: const EdgeInsets.all(16),
+            // 마지막 줄이 시스템 내비게이션 바(홈 버튼 줄)에 가려지지 않게 그 높이만큼 더 띄운다.
+            padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.viewPaddingOf(context).bottom),
             children: [
               Text('근무 단계: ${state.phase.label}', style: AppTextStyles.bodyLg),
               Text('상태: ${state.warning ? 'WARNING' : 'NORMAL'}', style: AppTextStyles.bodyLg),
               Text('보내지 못한 보고: ${state.outboxPending}건', style: AppTextStyles.bodyLg),
               Text('마지막 전송: ${state.lastSend ?? '-'}', style: AppTextStyles.bodyMd),
               const Divider(height: 32),
-              const Text('사유 강제 열기·닫기', style: AppTextStyles.headlineSm),
+              Text('사유 강제 열기·닫기', style: AppTextStyles.headlineSm),
               const Text('강제로 연 사유는 규칙이 닫지 않습니다. 근무 종료 때는 미착용·연결 끊김이 닫힙니다.'),
               // SOS는 강제로 열고 닫지 않는다(9단계). 취소 표시 없이 닫혀 관리자 알림이 열린 채 남기 때문이다. SOS 버튼으로 시험한다.
               for (final entry in reasonLabels.entries.where((e) => e.key != 'SOS'))
@@ -58,7 +59,7 @@ class StatusDebugScreen extends StatelessWidget {
               const Divider(height: 32),
               const _AnomalyAlertsSection(),
               const Divider(height: 32),
-              const Text('최근 24시간 근무 기록', style: AppTextStyles.headlineSm),
+              Text('최근 24시간 근무 기록', style: AppTextStyles.headlineSm),
               if (state.workEvents.isEmpty) const Text('기록 없음'),
               for (final event in state.workEvents.reversed) Text('${_clock(event.at)}  ${event.type}'),
             ],
@@ -126,7 +127,7 @@ class _AnomalyAlertsSectionState extends State<_AnomalyAlertsSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('생체 이상 10초 취소 (11단계)', style: AppTextStyles.headlineSm),
+        Text('생체 이상 10초 취소 (11단계)', style: AppTextStyles.headlineSm),
         const Text('근무 중에만 만들 수 있습니다. 취소하면 3분 동안 다시 알리지 않습니다(쿨다운).'),
         SwitchListTile(
           title: const Text('쿨다운 무시 (반복 시험)'),

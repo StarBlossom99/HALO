@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../api/api_client.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text_styles.dart';
+import '../ui/ss.dart';
 import '../watch/watch_link.dart';
 import 'account_setup.dart';
 import 'auth_service.dart';
@@ -92,65 +93,85 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // 시안 v8 wLogin: 로고, 큰 안내 제목, 입력 칸 두 개, 오류 상자, 로그인 버튼, 아래 안내.
     return Scaffold(
+      backgroundColor: AppColors.bg,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.fromLTRB(ssPad, 40, ssPad, 24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
-              child: Container(
-                padding: const EdgeInsets.all(24),
-                decoration: BoxDecoration(
-                  color: AppColors.surfaceContainer,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppColors.surfaceContainerHighest),
-                ),
+              child: AutofillGroup(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text('SAFE SHIFT', textAlign: TextAlign.center, style: AppTextStyles.headlineMd),
-                    const SizedBox(height: 32),
-                    _LabeledField(
-                      label: '아이디',
-                      controller: _loginIdController,
-                      icon: Icons.badge_outlined,
-                    ),
-                    const SizedBox(height: 16),
-                    _LabeledField(
-                      label: '비밀번호',
-                      controller: _passwordController,
-                      icon: Icons.lock_outline,
-                      obscureText: _obscurePassword,
-                      trailing: IconButton(
-                        tooltip: _obscurePassword ? '비밀번호 보기' : '비밀번호 숨기기',
-                        icon: Icon(
-                          _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
-                          color: AppColors.outline,
-                          size: 20,
+                    // .logo: 파란 방패 칸 + SAFE SHIFT.
+                    Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(color: AppColors.brand, borderRadius: BorderRadius.circular(14)),
+                          child: Icon(Icons.verified_user_outlined, color: AppColors.brandInk, size: 26),
                         ),
-                        onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                        const SizedBox(width: 10),
+                        Text(
+                          'SAFE SHIFT',
+                          style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: -0.44, color: AppColors.ink),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 28),
+                    Text('안전한 근무를 위해\n로그인해 주세요', style: AppTextStyles.display),
+                    const SizedBox(height: 8),
+                    Text('계정은 회사에서 미리 만들어 드려요.', style: AppTextStyles.caption),
+                    const SizedBox(height: 28),
+                    TextField(
+                      controller: _loginIdController,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      autofillHints: const [AutofillHints.username],
+                      style: const TextStyle(fontSize: 16),
+                      decoration: const InputDecoration(hintText: '아이디'),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _passwordController,
+                      obscureText: _obscurePassword,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      autofillHints: const [AutofillHints.password],
+                      onSubmitted: (_) => _submitting ? null : _login(),
+                      style: const TextStyle(fontSize: 16),
+                      decoration: InputDecoration(
+                        hintText: '비밀번호',
+                        suffixIcon: IconButton(
+                          tooltip: _obscurePassword ? '비밀번호 보기' : '비밀번호 숨기기',
+                          icon: Icon(
+                            _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                            color: AppColors.sub,
+                            size: 22,
+                          ),
+                          onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                        ),
                       ),
                     ),
-                    if (_error != null) ...[
-                      const SizedBox(height: 16),
-                      Text(_error!, style: AppTextStyles.bodyMd.copyWith(color: AppColors.error)),
-                    ],
-                    const SizedBox(height: 24),
-                    FilledButton(
-                      onPressed: _submitting ? null : _login,
-                      style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    if (_error != null)
+                      Container(
+                        margin: const EdgeInsets.only(top: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        decoration: BoxDecoration(color: AppColors.sosBg, borderRadius: BorderRadius.circular(12)),
+                        child: Text(_error!, style: TextStyle(fontSize: 13, height: 1.5, color: AppColors.sosInk)),
                       ),
-                      child: _submitting
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Text('로그인'),
+                    const SizedBox(height: 16),
+                    SsButton('로그인', busy: _submitting, onPressed: _login),
+                    const SizedBox(height: 18),
+                    Text(
+                      '비밀번호를 잊었다면 관리자에게 문의하세요',
+                      textAlign: TextAlign.center,
+                      style: AppTextStyles.caption,
                     ),
                   ],
                 ),
@@ -159,51 +180,6 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// 위에 이름표가 붙은 입력칸.
-class _LabeledField extends StatelessWidget {
-  const _LabeledField({
-    required this.label,
-    required this.controller,
-    required this.icon,
-    this.obscureText = false,
-    this.trailing,
-  });
-
-  final String label;
-  final TextEditingController controller;
-  final IconData icon;
-  final bool obscureText;
-
-  /// 입력칸 오른쪽 버튼.
-  final Widget? trailing;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: AppTextStyles.labelSm),
-        const SizedBox(height: 6),
-        TextField(
-          controller: controller,
-          obscureText: obscureText,
-          autocorrect: false,
-          enableSuggestions: false,
-          style: AppTextStyles.bodyMd,
-          decoration: InputDecoration(
-            prefixIcon: Icon(icon, color: AppColors.outline, size: 20),
-            suffixIcon: trailing,
-            filled: true,
-            fillColor: AppColors.surfaceContainerLow,
-            contentPadding: const EdgeInsets.symmetric(vertical: 14),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-          ),
-        ),
-      ],
     );
   }
 }
