@@ -24,7 +24,10 @@ IBI 필터·가속도 SD 는 회복 지표 분석(resilience)과 같은 함수·
   feature_set    STATIC(정지) / MOVING(가벼움·활동)
   temp_mean, temp_n  피부 온도(temp_object, temp_status 0) 평균과 개수. 105/15 에서는 약 2분에 한 번 들어와
                  절반쯤의 분이 빈칸이다 (앞 값으로 채우지 않음). 기록만 하고 판정·usable 에 쓰지 않는다
-  measured_s     그 분 안에서 PPG 줄이 들어온 초 수 (측정 휴식 15초·끊김을 가린다)
+  measured_s     그 분 안에서 가속도 줄(acc_x·acc_y·acc_z 중 하나라도 값)이 들어온 초 수 (측정 휴식 15초·끊김을 가린다).
+                 PPG 줄로 세지 않는 이유: 새 앱은 작업·휴식 후반·점심(105/15)에 PPG 센서는 켜되 원시 PPG 를 보내지 않고
+                 (폰 DayPlan.kt rawPpg=false), SpO2 구간에는 PPG 를 끈다. 가속도는 워치가 측정하는 모든 구간에 오고 15초
+                 쉼에는 센서가 모두 꺼져 빠진다. 기존 앱에서 쉼 동안 가속도를 남긴 데이터(rest_keep=acc, Watch6)는 쉼도 센다
   label          구간에서 가장 많은 label_block (참고용, 판정에 쓰지 않음)
   reason         분석 제외 사유(';' 구분). 빈 문자열이면 사용 가능
                    no_data    그 분에 센서 줄(가속도·PPG·HR·피부 온도)이 하나도 없음 (연결 끊김·배터리 같은 부가 줄만 옴). 다른 사유는 안 붙임
@@ -170,9 +173,11 @@ def window_features(rows: pd.DataFrame, ibi_cfg: dict, accel_cfg: dict,
     ok_temp = temp_obj.notna() & temp_st.eq(st.temp_ok_status)
     temp_g = temp_obj[ok_temp].groupby(_floor(rows.loc[ok_temp, "t"], origin)).agg(temp_mean="mean", temp_n="count")
 
-    ppg_t = rows.loc[rows["ppg_green_status"].notna(), "t"]
-    ppg_sec = pd.Series(_floor(ppg_t, origin, 1).unique())
-    measured = ppg_sec.groupby(_floor(ppg_sec, origin)).count().rename("measured_s") if len(ppg_sec) else pd.Series(dtype=int, name="measured_s")
+    # 잰 초는 가속도 줄로 센다. 새 앱은 105/15 구간에 원시 PPG 를 보내지 않아 PPG 줄로 세면 작업 분이 0초가 된다
+    acc_cols = [c for c in ("acc_x", "acc_y", "acc_z") if c in rows]
+    acc_t = rows.loc[rows[acc_cols].notna().any(axis=1), "t"] if acc_cols else rows["t"].iloc[:0]
+    acc_sec = pd.Series(_floor(acc_t, origin, 1).unique())
+    measured = acc_sec.groupby(_floor(acc_sec, origin)).count().rename("measured_s") if len(acc_sec) else pd.Series(dtype=int, name="measured_s")
 
     row_min = _floor(rows["t"], origin)
     # 센서 줄이 있는 첫 분 ~ 마지막 분을 빠짐없이 깐다. 줄이 없는 분(연결 끊김)도 행으로 남겨 "5분 중 3분" 같은
