@@ -127,7 +127,7 @@ object WatchVitals {
     // 워치별로 아직 보내지 않은 ACK 청크 번호.
     private val pendingAcks = mutableMapOf<String, MutableList<Long>>()
 
-    // 근무 구간([DutyWindows]) 캐시. 청크마다 DB를 읽지 않으려고 [DUTY_CACHE_MS] 동안 쓴다. 근무 시작·종료 직후
+    // 근무 종료 뒤 구간([DutyWindows]) 캐시. 청크마다 DB를 읽지 않으려고 [DUTY_CACHE_MS] 동안 쓴다. 근무 시작·종료 직후
     // 몇 초 늦게 반영돼도 DutyWindows.CLOCK_SLACK_MS(1분) 여유 안이라 결과가 같다.
     private var dutyWindows: List<DutyWindows.Window> = emptyList()
     private var dutyWindowsUserId: Long? = null
@@ -424,7 +424,8 @@ object WatchVitals {
 
     /**
      * [collected]를 [rows]에 모으거나, [rows]가 없으면(청크가 아닌 메시지) 바로 저장한다.
-     * 근무 밖에서 잰 생체 신호는 저장하지 않는다([DutyWindows], 2026-11-18). 청크는 그래도 ACK되어 워치가 지운다.
+     * 근무 종료 뒤(OFF_WORK)에 잰 생체 신호는 저장하지 않는다([DutyWindows], 2026-11-18). 근무 전(BEFORE_WORK) 수집은
+     * 그대로 저장한다. 청크는 그래도 ACK되어 워치가 지운다.
      */
     private fun save(rows: MutableList<VitalsStore.Row>?, collected: List<VitalsStore.Row>) {
         val (kept, dropped) = DutyWindows.keep(collected, currentDutyWindows())
@@ -432,12 +433,15 @@ object WatchVitals {
         if (rows != null) rows += kept else if (kept.isNotEmpty()) VitalsStore.insert(appContext, kept)
     }
 
-    /** 지금 로그인한 작업자의 근무 구간. [DUTY_CACHE_MS] 동안은 캐시를 쓴다. 세션을 못 읽으면 빈 목록(모두 근무 밖)이다. */
+    /**
+     * 지금 로그인한 작업자의 근무 종료 뒤 구간. [DUTY_CACHE_MS] 동안은 캐시를 쓴다. 세션을 못 읽으면 빈 목록(거르지 않음)이지만,
+     * 그때는 [WorkerSession.accepts]가 먼저 메시지를 받지 않으므로 여기까지 오지 않는다.
+     */
     private fun currentDutyWindows(): List<DutyWindows.Window> {
         val userId = AuthSession.get(appContext).current()?.userId ?: return emptyList()
         val now = System.currentTimeMillis()
         if (userId != dutyWindowsUserId || now - dutyWindowsAt > DUTY_CACHE_MS) {
-            dutyWindows = DutyWindows.windows(StatusStore.recentWorkEvents(appContext, userId))
+            dutyWindows = DutyWindows.offWindows(StatusStore.recentWorkEvents(appContext, userId))
             dutyWindowsUserId = userId
             dutyWindowsAt = now
         }
