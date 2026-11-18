@@ -66,9 +66,12 @@ class SetWindow:
         return self.start.floor("min") <= at <= self.end
 
 
-def find_blocks(rows: pd.DataFrame, break_s: float = 60) -> list[Block]:
+def find_blocks(rows: pd.DataFrame, break_s: float = 60, data_gap_s: float = 1800) -> list[Block]:
     """라벨이 빈 줄은 건너뛰되, 빈 줄이 break_s 초 이상 이어지면(라벨을 끈 것) 같은 라벨이라도 블록을 나눈다.
-    (11-06 리허설: 오전 '안정 앉음'과 9시간 뒤 저녁 '안정 앉음'이 한 블록으로 합쳐지던 문제)"""
+    (11-06 리허설: 오전 '안정 앉음'과 9시간 뒤 저녁 '안정 앉음'이 한 블록으로 합쳐지던 문제)
+    라벨이 있는 줄 사이에 줄 자체가 data_gap_s(30분) 넘게 없어도(라벨을 켠 채 측정을 끔) 나눈다. 수·금 오전 기준선 3분을
+    잰 뒤 라벨을 끄지 않으면 오후 세트의 '안정 앉음'과 합쳐져 오전 기준선을 못 쓰기 때문이다 (11-18).
+    30분보다 짧은 끊김(11-06 사전 테스트의 연동 해제 12.5분)은 같은 블록으로 둔다"""
     if rows.empty:
         return []
     empty = rows["label_block"] == ""
@@ -79,7 +82,7 @@ def find_blocks(rows: pd.DataFrame, break_s: float = 60) -> list[Block]:
     lab = rows[~empty]
     if lab.empty:
         return []
-    brk = gap_before[~empty] >= break_s
+    brk = (gap_before[~empty] >= break_s) | (lab["t"].diff().dt.total_seconds() > data_gap_s)
     run_id = ((lab["label_block"] != lab["label_block"].shift()) | brk).cumsum()
     blocks = []
     for _, g in lab.groupby(run_id, sort=True):
@@ -187,5 +190,6 @@ def find_sets(blocks: list[Block], labels: dict, windows: dict) -> tuple[list[Se
 
     for i, blk in enumerate(blocks):
         if i not in used and blk.label in (base_l, rest_l) and blk.duration_s >= 60:
-            notes.append(f"{blk.start:%H:%M:%S} '{blk.label}' 블록({int(blk.duration_s)}초)이 어느 세트에도 속하지 않음")
+            notes.append(f"{blk.start:%H:%M:%S}–{blk.last_row:%H:%M:%S} '{blk.label}' 블록"
+                         f"({int((blk.last_row - blk.start).total_seconds())}초)이 어느 세트에도 속하지 않음")
     return sets, notes
