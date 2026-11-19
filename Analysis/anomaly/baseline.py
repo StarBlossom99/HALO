@@ -6,6 +6,8 @@
 학습에 쓰는 휴식 (training_rests)
   - 휴식 요약(recovery.py)의 판정 가능한 휴식(judgeable)만: 휴식 미확인·보류·부하 미달·근무 시작 기준선 없음·
     판정 지표 없음은 뺀다
+  - 대체 기준선(근무 시작 기준선을 못 재 앞 근무일 값으로 계산, recovery.py baseline_source)으로 계산한 휴식은 뺀다.
+    지표가 그날 실제 안정 상태가 아니라 다른 날 값에 기대기 때문이다. 학습 기간 셈(apply_learning)에서도 빠진다
   - 알림이 난 휴식(alerted '알림'), 작업자가 취소한 휴식('취소')은 뺀다 (2026-11-13). 후보(verdict '후보')도 알림이
     안 갔어도 뺀다 (폰은 중복 알림을 막아 후보인데 alerted 가 '없음'인 휴식이 생길 수 있음, PR #87 리뷰)
   - 상시 감시 알림(최소 안전선·맥박 신호 소실·SOS)이 난 날의 휴식은 모두 뺀다 (2026-11-16. 학습 기간에는 회복
@@ -80,6 +82,7 @@ GRADES = (0, 1, 2)
 class BaselineSettings:
     min_rests: int = 12            # 학습 휴식이 이보다 적으면 기준선을 만들지 않음 (RecoverySettings.learning_rests 와 같게)
     recent_days: int = 20          # 최근 20 근무일
+    fallback_days: int = 5         # 대체 기준선 = 앞 근무일 중 근무 시작 기준선을 잰 최근 5일의 중앙값 (임시값)
     anchor_days: int = 28          # 첫 4주 장기 앵커 (첫 근무일부터 달력 날짜)
     min_slot_rests: int = 3        # 칸 δ 를 만들 최소 휴식 수 (임시값)
     min_beta_rests: int = 10       # 부하 보정 β 를 넣을 최소 휴식 수 (임시값)
@@ -160,6 +163,22 @@ def window_days(work_days, st: BaselineSettings) -> set:
     return set(days[-st.recent_days:]) | {d for d in days if d < days[0] + pd.Timedelta(days=st.anchor_days)}
 
 
+def start_baseline_fallback(days: list[dict], settings: BaselineSettings | None = None) -> tuple[float, float] | None:
+    """대체 기준선 (step-plan 13단계 "근무 시작 기준선" 2번): 본인 앞 근무일들의 근무 시작 기준선 대표값.
+    days: 그날보다 앞선 근무일 정보(workday_info)를 시간 순서로. 쓰는 값은 baseline_hr·baseline_rmssd 이고, 둘 다
+    그날 실제로 잰 근무 시작 기준선이다(대체 값은 근무일 정보에 넣지 않으므로 대체의 대체는 생기지 않음).
+    HR 과 RMSSD 를 따로, 그 값을 잰 최근 fallback_days 근무일의 중앙값으로 한다. 잰 날이 하나도 없으면 None
+    (첫날 → 그날 회복 판정 보류, 3번). 개인 기준선 학습 기간과 상관없이 첫 근무일 다음 날부터 쓸 수 있다."""
+    st = settings or BaselineSettings()
+
+    def recent(k):
+        v = pd.to_numeric(pd.Series([d.get(k) for d in days], dtype=object), errors="coerce").dropna()
+        return float(v.iloc[-st.fallback_days:].median()) if len(v) else np.nan
+
+    hr, rm = recent("baseline_hr"), recent("baseline_rmssd")
+    return None if np.isnan(hr) and np.isnan(rm) else (hr, rm)
+
+
 def training_rests(history: pd.DataFrame, work_days: list, alert_days=(),
                    st: BaselineSettings | None = None) -> tuple[pd.DataFrame, dict[str, int]]:
     """학습에 쓸 휴식과 뺀 이유별 개수. history: 한 작업자의 휴식 요약을 이어 붙인 표(date 열 포함).
@@ -174,7 +193,10 @@ def training_rests(history: pd.DataFrame, work_days: list, alert_days=(),
     judgeable = ev["judgeable"].fillna(False).astype(bool)
     alerted = ev["alerted"].isin([ALERT_SENT, ALERT_CANCELLED]) | ev["verdict"].eq(CANDIDATE)
 
+    src = ev["baseline_source"].fillna("") if "baseline_source" in ev else pd.Series("근무 시작", index=ev.index)
+    substitute = ~src.isin(["근무 시작", ""])
     reasons = [("판정 못 함 (휴식 미확인·보류·부하 미달·기준선 없음)", ~judgeable),
+               ("대체 기준선으로 계산한 휴식", substitute),
                ("상시 감시 알림이 난 날", alert),
                ("후보·알림·취소된 휴식", alerted),
                ("학습 기간 밖 (최근 근무일·첫 4주 아님)", ~in_window)]
