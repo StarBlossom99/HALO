@@ -212,7 +212,7 @@ class _WatchDebugScreenState extends State<WatchDebugScreen> {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('SAFE SHIFT')),
+      appBar: AppBar(title: const Text('HALO')),
       // 10단계 알림 시험 영역이 늘어 화면을 넘을 수 있으므로 스크롤되게 한다.
       body: ListView(
         padding: const EdgeInsets.all(24),

@@ -111,7 +111,7 @@ object AlertPresenter {
         val canFullScreen = Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()
         val notification = Notification.Builder(app, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("SAFE SHIFT")
+            .setContentTitle("HALO")
             .setContentText(text)
             .setCategory(Notification.CATEGORY_ALARM)
             .setContentIntent(pending)
@@ -165,7 +165,7 @@ object AlertPresenter {
 
     /** 알림 채널을 만든다(이미 있으면 그대로). 채널 진동은 끄고 [vibrate]로 직접 울린다. */
     private fun ensureChannel(manager: NotificationManager) {
-        val channel = NotificationChannel(CHANNEL_ID, "SAFE SHIFT 알림", NotificationManager.IMPORTANCE_HIGH).apply {
+        val channel = NotificationChannel(CHANNEL_ID, "HALO 알림", NotificationManager.IMPORTANCE_HIGH).apply {
             enableVibration(false)
             setSound(null, null)
         }

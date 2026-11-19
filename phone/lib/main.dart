@@ -68,7 +68,7 @@ class _SafeShiftAppState extends State<SafeShiftApp> with WidgetsBindingObserver
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'SAFE SHIFT',
+      title: 'HALO',
       theme: AppTheme.current,
       // 스플래시 → 로그인 → 역할별 탭 순서로 이동한다.
       home: const SplashScreen(),

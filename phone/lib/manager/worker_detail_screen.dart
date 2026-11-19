@@ -148,7 +148,7 @@ class _WorkerDetailScreenState extends State<WorkerDetailScreen> {
             TextSpan(
               children: [
                 TextSpan(text: '생체 수치는 작업자 폰에만 있어요.\n', style: TextStyle(fontWeight: FontWeight.w700)),
-                TextSpan(text: 'SAFE SHIFT는 심박 같은 값을 서버로 보내지 않아요. 관리자는 상태와 알림 사유로 판단해요. 워치 값은 작업자 폰이 1분마다 보내요.'),
+                TextSpan(text: 'HALO는 심박 같은 값을 서버로 보내지 않아요. 관리자는 상태와 알림 사유로 판단해요. 워치 값은 작업자 폰이 1분마다 보내요.'),
               ],
             ),
           ),
