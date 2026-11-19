@@ -11,8 +11,14 @@ import android.content.pm.ApplicationInfo
  * 꺼진 화면은 디버그 빌드의 '화면 미리보기'([HaloPreviewActivity])에서 예시 값으로 볼 수 있다.
  */
 object HaloFeatures {
-    /** 홈의 작업자 상태 알약('정상'). 폰 → 워치 상태 경로가 필요하다. */
+    /** 홈의 작업자 상태 알약('정상'). 폰 → 워치 상태 경로가 필요하다. '근무 전'은 워치 시간표로 알아 이 스위치와 상관없이 뜬다. */
     const val STATUS_PILL = false
+
+    /**
+     * 홈의 주황 '확인 필요'(10초 확인 뒤 관리자에게 알린 다음, 추가 시안). 관리자가 확인했는지를 워치가 알아야 끌 수 있어
+     * 폰 → 워치 관리자 확인 경로가 필요하다(2026-11-19 사용자 결정: 경로가 생길 때까지 꺼 둠).
+     */
+    const val CHECK_PENDING = false
 
     /** 작업자 '내 몸의 신호' 쪽. 심박·박동 간격은 폰이 계산하므로 폰 → 워치 값 경로가 필요하다. */
     const val SIGNALS_PAGE = false

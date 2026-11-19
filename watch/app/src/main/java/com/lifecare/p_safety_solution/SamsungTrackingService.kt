@@ -489,6 +489,11 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
     // 휴식 단계에서 워치를 재우지 않으므로(sleep 없음) wake lock이 잡혀 있어 Handler 타이머가 멈추지 않는다.
 
     private var dayPlan: WatchDayPlan? = null
+        set(value) {
+            field = value
+            // 홈('근무 전' 알약)이 읽을 수 있게 같은 값을 둔다.
+            activeDayPlan = value
+        }
     private var segmentIndex = -1
 
     // 원시 PPG를 폰으로 보낼지. 하루 시간표의 기준선·휴식 창에서만 참이다. 하루 시간표가 없으면 예전처럼 늘 보낸다.
@@ -889,6 +894,23 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         @JvmStatic
         var isRunning = false
             private set
+
+        /** 지금 돌고 있는 하루 시간표(없으면 null). 홈이 '근무 전'인지 볼 때 쓴다. 서비스가 끝나면 null. */
+        @Volatile
+        @JvmStatic
+        var activeDayPlan: WatchDayPlan? = null
+            private set
+
+        /**
+         * 홈의 '근무 전' 알약을 띄울 때인지: 측정 서비스가 돌고 있고, 하루 시간표가 없거나(근무 시작 전·근무 종료 뒤)
+         * 첫 구간 전이거나 '끝' 구간이면 참. 점심은 근무 중으로 본다.
+         */
+        fun isOffDuty(now: Long = System.currentTimeMillis()): Boolean {
+            if (!isRunning) return false
+            val plan = activeDayPlan ?: return true
+            val index = plan.indexAt(now)
+            return index < 0 || plan.segments[index].name == "end"
+        }
 
         /** Brings the service back if the user wants tracking on ([TrackingPrefs]) but it isn't
          * running -- the one entry point for every recovery path (Activity open, boot, phone

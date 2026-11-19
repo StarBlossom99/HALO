@@ -21,14 +21,27 @@ import android.widget.TextView
  * 화면은 값만 받아 그리고, 메시지를 보내거나 받는 일은 각 Activity가 한다.
  */
 
+/**
+ * 작업자 홈 상태 알약(시안 Main). 같은 자리에 하나만 뜬다.
+ * - [NORMAL] '정상': 폰 → 워치 상태 경로가 필요해 아직 쓰지 않는다([HaloFeatures.STATUS_PILL]).
+ * - [OFF_DUTY] '근무 전': 근무 시작 전·근무 끝(워치의 하루 시간표로 안다, 추가 시안).
+ * - [CHECK] '확인 필요': 10초 확인 뒤 관리자에게 알린 다음. 관리자 확인을 워치가 알 경로가 없어 아직 쓰지 않는다
+ *   ([HaloFeatures.CHECK_PENDING], 추가 시안).
+ */
+enum class WorkerStatus(val label: String, val bg: Int, val fg: Int, val dot: Int) {
+    NORMAL("정상", HaloColors.OK_BG, HaloColors.OK_FG, HaloColors.OK_DOT),
+    OFF_DUTY("근무 전", HaloColors.OFF_BG, HaloColors.OFF_FG, HaloColors.OFF_DOT),
+    CHECK("확인 필요", HaloColors.WARN_PILL, HaloColors.WARN_TEXT, HaloColors.WARN),
+}
+
 /** 홈 화면에 그릴 값. null은 '아직 모름'이다. */
 data class HomeState(
     val phoneConnected: Boolean?,
     val battery: Int?,
     val charging: Boolean = false,
-    // 작업자 상태 문구('정상'). 폰 → 워치 상태 경로를 붙이기 전에는 null이라 알약을 그리지 않는다.
-    val status: String? = null,
-    // 측정을 한 번도 켜지 않은 작업자 워치면 상태 알약 대신 '측정 켜기' 버튼을 보인다.
+    // 작업자 상태 알약. null이면 그리지 않는다(근무 중인데 '정상' 경로가 아직 없을 때).
+    val status: WorkerStatus? = null,
+    // 측정(폰 연동)을 켜지 않은 워치면 홈 대신 워치 연동 화면(W00)을 보인다.
     val needsStart: Boolean = false,
     // 관리자: 확인이 필요한 알림 수. 경로를 붙이기 전에는 null이라 폰 연결 알약을 대신 보인다.
     val pendingCount: Int? = null,
@@ -44,6 +57,10 @@ class HomeView(private val kit: HaloKit, private val manager: Boolean, private v
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER
     }
+
+    // 홈 내용(HALO·시각·알약)과 워치 연동 화면. 연동 전이면 연동 화면만 보인다.
+    private lateinit var homeContent: View
+    private val pairView: View = HaloScreens(kit).pair(onStart).apply { visibility = View.GONE }
 
     init {
         setBackgroundColor(HaloColors.BLACK)
@@ -63,11 +80,13 @@ class HomeView(private val kit: HaloKit, private val manager: Boolean, private v
             fontFeatureSettings = "tnum"
         }
         val content = kit.column(6f, title, clock, pills, View(context).apply { layoutParams = LinearLayout.LayoutParams(1, s.px(6)) })
+        homeContent = content
         // 알약 줄은 시안처럼 좌우 여백(-20)을 넘어 넓게 쓸 수 있게 화면 여백을 34로 둔다.
         addView(content, LayoutParams(-1, -2, Gravity.CENTER).apply {
             leftMargin = s.px(34)
             rightMargin = s.px(34)
         })
+        addView(pairView, LayoutParams(-1, -1))
     }
 
     /** 쪽 표시 점을 붙인다. 쪽이 하나면 아무것도 그리지 않는다. */
@@ -79,10 +98,10 @@ class HomeView(private val kit: HaloKit, private val manager: Boolean, private v
     /** 알약 줄을 [state]에 맞춰 다시 그린다. */
     fun render(state: HomeState) {
         pills.removeAllViews()
-        if (state.needsStart) {
-            pills.addView(kit.button("측정 켜기", 148f, 48f, HaloColors.BLUE_BTN, HaloColors.WHITE, 17f, onStart))
-            return
-        }
+        // 연동 전이면 홈 대신 워치 연동 화면(W00)만 보인다(쪽 표시 점도 가리지 않게 홈 내용만 숨김).
+        pairView.visibility = if (state.needsStart) View.VISIBLE else View.GONE
+        homeContent.visibility = if (state.needsStart) View.GONE else View.VISIBLE
+        if (state.needsStart) return
         if (manager && state.pendingCount != null) {
             val label = if (state.pendingCount > 0) "확인 필요 ${state.pendingCount}명" else "모두 확인했어요"
             val (bg, fg, dot) = if (state.pendingCount > 0) Triple(HaloColors.WARN_PILL, HaloColors.WARN_TEXT, HaloColors.WARN)
@@ -91,7 +110,7 @@ class HomeView(private val kit: HaloKit, private val manager: Boolean, private v
             return
         }
         if (!manager && state.status != null) {
-            pills.addView(kit.pill(state.status, HaloColors.OK_BG, HaloColors.OK_FG, HaloColors.OK_DOT))
+            pills.addView(kit.pill(state.status.label, state.status.bg, state.status.fg, state.status.dot))
         }
         // 배터리 칩: 워치 자기 배터리. 충전 중이면 앞에 표시를 붙인다.
         val chip = state.battery?.let {
@@ -195,6 +214,46 @@ class HaloScreens(val kit: HaloKit) {
         if (hint != null) views += text(hint, 13f, 700, HaloColors.WARN_TEXT).mt(16f)
         screen(bg, column(0f, *views.toTypedArray()), top = 86f)
     }
+
+    /** [notice]와 같은 배치(배지·제목·설명)에 안내 줄 대신 버튼(148×44)을 둔 화면. */
+    private fun prompt(
+        iconRes: Int,
+        title: String,
+        titleSize: Float,
+        sub: String,
+        bg: Int,
+        badgeBg: Int,
+        subColor: Int,
+        button: String,
+        buttonBg: Int,
+        buttonFg: Int,
+        onClick: () -> Unit,
+    ): View = with(kit) {
+        screen(
+            bg,
+            column(
+                0f,
+                badge(iconRes, 48f, 26f, badgeBg, HaloColors.WHITE),
+                text(title, titleSize, 800, HaloColors.WHITE).mt(12f),
+                text(sub, 13f, 500, subColor, lineHeight = 1.4f).mt(8f),
+                button(button, 148f, 44f, buttonBg, buttonFg, 15f, onClick).mt(18f),
+            ),
+            top = 86f,
+            padH = 48f,
+        )
+    }
+
+    /** W00 워치 연동(작업자·관리자 공통): 처음 켤 때와 연동이 풀렸을 때. '연동 시작'은 설정에서 권한을 받고 측정을 켠다. */
+    fun pair(onStart: () -> Unit): View = prompt(
+        R.drawable.halo_ic_link, "폰과 연동해 주세요", 24f, "HALO 폰 앱을 켜 두고\n아래 버튼을 눌러 주세요",
+        HaloColors.BLACK, HaloColors.BLUE_BTN, HaloColors.CHIP_FG, "연동 시작", HaloColors.BLUE_BTN, HaloColors.WHITE, onStart,
+    )
+
+    /** W12b SOS 전송 실패: 워치와 폰 연결이 끊겨 SOS가 폰까지 가지 못했을 때. 워치 SOS를 켤 때 쓴다([HaloFeatures.WATCH_SOS]). */
+    fun sosFailed(onRetry: () -> Unit): View = prompt(
+        R.drawable.halo_ic_alert, "SOS를 보내지 못했어요", 23f, "워치와 폰 연결이 끊겼어요\n폰에서 SOS를 눌러 주세요",
+        HaloColors.SOS_BG, HaloColors.SOS_RED, HaloColors.SOS_SUB, "다시 보내기", HaloColors.WHITE, HaloColors.SOS_BTN_INK, onRetry,
+    )
 
     /** W12 SOS 전달됨(acked=false) / W13 관리자 확인(acked=true): 배지, 문구, 3단계 막대, 위치 표시. */
     fun sosStatus(acked: Boolean, withLocation: Boolean): View = with(kit) {

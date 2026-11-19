@@ -17,8 +17,10 @@ import com.google.android.gms.wearable.Wearable
  * 괄호 쪽은 [HaloFeatures]에서 켠 것만 보인다(지금은 홈 하나).
  *
  * - 홈 알약: 폰 연결(근처에 있는 폰이 있는지)과 워치 배터리. 화면이 보이는 동안 [REFRESH_MS]마다 다시 본다.
- * - 측정을 한 번도 켜지 않은 작업자 워치는 알약 대신 '측정 켜기' 버튼을 보이고, 누르면 권한을 받아 측정을 켠다
- *   ([WatchSettingsActivity]가 권한 요청과 측정 켜기·끄기를 맡는다).
+ * - 측정(폰 연동)을 켜지 않은 워치는 홈 대신 워치 연동 화면(추가 시안 W00)을 보이고, '연동 시작'을 누르면 권한을 받아
+ *   측정을 켠다([WatchSettingsActivity]가 권한 요청과 측정 켜기·끄기를 맡는다).
+ * - 작업자 홈 상태 알약: 근무 시작 전·근무 끝이면 회색 '근무 전'(워치 하루 시간표로 앎). 근무 중 '정상'과 '확인 필요'는
+ *   폰 → 워치 경로가 필요해 [HaloFeatures]로 꺼 두었다.
  * - 홈을 길게 누르면 설정(측정 상태·켜기/끄기·버전, 디버그 빌드는 화면 미리보기)으로 간다. 예전 첫 화면의
  *   '연동 시작/해제' 버튼은 시안 홈에 없어 설정으로 옮겼다(폰이 근무 시작·종료로 측정을 켜고 끈다).
  */
@@ -135,12 +137,13 @@ class MainActivity : Activity() {
                 phoneConnected = phoneConnected,
                 battery = battery,
                 charging = charging,
+                status = if (!manager && SamsungTrackingService.isOffDuty()) WorkerStatus.OFF_DUTY else null,
                 needsStart = !manager && !TrackingPrefs.isEnabled(this),
             ),
         )
     }
 
-    /** '측정 켜기': 설정 화면을 열어 권한을 받고 측정을 켠다. */
+    /** '연동 시작': 설정 화면을 열어 권한을 받고 측정을 켠다. */
     private fun startMeasuring() {
         startActivity(Intent(this, WatchSettingsActivity::class.java).putExtra(WatchSettingsActivity.EXTRA_AUTO_START, true))
     }
