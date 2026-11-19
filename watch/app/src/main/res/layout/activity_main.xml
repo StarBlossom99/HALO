@@ -55,6 +55,23 @@
         android:textSize="15sp"
         android:text="연동 시작" />
 
+    <!-- 디버그 빌드에서만 보이는 HALO 시안 화면 미리보기 버튼(WatchSettingsActivity가 보이기를 정한다). -->
+    <Button
+        android:id="@+id/preview_btn"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:minHeight="0dp"
+        android:paddingHorizontal="20dp"
+        android:paddingVertical="8dp"
+        android:background="@drawable/btn_pill_start"
+        android:stateListAnimator="@null"
+        android:textAllCaps="false"
+        android:textColor="#FFFFFF"
+        android:textSize="12sp"
+        android:text="화면 미리보기"
+        android:visibility="gone" />
+
     <!-- App version, so whoever sets up a watch can see which build is on it. -->
     <TextView
         android:id="@+id/version_text"

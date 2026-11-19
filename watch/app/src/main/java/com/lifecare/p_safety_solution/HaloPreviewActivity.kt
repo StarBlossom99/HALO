@@ -1,0 +1,113 @@
+package com.lifecare.p_safety_solution
+
+import android.app.Activity
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+
+/**
+ * HALO 워치 시안 화면 미리보기(디버그 빌드 전용, 설정 화면에서 연다).
+ *
+ * 아직 실제로 켜지 않은 화면(워치 SOS, 내 몸의 신호, 맥박 신호 약함, 관리자 목록 등)까지 시안 보드 17개를 예시 값으로 보여 준다.
+ * 목록에서 고르면 그 화면이 뜨고, 뒤로 가기를 누르면 목록으로 돌아온다. 버튼을 눌러도 폰에 아무것도 보내지 않는다.
+ * 예시 이름은 실제 사람과 겹치지 않게 '작업자1' 같은 이름을 쓴다.
+ */
+class HaloPreviewActivity : Activity() {
+    private lateinit var kit: HaloKit
+    private lateinit var screens: HaloScreens
+    private lateinit var root: FrameLayout
+    private lateinit var list: View
+    private var showingScreen = false
+
+    // 시안 보드 이름과 화면을 만드는 함수.
+    private val boards: List<Pair<String, () -> View>> by lazy {
+        listOf(
+            "작업자 · 홈" to { home(false, HomeState(true, 78, status = "정상")) },
+            "작업자 · 내 몸의 신호" to { screens.signals(SignalValues(112, 536, 33.4, 97, "10:21")) },
+            "작업자 · 나를 지키는 10초" to { Check10View(kit, true, {}, {}).apply { update("회복이 느려요", 7, 0.7f) } },
+            "작업자 · 관리자에게 알렸어요" to { screens.sentToManager {} },
+            "작업자 · SOS (누르기 전)" to { SosHoldView(kit) {}.apply { setDots(3, 2) } },
+            "작업자 · SOS 누르는 중" to { SosHoldView(kit) {}.apply { showHoldStill(0.67f) } },
+            "작업자 · SOS 전달됨" to { screens.sosStatus(acked = false, withLocation = true) },
+            "작업자 · SOS 관리자 확인" to { screens.sosStatus(acked = true, withLocation = true) },
+            "작업자 · 맥박 신호 약함" to { DeviceNoticeActivity.noticeView(screens, DeviceNotices.KIND_SIGNAL, -1)!! },
+            "작업자 · 배터리 부족" to { DeviceNoticeActivity.noticeView(screens, DeviceNotices.KIND_BATTERY, 8)!! },
+            "작업자 · 폰 연결 끊김" to { DeviceNoticeActivity.noticeView(screens, DeviceNotices.KIND_PHONE, -1)!! },
+            "관리자 · 알림 대기" to { home(true, HomeState(true, 64, pendingCount = 2)) },
+            "관리자 · 일반 알림" to { screens.managerAlert(HaloScreens.ManagerKind.NORMAL, "워치 미착용", "작업자2 · C동 출고", "방금 · 진동 알림", 0, false) {}.root },
+            "관리자 · SOS 알림" to { screens.managerAlert(HaloScreens.ManagerKind.SOS, "SOS 요청", "작업자1 · A동 상차", "위치 첨부됨 · 방금", 0, true) {}.root },
+            "관리자 · 확인함" to { screens.managerAck("작업자 폰에 알렸어요") },
+            "관리자 · 알림 목록" to {
+                screens.managerList(
+                    2,
+                    listOf(
+                        HaloScreens.ListItem(HaloScreens.Tone.SOS, "SOS", "작업자1", "A동 상차 · 방금", "확인 필요"),
+                        HaloScreens.ListItem(HaloScreens.Tone.WARN, "미착용", "작업자2", "C동 출고 · 4분 전", "확인 필요"),
+                        HaloScreens.ListItem(HaloScreens.Tone.INFO, "배터리", "작업자3", "C동 출고 · 12분 전", "대응 중"),
+                    ),
+                ).also { v -> (v as FrameLayout).addView(kit.pageDots(2, 1)) }
+            },
+            "관리자 · 다시 알림" to { screens.managerAlert(HaloScreens.ManagerKind.RENOTIFY, "폰 연결 끊김", "작업자4 · C동 출고", "7분째 확인하지 않았어요", 1, false) {}.root },
+        )
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        kit = HaloKit(this)
+        screens = HaloScreens(kit)
+        root = FrameLayout(this).apply { setBackgroundColor(HaloColors.BLACK) }
+        list = buildList()
+        root.addView(list)
+        setContentView(root)
+    }
+
+    /** 미리보기 홈. 쪽 점은 시안처럼 작업자 3쪽·관리자 2쪽으로 그린다. */
+    private fun home(manager: Boolean, state: HomeState): View = HomeView(kit, manager) {}.apply {
+        render(state)
+        setDots(if (manager) 2 else 3, 0)
+    }
+
+    /** 보드 이름 목록(둥근 화면이라 위아래 여백을 크게 둔다). */
+    private fun buildList(): View {
+        val s = kit.s
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(s.px(48), s.px(70), s.px(48), s.px(90))
+            addView(kit.text("화면 미리보기", 18f, 800, HaloColors.BRAND))
+        }
+        boards.forEach { (name, make) ->
+            column.addView(kit.text(name, 15f, 600, HaloColors.WHITE).apply {
+                background = kit.round(HaloColors.CHIP_BG, 16f)
+                setPadding(s.px(14), s.px(12), s.px(14), s.px(12))
+                setOnClickListener { open(make()) }
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = s.px(8) })
+        }
+        return ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(column)
+        }
+    }
+
+    private fun open(view: View) {
+        showingScreen = true
+        list.visibility = View.GONE
+        root.addView(view, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    /** 화면을 보는 중이면 목록으로 돌아가고, 목록이면 닫는다. */
+    @Deprecated("Activity 기본 뒤로 가기를 그대로 쓴다")
+    override fun onBackPressed() {
+        if (showingScreen) {
+            showingScreen = false
+            root.removeViews(1, root.childCount - 1)
+            list.visibility = View.VISIBLE
+        } else {
+            @Suppress("DEPRECATION")
+            super.onBackPressed()
+        }
+    }
+}

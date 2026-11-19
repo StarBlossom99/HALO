@@ -179,6 +179,9 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
     private var lastSentCharging: Boolean? = null
     private var batteryReceiverRegistered = false
 
+    // HALO 시안 기기 안내(배터리 부족·폰 연결 끊김). 근무 중일 때만 띄운다.
+    private var noticeWatcher: DeviceNoticeWatcher? = null
+
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             guarded("battery") { relayBattery(intent, force = false) }
@@ -203,6 +206,7 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         if (level < 0 || scale <= 0) return
         val percent = (level * 100) / scale
         val charging = isCharging(intent)
+        guarded("battery notice") { noticeWatcher?.onBattery(percent, charging) }
         if (!force && percent == lastSentBatteryPercent && charging == lastSentCharging) return
         lastSentBatteryPercent = percent
         lastSentCharging = charging
@@ -715,6 +719,7 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
             }
         handler.post(maintenanceRunnable)
         handler.postDelayed(watchdogRunnable, WATCHDOG_INTERVAL_MS)
+        noticeWatcher = DeviceNoticeWatcher(app, handler) { dayPlan }.also { it.start() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -757,6 +762,8 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         }
         handler.removeCallbacks(maintenanceRunnable)
         handler.removeCallbacks(watchdogRunnable)
+        noticeWatcher?.stop()
+        noticeWatcher = null
         if (batteryReceiverRegistered) {
             try {
                 unregisterReceiver(batteryReceiver)
