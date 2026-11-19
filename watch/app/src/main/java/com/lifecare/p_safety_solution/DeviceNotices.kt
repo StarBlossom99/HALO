@@ -30,20 +30,23 @@ object DeviceNotices {
     const val KIND_SIGNAL = "SIGNAL"
     const val EXTRA_KIND = "kind"
     const val EXTRA_PERCENT = "percent"
+    // 배터리 안내에서 폰이 근처에 있어 관리자에게 배터리 사유가 갔는지. 거짓이면 '알렸어요' 대신 충전만 안내한다.
+    const val EXTRA_REPORTED = "reported"
     const val ACTION_CLOSE = "com.lifecare.p_safety_solution.DEVICE_NOTICE_CLOSE"
 
     /** [kind] 안내를 띄운다. 생체 이상·관리자 알림 화면이 떠 있으면 그것을 가리지 않게 띄우지 않는다(거짓을 돌려준다). */
-    fun show(context: Context, kind: String, percent: Int? = null): Boolean {
+    fun show(context: Context, kind: String, percent: Int? = null, reported: Boolean = true): Boolean {
         val app = context.applicationContext
         if (AlertPresenter.currentAlertId != null) return false
-        WatchLifecycleLog.log(app, "DEVICE_NOTICE_SHOW $kind percent=$percent")
+        WatchLifecycleLog.log(app, "DEVICE_NOTICE_SHOW $kind percent=$percent reported=$reported")
         vibrateOnce(app)
         return try {
             app.startActivity(
                 Intent(app, DeviceNoticeActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     .putExtra(EXTRA_KIND, kind)
-                    .putExtra(EXTRA_PERCENT, percent ?: -1),
+                    .putExtra(EXTRA_PERCENT, percent ?: -1)
+                    .putExtra(EXTRA_REPORTED, reported),
             )
             true
         } catch (e: Exception) {
@@ -111,7 +114,12 @@ class DeviceNoticeActivity : Activity() {
 
     private fun bind(intent: Intent) {
         kind = intent.getStringExtra(DeviceNotices.EXTRA_KIND)
-        val view = noticeView(HaloScreens(HaloKit(this)), kind, intent.getIntExtra(DeviceNotices.EXTRA_PERCENT, -1)) ?: run {
+        val view = noticeView(
+            HaloScreens(HaloKit(this)),
+            kind,
+            intent.getIntExtra(DeviceNotices.EXTRA_PERCENT, -1),
+            intent.getBooleanExtra(DeviceNotices.EXTRA_REPORTED, true),
+        ) ?: run {
             finish()
             return
         }
@@ -123,12 +131,16 @@ class DeviceNoticeActivity : Activity() {
         // 안내 화면을 켜 두는 최대 시간.
         private const val SHOW_MS = 60_000L
 
-        /** [kind] 안내 화면(시안 문구 그대로). 미리보기도 이 함수를 쓴다. */
-        fun noticeView(screens: HaloScreens, kind: String?, percent: Int) = when (kind) {
+        /**
+         * [kind] 안내 화면(시안 문구 그대로). 미리보기도 이 함수를 쓴다.
+         * 배터리 안내는 [reported]가 거짓(폰이 근처에 없음)이면 관리자 통보를 말하지 않는다. 그때 폰은 워치 배터리를 받지 못해
+         * 배터리 사유를 열 수 없고, 관리자가 보는 것은 연결 끊김이기 때문이다(PR #102 리뷰 3번).
+         */
+        fun noticeView(screens: HaloScreens, kind: String?, percent: Int, reported: Boolean = true) = when (kind) {
             DeviceNotices.KIND_BATTERY -> screens.notice(
                 R.drawable.halo_ic_battery,
                 if (percent >= 0) "배터리 $percent%" else "배터리 부족",
-                "관리자에게 ‘배터리 부족’으로\n알렸어요",
+                if (reported) "관리자에게 ‘배터리 부족’으로\n알렸어요" else "배터리가 부족해요\n지금 충전해 주세요",
                 "충전을 시작하면 알림이 닫혀요",
             )
             DeviceNotices.KIND_PHONE -> screens.notice(
@@ -156,6 +168,11 @@ class DeviceNoticeActivity : Activity() {
  * - 폰 연결: 근무 중 근처(isNearby) 폰이 60초 넘게 없으면 띄우고, 다시 보이면 닫는다(폰 연결 끊김 사유도 60초).
  *   평소에는 20초마다, 폰이 안 보이기 시작하면 5초마다 확인한다(2026-11-19 실기기: 20초 간격이면 다시 연결 뒤 닫히기까지 40초 걸림).
  * - 근무 중 = 하루 시간표가 있고 지금 구간이 '끝'이 아니며, 점심과 점심 끝 5분 유예 안이 아님(점심에는 벗거나 충전해도 됨).
+ * - 재부팅·서비스 재시작으로 저장해 둔 시간표를 이어 돌 때는([onPlanResumed]) 폰이 확인해 줄 때까지 근무 중으로 보지 않는다.
+ *   근무 종료를 폰 없이 맞으면 옛 시간표가 그대로 남아(#89) 퇴근 뒤 집에서 안내가 뜰 수 있기 때문이다(PR #102 리뷰 2번).
+ *   폰이 시간표를 보내 주거나([onPlanFromPhone]), 근처 폰이 [PLAN_TRUST_NEARBY_MS] 동안 이어서 보이면 믿는다.
+ *   폰은 근무 종료 일정을 못 보냈으면 다음 watch_info(1분마다) 때 다시 보내 옛 시간표를 지우므로, 그 시간을 기다리는 것이다.
+ *   대신 근무 중 재부팅 뒤 폰도 멀리 있으면 폰 연결 끊김 안내는 뜨지 않는다(관리자 쪽은 서버 PHONE_OFFLINE이 그대로 간다).
  */
 class DeviceNoticeWatcher(
     private val context: Context,
@@ -166,6 +183,12 @@ class DeviceNoticeWatcher(
     private var phoneShown = false
     // 근처 폰이 처음 안 보인 시각(elapsedRealtime). 보이면 0.
     private var phoneMissingSince = 0L
+    // 지금 하루 시간표를 믿을 수 있는지. 저장해 둔 시간표로 다시 시작했으면 거짓으로 시작한다.
+    private var planTrusted = true
+    // 시간표를 아직 믿지 못할 때 근처 폰이 이어서 보이기 시작한 시각(elapsedRealtime). 안 보이면 0.
+    private var nearbySince = 0L
+    // 마지막 확인에서 근처 폰이 보였는지(배터리 안내 문구에 쓴다). 아직 모르면 null.
+    private var lastNearby: Boolean? = null
 
     private val phoneCheck = object : Runnable {
         override fun run() {
@@ -186,6 +209,19 @@ class DeviceNoticeWatcher(
         handler.postDelayed(phoneCheck, PHONE_CHECK_MS)
     }
 
+    /** 저장해 둔 시간표로 다시 시작했다(재부팅·서비스 재시작). 폰 확인 전까지 안내를 띄우지 않는다. */
+    fun onPlanResumed() {
+        planTrusted = false
+        nearbySince = 0L
+        WatchLifecycleLog.log(context, "DEVICE_NOTICE_PLAN_UNTRUSTED")
+    }
+
+    /** 폰이 하루 시간표를 보냈다(같은 시간표를 다시 보낸 경우 포함). 이제 시간표를 믿는다. */
+    fun onPlanFromPhone() {
+        if (!planTrusted) WatchLifecycleLog.log(context, "DEVICE_NOTICE_PLAN_TRUSTED phone")
+        planTrusted = true
+    }
+
     fun stop() {
         handler.removeCallbacks(phoneCheck)
         if (batteryShown) DeviceNotices.close(context, DeviceNotices.KIND_BATTERY)
@@ -199,7 +235,8 @@ class DeviceNoticeWatcher(
         val open = onDuty() && percent <= BATTERY_OPEN_AT_OR_BELOW && !charging
         val close = charging || percent >= BATTERY_CLOSE_AT_OR_ABOVE || !onDuty()
         if (open && !batteryShown) {
-            batteryShown = DeviceNotices.show(context, DeviceNotices.KIND_BATTERY, percent)
+            // 폰이 근처에 보일 때만 관리자에게 배터리 사유가 간다. 모르거나 안 보이면 충전만 안내한다.
+            batteryShown = DeviceNotices.show(context, DeviceNotices.KIND_BATTERY, percent, reported = lastNearby == true)
         } else if (close && batteryShown) {
             batteryShown = false
             DeviceNotices.close(context, DeviceNotices.KIND_BATTERY)
@@ -220,6 +257,8 @@ class DeviceNoticeWatcher(
         Wearable.getNodeClient(context).connectedNodes.addOnCompleteListener { task ->
             val nearby = task.isSuccessful && task.result.orEmpty().any { it.isNearby }
             val now = SystemClock.elapsedRealtime()
+            lastNearby = nearby
+            updatePlanTrust(nearby, now)
             if (nearby || !onDuty()) {
                 phoneMissingSince = 0L
                 if (phoneShown) {
@@ -235,8 +274,23 @@ class DeviceNoticeWatcher(
         }
     }
 
-    /** 지금 근무 중이라 기기 사유가 열리는 때인지. */
+    /** 시간표를 아직 못 믿을 때, 근처 폰이 [PLAN_TRUST_NEARBY_MS] 동안 이어서 보이면 믿는다(그동안 폰이 옛 시간표를 지울 수 있음). */
+    private fun updatePlanTrust(nearby: Boolean, now: Long) {
+        if (planTrusted) return
+        if (!nearby) {
+            nearbySince = 0L
+            return
+        }
+        if (nearbySince == 0L) nearbySince = now
+        if (now - nearbySince >= PLAN_TRUST_NEARBY_MS) {
+            planTrusted = true
+            WatchLifecycleLog.log(context, "DEVICE_NOTICE_PLAN_TRUSTED nearby")
+        }
+    }
+
+    /** 지금 근무 중이라 기기 사유가 열리는 때인지. 저장해 둔 시간표를 아직 못 믿으면 근무 중으로 보지 않는다. */
     private fun onDuty(): Boolean {
+        if (!planTrusted) return false
         val plan = planProvider() ?: return false
         val now = System.currentTimeMillis()
         val index = plan.indexAt(now)
@@ -261,5 +315,9 @@ class DeviceNoticeWatcher(
 
         // 점심 끝 유예(폰과 같은 5분).
         const val LUNCH_GRACE_MS = 5 * 60_000L
+
+        // 저장해 둔 시간표를 믿기 전에 근처 폰이 이어서 보여야 하는 시간. 폰이 watch_info(1분마다)를 받고 근무 종료 일정을
+        // 다시 보낼 여유를 둔 값이다.
+        const val PLAN_TRUST_NEARBY_MS = 2 * 60_000L
     }
 }

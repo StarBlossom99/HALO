@@ -563,6 +563,8 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
             WatchLifecycleLog.log(applicationContext, "DAY_PLAN_BAD")
             return
         }
+        // 폰이 보낸 시간표이므로 기기 안내가 믿어도 된다(재부팅 뒤 이어 돌던 시간표를 폰이 다시 보낸 경우 포함).
+        noticeWatcher?.onPlanFromPhone()
         if (plan.id == dayPlan?.id) {
             WatchLifecycleLog.log(applicationContext, "DAY_PLAN_SAME ${plan.id}")
             return
@@ -711,15 +713,19 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
             handler.postDelayed(measureRunnable, measureOffMs())
         }
         // 10단계: 저장된 하루 시간표가 있으면 지금 구간부터 이어서 돈다(재부팅·서비스 재시작).
-        getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_DAY_PLAN, null)
+        // 이어 도는 시간표는 기기 안내가 폰 확인 전까지 믿지 않는다(아래 noticeWatcher, PR #102 리뷰 2번).
+        val resumedPlan = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_DAY_PLAN, null)
             ?.let { WatchDayPlan.parse(it) }
             ?.let {
                 WatchLifecycleLog.log(app, "DAY_PLAN_RESUME ${it.id}")
                 startDayPlan(it)
-            }
+            } != null
         handler.post(maintenanceRunnable)
         handler.postDelayed(watchdogRunnable, WATCHDOG_INTERVAL_MS)
-        noticeWatcher = DeviceNoticeWatcher(app, handler) { dayPlan }.also { it.start() }
+        noticeWatcher = DeviceNoticeWatcher(app, handler) { dayPlan }.also {
+            if (resumedPlan) it.onPlanResumed()
+            it.start()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

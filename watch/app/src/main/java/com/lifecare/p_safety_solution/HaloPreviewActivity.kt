@@ -11,7 +11,8 @@ import android.widget.ScrollView
 /**
  * HALO 워치 시안 화면 미리보기(디버그 빌드 전용, 설정 화면에서 연다).
  *
- * 아직 실제로 켜지 않은 화면(워치 SOS, 내 몸의 신호, 맥박 신호 약함, 관리자 목록 등)까지 시안 보드 17개를 예시 값으로 보여 준다.
+ * 아직 실제로 켜지 않은 화면(워치 SOS, 내 몸의 신호, 맥박 신호 약함, 관리자 목록 등)까지 시안 보드 17개와
+ * 배터리 부족의 폰 없음 문구를 예시 값으로 보여 준다.
  * 목록에서 고르면 그 화면이 뜨고, 뒤로 가기를 누르면 목록으로 돌아온다. 버튼을 눌러도 폰에 아무것도 보내지 않는다.
  * 예시 이름은 실제 사람과 겹치지 않게 '작업자1' 같은 이름을 쓴다.
  */
@@ -35,6 +36,8 @@ class HaloPreviewActivity : Activity() {
             "작업자 · SOS 관리자 확인" to { screens.sosStatus(acked = true, withLocation = true) },
             "작업자 · 맥박 신호 약함" to { DeviceNoticeActivity.noticeView(screens, DeviceNotices.KIND_SIGNAL, -1)!! },
             "작업자 · 배터리 부족" to { DeviceNoticeActivity.noticeView(screens, DeviceNotices.KIND_BATTERY, 8)!! },
+            // 폰이 근처에 없을 때는 관리자 통보를 말하지 않는다(PR #102 리뷰 3번).
+            "작업자 · 배터리 부족 (폰 없음)" to { DeviceNoticeActivity.noticeView(screens, DeviceNotices.KIND_BATTERY, 8, reported = false)!! },
             "작업자 · 폰 연결 끊김" to { DeviceNoticeActivity.noticeView(screens, DeviceNotices.KIND_PHONE, -1)!! },
             "관리자 · 알림 대기" to { home(true, HomeState(true, 64, pendingCount = 2)) },
             "관리자 · 일반 알림" to { screens.managerAlert(HaloScreens.ManagerKind.NORMAL, "워치 미착용", "작업자2 · C동 출고", "방금 · 진동 알림", 0, false) {}.root },
