@@ -310,6 +310,14 @@ step-plan 13단계 "SQI는 ①·③ 구간에서 계산·기록만"의 Python �
   .\.venv\Scripts\python safety_line_gap.py $d --run data/run/2026-11-15 --run-pid P1 --run-window 06:35-08:00
   ```
 
+## 공개 데이터셋 GalaxyPPG (PPG 박동 정확도 검증, 11-19~)
+
+기준 장비(가슴 스트랩·심전도)가 없어 우리 비교는 일치도뿐이다. 갤럭시 워치 5 원시 PPG·삼성 HR·IBI와 Polar H10 가슴 스트랩(RR 간격·심전도)을 함께 기록한 공개 데이터셋 GalaxyPPG(24명, CC BY 4.0)로 우리 PPG 박동 코드와 삼성 IBI의 정확도를 잰다. 계획·0단계 결과는 [공개데이터셋_PPG박동_검증계획](../docs/분석관련문서/공개데이터셋_PPG박동_검증계획.md).
+
+- 받기: [Zenodo](https://zenodo.org/records/14635823)의 `GalaxyPPG.zip`(481.6MB, MD5 `d9a48bfcd07928fb22b96dc40cf2e7d4`)을 `data/public/galaxyppg/`에 풀어 `Dataset/P01 … P24`가 생기게 한다. 공개 데이터라도 생체 기록이라 저장소에 올리지 않는다(`data/`는 git 제외). 결과를 쓸 때는 논문(Park, Zheng, Lee, *Scientific Data* 2025, doi:10.1038/s41597-025-05152-z)을 인용한다
+- 구조 확인(0단계): `.\.venv\Scripts\python galaxyppg_inspect.py data/public/galaxyppg/Dataset` → `reports/public_ppg/구조확인.csv`·`세션길이.csv`. Polar 시각은 9시간을 빼야 워치와 맞고, `Event.csv`의 대소문자 오타·끝 이름 오류는 ENTER 다음 EXIT로 짝지어 넘긴다
+- 다음 단계(박동 짝짓기·RMSSD 비교)는 아직 없다
+
 ## P1 아침 실내 자전거 (11-10~11-17, 보조 자료, 수집 끝)
 
 > **11-17(B8)까지 8번 모으고 수집을 끝냈다.** 보조 자료로는 충분히 모였고, 11-17부터 계단 세션을 매일 해서 P1의 날마다 차이는 거기서 본다. 자전거는 계속 타지만 라벨을 누르지 않으므로 계단 분석에 섞이지 않는다. 아래 설정·스크립트는 B1~B8을 다시 돌릴 때를 위해 그대로 둔다.
