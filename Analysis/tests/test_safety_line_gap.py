@@ -1,0 +1,53 @@
+"""최소 안전선 무효 HR 처리 비교(safety_line_gap.py) 테스트. 실측 CSV 없이 돈다."""
+from __future__ import annotations
+
+import pandas as pd
+
+from resilience.metrics import hr_series
+from safety_line_gap import INVALID_STATUS, first_long, inject_invalid, invalid_runs, thin_cycle, window_alert
+from tests.test_monitor import BIRTH, T0, make_rows
+
+THR = 180 - (2026 - BIRTH)        # 154
+
+
+def test_invalid_runs_lengths():
+    # 0~9 유효, 10~39 무효(30초), 40~49 유효, 50~54 무효(5초)
+    rows = make_rows(55, hr_status=lambda s: -10 if 10 <= s < 40 or s >= 50 else 1)
+    assert invalid_runs(hr_series(rows)) == [30.0, 5.0]
+    assert invalid_runs(hr_series(make_rows(20))) == []
+
+
+def test_thin_cycle_drops_last_15s_of_each_120s():
+    rows = make_rows(240)
+    kept = thin_cycle(rows)
+    sec = (kept["t"] - rows["t"].iloc[0]).dt.total_seconds()
+    assert ((sec % 120) < 105).all()
+    assert hr_series(kept).shape[0] == 2 * 105
+
+
+def test_inject_invalid_ratio_and_seed():
+    rows = make_rows(1000)
+    a, b = inject_invalid(rows, 0.5, seed=3), inject_invalid(rows, 0.5, seed=3)
+    bad = (a["hr_device_status"] == INVALID_STATUS).sum()
+    assert 500 <= bad <= 560                                      # 목표 이상, 마지막 덩어리만큼 넘을 수 있음
+    pd.testing.assert_frame_equal(a, b)                           # 같은 seed 면 같은 결과
+    assert (rows["hr_device_status"].dropna() == 1).all()         # 원본은 그대로
+    assert inject_invalid(rows, 0, seed=0).equals(rows)
+
+
+def test_first_long_gap_setting_breaks_or_keeps_run():
+    # 12분 동안 기준 위, 5~6분(300~389초) 90초 동안 HR 이 무효
+    rows = make_rows(720, hr=lambda s: 170.0, hr_status=lambda s: INVALID_STATUS if 300 <= s < 390 else 1)
+    kept = first_long(rows, BIRTH, None)                          # 끊지 않음 → 600초에 후보
+    assert kept is not None and (kept - T0).total_seconds() < 610
+    assert first_long(rows, BIRTH, 120) == kept                   # 90초 공백은 120초 기준으로 안 끊김
+    assert first_long(rows, BIRTH, 60) is None                    # 60초 기준이면 끊겨 남은 6분으로는 안 닿음
+
+
+def test_window_alert_needs_valid_share():
+    rows = make_rows(700, hr=lambda s: 170.0)
+    hit = window_alert(rows, THR, min_valid=0.7, min_over=0.9)
+    assert hit is not None and 599 <= (hit - T0).total_seconds() <= 601
+    sparse = make_rows(700, hr=lambda s: 170.0, hr_status=lambda s: 1 if s % 2 == 0 else INVALID_STATUS)
+    assert window_alert(sparse, THR, min_valid=0.7, min_over=0.9) is None   # 유효 50% 뿐
+    assert window_alert(sparse, THR, min_valid=0.3, min_over=0.9) is not None
