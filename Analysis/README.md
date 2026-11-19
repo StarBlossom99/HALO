@@ -44,6 +44,22 @@ PowerShell에서 활성화가 막히면 `Set-ExecutionPolicy -Scope CurrentUser 
 - 새 행도 평소 대비(D1_1)와 회복 판정 수식이 돈다. `현황판` 시트 집계(5~36행)에는 섞이지 않는다
 - `excel.skip_days`의 세트는 현황판 세트기록에 쓰지 않는다. 지금 값은 D0(11-09)·T1(11-10)·T2(11-11 오전)·R1(11-11 오후 새 방식 리허설) 시범이고, 값은 현황판 `시범_11-09`·`시범_11-10~11` 시트에 정리했다. 세트 ID 일차는 대문자 1개 + 숫자(`D1`, `T1`, `R1` …)
 
+## 시험 세트 시트 (L1·L2, 11-19~)
+
+가벼운 부하 세트 L1·L2는 `excel.skip_days`라 세트기록·현황판 집계에 들어가지 않는다. 대신 [test_sets_sheet.py](test_sets_sheet.py)가 현황판에 따로 된 시트 `시험_L1·L2_11-19`를 통째로 다시 만든다(세트기록은 건드리지 않음). 세트 지표, 판정 출발 %HRR·판정, 본인 D1_1 대비 비율을 한 줄에 모은다. 열 정의는 파일 맨 위에 있고, 결과·해석은 [수집계획.md](../docs/분석관련문서/수집계획.md) "가벼운 부하 세트 L1·L2" 절에 있다.
+
+```powershell
+.\.venv\Scripts\python analyze.py data/2026-11-19 --no-excel   # 세트요약 (set_overrides 로 P?_L1_1·P?_L2_1)
+.\.venv\Scripts\python recovery_events.py data/2026-11-19 --no-iforest   # 휴식요약 (test_set 열)
+.\.venv\Scripts\python test_sets_sheet.py --note "P1_L2_1=휴식 +421초에 일어남"
+```
+
+워치 바꿔 차기(11-19)는 [watch_swap.py](watch_swap.py)로 본다. 워치마다 0시부터 내보낸 CSV를 `data/swap/`에 두면(계단 세트 폴더와 따로), 같은 파일에서 오전 L2(자기 워치)와 바꿔 찬 구간을 가속도로 잘라 앉음·회복(회복 시작부터 310초)의 삼성 유효 IBI·PPG 유효 박동을 비교한다. 결과는 `reports/watch_swap/비교.csv`, 해석은 수집계획.md "워치 바꿔 차기" 절.
+
+```powershell
+.\.venv\Scripts\python watch_swap.py data/swap
+```
+
 ## 주말 평상시 기록 시범 (11-14·15)
 
 블록 버튼 없이 105s/15s로 5시간 이상 찬 주말 기록을 13단계 측정 사양(1분 요약, 활동 등급, 등급별 Isolation Forest, 맥박 소실)대로 돌려 본다. 계단 분석·현황판과 별개다. 결과와 해석은 [주말평상시기록_시범결과.md](../docs/분석관련문서/주말평상시기록_시범결과.md)에 모은다.
