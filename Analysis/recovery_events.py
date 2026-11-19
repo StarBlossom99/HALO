@@ -16,6 +16,8 @@
 학습이 끝난 날 남은 휴식은 기준선이 아직 없어 판정을 비운다. 마지막 기준선은 <out>/개인기준선/<작업자>.yaml 에 쓴다.
 상시 감시(anomaly/monitor.py: 최소 안전선·맥박 신호 소실)를 날마다 돌려, 후보가 난 날은 학습 기간 셈과 기준선 학습에서
 뺀다. 후보는 <out>/<작업자>_<날짜>_상시감시.csv 에 쓴다. 최소 안전선은 생년(birth_years)이 있어야 돈다.
+연속 품질 보류는 anomaly/measurement_poor.py 로 착용 안내(2번째)·측정 불량 MEASUREMENT_POOR(3번째)를 내고
+<out>/<작업자>_<날짜>_측정불량.csv 에 쓴다 (학습 셈에는 영향 없음).
 SOS 처럼 CSV 에 없는 상시 감시 알림이 난 날은 --alert-day P1:2026-11-12 로 더 준다. --no-monitor 면 상시 감시를 돌리지 않고
 --alert-day 만 쓴다.
 
@@ -45,6 +47,7 @@ from anomaly.baseline import (BaselineSettings, if_cautions, judge_personal, kee
                                format_dropped, mark_next_rest, place_cautions, start_baseline_fallback,
                                training_rests)
 from anomaly.features import activity_grades, window_features
+from anomaly.measurement_poor import GUIDE, OPEN, measurement_poor
 from anomaly.monitor import monitor_events
 from anomaly.recovery import (DAY_COLUMNS, VERDICTS, RecoverySettings, apply_learning, check_reference, day_signals,
                               recovery_events, rests_from_labels,
@@ -102,6 +105,13 @@ def report_monitor(mon: pd.DataFrame) -> None:
             detail = f"{r.start:%H:%M:%S}부터 잰 {r.measured_s}초 · 벽시계 {r.wall_s}초"
         print(f"    {r.fired_at:%H:%M:%S} {KIND_KO.get(r.kind, r.kind)} ({RULE_KO.get(r.rule, r.rule)}) · {detail}"
               f" · 가속도 {_fmt(r.acc_sd)}{' · ' + r.segment if r.segment else ''}")
+
+
+def report_poor(poor: pd.DataFrame) -> None:
+    names = {GUIDE: "착용 안내", OPEN: "측정 불량 열림 (MEASUREMENT_POOR, 관리자 알림)"}
+    for r in poor.itertuples(index=False):
+        rest = f"휴식 {int(r.rest_no)} · " if pd.notna(r.rest_no) else ""
+        print(f"  {r.at:%H:%M:%S} {names.get(r.action, '측정 불량 닫힘')} · {rest}연속 품질 보류 {r.streak}번 · {r.why}")
 
 
 ALERT_DAY = re.compile(r"^([^:\s]+):(\d{4}-\d{2}-\d{2})$")
@@ -249,6 +259,16 @@ def main(argv: list[str] | None = None) -> int:
                       + (", ".join(f"{c:%H:%M}" for c, _ in dropped) + " → 휴식에 넘기지 않음 ("
                          + ", ".join(sorted({why for _, why in dropped})) + ")" if dropped else ""))
             ev = judge_personal(mark_next_rest(ev, cautions, lunch_at), bl_today, st, bst)
+        # 연속 품질 보류 → 착용 안내·측정 불량(MEASUREMENT_POOR). 학습 기간에도 돈다
+        poor = measurement_poor(ev, sig.beats, rows["t"].max() if len(rows) else None)
+        ppath = out / f"{key}_{date}_측정불량.csv"
+        if len(poor):
+            report_poor(poor)
+            poor.to_csv(ppath, index=False, encoding="utf-8-sig")
+            print(f"  저장: {ppath}")
+        elif ppath.exists():   # 다시 돌려 0건이 된 날의 지난 결과를 남기지 않는다 (상시감시.csv 와 같음)
+            ppath.unlink()
+            print(f"  지난 실행의 {ppath.name} 지움 (이번 실행은 착용 안내·측정 불량 없음)")
         info.update({f"n_{v}": int((ev["verdict"] == v).sum()) if len(ev) else 0 for v in VERDICTS})
         days.append({"participant": key, "date": date, **info})
         day_infos.setdefault(key, []).append(info)   # 근무일 정보의 기준선은 그날 잰 값만 (대체 값은 안 넣음)
