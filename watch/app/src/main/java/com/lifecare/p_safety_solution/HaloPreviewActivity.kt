@@ -13,7 +13,8 @@ import android.widget.ScrollView
  *
  * 아직 실제로 켜지 않은 화면(워치 SOS, 내 몸의 신호, 맥박 신호 약함, 관리자 목록 등)까지 시안 보드 17개, 추가 시안 4개,
  * 배터리 부족의 폰 없음 문구를 예시 값으로 보여 준다.
- * 목록에서 고르면 그 화면이 뜨고, 뒤로 가기를 누르면 목록으로 돌아온다. 버튼을 눌러도 폰에 아무것도 보내지 않는다.
+ * 목록에서 고르면 그 화면이 뜨고, 뒤로 가기를 누르면 목록으로 돌아온다. 디버그 빌드는 같은 목록을 홈의 '내 몸의 신호'
+ * 다음 쪽([MainActivity])에도 두고, 거기서 고르면 이 화면을 [EXTRA_INDEX]로 열어 그 보드만 보인다. 버튼을 눌러도 폰에 아무것도 보내지 않는다.
  * 예시 이름은 실제 사람과 겹치지 않게 '작업자1' 같은 이름을 쓴다.
  */
 class HaloPreviewActivity : Activity() {
@@ -23,9 +24,92 @@ class HaloPreviewActivity : Activity() {
     private lateinit var list: View
     private var showingScreen = false
 
+    private var directOpen = false
+
     // 시안 보드 이름과 화면을 만드는 함수.
-    private val boards: List<Pair<String, () -> View>> by lazy {
-        listOf(
+    private val boards: List<Pair<String, () -> View>> by lazy { boards(kit, screens) }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        kit = HaloKit(this)
+        screens = HaloScreens(kit)
+        root = FrameLayout(this).apply { setBackgroundColor(HaloColors.BLACK) }
+        list = listView(kit, boards.map { it.first }) { i -> open(boards[i].second()) }
+        root.addView(list)
+        setContentView(root)
+        // 홈의 미리보기 목록 쪽에서 고르고 들어왔으면 그 화면을 바로 보이고, 뒤로 가기에 홈으로 돌아간다.
+        val index = intent.getIntExtra(EXTRA_INDEX, -1)
+        if (index in boards.indices) {
+            directOpen = true
+            open(boards[index].second())
+        }
+    }
+
+    private fun open(view: View) {
+        showingScreen = true
+        list.visibility = View.GONE
+        root.addView(view, FrameLayout.LayoutParams(-1, -1))
+        // 진짜 알림 화면과 헷갈리지 않게 위에 작은 '미리보기' 칩을 둔다(PR #118 리뷰 3번).
+        val s = kit.s
+        root.addView(kit.text("미리보기", 16f, 700, HaloColors.CHIP_FG).apply {
+            background = kit.round(HaloColors.CHIP_BG, 10f)
+            setPadding(s.px(8), s.px(2), s.px(8), s.px(2))
+        }, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL).apply {
+            topMargin = s.px(10)
+        })
+    }
+
+    /** 화면을 보는 중이면 목록으로 돌아가고, 목록이면 닫는다. */
+    @Deprecated("Activity 기본 뒤로 가기를 그대로 쓴다")
+    override fun onBackPressed() {
+        if (showingScreen && directOpen) {
+            finish()
+        } else if (showingScreen) {
+            showingScreen = false
+            root.removeViews(1, root.childCount - 1)
+            list.visibility = View.VISIBLE
+        } else {
+            @Suppress("DEPRECATION")
+            super.onBackPressed()
+        }
+    }
+
+    companion object {
+        /** 홈 미리보기 목록에서 고른 보드 번호. 있으면 목록 없이 그 보드를 바로 보인다. */
+        const val EXTRA_INDEX = "preview_index"
+
+        /** 보드 이름 목록(둥근 화면이라 위아래 여백을 크게 둔다). 위아래로 굴리고, 누르면 [onPick]에 번호를 넘긴다. */
+        fun listView(kit: HaloKit, names: List<String>, onPick: (Int) -> Unit): View {
+            val context = kit.context
+            val s = kit.s
+            val column = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(s.px(48), s.px(70), s.px(48), s.px(90))
+                addView(kit.text("화면 미리보기", 22f, 800, HaloColors.BRAND))
+            }
+            names.forEachIndexed { index, name ->
+                column.addView(kit.text(name, 19f, 600, HaloColors.WHITE).apply {
+                    background = kit.round(HaloColors.CHIP_BG, 16f)
+                    setPadding(s.px(14), s.px(12), s.px(14), s.px(12))
+                    setOnClickListener { onPick(index) }
+                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = s.px(8) })
+            }
+            return ScrollView(context).apply {
+                isVerticalScrollBarEnabled = false
+                setBackgroundColor(HaloColors.BLACK)
+                addView(column)
+            }
+        }
+
+        /** 미리보기 보드 목록(이름, 화면 만들기). 버튼을 눌러도 폰에 아무것도 보내지 않는다. */
+        fun boards(kit: HaloKit, screens: HaloScreens): List<Pair<String, () -> View>> {
+            // 미리보기 홈. 쪽 점은 시안처럼 작업자 3쪽·관리자 2쪽으로 그린다.
+            fun home(manager: Boolean, state: HomeState): View = HomeView(kit, manager) {}.apply {
+                render(state)
+                setDots(if (manager) 2 else 3, 0)
+            }
+            return listOf(
             "작업자 · 홈" to { home(false, HomeState(true, 78, status = WorkerStatus.NORMAL)) },
             // 추가 시안(2026-11-19): 근무 전·근무 끝, 확인 필요(꺼 둠), 워치 연동.
             "작업자 · 홈 (근무 전·근무 끝)" to { home(false, HomeState(true, 78, status = WorkerStatus.OFF_DUTY)) },
@@ -60,62 +144,6 @@ class HaloPreviewActivity : Activity() {
             },
             "관리자 · 다시 알림" to { screens.managerAlert(HaloScreens.ManagerKind.RENOTIFY, "폰 연결 끊김", "작업자4 · C동 출고", "7분째 확인하지 않았어요", 1, false) {}.root },
         )
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        kit = HaloKit(this)
-        screens = HaloScreens(kit)
-        root = FrameLayout(this).apply { setBackgroundColor(HaloColors.BLACK) }
-        list = buildList()
-        root.addView(list)
-        setContentView(root)
-    }
-
-    /** 미리보기 홈. 쪽 점은 시안처럼 작업자 3쪽·관리자 2쪽으로 그린다. */
-    private fun home(manager: Boolean, state: HomeState): View = HomeView(kit, manager) {}.apply {
-        render(state)
-        setDots(if (manager) 2 else 3, 0)
-    }
-
-    /** 보드 이름 목록(둥근 화면이라 위아래 여백을 크게 둔다). */
-    private fun buildList(): View {
-        val s = kit.s
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(s.px(48), s.px(70), s.px(48), s.px(90))
-            addView(kit.text("화면 미리보기", 22f, 800, HaloColors.BRAND))
-        }
-        boards.forEach { (name, make) ->
-            column.addView(kit.text(name, 19f, 600, HaloColors.WHITE).apply {
-                background = kit.round(HaloColors.CHIP_BG, 16f)
-                setPadding(s.px(14), s.px(12), s.px(14), s.px(12))
-                setOnClickListener { open(make()) }
-            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = s.px(8) })
-        }
-        return ScrollView(this).apply {
-            isVerticalScrollBarEnabled = false
-            addView(column)
-        }
-    }
-
-    private fun open(view: View) {
-        showingScreen = true
-        list.visibility = View.GONE
-        root.addView(view, FrameLayout.LayoutParams(-1, -1))
-    }
-
-    /** 화면을 보는 중이면 목록으로 돌아가고, 목록이면 닫는다. */
-    @Deprecated("Activity 기본 뒤로 가기를 그대로 쓴다")
-    override fun onBackPressed() {
-        if (showingScreen) {
-            showingScreen = false
-            root.removeViews(1, root.childCount - 1)
-            list.visibility = View.VISIBLE
-        } else {
-            @Suppress("DEPRECATION")
-            super.onBackPressed()
         }
     }
 }
