@@ -248,11 +248,12 @@
 </div>
 
 <div class="item ana">
-  <div class="head"><div class="cb"></div><div class="title"><span class="no">B-13</span>폰 계산 HR1(<code>hr_raw</code>)을 쓸지</div></div>
+  <div class="head"><div class="cb"></div><div class="title"><span class="no">B-13</span>폰 계산 HR1(<code>hr_raw</code>)을 쓸지<span class="tag t-new">보강</span></div></div>
   <dl>
-    <dt>배경</dt><dd>폰이 PPG로 계산하는 심박 HR1은 8초마다 나와야 하는데 간격 중앙값이 8~40초였고, 어떤 파일은 PPG 약 7만 행에 HR1이 59건뿐이었습니다. 원인(추정기 조건, 전송 묶음 등)이 확인되지 않았습니다.</dd>
-    <dt>정할 것</dt><dd>원인 확인을 할지, 13단계 입력에서 HR1을 빼고 삼성 HR만 쓸지</dd>
-    <dt>출처</dt><dd class="src">CLAUDE.md "확인이 필요한 점"</dd>
+    <dt>배경</dt><dd>폰이 PPG로 계산하는 심박 HR1은 8초마다 나와야 하는데, 10-30·11-03 수집에서는 간격 중앙값이 8~40초였고 11-03 Watch6 파일은 PPG 약 7만 행에 HR1이 59건뿐이었습니다. 원인(추정기 조건, 전송 묶음 등)은 확인되지 않았습니다.</dd>
+    <dt class="upd">새 결과</dt><dd class="upd">11-11~11-18 CSV 34개(수집 앱 0.1.71, 600초 측정 / 1초 쉼): 간격 중앙값은 거의 모두 8초로 좋아졌지만, 실제 HR1은 기대 개수(PPG가 흐른 초 ÷ 8)의 <b>22~93%</b>입니다(대부분 40~55%, 11-18은 56~93%). 11-16·11-18의 PPG가 끊기지 않은 구간 45개에서 보면 ① PPG가 다시 들어온 뒤 첫 HR1까지 중앙 23초(사분위 16~32초, 길면 2분 넘음) ② 2분보다 짧은 구간은 17개 중 6개가 HR1 0개, 전체로 기대의 20% ③ 한번 나오면 간격의 80%가 8초 안팎. "전송 묶음"보다 <b>추정기 조건(켜지는 시간, 짧은 구간에서 실패)</b>에 가깝습니다(코드로는 확인 안 함). 제품 주기 105/15는 PPG 구간이 105초라 ②에 걸려 더 드물 수 있습니다. 새 앱(1.0.0) 파일로는 아직 안 봄</dd>
+    <dt>정할 것</dt><dd><ul class="opts"><li>13단계 입력에서 HR1을 빼고 삼성 HR만 쓸지 / 105/15에서는 HR1을 쓰지 않고 휴식 창(원시 PPG를 계속 보내는 구간)에서만 쓸지 / 추정기 원인을 고쳐 쓸지</li><li>새 앱 105/15 파일(예: 11-19 P4)로 다시 확인할지·담당</li></ul></dd>
+    <dt>출처</dt><dd class="src">CLAUDE.md "확인이 필요한 점" · 11-19 일회성 확인(저장소 밖 스크립트, <code>bio_data/</code> 11-11~11-18의 <code>hr_raw[bpm]</code>·<code>ppg_green[raw]</code>·<code>ppg_green_status[code]</code>)</dd>
   </dl>
   <div class="memo">결정: ______________________________________________</div>
 </div>
