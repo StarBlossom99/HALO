@@ -109,7 +109,8 @@ class MainActivity : Activity() {
             pages += screens.managerList(0, emptyList())
         }
         // 디버그 빌드만: 맨 뒤 쪽에 시안 화면 미리보기 목록을 둔다. 고르면 그 화면을 미리보기로 연다(폰에 보내지 않음).
-        if (HaloFeatures.isDebuggable(this)) {
+        // 연동 전에는 연동 화면 한 쪽만 둔다(점 없음, PR #118 리뷰 2번).
+        if (paired && HaloFeatures.isDebuggable(this)) {
             val names = HaloPreviewActivity.boards(kit, screens).map { it.first }
             pages += HaloPreviewActivity.listView(kit, names) { i ->
                 startActivity(Intent(this, HaloPreviewActivity::class.java).putExtra(HaloPreviewActivity.EXTRA_INDEX, i))
