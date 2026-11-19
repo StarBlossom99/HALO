@@ -60,7 +60,7 @@ PowerShell에서 활성화가 막히면 `Set-ExecutionPolicy -Scope CurrentUser 
 .\.venv\Scripts\python watch_swap.py data/swap
 ```
 
-품질 보류 규칙 비교는 [hold_rule_compare.py](hold_rule_compare.py)로 본다(분석툴 개선안 4번 시험, 판정은 그대로). 지금 규칙(채점 구간 전체 유효 IBI 70%)과 A 지표별·B 슬라이딩 창·C RMSSD 구간만 보기·D 원시 PPG SQI로 창 고르기·E 삼성 상태 코드 무시로 판정 가능한 휴식 수를 세고, 삼성 IBI와 우리 PPG 박동을 한 박씩 비교하며, 좋은 휴식에서 구간을 절반 빼 RMSSD가 얼마나 같게 나오는지 검증한다. 먼저 `recovery_events.py`를 그 날짜들로 돌린다. 결과는 `reports/hold_rule/휴식별.csv`, 해석은 [분석툴_개선안.md](../docs/분석관련문서/분석툴_개선안.md) 5절 "4번".
+품질 보류 규칙 비교는 [hold_rule_compare.py](hold_rule_compare.py)로 본다(분석툴 개선안 4번 시험, 판정은 그대로). 지금 규칙(채점 구간 전체 유효 IBI 70%)과 A 지표별·B 슬라이딩 창·C RMSSD 구간만 보기·D 원시 PPG SQI로 창 고르기·E 삼성 상태 코드 무시·F 가만한 칸만 상태 코드 무시로 판정 가능한 휴식 수를 세고, 삼성 IBI와 우리 PPG 박동을 한 박씩(가만·움직임으로도 나눠) 비교하며, 좋은 휴식에서 구간을 절반 빼 RMSSD가 얼마나 같게 나오는지 검증한다. 먼저 `recovery_events.py`를 그 날짜들로 돌린다. 결과는 `reports/hold_rule/휴식별.csv`, 해석은 [분석툴_개선안.md](../docs/분석관련문서/분석툴_개선안.md) 5절 "4번".
 
 ```powershell
 .\.venv\Scripts\python hold_rule_compare.py data/2026-11-09 data/2026-11-10 data/2026-11-11 data/2026-11-12 data/2026-11-13 data/2026-11-16 data/2026-11-18 data/2026-11-19

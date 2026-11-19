@@ -19,6 +19,8 @@
        (D 의 good_ppg 는 멘토 도구 기준이라 박동 간격 이상을 0.55~1.8배 띠로만 봐서, 앉은 휴식에서는 거의 다 좋은 창이 됨)
   E    삼성 상태 코드 무시: IBI 상태 코드를 보지 않고 범위(300~2000ms)·±20% 만으로 유효를 다시 정해, 채점 구간 전체
        유효 ≥ 70% 면 그 박동으로 RMSSD 를 구한다 (resilience/ibi.py apply_filters 에 status = 0 으로 넣음)
+  F    가만한 칸만 상태 코드 무시: 삼성이 무효 표시한 IBI 라도 그 박동이 든 10초 칸 가속도 SD 가 still_sd(20) 이하면
+       받아들이고(status = 0), 범위·±20% 는 그대로 거친다. 채점 구간 전체 유효 ≥ 70% 면 판정 가능
 판정 가능 = 판정 지표(1분 회복분율, RMSSD 회복률) 중 하나 이상을 그 규칙으로 쓸 수 있음. 부하 미달·휴식 미확인 같은
 다른 이유는 따지지 않는다 (품질 보류만 비교).
 
@@ -29,6 +31,7 @@ D 를 보며 더한 확인: RMSSD 구간에서 삼성이 상태 코드로 무효
 한 박씩 비교: RMSSD 구간의 삼성 IBI 마다 시각이 가장 가까운(±0.5초) 우리 PPG 유효 박동의 간격(PPI)과 차이(ms)를 구한다.
 삼성 유효 IBI 와 무효 표시 IBI(범위 안)의 차이 분포를 같은 방법으로 비교한다. 이웃 박동끼리 짝지어질 수 있어
 차이에는 박동 간 변동(RMSSD 크기)도 섞이므로, 절대값보다 두 분포가 비슷한지를 본다.
+같은 비교를 박동이 든 10초 칸 가속도 SD 로 가만(≤ still_sd)·움직임(> still_sd)으로 나눠, 무효 표시 비율과 차이를 따로 본다.
 
 실행 (Analysis 폴더에서):
   .\\.venv\\Scripts\\python hold_rule_compare.py data/2026-11-09 data/2026-11-10 data/2026-11-11 data/2026-11-12 data/2026-11-13 data/2026-11-16 data/2026-11-18 data/2026-11-19
@@ -49,6 +52,7 @@ from anomaly.quality import QualitySettings, quality_map
 from anomaly.recovery import day_signals
 from resilience.config import load_config
 from resilience.ibi import apply_filters, extract_beats, rmssd
+from resilience.metrics import acc_std_bins
 from resilience.ppg import detect_beats, ppg_samples
 from window_features import iter_days
 
@@ -95,7 +99,8 @@ def nearest_ppi_diff(sb: pd.DataFrame, pv: pd.DataFrame, max_dt_s: float = 0.5) 
 
 
 def compare_rest(ev: pd.Series, sig, qs: QualitySettings, rows, rmssd_start_s: float, min_pairs: int,
-                 min_cover: float, beats_nostatus: pd.DataFrame | None = None) -> dict:
+                 min_cover: float, beats_nostatus: pd.DataFrame | None = None, beats_still: pd.DataFrame | None = None,
+                 sd10: pd.Series | None = None, still_sd: float = 20.0) -> dict:
     stop = ev["recovery_start"]
     end = stop + pd.Timedelta(seconds=float(ev["scored_s"]))
     ra = stop + pd.Timedelta(seconds=rmssd_start_s)
@@ -140,12 +145,28 @@ def compare_rest(ev: pd.Series, sig, qs: QualitySettings, rows, rmssd_start_s: f
         dv = nearest_ppi_diff(bw[bw["valid"].astype(bool)], pv)
         di = nearest_ppi_diff(bw[(~bw["ok_status"].astype(bool)) & bw["ibi"].between(300, 2000)], pv)
         out["_diff_valid"], out["_diff_inv"] = dv[~np.isnan(dv)], di[~np.isnan(di)]
+        if sd10 is not None and not sd10.empty:   # 가만·움직임으로 나눔
+            bsd = bw["t"].dt.floor("10s").map(sd10).to_numpy(dtype=float)
+            is_val = bw["valid"].to_numpy(dtype=bool)
+            is_inv = (~bw["ok_status"].to_numpy(dtype=bool)) & bw["ibi"].between(300, 2000).to_numpy()
+            for tag, m in (("still", bsd <= still_sd), ("move", bsd > still_sd)):
+                out[f"n_vi_{tag}"], out[f"n_inv_{tag}"] = int(((is_val | is_inv) & m).sum()), int((is_inv & m).sum())
+                a = nearest_ppi_diff(bw[is_val & m], pv)
+                b = nearest_ppi_diff(bw[is_inv & m], pv)
+                out[f"_dv_{tag}"], out[f"_di_{tag}"] = a[~np.isnan(a)], b[~np.isnan(b)]
     # E: 상태 코드 무시
     if beats_nostatus is not None:
         sw = beats_nostatus[(beats_nostatus["t"] >= stop) & (beats_nostatus["t"] < end)]
         out["ibi_score_E"] = float(sw["valid"].mean()) if len(sw) else np.nan
         rw = beats_nostatus[(beats_nostatus["t"] >= ra) & (beats_nostatus["t"] < end)]
         out["rmssd_E"], out["pairs_E"] = rmssd(rw, min_pairs)
+    # F: 가만한 칸만 상태 코드 무시
+    if beats_still is not None:
+        sw = beats_still[(beats_still["t"] >= stop) & (beats_still["t"] < end)]
+        out["ibi_score_F"] = float(sw["valid"].mean()) if len(sw) else np.nan
+        rw = beats_still[(beats_still["t"] >= ra) & (beats_still["t"] < end)]
+        out["rmssd_F"], out["pairs_F"] = rmssd(rw, min_pairs)
+        out["rmssd_now_calc"], _ = rmssd(bw, min_pairs)   # 같은 구간·같은 방식의 지금 RMSSD (F 비교용)
     # 삼성이 무효 표시한 IBI 가 워치 HR 과 맞는지 (거친 확인)
     hv = sig.hr[sig.hr["usable"]].sort_values("t")
     hv = hv[(hv["t"] >= ra - pd.Timedelta(seconds=10)) & (hv["t"] < end + pd.Timedelta(seconds=10))]
@@ -166,6 +187,7 @@ def main(argv=None) -> int:
     ap.add_argument("folders", nargs="+")
     ap.add_argument("--config", default="config.yaml")
     ap.add_argument("--min-cover", type=float, default=0.5, help="B: 좋은 창이 RMSSD 구간을 덮어야 하는 비율 (임시 0.5)")
+    ap.add_argument("--still-sd", type=float, default=20.0, help="F·가만 나눔: 10초 가속도 SD 가 이 값 이하면 가만 (임시 20)")
     args = ap.parse_args(argv)
     cfg = load_config(args.config)
     qs = QualitySettings()
@@ -175,7 +197,7 @@ def main(argv=None) -> int:
     min_valid = qs.ibi_min_valid
 
     rows_out = []
-    diffs_valid, diffs_inv, diff_tags = [], [], []
+    diffs_valid, diffs_inv, diff_tags, split = [], [], [], []
     with contextlib.redirect_stdout(io.StringIO()):   # iter_days 머리줄 숨김
         days = list(iter_days(cfg, collect_csvs(args.folders)))
     for who, pid, date, rec, rows in days:
@@ -192,11 +214,27 @@ def main(argv=None) -> int:
         with contextlib.redirect_stdout(io.StringIO()):
             raw = extract_beats(rows)
         b_ns = apply_filters(raw.assign(status=0), **cfg.ibi)   # E: 상태 코드 무시
+        sd10 = acc_std_bins(rows, 10, 5)
+        if len(raw) and not sd10.empty:
+            rsd = raw["t"].dt.floor("10s").map(sd10).to_numpy(dtype=float)
+        else:
+            rsd = np.full(len(raw), np.nan)
+        raw_f = raw.copy()
+        raw_f.loc[(raw_f["status"] != 0).to_numpy() & (rsd <= args.still_sd), "status"] = 0
+        b_still = apply_filters(raw_f, **cfg.ibi)   # F: 가만한 칸만 상태 코드 무시
         for _, ev in evs.iterrows():
-            r = compare_rest(ev, sig, qs, rows, rmssd_start_s, min_pairs, args.min_cover, b_ns)
+            r = compare_rest(ev, sig, qs, rows, rmssd_start_s, min_pairs, args.min_cover, b_ns, b_still, sd10,
+                             args.still_sd)
             diffs_valid.append(r.pop("_diff_valid", np.array([])))
             diffs_inv.append(r.pop("_diff_inv", np.array([])))
-            diff_tags.append((pid, pd.notna(r["ibi_score"]) and r["ibi_score"] < min_valid))
+            held = pd.notna(r["ibi_score"]) and r["ibi_score"] < min_valid
+            diff_tags.append((pid, held))
+            item = {"pid": pid, "held": held}
+            for k in ("_dv_still", "_di_still", "_dv_move", "_di_move"):
+                item[k] = r.pop(k, np.array([]))
+            for k in ("n_vi_still", "n_inv_still", "n_vi_move", "n_inv_move"):
+                item[k] = r.get(k, 0)
+            split.append(item)
             base = ev["baseline_rmssd"]
             now_ok = pd.notna(r["ibi_score"]) and r["ibi_score"] >= min_valid
             has_frac = pd.notna(ev["frac_1min"])
@@ -208,6 +246,8 @@ def main(argv=None) -> int:
                     and pd.notna(base) and base > 0)
             e_ok = (pd.notna(r.get("ibi_score_E")) and r["ibi_score_E"] >= min_valid and pd.notna(r.get("rmssd_E"))
                     and pd.notna(base) and base > 0)
+            f_gate = pd.notna(r.get("ibi_score_F")) and r["ibi_score_F"] >= min_valid
+            f_rmssd = pd.notna(r.get("rmssd_F")) and pd.notna(base) and base > 0
             d2_ok = (pd.notna(r["cover_ppg_strict"]) and r["cover_ppg_strict"] >= args.min_cover and pd.notna(r["rmssd_D2"])
                      and pd.notna(base) and base > 0)
             rows_out.append({
@@ -223,6 +263,7 @@ def main(argv=None) -> int:
                 "judge_E": (now_ok and (has_frac or has_rmssd_now))
                            or (pd.notna(r.get("ibi_score_E")) and r["ibi_score_E"] >= min_valid and (has_frac or e_ok)),
                 "rmssd_ratio_E": r.get("rmssd_E", np.nan) / base if e_ok else np.nan,
+                "judge_F": (now_ok and (has_frac or has_rmssd_now)) or (f_gate and (has_frac or f_rmssd)),
                 "judge_ABC": has_frac or b_ok or c_ok or (now_ok and has_rmssd_now),
                 "judge_all": has_frac or b_ok or c_ok or d_ok or (now_ok and has_rmssd_now),
                 "rmssd_ratio_B": r["rmssd_B"] / base if b_ok else np.nan,
@@ -237,10 +278,10 @@ def main(argv=None) -> int:
     df.to_csv(out / "휴식별.csv", index=False, encoding="utf-8-sig")
 
     print(f"품질 보류 규칙 비교 (판정 가능 휴식 수 / 전체, B 덮임 기준 {args.min_cover:.0%})")
-    print("  참가자  전체  지금   A 지표별  B 슬라이딩  C RMSSD구간  D PPG SQI  D2 엄격  E 상태무시  A+B+C")
+    print("  참가자  전체  지금   A 지표별  B 슬라이딩  C RMSSD구간  D PPG SQI  D2 엄격  E 상태무시  F 가만만  A+B+C")
     for p, g in df.groupby("participant"):
         print(f"  {p:<6} {len(g):>4}  {g.judge_now.sum():>4}  {g.judge_A.sum():>8}  {g.judge_B.sum():>10}  {g.judge_C.sum():>11}"
-              f"  {g.judge_D.sum():>9}  {g.judge_D2.sum():>7}  {g.judge_E.sum():>9}  {g.judge_ABC.sum():>5}")
+              f"  {g.judge_D.sum():>9}  {g.judge_D2.sum():>7}  {g.judge_E.sum():>9}  {g.judge_F.sum():>7}  {g.judge_ABC.sum():>5}")
     bad = df[df["ibi_score"] < min_valid]
     if len(bad):
         print(f"  보류 휴식 {len(bad)}개의 원시 PPG 좋은 창 덮임 중앙: D {bad['cover_ppg_win'].median():.0%} · D2 {bad['cover_ppg_strict'].median():.0%}"
@@ -286,6 +327,26 @@ def main(argv=None) -> int:
         print(f"검증 5 (E): 지금 규칙 통과 휴식 {len(oke)}개에서 상태 코드 무시 RMSSD 대 지금 RMSSD — 비율 중앙 {ratio.median():.2f}, "
               f"차이 절대값 중앙 {rel.median():.1%}, 10% 안 {(rel <= 0.10).mean():.0%}, 20% 안 {(rel <= 0.20).mean():.0%}, "
               f"상관 {oke['rmssd_E'].corr(oke['rmssd_now']):.2f}")
+    for name, sel in (("통과 휴식", df["ibi_score"] >= min_valid), ("보류 휴식", df["ibi_score"] < min_valid)):
+        x = df[sel].dropna(subset=["rmssd_now_calc", "rmssd_F"])
+        if len(x):
+            ratio = x["rmssd_F"] / x["rmssd_now_calc"]
+            rel = (ratio - 1).abs()
+            print(f"검증 6 (F, {name} {len(x)}개): 가만한 칸만 상태 무시 RMSSD 대 지금 RMSSD — 비율 중앙 {ratio.median():.2f} "
+                  f"(범위 {ratio.min():.2f}~{ratio.max():.2f}), 10% 안 {(rel <= 0.10).mean():.0%}, 20% 안 {(rel <= 0.20).mean():.0%}")
+    S = pd.DataFrame(split)
+    if len(S):
+        groups = (("전체", S["pid"].notna()), ("보류 휴식", S["held"].astype(bool)), ("P4", S["pid"] == "P4"),
+                  ("P1·P2", S["pid"].isin(["P1", "P2"])))
+        for name, m in groups:
+            g = S[m]
+            for tag, lab, sign in (("still", "가만", "≤"), ("move", "움직임", ">")):
+                nvi, ninv = g[f"n_vi_{tag}"].sum(), g[f"n_inv_{tag}"].sum()
+                dv = np.concatenate(list(g[f"_dv_{tag}"]) or [np.array([])])
+                di = np.concatenate(list(g[f"_di_{tag}"]) or [np.array([])])
+                if nvi and len(dv) and len(di):
+                    print(f"가만·움직임 ({name} {lab}, 10초 SD {sign} {args.still_sd:g}): 무효 표시 비율 {ninv / nvi:.0%}"
+                          f" | 유효 IBI 대 PPG {_dist(dv)} | 무효 IBI 대 PPG {_dist(di)}")
     half = pd.concat([ok[["rmssd_now", c]].rename(columns={c: "half"}) for c in ("rmssd_half_even", "rmssd_half_odd")
                       if c in ok]).dropna()
     if len(half):
