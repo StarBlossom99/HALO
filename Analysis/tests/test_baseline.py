@@ -697,3 +697,49 @@ def test_override_id_day_takes_priority_over_pilot_day(tmp_path):
     ev = _cli_with(tmp_path, "days:\n  \"2026-11-10\": T1\nexcel:\n  skip_days: [D0, T1]\n"
                              "set_overrides:\n  - \"P9 2026-11-10 10:30 P9_D9_1\"\n")
     assert list(ev["test_set"]) == ["T1", ""]
+
+
+# ---------------------------------------------------------------- 상시 감시 결과 파일 (PR #116 리뷰 4번)
+
+def test_cli_removes_stale_monitor_csv_when_no_candidates(tmp_path, monkeypatch, capsys):
+    import recovery_events
+    from anomaly.monitor import COLUMNS
+    (tmp_path / "in").mkdir()
+    make_csv(tmp_path / "in" / "d0.csv", day="2026-11-10", starts=("09:00:00",))
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"reports_dir: {tmp_path / 'r'}\nparticipants:\n  P9: [\"abcd1234\"]\n", encoding="utf-8")
+    out = tmp_path / "o"
+    out.mkdir()
+    stale = out / "P9_2026-11-10_상시감시.csv"
+    stale.write_text("지난 실행\n", encoding="utf-8")
+    # 이번 실행은 후보 0건 (설정을 바꿔 다시 돌린 경우) → 지난 파일이 남아 후보가 있는 날로 읽히면 안 됨
+    monkeypatch.setattr(recovery_events, "monitor_events", lambda *a, **k: pd.DataFrame(columns=COLUMNS))
+    assert recovery_events.main([str(tmp_path / "in"), "--config", str(cfg), "--out", str(out), "--no-iforest"]) == 0
+    assert not stale.exists()
+    assert "지난 실행의 P9_2026-11-10_상시감시.csv 지움" in capsys.readouterr().out
+
+
+def test_cli_monitor_without_iforest_uses_grades_only(tmp_path, monkeypatch):
+    # --no-iforest 면 1분 요약 전체를 구하지 않고, 상시 감시에는 활동 등급만 넘긴다 (PR #116 리뷰 5·9번)
+    import recovery_events
+    (tmp_path / "in").mkdir()
+    make_csv(tmp_path / "in" / "d0.csv", day="2026-11-10", starts=("09:00:00",))
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"reports_dir: {tmp_path / 'r'}\nparticipants:\n  P9: [\"abcd1234\"]\nbirth_years:\n  P9: 2000\n",
+                   encoding="utf-8")
+    seen = {}
+
+    def no_window(*a, **k):
+        raise AssertionError("--no-iforest 인데 1분 요약을 구함")
+
+    real = recovery_events.monitor_events
+
+    def spy(rows, *a, **k):
+        seen["minutes"], seen["signals"] = k.get("minutes"), k.get("signals")
+        return real(rows, *a, **k)
+    monkeypatch.setattr(recovery_events, "window_features", no_window)
+    monkeypatch.setattr(recovery_events, "monitor_events", spy)
+    assert recovery_events.main([str(tmp_path / "in"), "--config", str(cfg), "--out", str(tmp_path / "o"),
+                                 "--no-iforest"]) == 0
+    assert list(seen["minutes"].columns) == ["minute", "grade"] and len(seen["minutes"])
+    assert seen["signals"] is not None
