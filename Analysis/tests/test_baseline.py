@@ -508,3 +508,40 @@ def test_cli_reference_skips_minute_summary(tmp_path, monkeypatch):
     assert recovery_events.main([str(tmp_path / "in"), "--config", str(cfg), "--out", str(tmp_path / "o"),
                                  "--reference", str(ref), "--learning-rests", "0"]) == 0
     assert calls == []
+
+
+# ---------------------------------------------------------------- 대체 기준선
+
+def test_start_baseline_fallback_median_of_recent_measured_days():
+    from anomaly.baseline import start_baseline_fallback
+    assert start_baseline_fallback([]) is None
+    assert start_baseline_fallback([{"baseline_hr": np.nan, "baseline_rmssd": np.nan}]) is None   # 잰 날 없음 → 보류
+    days_ = [{"baseline_hr": h, "baseline_rmssd": r} for h, r in
+             [(100, 10), (60, 30), (62, np.nan), (np.nan, 50), (64, 40), (66, 42), (68, 44)]]
+    hr, rm = start_baseline_fallback(days_, BaselineSettings(fallback_days=5))
+    assert hr == pytest.approx(64)        # HR 을 잰 최근 5일 60·62·64·66·68 (100 은 밀려남)
+    assert rm == pytest.approx(42)        # RMSSD 를 잰 최근 5일 30·50·40·42·44
+
+
+def test_substitute_baseline_rests_excluded_from_training():
+    d = days(4)
+    rows = [rest(x) for x in d] + [rest(d[0], baseline_source="대체", frac_1min=0.1)]
+    tr, why = training_rests(history(rows), d)
+    assert len(tr) == 4 and why == {"대체 기준선으로 계산한 휴식": 1}
+
+
+def test_cli_uses_fallback_baseline_from_previous_day(tmp_path):
+    from recovery_events import main
+    (tmp_path / "in").mkdir()
+    make_csv(tmp_path / "in" / "d0.csv", day="2026-11-10", starts=("09:00:00",))
+    make_csv(tmp_path / "in" / "d1.csv", day="2026-11-11", starts=("09:00:00",), no_baseline=(0,))
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"reports_dir: {tmp_path / 'r'}\n", encoding="utf-8")
+    out = tmp_path / "o"
+    assert main([str(tmp_path / "in"), "--config", str(cfg), "--out", str(out), "--no-iforest"]) == 0
+    d0, d1 = (pd.read_csv(f, keep_default_na=False) for f in sorted(out.glob("*_휴식요약.csv")))
+    assert d0["baseline_source"][0] == "근무 시작" and d1["baseline_source"][0] == "대체"
+    assert d1["baseline_hr"][0] == pytest.approx(d0["baseline_hr"][0])   # 앞 근무일 하나 → 그 값
+    assert d1["verdict"][0] == "학습 중" and int(d1["learning_count"][0]) == 1   # 판정은 기록, 학습에는 안 셈
+    days_csv = pd.read_csv(out / "근무일.csv")
+    assert pd.isna(days_csv["baseline_hr"].iloc[1])   # 근무일 정보에는 그날 잰 값만

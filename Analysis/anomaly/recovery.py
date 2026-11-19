@@ -18,8 +18,13 @@
      채점한다(부분 채점, partial). 남은 시간이 hr_1min_s + hr_1min_halfwidth_s(65초) 미만이면 1분 심박을 못 구하므로 '휴식 미확인'
   4. 채점 구간 유효 IBI 70% 미만 → '보류', 보류 이유 '접촉'(상태·범위 통과도 70% 미만) /
      '박동 불규칙'(상태·범위는 통과했는데 ±20% 급변에서 떨어짐)
-  5. 근무 시작 기준선이 없음(기준선 구간 없음 / 유효 HR 없음) → verdict 빈칸, notes "근무 시작 기준선 없음 → 회복 판정 보류".
-     품질 보류가 아니라 MEASUREMENT_POOR 로 세지 않는다. 대체 기준선(본인 최근 근무일 값)은 13-B 개인 기록이 생기면 붙인다
+  5. 근무 시작 기준선이 없음(기준선 구간 없음 / 유효 HR 없음) → 대체 기준선(fallback_baseline: 본인 앞 근무일들의
+     근무 시작 기준선 중앙값, anomaly/baseline.py start_baseline_fallback)이 있으면 그것으로 계산하고 baseline_source '대체',
+     notes "대체 기준선". 기준선 HR 은 있고 RMSSD 만 없으면 RMSSD 만 대체(baseline_source 'RMSSD 대체').
+     대체 기준선도 없으면(첫날 등) verdict 빈칸, notes "근무 시작 기준선 없음 → 회복 판정 보류" (step-plan 13단계
+     "근무 시작 기준선" 2·3번). 품질 보류가 아니라 MEASUREMENT_POOR 로 세지 않는다.
+     대체 기준선으로 계산한 휴식은 판정은 하지만 학습 기간 셈과 개인 기준선 학습에는 넣지 않는다 (판정 지표가 그날
+     실제 안정 상태가 아닌 다른 날 값에 기대므로)
   6. 출발 %HRR < 30 (직전 작업이 가벼움) → '부하 미달'
   7. 그 휴식 시간대 칸(slot)의 기준값(reference) 대비 판정 지표 하나라도 20% 이상 나쁨 → '후보', 아니면 '정상'.
      기준값이 없거나, 그 칸의 기준값이 없거나, 판정 지표를 하나도 못 구하면 verdict 를 비우고 notes 에 이유를 적는다.
@@ -39,6 +44,7 @@
   rest_time                휴식 시각 T (시간표) / 휴식 버튼 시각 (라벨)
   recovery_start, start_offset_s   회복 시작과 T 에서 떨어진 초 (앞이면 음수)
   scored_s, partial        채점한 초, 부분 채점 여부
+  baseline_source          기준선 출처: '근무 시작' / '대체'(HR·RMSSD 모두 대체 기준선) / 'RMSSD 대체' / ''(기준선 없음·그 전에 끝남)
   baseline_hr, baseline_rmssd      그날 첫 기준선 구간 마지막 90초 (근무 시작 기준선). 라벨 방식도 세트마다의 안정 앉음이 아니라
                            첫 것 하나와 비교한다 (제품 규칙, 분석설계 8-3). 오후 보정(시간대 칸 δ)은 13-B
   departure_hr, departure_source, departure_hrr_pct   출발 심박(회복 시작 −10 ~ +30초 최고), 출처 hr / ibi, 출발 %HRR
@@ -86,7 +92,7 @@ ALERT_NONE, ALERT_CANCELLED, ALERT_SENT = "없음", "취소", "알림"
 DIRECTIONS = {"rmssd_ratio": 1, "frac_1min": 1, "frac_3min": 1, "hrr60": 1, "drop_1_3": 1, "half_recovery_s": -1}
 
 COLUMNS = ["rest_no", "slot", "rest_time", "recovery_start", "start_offset_s", "scored_s", "partial",
-           "baseline_hr", "baseline_rmssd", "departure_hr", "departure_source", "departure_hrr_pct",
+           "baseline_source", "baseline_hr", "baseline_rmssd", "departure_hr", "departure_source", "departure_hrr_pct",
            "hr_1min", "hr_3min", "hrr60", "frac_1min", "frac_3min", "drop_1_3",
            "recovery_ibi_valid_ratio", "recovery_ibi_range_ratio", "recovery_rmssd", "rmssd_ratio",
            "half_recovery_s", "half_recovery_over_s", "rest_end_hr", "spo2",
@@ -272,7 +278,8 @@ def judge(row: dict, reference: dict | None, st: RecoverySettings) -> tuple[str,
 def recovery_events(rows: pd.DataFrame, rests: list[Rest], intervals: list[Interval], ibi_cfg: dict,
                     windows: dict, *, birth_year: int | None = None, reference: dict | None = None,
                     settings: RecoverySettings | None = None, signals: DaySignals | None = None,
-                    accel_cfg: dict | None = None, baseline_note: str = "") -> pd.DataFrame:
+                    accel_cfg: dict | None = None, baseline_note: str = "",
+                    fallback_baseline: tuple[float, float] | None = None) -> pd.DataFrame:
     """원시 줄 + 휴식 목록 → 휴식 1행.
 
     intervals: 기준선 구간을 찾는 데 쓴다 (day_schedule 또는 segments_from_labels)
@@ -282,6 +289,7 @@ def recovery_events(rows: pd.DataFrame, rests: list[Rest], intervals: list[Inter
     signals: day_signals 결과. 없으면 여기서 만든다 (workday_info 와 같이 쓰면 한 번만 만든다)
     accel_cfg: config accel (bin_s·min_samples·grade_edges). 휴식 가속도 기록 열에만 쓴다
     baseline_note: 기준선을 쓴 휴식의 notes 에 붙일 말 (예: 첫 세트를 '제외'로 빼서 남은 첫 기준선을 씀)
+    fallback_baseline: 대체 기준선 (HR, RMSSD). 근무 시작 기준선을 재지 못했을 때만 쓴다 (맨 위 순서 5)
     """
     st = settings or RecoverySettings()
     W = windows
@@ -302,7 +310,7 @@ def recovery_events(rows: pd.DataFrame, rests: list[Rest], intervals: list[Inter
     for no, r in enumerate(rests, 1):
         notes: list[str] = []
         row = {c: np.nan for c in COLUMNS}
-        row.update(rest_no=no, slot=r.slot, rest_time=r.t, recovery_start=pd.NaT, partial=False,
+        row.update(rest_no=no, slot=r.slot, rest_time=r.t, recovery_start=pd.NaT, partial=False, baseline_source="",
                    departure_source="", hold_reason="", verdict="", alerted="", notes="", judgeable=False)
 
         # 휴식 끝 심박·SpO2·휴식 가속도는 판정과 상관없이 남긴다
@@ -352,6 +360,17 @@ def recovery_events(rows: pd.DataFrame, rests: list[Rest], intervals: list[Inter
         base = baseline_before(stop, intervals, hr, beats, st.baseline_tail_s, ibi_cfg.get("min_pairs", 10),
                                W.get("baseline_hr_min_ratio", 0.5))
         notes.extend(n for n in base.notes if n.startswith("기준선 유효 워치 HR"))
+        src = "근무 시작" if not np.isnan(base.hr) else ""
+        if fallback_baseline is not None:   # 대체 기준선 (step-plan 13단계 "근무 시작 기준선" 2번)
+            f_hr, f_rmssd = fallback_baseline
+            if np.isnan(base.hr) and not np.isnan(f_hr):
+                why = ", ".join(base.notes) or "기준선 값 없음"
+                base.hr, base.rmssd, src = f_hr, f_rmssd, "대체"
+                notes.append(f"대체 기준선 (근무 시작 기준선 없음: {why}; 앞 근무일 중앙값, 학습에 안 셈)")
+            elif src and np.isnan(base.rmssd) and not np.isnan(f_rmssd):
+                base.rmssd, src = f_rmssd, "RMSSD 대체"
+                notes.append("기준선 RMSSD 만 대체 (근무 시작 RMSSD 없음; 앞 근무일 중앙값, 학습에 안 셈)")
+        row["baseline_source"] = src
         row["baseline_hr"], row["baseline_rmssd"] = base.hr, base.rmssd
         if baseline_note and base.start is not None:
             notes.append(baseline_note)
@@ -402,7 +421,7 @@ def recovery_events(rows: pd.DataFrame, rests: list[Rest], intervals: list[Inter
             finish(HOLD, f"유효 IBI {0 if q['n_beats'] == 0 else valid:.0%}", HOLD_CONTACT if contact else HOLD_IRREGULAR)
             continue
         if np.isnan(base.hr):
-            # 품질 보류가 아니다 (MEASUREMENT_POOR 로 세지 않음). 대체 기준선은 13-B 개인 기록이 생기면 (PR #79 리뷰)
+            # 품질 보류가 아니다 (MEASUREMENT_POOR 로 세지 않음). 대체 기준선도 없을 때만 온다 (첫날 등)
             finish("", f"근무 시작 기준선 없음 ({', '.join(base.notes) or '기준선 값 없음'}) → 회복 판정 보류")
             continue
         if np.isnan(row["departure_hrr_pct"]):
@@ -429,7 +448,8 @@ def apply_learning(events: pd.DataFrame, done_before: int, settings: RecoverySet
     '기준값 없음'(세야 함)과 '기준선 없음'(세면 안 됨)을 가를 수 없음).
     (바뀐 표, 이 표까지 쌓인 판정 가능한 휴식 수) 를 돌려준다. learning_count 열 = 이 휴식까지 쌓인 수.
     skip_day: 상시 감시 알림(최소 안전선·맥박 신호 소실·SOS)이 난 날 (2026-11-16). 그날 휴식은 세지 않고, 학습 기간 중이면
-    '학습 중'으로 기록만 한다 (기준선 학습에서도 뺀다, anomaly/baseline.py training_rests)."""
+    '학습 중'으로 기록만 한다 (기준선 학습에서도 뺀다, anomaly/baseline.py training_rests).
+    대체 기준선으로 계산한 휴식(baseline_source 가 '근무 시작'이 아님)도 같은 방식으로 세지 않는다."""
     st = settings or RecoverySettings()
     ev = events.copy()
     n = done_before
@@ -437,11 +457,14 @@ def apply_learning(events: pd.DataFrame, done_before: int, settings: RecoverySet
         if not bool(ev.at[i, "judgeable"]):
             ev.at[i, "learning_count"] = n
             continue
-        if skip_day:
+        substitute = "baseline_source" in ev and ev.at[i, "baseline_source"] not in ("근무 시작", "", None) \
+            and not pd.isna(ev.at[i, "baseline_source"])
+        if skip_day or substitute:
             ev.at[i, "learning_count"] = n
             if n < st.learning_rests:
                 ev.at[i, "verdict"], ev.at[i, "alerted"] = LEARNING, ALERT_NONE
-                note = f"학습 {n}/{st.learning_rests} (상시 감시 알림이 난 날이라 안 셈, 알림 없음)"
+                why = "상시 감시 알림이 난 날" if skip_day else "대체 기준선"
+                note = f"학습 {n}/{st.learning_rests} ({why}이라 안 셈, 알림 없음)"
                 ev.at[i, "notes"] = note if not ev.at[i, "notes"] else f"{note}; {ev.at[i, 'notes']}"
             continue
         n += 1
