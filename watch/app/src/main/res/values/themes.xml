@@ -5,5 +5,8 @@
          hardware. NoActionBar since a round watch screen has no room/use for one. -->
     <style name="AppTheme" parent="Theme.AppCompat.NoActionBar">
         <item name="android:windowBackground">@android:color/black</item>
+        <!-- HALO 홈은 좌우로 쪽을 넘기므로 Wear OS '밀어서 닫기'를 끈다(겹치면 첫 쪽에서 오른쪽으로 밀 때 앱이 닫힘).
+             닫기는 워치 뒤로 가기 버튼으로 한다. -->
+        <item name="android:windowSwipeToDismiss">false</item>
     </style>
 </resources>

@@ -5,61 +5,54 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.util.TypedValue
-import android.view.Gravity
 import android.view.WindowManager
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
+import android.widget.FrameLayout
 import androidx.core.content.ContextCompat
 
 /**
- * 워치 전체 화면 알림(10단계 10-1, 화면은 10-2·10-3에서 다듬는다).
+ * 워치 전체 화면 알림(10단계 10-1, 2026-11-19 HALO 시안으로 다시 그림).
  *
- * [AlertPresenter]가 전체 화면 알림으로 띄운다. 화면이 꺼져 있어도 켜고 잠금 화면 위에 보인다.
- * - 작업자 알림(마감 있음): 사유 문구, 남은 초, '오알림 취소' 버튼
- * - 관리자 알림(마감 없음): 사유 문구, '확인' 버튼
- * 버튼을 누르면 폰에 `/psafety/alert/cancel`을 보내고, 폰의 `/psafety/alert/dismiss`로 닫힌다.
- * 관리자 '확인'은 폰이 서버에 반영해야 닫기가 오므로, 오지 않으면 다시 보내고 끝내 안 되면 "폰에서 확인해 주세요"를 띄운다.
- * 폰이 닫지 않아도 마감 3초 뒤에는 스스로 닫는다(화면이 계속 켜져 있지 않게).
+ * [AlertPresenter]가 띄운다. 화면이 꺼져 있어도 켜고 잠금 화면 위에 보인다.
+ * - 작업자 알림(마감 있음): 시안 W08 '나를 지키는 10초'. 링이 남은 시간만큼 줄고 '괜찮아요'(= 예전 '오알림 취소')를 누를 수 있다.
+ *   마감이 지나거나 폰이 '전송됨'(SENT)으로 닫으면 W09 '관리자에게 알렸어요'를 '확인'을 누를 때까지 보인다.
+ *   폰이 '취소됨'(CANCELLED)으로 닫으면 '취소했어요'를 잠깐 보인다.
+ * - 관리자 알림(마감 없음): 시안 M02 일반, M03 SOS, M06 다시 알림. '확인'을 누르면 폰이 서버에 반영한 뒤 닫기를 보내고,
+ *   그때 M04 '확인했어요'를 잠깐 보인다. 닫기가 오지 않으면 다시 보내고 끝내 안 되면 "폰에서 확인해 주세요"를 띄운다.
+ * 버튼은 폰에 `/psafety/alert/cancel`을 보내고(작업자 '괜찮아요', 관리자 '확인'), 폰의 `/psafety/alert/dismiss`로 닫힌다.
+ * 메시지 형식과 다시 보내기 규칙은 바꾸지 않았다.
  */
 class AlertActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
-    private lateinit var countdown: TextView
-    private lateinit var textView: TextView
-    private lateinit var button: Button
+    private lateinit var kit: HaloKit
+    private lateinit var screens: HaloScreens
+    private lateinit var root: FrameLayout
+    private var check10: Check10View? = null
+    private var managerHolder: HaloScreens.ManagerAlertHolder? = null
     private var alertId: String? = null
+    private var reasonText = ""
+    private var reasonCode = ""
     private var deadline = 0L
+    private var totalMs = 1L
     private var receiverRegistered = false
 
     // 폰이 닫으라고 하면 [AlertPresenter.close]가 보내는 방송을 받아 화면을 닫는다. 끝난 까닭이 있으면(11단계) 보여 준 뒤 닫는다.
     private val dismissReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val result = intent.getStringExtra(AlertPresenter.EXTRA_RESULT)
-            if (result == null) finish() else showResult(result)
+            when {
+                result != null -> showResult(result)
+                // 관리자가 '확인'을 눌러 폰이 서버에 반영하고 닫았다 → '확인했어요'.
+                deadline <= 0L && confirmTries > 0 -> showManagerAck()
+                else -> finish()
+            }
         }
     }
 
-    /** 끝난 까닭 [result]를 [RESULT_SHOW_MS] 동안 보여 주고 닫는다. 남은 초·다시 보내기는 멈춘다. */
-    private fun showResult(result: String) {
-        handler.removeCallbacksAndMessages(null)
-        countdown.visibility = TextView.GONE
-        textView.text = when (result) {
-            AlertPresenter.RESULT_CANCELLED -> "취소했습니다"
-            AlertPresenter.RESULT_SENT -> if (cancelPressed) "이미 관리자에게 전송됨" else "관리자에게 전송됨"
-            else -> "알림 끝"
-        }
-        button.isEnabled = false
-        button.text = "닫는 중"
-        handler.postDelayed({ finish() }, RESULT_SHOW_MS)
-    }
-
-    // 작업자가 '오알림 취소'를 눌렀는지. 마감 뒤 전송 결과 문구를 고르는 데 쓴다.
+    // 작업자가 '괜찮아요'를 눌렀는지. 마감 뒤 화면을 고르는 데 쓴다.
     private var cancelPressed = false
 
     // 작업자 취소를 보낸 횟수. 닫기가 오지 않으면(메시지 유실) [CANCEL_RETRY_MS]마다 다시 보낸다. 폰은 같은 취소를 한 번만 처리한다.
@@ -75,16 +68,21 @@ class AlertActivity : Activity() {
         }
     }
 
-    // 1초마다 남은 초를 고친다. 마감 3초 뒤에도 떠 있으면 닫는다.
+    // 250ms마다 남은 초와 링을 고친다. 마감이 지나면 '관리자에게 알렸어요'로 바꾸고(취소를 누르지 않았을 때),
+    // 취소를 눌렀는데 폰 답이 없으면 마감 3초 뒤 닫는다.
     private val tick = object : Runnable {
         override fun run() {
             if (deadline <= 0L) return
             val leftMs = deadline - SystemClock.elapsedRealtime()
+            if (leftMs <= 0 && !cancelPressed) {
+                showSent()
+                return
+            }
             if (leftMs < -AUTO_CLOSE_AFTER_DEADLINE_MS) {
                 AlertPresenter.close(this@AlertActivity)
                 return
             }
-            countdown.text = if (leftMs > 0) "${(leftMs + 999) / 1000}초" else "전송됨"
+            check10?.update(reasonText, ((leftMs + 999) / 1000).toInt(), leftMs.toFloat() / totalMs)
             handler.postDelayed(this, 250)
         }
     }
@@ -95,7 +93,10 @@ class AlertActivity : Activity() {
         setShowWhenLocked(true)
         setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        setContentView(buildLayout())
+        kit = HaloKit(this)
+        screens = HaloScreens(kit)
+        root = FrameLayout(this)
+        setContentView(root)
         ContextCompat.registerReceiver(this, dismissReceiver, IntentFilter(AlertPresenter.ACTION_DISMISS), ContextCompat.RECEIVER_NOT_EXPORTED)
         receiverRegistered = true
         bind(intent)
@@ -128,46 +129,88 @@ class AlertActivity : Activity() {
         }
         alertId = id
         deadline = intent.getLongExtra(AlertPresenter.EXTRA_DEADLINE_ELAPSED, 0L)
-        textView.text = intent.getStringExtra(AlertPresenter.EXTRA_TEXT) ?: "알림"
-        val worker = deadline > 0L
-        button.text = if (worker) "오알림 취소" else "확인"
-        button.isEnabled = true
+        reasonText = intent.getStringExtra(AlertPresenter.EXTRA_TEXT) ?: "알림"
+        reasonCode = intent.getStringExtra(AlertPresenter.EXTRA_REASON) ?: ""
         closeOnly = false
         cancelPressed = false
+        confirmTries = 0
         // 앞 알림의 남은 초·다시 보내기·결과 닫기를 모두 멈추고 새 알림으로 시작한다.
         handler.removeCallbacksAndMessages(null)
-        countdown.visibility = if (worker) TextView.VISIBLE else TextView.GONE
-        if (worker) handler.post(tick)
+        if (deadline > 0L) bindWorker() else bindManager(intent)
     }
 
-    /** 문구·남은 초·버튼을 세로로 놓는다. 둥근 화면 가장자리를 피하려고 안쪽 여백을 크게 둔다. */
-    private fun buildLayout(): LinearLayout {
-        val pad = dp(28)
-        textView = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-            gravity = Gravity.CENTER
+    /** 작업자 10초 화면(W08). 링 전체 길이는 받은 순간의 남은 시간이다. */
+    private fun bindWorker() {
+        managerHolder = null
+        totalMs = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1L)
+        val view = Check10View(kit, HaloFeatures.HELP_BUTTON, onOk = { onWorkerOk() }, onHelp = { /* 워치 → 폰 '바로 보내기' 경로를 붙일 때 보낸다. */ })
+        check10 = view
+        root.replaceWith(view)
+        handler.post(tick)
+    }
+
+    /** 관리자 알림(M02 일반·M03 SOS·M06 다시 알림). 폰이 보낸 글은 "이름\n사유" 두 줄이다. */
+    private fun bindManager(intent: Intent) {
+        check10 = null
+        val lines = reasonText.split('\n')
+        val name = lines.getOrNull(0).orEmpty()
+        val title = lines.getOrNull(1)?.takeIf { it.isNotBlank() } ?: REASON_TITLES[reasonCode] ?: reasonText
+        val zone = intent.getStringExtra(AlertPresenter.EXTRA_ZONE).orEmpty()
+        val who = if (zone.isEmpty()) name else "$name · $zone"
+        val repeat = intent.getIntExtra(AlertPresenter.EXTRA_REPEAT, 0)
+        val hasLocation = intent.getBooleanExtra(AlertPresenter.EXTRA_HAS_LOCATION, false)
+        val kind = when {
+            reasonCode == "SOS" -> HaloScreens.ManagerKind.SOS
+            repeat > 0 -> HaloScreens.ManagerKind.RENOTIFY
+            else -> HaloScreens.ManagerKind.NORMAL
         }
-        countdown = TextView(this).apply {
-            setTextColor(ContextCompat.getColor(this@AlertActivity, R.color.brand_red))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
-            gravity = Gravity.CENTER
+        val meta = when (kind) {
+            HaloScreens.ManagerKind.SOS -> if (hasLocation) "위치 첨부됨 · 방금" else "방금"
+            HaloScreens.ManagerKind.RENOTIFY -> "아직 확인하지 않았어요"
+            HaloScreens.ManagerKind.NORMAL -> "방금 · 진동 알림"
         }
-        button = Button(this).apply {
-            setBackgroundResource(R.drawable.btn_pill_stop)
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            setOnClickListener { onButton() }
+        val sosTitle = if (kind == HaloScreens.ManagerKind.SOS) "SOS 요청" else title
+        val holder = screens.managerAlert(kind, sosTitle, who, meta, repeat, hasLocation) { onManagerConfirm() }
+        managerHolder = holder
+        root.replaceWith(holder.root)
+    }
+
+    /** 끝난 까닭 [result]를 보여 준다. 전송됨은 '확인'을 누를 때까지, 취소됨은 [RESULT_SHOW_MS] 동안. */
+    private fun showResult(result: String) {
+        when (result) {
+            AlertPresenter.RESULT_SENT -> showSent()
+            AlertPresenter.RESULT_CANCELLED -> {
+                handler.removeCallbacksAndMessages(null)
+                root.replaceWith(
+                    screens.notice(R.drawable.halo_ic_check, "취소했어요", "관리자에게 보내지 않았어요", null,
+                        badgeBg = HaloColors.OK_DOT, badgeFg = HaloColors.OK_INK),
+                )
+                handler.postDelayed({ finish() }, RESULT_SHOW_MS)
+            }
+            else -> finish()
         }
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setBackgroundColor(Color.BLACK)
-            setPadding(pad, pad, pad, pad)
-            addView(textView)
-            addView(countdown)
-            addView(button, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52)).apply { topMargin = dp(8) })
-        }
+    }
+
+    /** W09 관리자에게 알렸어요. '확인'을 누르거나 [SENT_SHOW_MS]가 지나면 닫는다. */
+    private fun showSent() {
+        handler.removeCallbacksAndMessages(null)
+        check10 = null
+        root.replaceWith(screens.sentToManager { closeScreen() })
+        handler.postDelayed({ closeScreen() }, SENT_SHOW_MS)
+    }
+
+    /** M04 확인했어요를 잠깐 보이고 닫는다. SOS 확인은 작업자 폰에도 알림이 가므로 문구가 다르다. */
+    private fun showManagerAck() {
+        handler.removeCallbacksAndMessages(null)
+        val sub = if (reasonCode == "SOS") "작업자 폰에 알렸어요" else "확인으로 기록했어요"
+        root.replaceWith(screens.managerAck(sub))
+        handler.postDelayed({ finish() }, ACK_SHOW_MS)
+    }
+
+    /** 결과 화면을 닫는다. 알림이 아직 남아 있으면(폰 닫기 전) 알림·진동도 함께 정리한다. */
+    private fun closeScreen() {
+        if (alertId != null && alertId == AlertPresenter.currentAlertId) AlertPresenter.close(this) else finish()
+        finish()
     }
 
     // 관리자 '확인'을 보낸 횟수. 폰이 서버에 반영하고 닫기를 보내면 화면이 닫힌다.
@@ -182,48 +225,46 @@ class AlertActivity : Activity() {
                 AlertPresenter.sendCancel(this@AlertActivity, id)
                 handler.postDelayed(this, CONFIRM_RETRY_MS)
             } else {
-                // 폰이 깨어나지 않았거나 서버 반영에 실패했다. 확인이 조용히 사라지지 않게 알린다.
+                // 폰이 깨어나지 않았거나 서버 반영에 실패했다. 확인이 조용히 사라지지 않게 알린다. 화면을 누르면 닫는다.
                 WatchLifecycleLog.log(applicationContext, "ALERT_CONFIRM_UNANSWERED id=$id")
-                textView.text = "폰에서 확인해 주세요"
-                button.text = "닫기"
-                button.isEnabled = true
                 closeOnly = true
+                val view = screens.notice(R.drawable.halo_ic_phone, "폰에서 확인해 주세요", "워치에서 보낸 확인이\n폰에 닿지 않았어요", "화면을 누르면 닫혀요")
+                view.setOnClickListener { AlertPresenter.close(this@AlertActivity) }
+                root.replaceWith(view)
             }
         }
     }
 
-    // 관리자 확인이 실패해 버튼이 '닫기'가 됐는지.
+    // 관리자 확인이 실패해 화면을 누르면 닫히는 상태인지.
     private var closeOnly = false
 
-    /**
-     * 버튼을 누르면 폰에 알린다. 작업자 취소는 폰의 닫기를 기다린다. 관리자 '확인'은 폰이 서버에 반영한 뒤
-     * 보내는 닫기를 기다리며, 닫기가 오지 않으면 [CONFIRM_RETRY_MS]마다 다시 보낸다.
-     */
-    private fun onButton() {
+    /** 작업자 '괜찮아요': 폰에 취소를 보내고 폰의 닫기를 기다린다. */
+    private fun onWorkerOk() {
         val id = alertId ?: return
-        if (closeOnly) {
-            AlertPresenter.close(this)
-            return
-        }
-        button.isEnabled = false
-        if (deadline <= 0L) {
-            button.text = "보내는 중"
-            confirmTries = 0
-            handler.removeCallbacks(confirmRetry)
-            handler.post(confirmRetry)
-        } else {
-            cancelPressed = true
-            cancelTries = 0
-            handler.removeCallbacks(cancelRetry)
-            handler.post(cancelRetry)
-            button.text = "취소 보냄"
+        if (cancelPressed) return
+        cancelPressed = true
+        cancelTries = 0
+        handler.removeCallbacks(cancelRetry)
+        handler.post(cancelRetry)
+        check10?.okButton?.apply {
+            text = "취소 보냄"
+            isEnabled = false
         }
     }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    /** 관리자 '확인': 폰이 서버에 반영한 뒤 보내는 닫기를 기다리며, 오지 않으면 [CONFIRM_RETRY_MS]마다 다시 보낸다. */
+    private fun onManagerConfirm() {
+        if (alertId == null || closeOnly || confirmTries > 0) return
+        managerHolder?.button?.apply {
+            text = "보내는 중"
+            isEnabled = false
+        }
+        handler.removeCallbacks(confirmRetry)
+        handler.post(confirmRetry)
+    }
 
     companion object {
-        // 폰이 닫지 않을 때 마감 뒤 스스로 닫기까지 기다리는 시간.
+        // 폰이 닫지 않을 때(취소를 눌렀는데 답이 없을 때) 마감 뒤 스스로 닫기까지 기다리는 시간.
         private const val AUTO_CLOSE_AFTER_DEADLINE_MS = 3_000L
 
         // 관리자 '확인'을 보내는 최대 횟수와 간격. 3번(0·3·6초) 보내고 9초까지 닫기가 없으면 폰에서 확인하라고 한다.
@@ -234,7 +275,24 @@ class AlertActivity : Activity() {
         private const val CANCEL_MAX_TRIES = 4
         private const val CANCEL_RETRY_MS = 2_000L
 
-        // 끝난 까닭(취소함·전송됨)을 보여 주는 시간.
+        // '취소했어요'를 보여 주는 시간.
         private const val RESULT_SHOW_MS = 2_000L
+
+        // '관리자에게 알렸어요'를 '확인' 없이 두는 최대 시간. 화면이 계속 켜져 있지 않게 닫는다.
+        private const val SENT_SHOW_MS = 60_000L
+
+        // 관리자 '확인했어요'를 보여 주는 시간.
+        private const val ACK_SHOW_MS = 3_000L
+
+        // 폰 글에 사유가 없을 때 쓰는 관리자 화면 제목(서버 사유 코드 이름과 같게).
+        private val REASON_TITLES = mapOf(
+            "SOS" to "SOS 요청",
+            "VITAL_ANOMALY" to "생체 이상",
+            "LOW_BATTERY" to "워치 배터리 부족",
+            "OFF_WRIST" to "워치 미착용",
+            "WATCH_DISCONNECTED" to "워치 연결 끊김",
+            "PHONE_OFFLINE" to "폰 연결 끊김",
+            "MEASUREMENT_POOR" to "측정 불량",
+        )
     }
 }
