@@ -11,7 +11,8 @@
   [2] 피로 세트 z = (피로 세트 값 − 본인 평소 평균) ÷ 본인 평소 SD. 피로 세트마다 구해 중앙값. 음수 = 나빠짐.
       본인 평소 세트가 3개 미만인 사람은 뺀다
   [3] 기준별 오알림·피로 잡음. 기준값 = 본인의 다른 평소 세트(평소 세트를 판정할 때는 자기 세트를 뺌), 3개 이상일 때만
-      pct x : 값 < 평균 × (1 − x)          (지금 판정: 20%)
+      pct x : (값 − 평균) ÷ |평균| ≤ −x     (지금 판정: 20%. 제품 anomaly/recovery.judge 와 같은 식이라 정확히 x 나쁜
+                                            값도 후보, 평균이 0 이면 판정 못 함. 지표는 모두 클수록 좋음)
       z k   : 값 < 평균 − k × SD
       min   : 값 < 본인 평소 최솟값        (평소 세트가 적을 때 '하위 몇 %'는 사실상 이것)
   [4] 두 지표 조합 (20%): OR(하나라도) / AND(둘 다) / 앞 지표 우선·없으면 뒤 지표(fallback)
@@ -74,7 +75,10 @@ def judge(value: float, ref: pd.Series, rule: tuple[str, float | None]) -> float
     kind, x = rule
     m = ref.mean()
     if kind == "pct":
-        return bool(value < m * (1 - x))
+        # 제품 recovery.judge 와 같은 경계·소수 오차 처리 (PR #116 리뷰: 예전 식은 정확히 x 나쁜 값을 정상으로 봤음)
+        if m == 0:
+            return np.nan
+        return bool(round((value - m) / abs(m), 9) <= -x)
     if kind == "z":
         return bool(value < m - x * ref.std(ddof=1))
     if kind == "min":
