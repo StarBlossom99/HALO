@@ -48,7 +48,8 @@ from anomaly.recovery import (DAY_COLUMNS, VERDICTS, RecoverySettings, apply_lea
                               rests_from_schedule, workday_info)
 from anomaly.schedule import BASELINE
 from resilience.config import load_config
-from window_features import add_schedule_args, check_schedule_args, day_intervals, iter_days, test_set_rests
+from window_features import (add_schedule_args, check_schedule_args, day_intervals, iter_days, mark_test_minutes,
+                             test_sets)
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -167,8 +168,10 @@ def main(argv: list[str] | None = None) -> int:
         fallback = start_baseline_fallback(day_infos.get(key, []), bst)   # 앞 근무일들의 근무 시작 기준선 (대체 기준선)
         ev = recovery_events(rows, rests, intervals, cfg.ibi, cfg.windows, birth_year=by, reference=reference, settings=st,
                              signals=sig, accel_cfg=cfg.accel, baseline_note=note, fallback_baseline=fallback)
+        spans = test_sets(cfg, rows, pid, date) if not args.shift_start else []
+        test_day = cfg.day_for(pid, date) in set((cfg.excel or {}).get("skip_days") or [])
         if len(ev) and not args.shift_start:   # 시험 세트(시범·L1·L2): 판정은 하되 학습에서 뺀다 (11-19 결정)
-            tests = test_set_rests(cfg, rows, pid, date)
+            tests = {rest: tag for _, _, rest, tag in spans if rest is not None}
             ev["test_set"] = ev["rest_time"].map(lambda t: tests.get(t, ""))
             if tests:
                 print(f"  시험 세트 {sorted(set(tests.values()))} → 판정은 하되 학습 기간 셈·기준선 학습에 안 넣음")
@@ -191,6 +194,8 @@ def main(argv: list[str] | None = None) -> int:
                 day_hr, substituted = fallback[0], pd.notna(fallback[0])
             # 대체 기준선 날의 분은 오늘 IF 주의에는 쓰고, IF 학습(_fit_iforests)에서는 뺀다 (PR #100 리뷰)
             w = w.assign(date=date, day_baseline_hr=day_hr, day_baseline_fallback=substituted)
+            # 시험 날(시범)의 분과 표준 날 시험 세트(L1·L2) 구간의 분은 IF 학습에서 뺀다 (PR #106 리뷰). 주의 감시에는 쓴다
+            w["test_set_minute"] = mark_test_minutes(w, spans, test_day and not args.shift_start)
         if reference is None:
             bl_today = baselines.get(key)
             cautions = if_cautions(w, bl_today, bst) if (w is not None and bl_today is not None) else []

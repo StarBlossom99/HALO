@@ -648,3 +648,52 @@ def test_test_set_rests_excluded_from_training():
     rows = [rest(x) for x in d] + [rest(d[0], test_set="P1_L2_1", frac_1min=0.3)]
     tr, why = training_rests(history(rows), d)
     assert len(tr) == 4 and why == {"시험 세트 (시범·가벼운 부하 L1·L2)": 1}
+
+
+# ---------------------------------------------------------------- PR #106 리뷰: 시험 세트와 추세·IF
+
+def test_test_set_not_in_trend_sequence():
+    bl = _flat()   # 기대 frac_1min 0.6
+    vals = [(0.60, ""), (0.56, "P1_L2_1"), (0.50, "")]
+    out = judge_personal(pd.DataFrame([rest("2026-11-02", AM, frac_1min=v, test_set=t) for v, t in vals]),
+                         bl, RecoverySettings())
+    assert list(out["verdict"]) == [NORMAL, NORMAL, NORMAL]   # 표준 판정 휴식 2번뿐 → 추세 안 봄
+    assert "시험 세트라 추세 규칙에 안 넣음" in out["notes"][1]
+    plain = judge_personal(pd.DataFrame([rest("2026-11-02", AM, frac_1min=v) for v, _ in vals]), bl, RecoverySettings())
+    assert plain["triggers"].iloc[-1] == "추세"   # 시험 세트가 아니면 걸림
+
+
+def test_caution_skips_test_set_to_next_standard_rest():
+    bl = _flat()
+    ev = pd.DataFrame([rest("2026-11-02", AM, frac_1min=0.51, test_set="P1_L2_1", if_caution="09:05"),
+                       rest("2026-11-02", AM, frac_1min=0.51)])
+    out = judge_personal(ev, bl, RecoverySettings())
+    assert list(out["verdict"]) == [NORMAL, CANDIDATE]   # 시험 세트는 20% 그대로, 다음 표준 휴식이 10%
+    assert "시험 세트라 다음 휴식으로 넘김" in out["notes"][0]
+    assert out["if_caution"][1] == "09:05" and "회복 규칙 기준 10%" in out["notes"][1]
+
+
+def test_mark_test_minutes():
+    from window_features import mark_test_minutes
+    w = pd.DataFrame({"minute": pd.date_range("2026-11-19 10:00", periods=6, freq="min")})
+    spans = [(pd.Timestamp("2026-11-19 10:01:30"), pd.Timestamp("2026-11-19 10:03:00"), None, "P1_L2_1")]
+    assert list(mark_test_minutes(w, spans, False)) == [False, True, True, False, False, False]
+    assert mark_test_minutes(w, [], True).all()
+
+
+def test_test_set_minutes_excluded_from_iforest():
+    d = days(4)
+    rng = np.random.default_rng(0)
+    m = pd.DataFrame({"date": np.repeat(d, 15), "segment": WORK, "slot": AM, "usable": True, "grade": 0,
+                      "hr_mean": 90 + rng.normal(0, 3, 60), "acc_log": 3.0, "day_baseline_hr": 70.0,
+                      "test_set_minute": np.repeat([True, False, False, False], 15)})
+    bl = learn_baseline(history([rest(x) for x in d]), d, minutes=m,
+                        settings=BaselineSettings(min_rests=4, if_min_minutes=30))
+    assert bl.if_minutes[0] == 45   # 시험 날 15분은 뺌
+
+
+def test_override_id_day_takes_priority_over_pilot_day(tmp_path):
+    # 시범 날(T1)이라도 표준 일차 ID 를 준 세트는 표준 세트 (ID 의 일차가 우선)
+    ev = _cli_with(tmp_path, "days:\n  \"2026-11-10\": T1\nexcel:\n  skip_days: [D0, T1]\n"
+                             "set_overrides:\n  - \"P9 2026-11-10 10:30 P9_D9_1\"\n")
+    assert list(ev["test_set"]) == ["T1", ""]
