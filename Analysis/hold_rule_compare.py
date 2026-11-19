@@ -1,4 +1,4 @@
-"""품질 보류 규칙 비교 — 지금 규칙(채점 구간 전체 유효 IBI 70%)과 대안 세 가지를 나란히 계산한다.
+"""품질 보류 규칙 비교 — 지금 규칙(채점 구간 전체 유효 IBI 70%)과 대안들을 나란히 계산한다.
 
 분석툴_개선안 4번(슬라이딩 창 품질 기준)의 시험이다. 판정·휴식 요약·현황판은 바꾸지 않고 reports/hold_rule/ 에만 쓴다.
 먼저 recovery_events.py 를 그 날짜들로 돌려 둔다 (휴식 요약의 회복 시작·지표를 그대로 쓴다).
@@ -17,6 +17,8 @@
        보지 않는다(이웃 유효 박동 쌍 10개 이상만). 값은 계속 삼성 IBI 라 출처가 섞이지 않는다
   D2   D 의 좋은 창에 "창 안 PPG 박동 유효 비율(±20% 통과, ppg_valid_ratio) ≥ 70%"를 더한 엄격한 버전
        (D 의 good_ppg 는 멘토 도구 기준이라 박동 간격 이상을 0.55~1.8배 띠로만 봐서, 앉은 휴식에서는 거의 다 좋은 창이 됨)
+  E    삼성 상태 코드 무시: IBI 상태 코드를 보지 않고 범위(300~2000ms)·±20% 만으로 유효를 다시 정해, 채점 구간 전체
+       유효 ≥ 70% 면 그 박동으로 RMSSD 를 구한다 (resilience/ibi.py apply_filters 에 status = 0 으로 넣음)
 판정 가능 = 판정 지표(1분 회복분율, RMSSD 회복률) 중 하나 이상을 그 규칙으로 쓸 수 있음. 부하 미달·휴식 미확인 같은
 다른 이유는 따지지 않는다 (품질 보류만 비교).
 
@@ -24,6 +26,9 @@
 D 를 보며 더한 확인: RMSSD 구간에서 삼성이 상태 코드로 무효 표시한 IBI 가 값 자체는 같은 시각(±5초) 워치 HR 의
 간격(60000 / HR)과 ±15% 안에 드는 비율 (inv_agree). 평균 심박과 맞는지만 보는 거친 확인이라, 박동 간 차이(RMSSD)를
 구할 만큼 정확한지는 말해 주지 않는다.
+한 박씩 비교: RMSSD 구간의 삼성 IBI 마다 시각이 가장 가까운(±0.5초) 우리 PPG 유효 박동의 간격(PPI)과 차이(ms)를 구한다.
+삼성 유효 IBI 와 무효 표시 IBI(범위 안)의 차이 분포를 같은 방법으로 비교한다. 이웃 박동끼리 짝지어질 수 있어
+차이에는 박동 간 변동(RMSSD 크기)도 섞이므로, 절대값보다 두 분포가 비슷한지를 본다.
 
 실행 (Analysis 폴더에서):
   .\\.venv\\Scripts\\python hold_rule_compare.py data/2026-11-09 data/2026-11-10 data/2026-11-11 data/2026-11-12 data/2026-11-13 data/2026-11-16 data/2026-11-18 data/2026-11-19
@@ -43,7 +48,7 @@ from analyze import collect_csvs
 from anomaly.quality import QualitySettings, quality_map
 from anomaly.recovery import day_signals
 from resilience.config import load_config
-from resilience.ibi import rmssd
+from resilience.ibi import apply_filters, extract_beats, rmssd
 from resilience.ppg import detect_beats, ppg_samples
 from window_features import iter_days
 
@@ -74,8 +79,23 @@ def good_cover(qm: pd.DataFrame, a: pd.Timestamp, b: pd.Timestamp, col: str) -> 
     return float(cov.mean())
 
 
+def nearest_ppi_diff(sb: pd.DataFrame, pv: pd.DataFrame, max_dt_s: float = 0.5) -> np.ndarray:
+    """삼성 박동마다 가장 가까운 PPG 유효 박동 간격과의 차이(ms, 삼성 − PPG). 짝이 없으면 NaN."""
+    if sb.empty or pv.empty:
+        return np.full(len(sb), np.nan)
+    pt = pv["t"].to_numpy()
+    st = sb["t"].to_numpy()
+    i = np.searchsorted(pt, st).clip(1, len(pt) - 1) if len(pt) > 1 else np.zeros(len(st), dtype=int)
+    if len(pt) > 1:
+        left = np.abs(st - pt[i - 1]) < np.abs(pt[i] - st)
+        i = np.where(left, i - 1, i)
+    dt = np.abs((pt[i] - st) / np.timedelta64(1, "s"))
+    d = sb["ibi"].to_numpy(dtype=float) - pv["ppi"].to_numpy(dtype=float)[i]
+    return np.where(dt <= max_dt_s, d, np.nan)
+
+
 def compare_rest(ev: pd.Series, sig, qs: QualitySettings, rows, rmssd_start_s: float, min_pairs: int,
-                 min_cover: float) -> dict:
+                 min_cover: float, beats_nostatus: pd.DataFrame | None = None) -> dict:
     stop = ev["recovery_start"]
     end = stop + pd.Timedelta(seconds=float(ev["scored_s"]))
     ra = stop + pd.Timedelta(seconds=rmssd_start_s)
@@ -114,6 +134,18 @@ def compare_rest(ev: pd.Series, sig, qs: QualitySettings, rows, rmssd_start_s: f
         k = ((bw["t"] - ra) / pd.Timedelta(seconds=30)).astype(int)
         out["rmssd_half_even"], _ = rmssd(bw[k % 2 == 0], min_pairs)
         out["rmssd_half_odd"], _ = rmssd(bw[k % 2 == 1], min_pairs)
+    # 한 박씩: 삼성 IBI 대 우리 PPG 박동 간격
+    pv = ppg[ppg["valid"].astype(bool)].sort_values("t") if len(ppg) else ppg
+    if len(bw) and len(pv):
+        dv = nearest_ppi_diff(bw[bw["valid"].astype(bool)], pv)
+        di = nearest_ppi_diff(bw[(~bw["ok_status"].astype(bool)) & bw["ibi"].between(300, 2000)], pv)
+        out["_diff_valid"], out["_diff_inv"] = dv[~np.isnan(dv)], di[~np.isnan(di)]
+    # E: 상태 코드 무시
+    if beats_nostatus is not None:
+        sw = beats_nostatus[(beats_nostatus["t"] >= stop) & (beats_nostatus["t"] < end)]
+        out["ibi_score_E"] = float(sw["valid"].mean()) if len(sw) else np.nan
+        rw = beats_nostatus[(beats_nostatus["t"] >= ra) & (beats_nostatus["t"] < end)]
+        out["rmssd_E"], out["pairs_E"] = rmssd(rw, min_pairs)
     # 삼성이 무효 표시한 IBI 가 워치 HR 과 맞는지 (거친 확인)
     hv = sig.hr[sig.hr["usable"]].sort_values("t")
     hv = hv[(hv["t"] >= ra - pd.Timedelta(seconds=10)) & (hv["t"] < end + pd.Timedelta(seconds=10))]
@@ -143,6 +175,7 @@ def main(argv=None) -> int:
     min_valid = qs.ibi_min_valid
 
     rows_out = []
+    diffs_valid, diffs_inv, diff_tags = [], [], []
     with contextlib.redirect_stdout(io.StringIO()):   # iter_days 머리줄 숨김
         days = list(iter_days(cfg, collect_csvs(args.folders)))
     for who, pid, date, rec, rows in days:
@@ -156,8 +189,14 @@ def main(argv=None) -> int:
         if evs.empty:
             continue
         sig = day_signals(rows, cfg.ibi)
+        with contextlib.redirect_stdout(io.StringIO()):
+            raw = extract_beats(rows)
+        b_ns = apply_filters(raw.assign(status=0), **cfg.ibi)   # E: 상태 코드 무시
         for _, ev in evs.iterrows():
-            r = compare_rest(ev, sig, qs, rows, rmssd_start_s, min_pairs, args.min_cover)
+            r = compare_rest(ev, sig, qs, rows, rmssd_start_s, min_pairs, args.min_cover, b_ns)
+            diffs_valid.append(r.pop("_diff_valid", np.array([])))
+            diffs_inv.append(r.pop("_diff_inv", np.array([])))
+            diff_tags.append((pid, pd.notna(r["ibi_score"]) and r["ibi_score"] < min_valid))
             base = ev["baseline_rmssd"]
             now_ok = pd.notna(r["ibi_score"]) and r["ibi_score"] >= min_valid
             has_frac = pd.notna(ev["frac_1min"])
@@ -166,6 +205,8 @@ def main(argv=None) -> int:
                     and pd.notna(base) and base > 0)
             c_ok = pd.notna(r["ibi_rmssd_win"]) and r["ibi_rmssd_win"] >= min_valid and has_rmssd_now
             d_ok = (pd.notna(r["cover_ppg_win"]) and r["cover_ppg_win"] >= args.min_cover and pd.notna(r["rmssd_D"])
+                    and pd.notna(base) and base > 0)
+            e_ok = (pd.notna(r.get("ibi_score_E")) and r["ibi_score_E"] >= min_valid and pd.notna(r.get("rmssd_E"))
                     and pd.notna(base) and base > 0)
             d2_ok = (pd.notna(r["cover_ppg_strict"]) and r["cover_ppg_strict"] >= args.min_cover and pd.notna(r["rmssd_D2"])
                      and pd.notna(base) and base > 0)
@@ -179,6 +220,9 @@ def main(argv=None) -> int:
                 "judge_D": (now_ok and (has_frac or has_rmssd_now)) or d_ok,
                 "judge_AD": has_frac or d_ok or (now_ok and has_rmssd_now),
                 "judge_D2": (now_ok and (has_frac or has_rmssd_now)) or d2_ok,
+                "judge_E": (now_ok and (has_frac or has_rmssd_now))
+                           or (pd.notna(r.get("ibi_score_E")) and r["ibi_score_E"] >= min_valid and (has_frac or e_ok)),
+                "rmssd_ratio_E": r.get("rmssd_E", np.nan) / base if e_ok else np.nan,
                 "judge_ABC": has_frac or b_ok or c_ok or (now_ok and has_rmssd_now),
                 "judge_all": has_frac or b_ok or c_ok or d_ok or (now_ok and has_rmssd_now),
                 "rmssd_ratio_B": r["rmssd_B"] / base if b_ok else np.nan,
@@ -193,10 +237,10 @@ def main(argv=None) -> int:
     df.to_csv(out / "휴식별.csv", index=False, encoding="utf-8-sig")
 
     print(f"품질 보류 규칙 비교 (판정 가능 휴식 수 / 전체, B 덮임 기준 {args.min_cover:.0%})")
-    print("  참가자  전체  지금   A 지표별  B 슬라이딩  C RMSSD구간  D PPG SQI  D2 엄격  A+B+C")
+    print("  참가자  전체  지금   A 지표별  B 슬라이딩  C RMSSD구간  D PPG SQI  D2 엄격  E 상태무시  A+B+C")
     for p, g in df.groupby("participant"):
         print(f"  {p:<6} {len(g):>4}  {g.judge_now.sum():>4}  {g.judge_A.sum():>8}  {g.judge_B.sum():>10}  {g.judge_C.sum():>11}"
-              f"  {g.judge_D.sum():>9}  {g.judge_D2.sum():>7}  {g.judge_ABC.sum():>5}")
+              f"  {g.judge_D.sum():>9}  {g.judge_D2.sum():>7}  {g.judge_E.sum():>9}  {g.judge_ABC.sum():>5}")
     bad = df[df["ibi_score"] < min_valid]
     if len(bad):
         print(f"  보류 휴식 {len(bad)}개의 원시 PPG 좋은 창 덮임 중앙: D {bad['cover_ppg_win'].median():.0%} · D2 {bad['cover_ppg_strict'].median():.0%}"
@@ -227,6 +271,21 @@ def main(argv=None) -> int:
                 print(f"확인 ({name} {m.sum()}개): 삼성이 무효 표시한 IBI 중 워치 HR 간격과 ±15% 안 "
                       f"{g['n_inv_agree'].sum() / g['n_inv'].sum():.0%} ({int(g['n_inv'].sum()):,}박), "
                       f"유효 IBI는 {g['n_val_agree'].sum() / max(g['n_val'].sum(), 1):.0%}")
+    def _dist(a):
+        a = np.abs(a)
+        return f"차이 절대값 중앙 {np.median(a):.0f}ms, 20ms 안 {(a <= 20).mean():.0%}, 50ms 안 {(a <= 50).mean():.0%} ({len(a):,}박)"
+    for name, sel in (("전체", lambda t: True), ("보류 휴식", lambda t: t[1]), ("P4", lambda t: t[0] == "P4")):
+        dv = np.concatenate([d for d, t in zip(diffs_valid, diff_tags) if sel(t)] or [np.array([])])
+        di = np.concatenate([d for d, t in zip(diffs_inv, diff_tags) if sel(t)] or [np.array([])])
+        if len(dv) and len(di):
+            print(f"한 박씩 ({name}): 삼성 유효 IBI 대 PPG — {_dist(dv)} / 삼성 무효 표시 IBI 대 PPG — {_dist(di)}")
+    oke = df[(df["ibi_score"] >= min_valid)].dropna(subset=["rmssd_now", "rmssd_E"])
+    if len(oke):
+        ratio = oke["rmssd_E"] / oke["rmssd_now"]
+        rel = (ratio - 1).abs()
+        print(f"검증 5 (E): 지금 규칙 통과 휴식 {len(oke)}개에서 상태 코드 무시 RMSSD 대 지금 RMSSD — 비율 중앙 {ratio.median():.2f}, "
+              f"차이 절대값 중앙 {rel.median():.1%}, 10% 안 {(rel <= 0.10).mean():.0%}, 20% 안 {(rel <= 0.20).mean():.0%}, "
+              f"상관 {oke['rmssd_E'].corr(oke['rmssd_now']):.2f}")
     half = pd.concat([ok[["rmssd_now", c]].rename(columns={c: "half"}) for c in ("rmssd_half_even", "rmssd_half_odd")
                       if c in ok]).dropna()
     if len(half):
