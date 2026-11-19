@@ -179,6 +179,9 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
     private var lastSentCharging: Boolean? = null
     private var batteryReceiverRegistered = false
 
+    // HALO 시안 기기 안내(배터리 부족·폰 연결 끊김). 근무 중일 때만 띄운다.
+    private var noticeWatcher: DeviceNoticeWatcher? = null
+
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             guarded("battery") { relayBattery(intent, force = false) }
@@ -203,6 +206,7 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         if (level < 0 || scale <= 0) return
         val percent = (level * 100) / scale
         val charging = isCharging(intent)
+        guarded("battery notice") { noticeWatcher?.onBattery(percent, charging) }
         if (!force && percent == lastSentBatteryPercent && charging == lastSentCharging) return
         lastSentBatteryPercent = percent
         lastSentCharging = charging
@@ -456,6 +460,8 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
     private fun setSchedule(json: String) {
         // 폰은 근무 종료 때 센서 없는 일정을 이 경로로 보낸다. 하루 시간표가 돌고 있으면 끝낸다(10단계).
         clearDayPlan("set_schedule")
+        // 센서 없는 일정(근무 종료)이면 '내 몸의 신호'에 지난 근무 값이 남지 않게 비운다(PR #114 리뷰).
+        parseSchedule(json)?.let { steps -> if (steps.none { it.sensors.isNotEmpty() }) WatchSignals.clear() }
         if (json == scheduleJson) return
         val steps = parseSchedule(json) ?: return
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_SCHEDULE, json).apply()
@@ -466,6 +472,8 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
     private fun startSchedule(json: String, steps: List<Step>) {
         scheduleJson = json
         schedule = steps
+        // 홈 '근무 전' 판단용: 센서를 켜는 단계가 있으면 근무 중 일정이다(근무 종료 때 오는 일정은 센서 없음).
+        scheduleCollecting = steps.any { it.sensors.isNotEmpty() }
         stepIndex = 0
         // Optional {"edaDuty": {"onMs", "periodMs"}} (0.1.9+); absent = EDA continuous.
         val duty = runCatching { JSONObject(json).optJSONObject("edaDuty") }.getOrNull()
@@ -485,6 +493,11 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
     // 휴식 단계에서 워치를 재우지 않으므로(sleep 없음) wake lock이 잡혀 있어 Handler 타이머가 멈추지 않는다.
 
     private var dayPlan: WatchDayPlan? = null
+        set(value) {
+            field = value
+            // 홈('근무 전' 알약)이 읽을 수 있게 같은 값을 둔다.
+            activeDayPlan = value
+        }
     private var segmentIndex = -1
 
     // 원시 PPG를 폰으로 보낼지. 하루 시간표의 기준선·휴식 창에서만 참이다. 하루 시간표가 없으면 예전처럼 늘 보낸다.
@@ -559,6 +572,8 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
             WatchLifecycleLog.log(applicationContext, "DAY_PLAN_BAD")
             return
         }
+        // 폰이 보낸 시간표이므로 기기 안내가 믿어도 된다(재부팅 뒤 이어 돌던 시간표를 폰이 다시 보낸 경우 포함).
+        noticeWatcher?.onPlanFromPhone()
         if (plan.id == dayPlan?.id) {
             WatchLifecycleLog.log(applicationContext, "DAY_PLAN_SAME ${plan.id}")
             return
@@ -707,14 +722,19 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
             handler.postDelayed(measureRunnable, measureOffMs())
         }
         // 10단계: 저장된 하루 시간표가 있으면 지금 구간부터 이어서 돈다(재부팅·서비스 재시작).
-        getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_DAY_PLAN, null)
+        // 이어 도는 시간표는 기기 안내가 폰 확인 전까지 믿지 않는다(아래 noticeWatcher, PR #102 리뷰 2번).
+        val resumedPlan = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_DAY_PLAN, null)
             ?.let { WatchDayPlan.parse(it) }
             ?.let {
                 WatchLifecycleLog.log(app, "DAY_PLAN_RESUME ${it.id}")
                 startDayPlan(it)
-            }
+            } != null
         handler.post(maintenanceRunnable)
         handler.postDelayed(watchdogRunnable, WATCHDOG_INTERVAL_MS)
+        noticeWatcher = DeviceNoticeWatcher(app, handler) { dayPlan }.also {
+            if (resumedPlan) it.onPlanResumed()
+            it.start()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -757,6 +777,8 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         }
         handler.removeCallbacks(maintenanceRunnable)
         handler.removeCallbacks(watchdogRunnable)
+        noticeWatcher?.stop()
+        noticeWatcher = null
         if (batteryReceiverRegistered) {
             try {
                 unregisterReceiver(batteryReceiver)
@@ -814,10 +836,13 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
      * (see [ppgFlushRunnable]), so this is one message per tick. Runs on an SDK callback thread,
      * hence [guarded]. */
     override fun onHrDeviceBatch(samples: List<SamsungHealthSensorManager.HrDeviceSample>) {
+        // 워치 '내 몸의 신호' 화면용 최신값(폰으로 보내는 것과 별개).
+        guarded("hr signals") { WatchSignals.onHr(samples) }
         guarded("hr relay") { relay.sendHrDeviceBatch(samples) }
     }
 
     override fun onSkinTemperatureBatch(samples: List<SamsungHealthSensorManager.SkinTemperatureSample>) {
+        guarded("temperature signals") { WatchSignals.onSkinTemperature(samples) }
         buffer(temperatureBuffer, samples)
     }
 
@@ -829,6 +854,7 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
      * trigger a 10s ANR ("Input dispatching timed out"). Buffering collapses the whole burst into
      * one message per [FLUSH_INTERVAL_MS], same as the other high-frequency streams. */
     override fun onSpo2Batch(samples: List<SamsungHealthSensorManager.Spo2Sample>) {
+        guarded("spo2 signals") { WatchSignals.onSpo2(samples) }
         // 10-5: 하루 시간표의 SpO2 시도 결과를 센다(값은 남기지 않음).
         spo2Attempt?.let { attempt ->
             attempt.samples += samples.size
@@ -876,6 +902,43 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         @JvmStatic
         var isRunning = false
             private set
+
+        /** 지금 돌고 있는 하루 시간표(없으면 null). 홈이 '근무 전'인지 볼 때 쓴다. 서비스가 끝나면 null. */
+        @Volatile
+        @JvmStatic
+        var activeDayPlan: WatchDayPlan? = null
+            private set
+
+        /** 지금 도는 반복 일정에 센서를 켜는 단계가 있는지(근무 중 운영 일정이면 참, 근무 종료 뒤 센서 없는 일정·일정 없음이면 거짓). */
+        @Volatile
+        @JvmStatic
+        var scheduleCollecting = false
+            private set
+
+        /**
+         * 기기 안내([DeviceNoticeWatcher])가 지금 하루 시간표를 믿는지. 재부팅 뒤 이어 도는 옛 시간표는 폰 확인 전까지 거짓이다.
+         * 홈 '근무 전'도 같은 기준을 쓴다(PR #114 리뷰 3번).
+         */
+        @Volatile
+        @JvmStatic
+        var dayPlanTrusted = true
+            internal set
+
+        /**
+         * 홈의 '근무 전' 알약을 띄울 때인지. 측정 서비스가 돌고 있을 때만 참이 될 수 있다.
+         * - 하루 시간표가 없으면 반복 일정으로 본다. 센서가 켜진 운영 일정(105초/15초)이면 근무 중이다. 폰은 워치가 하루 시간표를
+         *   아는지 확인하기 전(근무 시작 직후 약 1분)이나 하루 시간표 전송이 실패하면 운영 일정을 보내기 때문이다(PR #114 리뷰 1번).
+         *   센서 없는 일정(근무 종료)이나 일정이 없으면 근무 전이다.
+         * - 하루 시간표가 있어도 기기 안내가 아직 믿지 않는 옛 시간표면(재부팅 뒤 폰 확인 전, #89) 근무 전으로 본다.
+         * - 그 밖에는 첫 구간 전이거나 '끝' 구간이면 근무 전. 점심은 근무 중으로 본다.
+         */
+        fun isOffDuty(now: Long = System.currentTimeMillis()): Boolean {
+            if (!isRunning) return false
+            val plan = activeDayPlan ?: return !scheduleCollecting
+            if (!dayPlanTrusted) return true
+            val index = plan.indexAt(now)
+            return index < 0 || plan.segments[index].name == "end"
+        }
 
         /** Brings the service back if the user wants tracking on ([TrackingPrefs]) but it isn't
          * running -- the one entry point for every recovery path (Activity open, boot, phone

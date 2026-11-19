@@ -103,7 +103,7 @@ class _WatchRegisterScreenState extends State<WatchRegisterScreen> {
         _Stage.checking => '연결된 워치를 찾고 있어요',
         _Stage.needPermission => '워치와 통신하려면 근처 기기와 알림 권한이 필요해요',
         _Stage.noWatch => '연결된 워치가 없어요. Galaxy Wearable 앱에서 워치를 먼저 연결해 주세요',
-        _Stage.notResponding => '워치가 응답하지 않아요. 워치에서 SAFE SHIFT 앱을 열어 주세요',
+        _Stage.notResponding => '워치가 응답하지 않아요. 워치에서 HALO 앱을 열어 주세요',
         _Stage.ready || _Stage.registering => '지금 이 폰과 연결되어 있어요',
       };
 

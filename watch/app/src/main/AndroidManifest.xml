@@ -102,6 +102,22 @@
             android:taskAffinity=""
             android:turnScreenOn="true" />
 
+        <!-- HALO 시안: 설정(예전 첫 화면, 홈을 길게 눌러 엶), 기기 안내(배터리 부족·폰 연결 끊김), 디버그용 화면 미리보기. -->
+        <activity
+            android:name=".WatchSettingsActivity"
+            android:exported="false" />
+        <activity
+            android:name=".DeviceNoticeActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:turnScreenOn="true" />
+        <activity
+            android:name=".HaloPreviewActivity"
+            android:exported="false" />
+
         <!-- 10단계 10-4: 재부팅·앱 업데이트 뒤 측정 서비스를 다시 켠다(사용자가 측정을 켜 둔 경우만). -->
         <receiver
             android:name=".BootReceiver"

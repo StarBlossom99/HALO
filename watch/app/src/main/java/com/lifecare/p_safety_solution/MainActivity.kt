@@ -1,221 +1,182 @@
 package com.lifecare.p_safety_solution
 
-import android.Manifest
+import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.os.Bundle
-import android.util.Log
-import android.widget.Button
-import android.widget.TextView
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.widget.FrameLayout
+import com.google.android.gms.wearable.Wearable
 
 /**
- * Status display + a single start/release toggle. The actual Samsung Health Sensor SDK connection
- * lives in [SamsungTrackingService] (a foreground service) so tracking survives the screen turning
- * off or this Activity being backgrounded.
+ * 워치 앱 첫 화면(HALO 시안 홈). 작업자는 홈 · 내 몸의 신호 · (SOS), 관리자는 홈 · (알림 목록)을 좌우로 넘긴다.
+ * 괄호 쪽은 [HaloFeatures]에서 켠 것만 보인다(지금 작업자는 홈 · 내 몸의 신호, 관리자는 홈 하나).
+ * 내 몸의 신호는 워치 자기 측정값([WatchSignals])을 화면이 보이는 동안 [REFRESH_MS]마다 다시 그린다.
  *
- *  - "연동 시작" -> grant BODY_SENSORS (+ ACTIVITY_RECOGNITION / POST_NOTIFICATIONS) if needed,
- *    then startForegroundService([SamsungTrackingService]). Only while it runs does the watch
- *    sample PPG/ACC/HR/temperature and relay to the phone.
- *  - "연동 해제" -> stopService(...). The service's onDestroy() unsets every tracker, disconnects
- *    the SDK, drops the battery receiver / message listener / flush timer -- nothing left running,
- *    so no battery drain and the phone can no longer reach the watch until it's started again.
- *
- * Permissions use the AndroidX Activity Result API (not ActivityCompat.requestPermissions +
- * onRequestPermissionsResult): on Wear OS the permission dialog can pause/recreate this Activity
- * (screen timeout, ambient), which drops a plain instance flag and makes the request look like it
- * "started but did nothing". The registered launcher below survives that and always delivers a
- * result. An empty/cancelled result is a retry, not a denial.
+ * - 홈 알약: 폰 연결(근처에 있는 폰이 있는지)과 워치 배터리. 화면이 보이는 동안 [REFRESH_MS]마다 다시 본다.
+ * - 측정(폰 연동)을 켜지 않은 워치는 홈 대신 워치 연동 화면(추가 시안 W00)을 보이고, '연동 시작'을 누르면 권한을 받아
+ *   측정을 켠다([WatchSettingsActivity]가 권한 요청과 측정 켜기·끄기를 맡는다).
+ * - 작업자 홈 상태 알약: 근무 시작 전·근무 끝이면 회색 '근무 전'(워치 하루 시간표로 앎). 근무 중 '정상'과 '확인 필요'는
+ *   폰 → 워치 경로가 필요해 [HaloFeatures]로 꺼 두었다.
+ * - 홈을 길게 누르면 설정(측정 상태·켜기/끄기·버전, 디버그 빌드는 화면 미리보기)으로 간다. 예전 첫 화면의
+ *   '연동 시작/해제' 버튼은 시안 홈에 없어 설정으로 옮겼다(폰이 근무 시작·종료로 측정을 켜고 끈다).
  */
-class MainActivity : AppCompatActivity(), SamsungHealthSensorManager.Listener {
+class MainActivity : Activity() {
+    private lateinit var kit: HaloKit
+    private lateinit var screens: HaloScreens
+    private lateinit var pager: HaloPager
+    private lateinit var home: HomeView
+    // 내 몸의 신호 쪽을 담는 틀(값이 바뀌면 안의 화면만 바꾼다). 꺼져 있거나 관리자면 null.
+    private var signalsPage: FrameLayout? = null
+    private val handler = Handler(Looper.getMainLooper())
 
-    private lateinit var statusText: TextView
-    private lateinit var toggleBtn: Button
+    // 마지막으로 확인한 폰 연결. 처음에는 모름(null).
+    private var phoneConnected: Boolean? = null
+    private var battery: Int? = null
+    private var charging = false
+    private var manager = false
+    // 측정(폰 연동)이 켜져 있는지. 관리자는 측정을 켜지 않으므로 늘 참으로 본다.
+    private var paired = true
 
-    /** One automatic re-prompt per start attempt when something downstream reports a missing
-     *  permission ("권한 없음") -- reset in [startTrackingService] and on a successful grant so a
-     *  later genuine failure can prompt again, but a permanently-denied permission can't spin the
-     *  dialog in a loop. */
-    private var autoPermissionRetryUsed = false
-
-    // Stage 1: BODY_SENSORS + ACTIVITY_RECOGNITION (+ POST_NOTIFICATIONS on 13+). NOTE the Samsung
-    // READ_ADDITIONAL_HEALTH_DATA permission is `normal` protection -- granted at install, it never
-    // shows a dialog, so don't expect a prompt for it. And BODY_SENSORS_BACKGROUND canNOT be in
-    // this batch (OS rejects foreground+background body-sensors in one request) -- it's stage 2.
-    private val permissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) { result ->
-        Log.i(TAG, "stage-1 permission result: $result")
-        when {
-            hasBodySensorsPermission() -> requestBackgroundSensorsThenStart()
-            result.isEmpty() -> statusText.text = "권한 요청 취소됨\n다시 눌러주세요"
-            else -> statusText.text = "신체 센서 권한 거부됨\n설정에서 허용 필요"
+    // 배터리가 바뀌면 알약을 다시 그린다.
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            readBattery(intent)
+            render()
         }
     }
 
-    // Stage 2: BODY_SENSORS_BACKGROUND, on its own, only after BODY_SENSORS is granted. Denial here
-    // is non-fatal (foreground tracking still works) -- start the service either way.
-    private val backgroundSensorsLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        Log.i(TAG, "stage-2 BODY_SENSORS_BACKGROUND granted=$granted")
-        autoPermissionRetryUsed = false
-        startTrackingService()
-    }
-
-    private fun requestBackgroundSensorsThenStart() {
-        val needsBackground = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, PERMISSION_BODY_SENSORS_BACKGROUND) != PackageManager.PERMISSION_GRANTED
-        if (needsBackground) {
-            statusText.text = "백그라운드 센서 권한 요청 중..."
-            backgroundSensorsLauncher.launch(PERMISSION_BODY_SENSORS_BACKGROUND)
-        } else {
-            autoPermissionRetryUsed = false
-            startTrackingService()
-        }
-    }
-
-    /** Called when a service/SDK callback signals a permission problem while running. Re-launches
-     *  the permission request once (guarded by [autoPermissionRetryUsed]) if BODY_SENSORS really
-     *  is missing; a no-op when it's already granted (i.e. the failure was something else). */
-    private fun rePromptForPermissionIfMissing() {
-        if (hasBodySensorsPermission() || autoPermissionRetryUsed) return
-        autoPermissionRetryUsed = true
-        runOnUiThread {
-            statusText.text = "권한 없음\n권한 재요청 중..."
-            permissionLauncher.launch(requiredPermissions())
+    // 화면이 보이는 동안 폰 연결을 주기적으로 다시 본다.
+    private val refresh = object : Runnable {
+        override fun run() {
+            checkPhone()
+            handler.postDelayed(this, REFRESH_MS)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
-        statusText = findViewById(R.id.status_text)
-        toggleBtn = findViewById(R.id.toggle_btn)
-        findViewById<TextView>(R.id.version_text).text =
-            runCatching { "v${packageManager.getPackageInfo(packageName, 0).versionName}" }.getOrDefault("")
-        logPermissionState()
+        kit = HaloKit(this)
+        screens = HaloScreens(kit)
+        pager = HaloPager(this) { index -> updateDots(index) }
+        setContentView(pager)
         // 10-4: 사용자가 측정을 켜 둔 채 서비스가 죽어 있으면(프로세스 종료 등) 앱을 여는 것만으로 되살린다.
-        if (SamsungTrackingService.startIfEnabled(this, "activity open")) renderToggle(forceRunning = true)
-
-        toggleBtn.setOnClickListener {
-            if (SamsungTrackingService.isRunning) {
-                stopTrackingService()
-            } else if (hasBodySensorsPermission()) {
-                startTrackingService()
-            } else {
-                statusText.text = "권한 요청 중..."
-                permissionLauncher.launch(requiredPermissions())
-            }
-        }
-    }
-
-    override fun onStart() {
-        super.onStart()
-        SamsungHealthSensorManager.addListener(this)
-        renderToggle()
+        SamsungTrackingService.startIfEnabled(this, "activity open")
     }
 
     override fun onResume() {
         super.onResume()
-        renderToggle()
+        buildPages()
+        registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let { readBattery(it) }
+        render()
+        handler.post(refresh)
     }
 
-    override fun onStop() {
-        SamsungHealthSensorManager.removeListener(this)
-        super.onStop()
+    override fun onPause() {
+        handler.removeCallbacks(refresh)
+        unregisterReceiver(batteryReceiver)
+        super.onPause()
     }
 
-    private fun startTrackingService() {
-        autoPermissionRetryUsed = false
-        // 10-4: '연동 시작'을 눌렀다는 의사를 남겨, 재부팅·프로세스 종료 뒤 되살리는 근거로 쓴다.
-        TrackingPrefs.setEnabled(this, true)
-        ContextCompat.startForegroundService(this, Intent(this, SamsungTrackingService::class.java))
-        statusText.text = "연동 중\n데이터 송신"
-        renderToggle(forceRunning = true)
-    }
-
-    private fun stopTrackingService() {
-        // 10-4: '연동 해제'만 측정 의사를 지운다. 지운 뒤에는 재부팅·폰 메시지로 다시 켜지지 않는다.
-        TrackingPrefs.setEnabled(this, false)
-        stopService(Intent(this, SamsungTrackingService::class.java))
-        statusText.text = "연동 해제됨\n센서 중지"
-        renderToggle(forceRunning = false)
-    }
-
-    /** [forceRunning] covers the moment right after a start/stop call, before the service's
-     *  onCreate/onDestroy has flipped [SamsungTrackingService.isRunning]. Swaps both the label
-     *  and the pill color (blue "start" / red "stop", see btn_pill_start/stop.xml's doc) so the
-     *  running state reads at a glance, same convention as a fitness watch's own record button. */
-    private fun renderToggle(forceRunning: Boolean? = null) {
-        val running = forceRunning ?: SamsungTrackingService.isRunning
-        toggleBtn.text = if (running) "연동 해제" else "연동 시작"
-        toggleBtn.setBackgroundResource(if (running) R.drawable.btn_pill_stop else R.drawable.btn_pill_start)
-    }
-
-    private fun requiredPermissions(): Array<String> = buildList {
-        add(Manifest.permission.BODY_SENSORS)
-        add(Manifest.permission.ACTIVITY_RECOGNITION)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            add(Manifest.permission.POST_NOTIFICATIONS)
+    /** 역할과 연동 여부에 맞춰 쪽을 다시 만든다. 역할은 폰이 보내고 연동은 설정에서 바뀌므로 화면을 다시 볼 때마다 확인한다. */
+    private fun buildPages() {
+        val wasManager = manager
+        val wasPaired = paired
+        manager = WatchRole.isManager(this)
+        paired = manager || TrackingPrefs.isEnabled(this)
+        if (::home.isInitialized && wasManager == manager && wasPaired == paired) return
+        home = HomeView(kit, manager) { startMeasuring() }.apply {
+            isLongClickable = true
+            setOnLongClickListener {
+                startActivity(Intent(this@MainActivity, WatchSettingsActivity::class.java))
+                true
+            }
         }
-    }.toTypedArray()
-
-    private fun hasBodySensorsPermission() =
-        ContextCompat.checkSelfPermission(this, Manifest.permission.BODY_SENSORS) == PackageManager.PERMISSION_GRANTED
-
-    /** Logs the grant state of every permission the Sensor SDK cares about -- run this and check
-     *  logcat when a tracker keeps returning a permission error. READ_ADDITIONAL_HEALTH_DATA is
-     *  `normal` protection: it should read GRANTED with no dialog ever; if it's DENIED the Health
-     *  Sensor Service / framework on this watch isn't providing it and the SDK can't be fixed
-     *  app-side. */
-    private fun logPermissionState() {
-        listOf(
-            Manifest.permission.BODY_SENSORS,
-            PERMISSION_BODY_SENSORS_BACKGROUND,
-            Manifest.permission.ACTIVITY_RECOGNITION,
-            "com.samsung.android.hardware.sensormanager.permission.READ_ADDITIONAL_HEALTH_DATA",
-        ).forEach { perm ->
-            val granted = ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED
-            Log.i(TAG, "perm ${if (granted) "GRANTED " else "DENIED  "} $perm")
+        val pages = mutableListOf<View>(home)
+        signalsPage = null
+        if (!paired) {
+            // 연동 전: 연동 화면(홈이 그림) 한 쪽만. 신호·SOS 쪽은 연동 뒤에 붙는다.
+        } else if (!manager) {
+            if (HaloFeatures.SIGNALS_PAGE) pages += FrameLayout(this).also { signalsPage = it }
+            if (HaloFeatures.WATCH_SOS) pages += SosHoldView(kit) { /* 워치 → 폰 SOS 경로를 붙일 때 여기서 보낸다. */ }
+        } else if (HaloFeatures.MANAGER_LIST) {
+            pages += screens.managerList(0, emptyList())
         }
+        pager.setPages(pages)
+        updateDots(pager.current)
     }
 
-    override fun onConnected() {
-        runOnUiThread { statusText.text = "연결됨\nPPG/ACC/HR 수신 중" }
+    /** 쪽 표시 점을 지금 쪽에 맞춘다. */
+    private fun updateDots(index: Int) {
+        val count = pager.childCount
+        home.setDots(count, index)
+        renderSignals()
+        (0 until count).map { pager.getChildAt(it) }.filterIsInstance<SosHoldView>().forEach { it.setDots(count, index) }
     }
 
-    override fun onDisconnected() {
-        runOnUiThread { statusText.text = "연결 종료" }
+    private fun readBattery(intent: Intent) {
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+        if (level >= 0 && scale > 0) battery = level * 100 / scale
+        charging = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
     }
 
-    override fun onConnectionFailed(message: String) {
-        // Keep the toggle showing its real state -- an error must never leave the user without a
-        // way to stop or retry.
-        runOnUiThread {
-            statusText.text = "연결 실패\n$message"
-            renderToggle()
-        }
-        rePromptForPermissionIfMissing()
+    /**
+     * 근처(isNearby)에 연결된 기기가 있는지 본다. 폰 블루투스가 꺼져도 Wi-Fi·클라우드로 목록에 남을 수 있어
+     * 근처인 기기만 '연결됨'으로 센다(폰 연결 판정과 같은 기준, CLAUDE.md "워치·폰 통신 규칙").
+     */
+    private fun checkPhone() {
+        Wearable.getNodeClient(this).connectedNodes
+            .addOnSuccessListener { nodes ->
+                phoneConnected = nodes.any { it.isNearby }
+                render()
+            }
+            .addOnFailureListener {
+                phoneConnected = false
+                render()
+            }
     }
 
-    override fun onTrackerError(tracker: String, error: String) {
-        runOnUiThread {
-            statusText.text = "$tracker 오류: $error"
-            renderToggle()
-        }
-        rePromptForPermissionIfMissing()
+    /** 내 몸의 신호 쪽을 최신 워치 값으로 다시 그리고, 그 쪽의 쪽 표시 점을 붙인다. */
+    private fun renderSignals() {
+        val page = signalsPage ?: return
+        val view = screens.signals(WatchSignals.current()) as FrameLayout
+        val index = (0 until pager.childCount).indexOfFirst { pager.getChildAt(it) === page }
+        view.addView(kit.pageDots(pager.childCount, index))
+        page.replaceWith(view)
     }
 
-    companion object {
-        private const val TAG = "PSafetyWatchMain"
+    private fun render() {
+        if (!::home.isInitialized) return
+        renderSignals()
+        home.render(
+            HomeState(
+                phoneConnected = phoneConnected,
+                battery = battery,
+                charging = charging,
+                status = if (!manager && SamsungTrackingService.isOffDuty()) WorkerStatus.OFF_DUTY else null,
+                needsStart = !manager && !TrackingPrefs.isEnabled(this),
+            ),
+        )
+    }
 
-        // String literal rather than Manifest.permission.BODY_SENSORS_BACKGROUND so the reference
-        // is harmless on the minSdk-30 devices where the constant's API (33) doesn't exist yet --
-        // it's only ever passed to the launcher behind an SDK_INT >= TIRAMISU guard.
-        private const val PERMISSION_BODY_SENSORS_BACKGROUND = "android.permission.BODY_SENSORS_BACKGROUND"
+    /** '연동 시작': 설정 화면을 열어 권한을 받고 측정을 켠다. */
+    private fun startMeasuring() {
+        startActivity(Intent(this, WatchSettingsActivity::class.java).putExtra(WatchSettingsActivity.EXTRA_AUTO_START, true))
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    private companion object {
+        // 폰 연결을 다시 보는 간격.
+        const val REFRESH_MS = 10_000L
     }
 }

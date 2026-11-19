@@ -107,18 +107,14 @@ class _LoginScreenState extends State<LoginScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // .logo: 파란 방패 칸 + SAFE SHIFT.
+                    // .logo: HALO 앱 아이콘 그림 + 앱 이름 HALO.
                     Row(
                       children: [
-                        Container(
-                          width: 44,
-                          height: 44,
-                          decoration: BoxDecoration(color: AppColors.brand, borderRadius: BorderRadius.circular(14)),
-                          child: Icon(Icons.verified_user_outlined, color: AppColors.brandInk, size: 26),
-                        ),
+                        // 런처 아이콘과 같은 원본에서 줄인 256px 그림(둥근 모서리 바깥은 투명). 44칸에 맞춰 그린다.
+                        Image.asset('assets/brand/halo_logo.png', width: 44, height: 44, filterQuality: FilterQuality.medium),
                         const SizedBox(width: 10),
                         Text(
-                          'SAFE SHIFT',
+                          'HALO',
                           style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: -0.44, color: AppColors.ink),
                         ),
                       ],
