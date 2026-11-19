@@ -60,6 +60,12 @@ PowerShell에서 활성화가 막히면 `Set-ExecutionPolicy -Scope CurrentUser 
 .\.venv\Scripts\python watch_swap.py data/swap
 ```
 
+손목 안쪽 착용 시험(11-19 14:39, P3·P4만 안쪽)은 [wrist_position.py](wrist_position.py)로 본다. CSV는 `data/wrist_inner/`에 두고, 같은 워치끼리 오전 L2(손목 위)와 비교한다. 블록 라벨이 있어 `analyze.py`에는 넣지 않는다. 결과는 `reports/wrist_position/비교.csv`.
+
+```powershell
+.\.venv\Scripts\python wrist_position.py data/wrist_inner
+```
+
 품질 보류 규칙 비교는 [hold_rule_compare.py](hold_rule_compare.py)로 본다(분석툴 개선안 4번 시험, 판정은 그대로). 지금 규칙(채점 구간 전체 유효 IBI 70%)과 A 지표별·B 슬라이딩 창·C RMSSD 구간만 보기·D 원시 PPG SQI로 창 고르기·E 삼성 상태 코드 무시·F 손목이 가만히 있던 칸만 상태 코드 무시로 판정 가능한 휴식 수를 세고, 삼성 IBI와 우리 PPG 박동을 한 박씩(손목이 가만히 있을 때와 움직일 때로도 나눠) 비교하며, 좋은 휴식에서 구간을 절반 빼 RMSSD가 얼마나 같게 나오는지 검증한다. 먼저 `recovery_events.py`를 그 날짜들로 돌린다. 결과는 `reports/hold_rule/휴식별.csv`, 해석은 [분석툴_개선안.md](../docs/분석관련문서/분석툴_개선안.md) 5절 "4번".
 
 ```powershell
