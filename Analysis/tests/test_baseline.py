@@ -460,3 +460,51 @@ def test_mahal_threshold_false_alarm_near_one_percent():
         over_f += d2 > mahal_threshold(n, p)
         over_chi += d2 > 11.34
     assert over_f / trials < 0.02 and over_chi / trials > 0.07
+
+
+def test_caution_carries_to_next_judged_rest():
+    # 주의 뒤 첫 휴식을 판정하지 못하면(보류·학습 중·칸 기준값 없음) 같은 날 다음 판정 휴식에서 기준을 낮춘다 (PR #97 리뷰)
+    bl = _flat()   # AM 기대 frac_1min 0.6, PM 칸 기준값 없음
+    r = rest("2026-11-02", AM, frac_1min=0.51)   # −15%
+    ev = pd.DataFrame([{**rest("2026-11-02", AM), "judgeable": False, "verdict": "보류", "alerted": ALERT_NONE,
+                        "notes": "", "if_caution": "09:05"},
+                       {**rest("2026-11-02", PM), "if_caution": "10:30"},   # 칸 기준값 없음 → 또 넘김
+                       r, r])
+    out = judge_personal(ev, bl, RecoverySettings())
+    assert list(out["verdict"]) == ["보류", "", CANDIDATE, NORMAL]   # 넘어온 주의는 한 휴식에만 쓴다
+    assert "다음 휴식으로 넘김" in out["notes"][0] and "다음 휴식으로 넘김" in out["notes"][1]
+    assert out["if_caution"][2] == "09:05,10:30" and "IF 주의 09:05,10:30 → 회복 규칙 기준 10%" in out["notes"][2]
+    assert out["if_caution"][3] == ""
+
+
+def test_caution_not_carried_past_last_rest_of_day():
+    bl = _flat()
+    ev = pd.DataFrame([rest("2026-11-02", AM), {**rest("2026-11-02", PM), "if_caution": "15:00"}])
+    out = judge_personal(ev, bl, RecoverySettings())
+    assert out["verdict"][0] == NORMAL and "넘김" in out["notes"][1]   # 그날 뒤 휴식이 없으면 그대로 끝
+
+
+def test_keep_window_minutes_matches_learning_window():
+    from anomaly.baseline import keep_window_minutes, window_days
+    d = days(60)
+    frames = [pd.DataFrame({"date": [x], "hr_mean": [90.0]}) for x in d]
+    kept = keep_window_minutes(frames, d, BaselineSettings())
+    assert [f["date"][0] for f in kept] == [x for x in d if pd.Timestamp(x) in window_days(d, BaselineSettings())]
+    assert len(kept) == 48   # 첫 28일 + 마지막 20일
+
+
+def test_cli_reference_skips_minute_summary(tmp_path, monkeypatch):
+    import recovery_events
+    calls = []
+    real = recovery_events.window_features
+    monkeypatch.setattr(recovery_events, "window_features", lambda *a, **k: calls.append(1) or real(*a, **k))
+    (tmp_path / "in").mkdir()
+    make_csv(tmp_path / "in" / "d0.csv", day="2026-11-10", starts=("09:00:00",))
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"reports_dir: {tmp_path / 'r'}\n", encoding="utf-8")
+    ref = tmp_path / "ref.yaml"
+    ref.write_text("AM: {rmssd_ratio: 0.6, frac_1min: 0.3}\nPOST_LUNCH: {rmssd_ratio: 0.6, frac_1min: 0.3}\n"
+                   "PM: {rmssd_ratio: 0.6, frac_1min: 0.3}\n", encoding="utf-8")
+    assert recovery_events.main([str(tmp_path / "in"), "--config", str(cfg), "--out", str(tmp_path / "o"),
+                                 "--reference", str(ref), "--learning-rests", "0"]) == 0
+    assert calls == []

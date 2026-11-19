@@ -52,9 +52,13 @@
                      같은 잎에 들어감) 아주 높은 심박을 정상으로 볼 수 있어서 둔다. 최근 caution_window_min(5)분 중
                      caution_min_flags(3)분이 표시되면 '주의'. 이어지는 주의 분은 한 번으로 친다.
                      주의가 난 뒤 첫 휴식은 회복 규칙 기준을 rule_drop(20%) 대신 caution_rule_drop(10%)로 낮춘다.
+                     그 휴식을 개인 기준선으로 판정하지 못하면(보류·부하 미달·휴식 미확인·학습 중·그 칸 기준값 없음)
+                     주의를 같은 날 다음 판정 휴식으로 넘긴다 (작업 중 심박이 높았는데 휴식도 못 잰 경우라 주의를 버리지
+                     않음, PR #97 리뷰). 그날 판정 휴식이 더 없으면 다음 날로 넘기지 않는다.
                      등급 모델이 없거나(학습 분 부족) usable 이 아닌 분은 표시하지 않는다
   열: mahal_d2 (마할라노비스 d², 못 구하면 빈칸), triggers (걸린 규칙 '회복 규칙;마할라노비스;추세', 없으면 빈칸),
-      if_caution (이 휴식 앞에 난 IF 주의 시각 'HH:MM', 여럿이면 ',' 로 이음. 없으면 빈칸)
+      if_caution (이 휴식 앞에 난 IF 주의 시각 'HH:MM', 여럿이면 ',' 로 이음. 앞 휴식에서 넘어온 주의도 이 휴식에 적음.
+      없으면 빈칸)
 """
 from __future__ import annotations
 
@@ -356,6 +360,13 @@ def if_cautions(minutes: pd.DataFrame, bl: PersonalBaseline, settings: BaselineS
     return out
 
 
+def keep_window_minutes(frames: list[pd.DataFrame], work_days: list, st: BaselineSettings) -> list[pd.DataFrame]:
+    """날짜별 1분 요약 목록에서 학습 기간(window_days) 안의 날짜만 남긴다. learn_baseline 도 그 날짜만 쓰므로 결과는
+    같고, 날마다 다시 학습할 때 쌓이는 양만 줄인다 (PR #87 리뷰 7번·#97 리뷰)."""
+    keep = window_days(work_days, st)
+    return [f for f in frames if len(f) and _dates(f["date"]).iloc[0] in keep]
+
+
 def mark_next_rest(events: pd.DataFrame, cautions: list[pd.Timestamp]) -> pd.DataFrame:
     """주의가 난 뒤 첫 휴식(rest_time ≥ 주의 시각)의 if_caution 열에 주의 시각 'HH:MM' 을 적는다."""
     ev = events.copy()
@@ -462,24 +473,42 @@ def judge_personal(events: pd.DataFrame, bl: PersonalBaseline | None,
         ev[col] = ev[col].fillna("")
     todo = ev["judgeable"].fillna(False).astype(bool) & ev["verdict"].fillna("").eq("")   # 학습 중·보류 등은 verdict 가 있음
     judged: list[tuple[dict, dict]] = []   # 그날 판정한 휴식 (행, 기대 값), 추세 규칙용
-    for i in ev.index[todo]:
+    carry: list[str] = []                  # 판정 못 한 휴식에서 넘어온 IF 주의 시각 (PR #97 리뷰)
+    for i in ev.index:
+        own = [c for c in str(ev.at[i, "if_caution"]).split(",") if c]
+        tags = carry + [c for c in own if c not in carry]
+        ref = None
+        if todo[i] and bl is not None:
+            row = ev.loc[i].to_dict()
+            ref = expected(bl, row.get("slot") or "", row.get("departure_hrr_pct"))
+        if ref is None:   # 이 휴식은 개인 기준선으로 판정하지 않음 → 주의는 다음 휴식으로 넘김
+            if tags:
+                carry = tags
+                ev.at[i, "notes"] = "; ".join([n for n in str(ev.at[i, "notes"] or "").split("; ") if n]
+                                              + [f"IF 주의 {','.join(tags)} → 이 휴식은 판정 못 해 다음 휴식으로 넘김"])
+            if not todo[i]:
+                continue
+        else:
+            carry = []
+            ev.at[i, "if_caution"] = ",".join(tags)
         notes = [n for n in str(ev.at[i, "notes"] or "").split("; ") if n and n != NO_REFERENCE_NOTE]
         hits: list[str] = []
         if bl is None:
             verdict, why = "", ["개인 기준선 아직 없음 (근무 종료 뒤 학습, 다음 근무일부터 판정)"]
         else:
-            row = ev.loc[i].to_dict()
-            ref = expected(bl, row.get("slot") or "", row.get("departure_hrr_pct"))
             if ref is None:
                 verdict, why = "", [f"이 시간대({row.get('slot') or '칸 없음'}) 개인 기준값 없음 "
                                     f"(학습 휴식 {bl.slot_n.get(row.get('slot') or '', 0)}개)"]
             else:
                 rst = st
                 why = []
-                if row.get("if_caution"):   # IF 주의 뒤 첫 휴식: 회복 규칙 기준을 낮춘다
+                if tags:   # IF 주의 뒤 첫 판정 휴식: 회복 규칙 기준을 낮춘다
                     rst = replace(st, rule_drop=min(st.rule_drop, bst.caution_rule_drop))
-                    why.append(f"IF 주의 {row['if_caution']} → 회복 규칙 기준 {rst.rule_drop:.0%}")
+                    why.append(f"IF 주의 {','.join(tags)} → 회복 규칙 기준 {rst.rule_drop:.0%}")
                 verdict, w = judge(row, ref, rst)
+                if not verdict and tags:   # 판정 지표를 못 구했으면 주의도 다음 휴식으로 넘긴다
+                    carry = tags
+                    why.append(f"IF 주의 {','.join(tags)} → 판정 지표를 못 구해 다음 휴식으로 넘김")
                 if verdict == CANDIDATE:
                     hits.append(RULE)
                     why.append("개인 " + w)
