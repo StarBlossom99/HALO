@@ -67,7 +67,7 @@ class _SplashScreenState extends State<SplashScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('SAFE SHIFT', style: AppTextStyles.headlineLg),
+            Text('HALO', style: AppTextStyles.headlineLg),
             SizedBox(height: 24),
             SizedBox(
               width: 24,

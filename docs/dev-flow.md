@@ -139,7 +139,7 @@ Claude에게 시킨다.
 주로 고치는 곳은 다음과 같다.
 
 - `step-plan.md`: 통과한 완료 기준의 체크박스를 `[x]`로 바꾼다
-- CLAUDE.md "진행 상황": 내 줄을 고치거나 지운다
+- CLAUDE.md "진행 상황": 내 줄을 고치거나 지운다. 끝난 일은 한 줄로 줄이고, 자세한 기록은 `docs/progress-log.md`에 적는다
 - CLAUDE.md "저장소 구조": 새로 만든 프로젝트의 빌드·실행 명령
 - CLAUDE.md "Sensor SDK 참고 사항" 등: 실기기에서 새로 알게 된 사실
 - `docs/guide.md`: API나 메시지 형식을 정했거나 바꿨다면 그 내용

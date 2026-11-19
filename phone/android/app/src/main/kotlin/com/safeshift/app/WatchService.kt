@@ -86,7 +86,7 @@ class WatchService : Service() {
         getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-            .setContentTitle("SAFE SHIFT")
+            .setContentTitle("HALO")
             .setContentText("워치 수신 중")
             .setOngoing(true)
             .build()

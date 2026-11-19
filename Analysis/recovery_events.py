@@ -39,14 +39,17 @@ import pandas as pd
 import yaml
 
 from analyze import collect_csvs
-from anomaly.baseline import BaselineSettings, judge_personal, learn_baseline, training_rests
+from anomaly.baseline import (BaselineSettings, if_cautions, judge_personal, keep_window_minutes, learn_baseline,
+                               format_dropped, mark_next_rest, place_cautions, start_baseline_fallback,
+                               training_rests)
 from anomaly.features import window_features
-from anomaly.recovery import (DAY_COLUMNS, RecoverySettings, apply_learning, check_reference, day_signals,
+from anomaly.recovery import (DAY_COLUMNS, VERDICTS, RecoverySettings, apply_learning, check_reference, day_signals,
                               recovery_events, rests_from_labels,
                               rests_from_schedule, workday_info)
 from anomaly.schedule import BASELINE
 from resilience.config import load_config
-from window_features import add_schedule_args, check_schedule_args, day_intervals, iter_days
+from window_features import (add_schedule_args, check_schedule_args, day_intervals, iter_days, mark_test_minutes,
+                             test_sets)
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -117,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="학습 기간 = 판정 가능한 휴식 수 (기본 %(default)s, 0 이면 학습 기간 없음)")
     ap.add_argument("--alert-day", action="append", default=[], metavar="작업자:YYYY-MM-DD",
                     help="상시 감시 알림이 난 날 (학습 셈·기준선 학습에서 뺌, 여러 번 줄 수 있음)")
-    ap.add_argument("--no-iforest", action="store_true", help="개인 기준선에서 Isolation Forest 를 만들지 않음 (1분 요약을 안 구해 빠름)")
+    ap.add_argument("--no-iforest", action="store_true", help="Isolation Forest 학습과 IF 주의 판정을 하지 않음 (1분 요약을 안 구해 빠름)")
     ap.add_argument("--out", help="출력 폴더 (기본 <reports_dir>/recovery_events)")
     args = ap.parse_args(argv)
     check_schedule_args(ap, args)
@@ -143,6 +146,7 @@ def main(argv: list[str] | None = None) -> int:
     history: dict[str, list[pd.DataFrame]] = {}   # 작업자별 휴식 요약 (date 열 붙임)
     minutes: dict[str, list[pd.DataFrame]] = {}   # 작업자별 1분 요약 (Isolation Forest 용)
     work_days: dict[str, list[str]] = {}
+    day_infos: dict[str, list[dict]] = {}         # 작업자별 근무일 정보 (대체 기준선용)
     baselines: dict = {}                          # 작업자별 지금 쓰는 개인 기준선 (전날까지로 학습)
     if reference:
         for slot, ref in reference.items():
@@ -160,9 +164,19 @@ def main(argv: list[str] | None = None) -> int:
         if by is None:
             print("  [경고] 생년 없음 (config local_config 의 birth_years) → 출발 %HRR 빈칸, 부하 미달 확인 안 함")
         sig = day_signals(rows, cfg.ibi)   # 하루 박동 추출·필터는 한 번만 (PR #79 리뷰)
-        ev = recovery_events(rows, rests, intervals, cfg.ibi, cfg.windows, birth_year=by, reference=reference, settings=st,
-                             signals=sig, accel_cfg=cfg.accel, baseline_note=note)
         key = pid or who
+        fallback = start_baseline_fallback(day_infos.get(key, []), bst)   # 앞 근무일들의 근무 시작 기준선 (대체 기준선)
+        ev = recovery_events(rows, rests, intervals, cfg.ibi, cfg.windows, birth_year=by, reference=reference, settings=st,
+                             signals=sig, accel_cfg=cfg.accel, baseline_note=note, fallback_baseline=fallback)
+        spans = test_sets(cfg, rows, pid, date) if not args.shift_start else []
+        test_day = cfg.day_for(pid, date) in set((cfg.excel or {}).get("skip_days") or [])
+        if len(ev) and not args.shift_start:   # 시험 세트(시범·L1·L2): 판정은 하되 학습에서 뺀다 (11-19 결정)
+            tests = {rest: tag for _, _, rest, tag in spans if rest is not None}
+            ev["test_set"] = ev["rest_time"].map(lambda t: tests.get(t, ""))
+            if tests:
+                print(f"  시험 세트 {sorted(set(tests.values()))} → 판정은 하되 학습 기간 셈·기준선 학습에 안 넣음")
+        if len(ev) and ev["baseline_source"].isin(["대체", "RMSSD 대체"]).any():
+            print("  근무 시작 기준선을 못 재 대체 기준선(앞 근무일 중앙값)으로 계산 → 그 휴식은 학습에 안 셈")
         alert_day = date in alert_days.get(key, set())
         if alert_day:
             print("  상시 감시 알림이 난 날 → 이 날 휴식은 학습 셈·기준선 학습에 넣지 않음")
@@ -170,18 +184,46 @@ def main(argv: list[str] | None = None) -> int:
         if st.learning_rests:
             n = learned[key]
             print(f"  학습 {min(n, st.learning_rests)}/{st.learning_rests}" + (" → 학습 끝, 이후 판정" if n >= st.learning_rests else " (학습 중 휴식은 알림 없음)"))
+        info = workday_info(intervals, rows, ev, cfg.ibi, st, signals=sig, windows=cfg.windows)   # 하루 한 번 (판정별 수만 뒤에 다시 셈)
+        w = None
+        # 1분 요약: 오늘 IF 주의(전날까지의 기준선)와 오늘 밤 IF 학습에 쓴다. --reference 면 개인 기준선을 안 쓰므로 구하지 않음
+        if not args.no_iforest and reference is None:
+            w = window_features(rows, cfg.ibi, cfg.accel, intervals=intervals, birth_year=by, origin=origin)
+            day_hr, substituted = info["baseline_hr"], False
+            if pd.isna(day_hr) and fallback is not None:   # 근무 시작 기준선이 없으면 IF 특징도 대체 기준선으로
+                day_hr, substituted = fallback[0], pd.notna(fallback[0])
+            # 대체 기준선 날의 분은 오늘 IF 주의에는 쓰고, IF 학습(_fit_iforests)에서는 뺀다 (PR #100 리뷰)
+            w = w.assign(date=date, day_baseline_hr=day_hr, day_baseline_fallback=substituted)
+            # 시험 날(시범)의 분과 표준 날 시험 세트(L1·L2) 구간의 분은 IF 학습에서 뺀다 (PR #106 리뷰). 주의 감시에는 쓴다
+            w["test_set_minute"] = mark_test_minutes(w, spans, test_day and not args.shift_start)
         if reference is None:
-            ev = judge_personal(ev, baselines.get(key), st, bst)
-        info = workday_info(intervals, rows, ev, cfg.ibi, st, signals=sig, windows=cfg.windows)
+            bl_today = baselines.get(key)
+            cautions = if_cautions(w, bl_today, bst) if (w is not None and bl_today is not None) else []
+            # 점심 경계: 시간표면 점심 시작, 라벨이면 칸을 나누는 label_lunch_at (점심 전 주의는 오전 휴식에만)
+            lunch_at = (info["lunch_start"] if args.shift_start and pd.notna(info["lunch_start"])
+                        else pd.Timestamp(f"{date} {st.label_lunch_at}"))
+            placed, dropped = place_cautions(ev, cautions, lunch_at)
+            info["if_caution_dropped"] = format_dropped(dropped)
+            if cautions:
+                kept = sorted(c for cs in placed.values() for c in cs)
+                print("  IF 주의 (작업 중 움직임에 비해 심박이 높음, 알림 없음): "
+                      + (", ".join(f"{c:%H:%M}" for c in kept) + f" → 다음 휴식 회복 규칙 기준 {bst.caution_rule_drop:.0%}"
+                         if kept else "")
+                      + (" · " if kept and dropped else "")
+                      + (", ".join(f"{c:%H:%M}" for c, _ in dropped) + " → 휴식에 넘기지 않음 ("
+                         + ", ".join(sorted({why for _, why in dropped})) + ")" if dropped else ""))
+            ev = judge_personal(mark_next_rest(ev, cautions, lunch_at), bl_today, st, bst)
+        info.update({f"n_{v}": int((ev["verdict"] == v).sum()) if len(ev) else 0 for v in VERDICTS})
         days.append({"participant": key, "date": date, **info})
+        day_infos.setdefault(key, []).append(info)   # 근무일 정보의 기준선은 그날 잰 값만 (대체 값은 안 넣음)
 
         # 근무 종료 뒤 학습: 오늘까지의 기록으로 개인 기준선을 다시 만든다 (내일부터 씀)
-        history.setdefault(key, []).append(ev.assign(date=date))
+        if not ev.empty:   # 휴식이 없는 날은 근무일로만 센다 (빈 표를 이어 붙이면 열이 object 가 됨)
+            history.setdefault(key, []).append(ev.assign(date=date))
         work_days.setdefault(key, []).append(date)
-        if not args.no_iforest:
-            w = window_features(rows, cfg.ibi, cfg.accel, intervals=intervals, birth_year=by, origin=origin)
-            minutes.setdefault(key, []).append(w.assign(date=date, day_baseline_hr=info["baseline_hr"]))
-        if reference is None and learned[key] >= st.learning_rests:
+        if w is not None:   # 학습 기간 밖 날짜는 버린다 (날마다 다시 학습해도 쌓이는 양이 늘지 않게, 결과는 같음)
+            minutes[key] = keep_window_minutes(minutes.get(key, []) + [w], work_days[key], bst)
+        if reference is None and learned[key] >= st.learning_rests and history.get(key):
             bl = learn_baseline(pd.concat(history[key], ignore_index=True), work_days[key],
                                 minutes=pd.concat(minutes[key], ignore_index=True) if minutes.get(key) else None,
                                 alert_days=sorted(alert_days.get(key, ())), settings=bst)

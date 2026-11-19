@@ -25,14 +25,17 @@ import argparse
 import sys
 from collections import defaultdict
 from pathlib import Path
+from types import SimpleNamespace
 
 import pandas as pd
 
 from analyze import collect_csvs, split_by_day
 from anomaly.features import WindowSettings, window_features
 from anomaly.schedule import SEGMENTS, day_schedule, rest_times, segments_from_labels
-from resilience.config import SetOverride, apply_label_fixes, find_participant, load_config
+from resilience.config import DEFAULTS, SetOverride, apply_label_fixes, find_participant, load_config
 from resilience.loader import Recording, load_csv, merge_recordings
+from resilience.metrics import anchor_recovery
+from resilience.sets import find_blocks, find_sets
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -45,6 +48,52 @@ def _hm(date: str, hm: str) -> pd.Timestamp:
 def excluded_overrides(overrides: list[SetOverride], pid: str | None, date: str) -> list[SetOverride]:
     """config set_overrides 중 이 참가자·날짜의 '제외' 줄. ID 지정 줄은 모드에 영향이 없어 고르지 않는다."""
     return [o for o in overrides if pid and o.pid == pid and o.date == date and o.exclude]
+
+
+def test_sets(cfg, rows: pd.DataFrame, pid: str | None, date: str) -> list[tuple[pd.Timestamp, pd.Timestamp, pd.Timestamp | None, str]]:
+    """라벨 방식: 그날 시험 세트 목록 (세트 시작, 세트 끝, 휴식 블록 시작 또는 None, 세트 ID 나 일차).
+
+    시험 세트 = 현황판에도 쓰지 않는 일차(config excel.skip_days)의 세트다.
+      - set_overrides 로 ID 를 준 세트는 **ID 의 일차가 우선**이다: 그 일차가 skip_days 면(R1, 가벼운 부하 L1·L2) 시험 세트,
+        아니면 그날 일차가 시범이어도 표준 세트다. 계단 세트 분석(analyze.py assign_ids)도 ID 를 준 세트는 그 ID 의 일차를 쓴다
+      - ID 를 주지 않은 세트는 그날 일차(config days·day_overrides)가 skip_days 면(시범 D0·T1·T2) 시험 세트 → 값은 그 일차
+    세트는 세트 분석처럼 회복 시작을 가속도로 옮긴 세트에 SetWindow.covers 로 고른다. 세트 끝은 옮긴 세트의 끝이다."""
+    skip = set((cfg.excel or {}).get("skip_days") or [])
+    if not skip:
+        return []
+    win = {**DEFAULTS["windows"], **(cfg.windows or {})}
+    sets, _ = find_sets(find_blocks(rows, cfg.quality.get("label_break_s", 60)), cfg.labels, win)
+    shim = SimpleNamespace(windows=win)
+    anchored = [anchor_recovery(rows, sw, shim) for sw in sets]
+    day = cfg.day_for(pid, date)
+    out = []
+    for sw, an in zip(sets, anchored):
+        hit = [o for o in cfg.set_overrides if pid and o.pid == pid and o.date == date and not o.exclude
+               and an.covers(o.at)]
+        if hit:
+            code = hit[0].action.rsplit("_", 2)[-2] if hit[0].action.count("_") >= 2 else ""
+            tag = hit[0].action if code in skip else ""
+        else:
+            tag = day if day in skip else ""
+        if tag:
+            out.append((sw.start, max(sw.end, an.end), sw.rest.start if sw.rest is not None else None, tag))
+    return out
+
+
+def test_set_rests(cfg, rows: pd.DataFrame, pid: str | None, date: str) -> dict[pd.Timestamp, str]:
+    """시험 세트의 휴식 → 세트 ID 나 일차. 키는 휴식 블록 시작(= rests_from_labels 의 T). 규칙은 test_sets."""
+    return {rest: tag for _, _, rest, tag in test_sets(cfg, rows, pid, date) if rest is not None}
+
+
+def mark_test_minutes(w: pd.DataFrame, spans, whole_day: bool) -> pd.Series:
+    """1분 요약 중 시험 세트에 걸린 분 (True). 하루 전체가 시험(시범 날)이면 모두. Isolation Forest 학습에서 뺀다."""
+    if whole_day:
+        return pd.Series(True, index=w.index)
+    flag = pd.Series(False, index=w.index)
+    t = pd.to_datetime(w["minute"])
+    for a, b, _, _ in spans:
+        flag |= (t + pd.Timedelta(minutes=1) > a) & (t < b)
+    return flag
 
 
 def report(w: pd.DataFrame) -> None:
