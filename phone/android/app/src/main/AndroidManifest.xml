@@ -19,7 +19,7 @@
     <!-- 11단계: 워치가 생체 이상 알림을 띄우지 못하면 폰 화면이 꺼져 있어도 취소 화면을 띄운다(CancelNotice.kt). -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
     <application
-        android:label="SAFE SHIFT"
+        android:label="HALO"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
