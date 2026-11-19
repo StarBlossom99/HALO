@@ -51,7 +51,7 @@ class HaloPreviewActivity : Activity() {
         root.addView(view, FrameLayout.LayoutParams(-1, -1))
         // 진짜 알림 화면과 헷갈리지 않게 위에 작은 '미리보기' 칩을 둔다(PR #118 리뷰 3번).
         val s = kit.s
-        root.addView(kit.text("미리보기", 12f, 700, HaloColors.CHIP_FG).apply {
+        root.addView(kit.text("미리보기", 16f, 700, HaloColors.CHIP_FG).apply {
             background = kit.round(HaloColors.CHIP_BG, 10f)
             setPadding(s.px(8), s.px(2), s.px(8), s.px(2))
         }, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL).apply {
