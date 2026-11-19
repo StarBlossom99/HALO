@@ -163,6 +163,10 @@ def test_signal_quality_cli_on_synthetic_set(tmp_path):
     assert base["good_ppg_ratio"] == 1 and base["cover_ppg"] > 0.95
     assert rest["score_cover_ppg"] > 0.95      # 채점 구간(회복 시작 ~ 휴식 끝)은 가만히 앉아 PPG 깨끗
     assert "moving" in rest["top_reasons"]      # 휴식 창 앞 2분은 부하(큰 흔들림)
+    # 유효 박동 비율 열: 합성 기준선은 깨끗해 PPG 거의 전부 유효, 채점 구간 삼성 IBI 는 10번째마다 −1 이라 약 90%
+    assert base["ppg_valid_ratio"] > 0.95 and rest["score_ppg_valid_ratio"] > 0.9
+    assert abs(rest["recovery_ibi_valid_ratio"] - 0.9) < 0.05 and 0 < base["ibi_valid_ratio"] <= 1
+    assert pd.isna(base["score_ppg_valid_ratio"])     # 기준선 행에는 채점 구간이 없음
     assert list((tmp_path / "o").glob("*_창품질.csv"))
 
 
