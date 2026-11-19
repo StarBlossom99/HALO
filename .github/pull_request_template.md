@@ -11,7 +11,7 @@
 <!-- CONTRIBUTING.md 4절에서 고친 문서. 해당 없는 항목은 지운다 -->
 
 - [ ] `docs/step-plan.md` 완료 기준 체크박스
-- [ ] CLAUDE.md "진행 상황"
+- [ ] CLAUDE.md "진행 상황"(짧게) / 자세한 기록은 `docs/progress-log.md`
 - [ ] 단계를 `main`에 합치는 PR이면 `docs/troubleshooting.md`에 `## N단계` 기록(문제가 없었으면 "기록할 문제 없음")
 - [ ] 인터페이스(서버 API, 워치↔폰 메시지, DB 스키마, FCM 형식)를 바꿨다면 `docs/guide.md`와 팀 채널 공지
 - [ ] 산출문서·화면 시안에 적힌 내용을 바꿨다면 `docs/산출문서/`의 해당 파일(또는 고쳐야 할 문서를 "리뷰 참고"에 적음)
