@@ -11,10 +11,19 @@
        그 박동으로 RMSSD 를 구한다
   C    RMSSD 구간만 보기: 품질 기준을 RMSSD 를 실제로 구하는 +120초 ~ 끝의 유효 IBI ≥ 70% 로 옮긴다
        (멈춘 직후 2분은 워치가 늦게 잡는 구간이라 RMSSD 에 쓰지 않는데도 지금은 품질 판정에 들어감)
+  D    원시 PPG SQI 로 창 고르기: RMSSD 구간을 30초 창 · 10초 이동으로 보고, 원시 PPG 로 매긴 좋은 창
+       (anomaly/quality.py good_ppg: 공백·평평·값 뜀 30% 미만, PPG 박동 간격 공백·이상 20% 미만, 워치 HR 과 25bpm 안,
+       움직임 30% 미만)이 min_cover 이상 덮으면 그 창 안의 삼성 유효 IBI 로 RMSSD 를 구한다. 삼성 IBI 의 70% 비율 기준은
+       보지 않는다(이웃 유효 박동 쌍 10개 이상만). 값은 계속 삼성 IBI 라 출처가 섞이지 않는다
+  D2   D 의 좋은 창에 "창 안 PPG 박동 유효 비율(±20% 통과, ppg_valid_ratio) ≥ 70%"를 더한 엄격한 버전
+       (D 의 good_ppg 는 멘토 도구 기준이라 박동 간격 이상을 0.55~1.8배 띠로만 봐서, 앉은 휴식에서는 거의 다 좋은 창이 됨)
 판정 가능 = 판정 지표(1분 회복분율, RMSSD 회복률) 중 하나 이상을 그 규칙으로 쓸 수 있음. 부하 미달·휴식 미확인 같은
 다른 이유는 따지지 않는다 (품질 보류만 비교).
 
 검증: 지금 규칙을 통과한 휴식에서 B 로 구한 RMSSD 가 지금 RMSSD 와 얼마나 같은지 (기준 장비가 없어 '일치도').
+D 를 보며 더한 확인: RMSSD 구간에서 삼성이 상태 코드로 무효 표시한 IBI 가 값 자체는 같은 시각(±5초) 워치 HR 의
+간격(60000 / HR)과 ±15% 안에 드는 비율 (inv_agree). 평균 심박과 맞는지만 보는 거친 확인이라, 박동 간 차이(RMSSD)를
+구할 만큼 정확한지는 말해 주지 않는다.
 
 실행 (Analysis 폴더에서):
   .\\.venv\\Scripts\\python hold_rule_compare.py data/2026-11-09 data/2026-11-10 data/2026-11-11 data/2026-11-12 data/2026-11-13 data/2026-11-16 data/2026-11-18 data/2026-11-19
@@ -35,6 +44,7 @@ from anomaly.quality import QualitySettings, quality_map
 from anomaly.recovery import day_signals
 from resilience.config import load_config
 from resilience.ibi import rmssd
+from resilience.ppg import detect_beats, ppg_samples
 from window_features import iter_days
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -43,15 +53,25 @@ if hasattr(sys.stdout, "reconfigure"):
 EMPTY_PPG = pd.DataFrame({"t": pd.Series(dtype="datetime64[ns]"), "run": [], "ppi": [], "ok_range": [], "valid": []})
 
 
-def good_window_beats(beats: pd.DataFrame, qm: pd.DataFrame) -> pd.DataFrame:
-    """좋은 IBI 창(good_ibi)에 든 박동만. 창이 겹치면 한 번만."""
-    if qm.empty:
-        return beats.iloc[0:0]
+def in_good_windows(beats: pd.DataFrame, qm: pd.DataFrame, col: str = "good_ibi") -> np.ndarray:
+    """박동마다 좋은 창(col 이 참)에 들었는지. 창이 겹치면 한 번만."""
     keep = np.zeros(len(beats), dtype=bool)
+    if qm.empty or beats.empty:
+        return keep
     t = beats["t"].to_numpy()
-    for s0, s1 in qm.loc[qm["good_ibi"].astype(bool), ["start", "end"]].itertuples(index=False):
+    for s0, s1 in qm.loc[qm[col].astype(bool), ["start", "end"]].itertuples(index=False):
         keep |= (t >= np.datetime64(s0)) & (t < np.datetime64(s1))
-    return beats[keep]
+    return keep
+
+
+def good_cover(qm: pd.DataFrame, a: pd.Timestamp, b: pd.Timestamp, col: str) -> float:
+    n = int((b - a) / pd.Timedelta(seconds=1))
+    if qm.empty or n <= 0:
+        return np.nan
+    cov = np.zeros(n, dtype=bool)
+    for s0, s1 in qm.loc[qm[col].astype(bool), ["start", "end"]].itertuples(index=False):
+        cov[max(0, int((s0 - a).total_seconds())):min(n, int((s1 - a).total_seconds()))] = True
+    return float(cov.mean())
 
 
 def compare_rest(ev: pd.Series, sig, qs: QualitySettings, rows, rmssd_start_s: float, min_pairs: int,
@@ -60,25 +80,52 @@ def compare_rest(ev: pd.Series, sig, qs: QualitySettings, rows, rmssd_start_s: f
     end = stop + pd.Timedelta(seconds=float(ev["scored_s"]))
     ra = stop + pd.Timedelta(seconds=rmssd_start_s)
     out = {"ibi_score": ev["recovery_ibi_valid_ratio"], "ibi_rmssd_win": np.nan, "cover_rmssd_win": np.nan,
-           "rmssd_now": ev["recovery_rmssd"], "rmssd_B": np.nan, "pairs_B": 0}
+           "rmssd_now": ev["recovery_rmssd"], "rmssd_B": np.nan, "pairs_B": 0,
+           "cover_ppg_win": np.nan, "rmssd_D": np.nan, "pairs_D": 0,
+           "ibi_valid_in_good_ppg": np.nan, "ibi_valid_in_bad_ppg": np.nan, "n_in_good_ppg": 0, "n_in_bad_ppg": 0,
+           "cover_ppg_strict": np.nan, "rmssd_D2": np.nan, "pairs_D2": 0, "ibi_valid_in_strict": np.nan}
     if ra >= end:
         return out
     bw = sig.beats[(sig.beats["t"] >= ra) & (sig.beats["t"] < end)]
     out["ibi_rmssd_win"] = float(bw["valid"].mean()) if len(bw) else np.nan
     qm = quality_map(rows, ra, end, sig.beats, sig.hr, qs, ppg_beats=EMPTY_PPG)
     if not qm.empty:
-        n = int((end - ra) / pd.Timedelta(seconds=1))
-        cov = np.zeros(n, dtype=bool)
-        for s0, s1 in qm.loc[qm["good_ibi"].astype(bool), ["start", "end"]].itertuples(index=False):
-            cov[max(0, int((s0 - ra).total_seconds())):min(n, int((s1 - ra).total_seconds()))] = True
-        out["cover_rmssd_win"] = float(cov.mean())
-        gb = good_window_beats(bw, qm)
-        out["rmssd_B"], out["pairs_B"] = rmssd(gb, min_pairs)
+        out["cover_rmssd_win"] = good_cover(qm, ra, end, "good_ibi")
+        out["rmssd_B"], out["pairs_B"] = rmssd(bw[in_good_windows(bw, qm, "good_ibi")], min_pairs)
+    # D: 원시 PPG SQI 로 창을 고름 (PPG 박동은 RMSSD 구간에서 검출, 값 뜀 기준이 구간 중앙값)
+    ppg = detect_beats(ppg_samples(rows, ra, end))
+    qp = quality_map(rows, ra, end, sig.beats, sig.hr, qs, ppg_beats=ppg)
+    if not qp.empty:
+        out["cover_ppg_win"] = good_cover(qp, ra, end, "good_ppg")
+        g = in_good_windows(bw, qp, "good_ppg")
+        out["rmssd_D"], out["pairs_D"] = rmssd(bw[g], min_pairs)
+        out["n_in_good_ppg"], out["n_in_bad_ppg"] = int(g.sum()), int((~g).sum())
+        if g.any():
+            out["ibi_valid_in_good_ppg"] = float(bw.loc[g, "valid"].mean())
+        if (~g).any():
+            out["ibi_valid_in_bad_ppg"] = float(bw.loc[~g, "valid"].mean())
+        qp = qp.assign(good_ppg_strict=qp["good_ppg"].astype(bool) & (pd.to_numeric(qp["ppg_valid_ratio"], errors="coerce") >= qs.ibi_min_valid))
+        out["cover_ppg_strict"] = good_cover(qp, ra, end, "good_ppg_strict")
+        g2 = in_good_windows(bw, qp, "good_ppg_strict")
+        out["rmssd_D2"], out["pairs_D2"] = rmssd(bw[g2], min_pairs)
+        out["ibi_valid_in_strict"] = float(bw.loc[g2, "valid"].mean()) if g2.any() else np.nan
     # 구간 빼기 검증용: RMSSD 구간을 30초 칸으로 나눠 짝수 칸만 / 홀수 칸만 남긴 RMSSD (덮임 약 50%를 흉내)
     if len(bw):
         k = ((bw["t"] - ra) / pd.Timedelta(seconds=30)).astype(int)
         out["rmssd_half_even"], _ = rmssd(bw[k % 2 == 0], min_pairs)
         out["rmssd_half_odd"], _ = rmssd(bw[k % 2 == 1], min_pairs)
+    # 삼성이 무효 표시한 IBI 가 워치 HR 과 맞는지 (거친 확인)
+    hv = sig.hr[sig.hr["usable"]].sort_values("t")
+    hv = hv[(hv["t"] >= ra - pd.Timedelta(seconds=10)) & (hv["t"] < end + pd.Timedelta(seconds=10))]
+    if len(bw) and len(hv):
+        idx = np.searchsorted(hv["t"].to_numpy(), bw["t"].to_numpy()).clip(0, len(hv) - 1)
+        ref = 60000.0 / hv["hr_device"].to_numpy(dtype=float)[idx]
+        near = np.abs((hv["t"].to_numpy()[idx] - bw["t"].to_numpy()) / np.timedelta64(1, "s")) <= 5
+        agree = (np.abs(bw["ibi"].to_numpy(dtype=float) / ref - 1) <= 0.15) & near
+        inv = (~bw["ok_status"].to_numpy(dtype=bool)) & near
+        val = bw["valid"].to_numpy(dtype=bool) & near
+        out["n_inv"], out["n_inv_agree"] = int(inv.sum()), int((agree & inv).sum())
+        out["n_val"], out["n_val_agree"] = int(val.sum()), int((agree & val).sum())
     return out
 
 
@@ -118,6 +165,10 @@ def main(argv=None) -> int:
             b_ok = (pd.notna(r["cover_rmssd_win"]) and r["cover_rmssd_win"] >= args.min_cover and pd.notna(r["rmssd_B"])
                     and pd.notna(base) and base > 0)
             c_ok = pd.notna(r["ibi_rmssd_win"]) and r["ibi_rmssd_win"] >= min_valid and has_rmssd_now
+            d_ok = (pd.notna(r["cover_ppg_win"]) and r["cover_ppg_win"] >= args.min_cover and pd.notna(r["rmssd_D"])
+                    and pd.notna(base) and base > 0)
+            d2_ok = (pd.notna(r["cover_ppg_strict"]) and r["cover_ppg_strict"] >= args.min_cover and pd.notna(r["rmssd_D2"])
+                     and pd.notna(base) and base > 0)
             rows_out.append({
                 "participant": pid, "date": date, "rest_time": ev["rest_time"], "test_set": ev.get("test_set", ""),
                 **r, "baseline_rmssd": base, "frac_1min": ev["frac_1min"],
@@ -125,8 +176,13 @@ def main(argv=None) -> int:
                 "judge_A": has_frac or (now_ok and has_rmssd_now),
                 "judge_B": (now_ok and (has_frac or has_rmssd_now)) or b_ok,
                 "judge_C": (now_ok and (has_frac or has_rmssd_now)) or c_ok,
+                "judge_D": (now_ok and (has_frac or has_rmssd_now)) or d_ok,
+                "judge_AD": has_frac or d_ok or (now_ok and has_rmssd_now),
+                "judge_D2": (now_ok and (has_frac or has_rmssd_now)) or d2_ok,
                 "judge_ABC": has_frac or b_ok or c_ok or (now_ok and has_rmssd_now),
+                "judge_all": has_frac or b_ok or c_ok or d_ok or (now_ok and has_rmssd_now),
                 "rmssd_ratio_B": r["rmssd_B"] / base if b_ok else np.nan,
+                "rmssd_ratio_D": r["rmssd_D"] / base if d_ok else np.nan,
             })
     df = pd.DataFrame(rows_out)
     if df.empty:
@@ -137,15 +193,40 @@ def main(argv=None) -> int:
     df.to_csv(out / "휴식별.csv", index=False, encoding="utf-8-sig")
 
     print(f"품질 보류 규칙 비교 (판정 가능 휴식 수 / 전체, B 덮임 기준 {args.min_cover:.0%})")
-    print("  참가자  전체  지금   A 지표별  B 슬라이딩  C RMSSD구간  A+B+C")
+    print("  참가자  전체  지금   A 지표별  B 슬라이딩  C RMSSD구간  D PPG SQI  D2 엄격  A+B+C")
     for p, g in df.groupby("participant"):
-        print(f"  {p:<6} {len(g):>4}  {g.judge_now.sum():>4}  {g.judge_A.sum():>8}  {g.judge_B.sum():>10}  {g.judge_C.sum():>11}  {g.judge_ABC.sum():>5}")
+        print(f"  {p:<6} {len(g):>4}  {g.judge_now.sum():>4}  {g.judge_A.sum():>8}  {g.judge_B.sum():>10}  {g.judge_C.sum():>11}"
+              f"  {g.judge_D.sum():>9}  {g.judge_D2.sum():>7}  {g.judge_ABC.sum():>5}")
+    bad = df[df["ibi_score"] < min_valid]
+    if len(bad):
+        print(f"  보류 휴식 {len(bad)}개의 원시 PPG 좋은 창 덮임 중앙: D {bad['cover_ppg_win'].median():.0%} · D2 {bad['cover_ppg_strict'].median():.0%}"
+              f" (통과 휴식: D {df.loc[df['ibi_score'] >= min_valid, 'cover_ppg_win'].median():.0%}"
+              f" · D2 {df.loc[df['ibi_score'] >= min_valid, 'cover_ppg_strict'].median():.0%})")
     ok = df[df["ibi_score"] >= min_valid]
     both = ok.dropna(subset=["rmssd_now", "rmssd_B"])
     if len(both):
         rel = (both["rmssd_B"] / both["rmssd_now"] - 1).abs()
         print(f"\n검증 1: 지금 규칙 통과 휴식 {len(both)}개에서 B RMSSD 대 지금 RMSSD — 차이 절대값 중앙 {rel.median():.1%}, "
               f"10% 안 {(rel <= 0.10).mean():.0%} (좋은 휴식은 창이 거의 다 좋아 같은 박동을 씀 → 당연히 같음)")
+    bothd = ok.dropna(subset=["rmssd_now", "rmssd_D"])
+    if len(bothd):
+        rel = (bothd["rmssd_D"] / bothd["rmssd_now"] - 1).abs()
+        print(f"검증 3: 지금 규칙 통과 휴식 {len(bothd)}개에서 D RMSSD 대 지금 RMSSD — 차이 절대값 중앙 {rel.median():.1%}, "
+              f"10% 안 {(rel <= 0.10).mean():.0%}, 20% 안 {(rel <= 0.20).mean():.0%}, 상관 {bothd['rmssd_D'].corr(bothd['rmssd_now']):.2f}")
+    ng, nb = df["n_in_good_ppg"].sum(), df["n_in_bad_ppg"].sum()
+    if ng and nb:
+        vg = (df["ibi_valid_in_good_ppg"] * df["n_in_good_ppg"]).sum() / ng
+        vb = (df["ibi_valid_in_bad_ppg"].fillna(0) * df["n_in_bad_ppg"]).sum() / nb
+        print(f"검증 4: RMSSD 구간 삼성 IBI 박동 중 유효 비율 — PPG 좋은 창 안 {vg:.0%} ({ng:,}박) / 나쁜 창 {vb:.0%} ({nb:,}박)"
+              " (원시 PPG SQI 와 삼성 판정이 같은 쪽을 가리키는지)")
+    if "n_inv" in df and df["n_inv"].sum():
+        bad = df["ibi_score"] < min_valid
+        for name, m in (("보류 휴식", bad), ("통과 휴식", ~bad)):
+            g = df[m]
+            if g["n_inv"].sum():
+                print(f"확인 ({name} {m.sum()}개): 삼성이 무효 표시한 IBI 중 워치 HR 간격과 ±15% 안 "
+                      f"{g['n_inv_agree'].sum() / g['n_inv'].sum():.0%} ({int(g['n_inv'].sum()):,}박), "
+                      f"유효 IBI는 {g['n_val_agree'].sum() / max(g['n_val'].sum(), 1):.0%}")
     half = pd.concat([ok[["rmssd_now", c]].rename(columns={c: "half"}) for c in ("rmssd_half_even", "rmssd_half_odd")
                       if c in ok]).dropna()
     if len(half):
