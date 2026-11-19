@@ -40,7 +40,8 @@ import yaml
 
 from analyze import collect_csvs
 from anomaly.baseline import (BaselineSettings, if_cautions, judge_personal, keep_window_minutes, learn_baseline,
-                               mark_next_rest, start_baseline_fallback, training_rests)
+                               format_dropped, mark_next_rest, place_cautions, start_baseline_fallback,
+                               training_rests)
 from anomaly.features import window_features
 from anomaly.recovery import (DAY_COLUMNS, VERDICTS, RecoverySettings, apply_learning, check_reference, day_signals,
                               recovery_events, rests_from_labels,
@@ -180,18 +181,28 @@ def main(argv: list[str] | None = None) -> int:
         # 1분 요약: 오늘 IF 주의(전날까지의 기준선)와 오늘 밤 IF 학습에 쓴다. --reference 면 개인 기준선을 안 쓰므로 구하지 않음
         if not args.no_iforest and reference is None:
             w = window_features(rows, cfg.ibi, cfg.accel, intervals=intervals, birth_year=by, origin=origin)
-            day_hr = info["baseline_hr"]
+            day_hr, substituted = info["baseline_hr"], False
             if pd.isna(day_hr) and fallback is not None:   # 근무 시작 기준선이 없으면 IF 특징도 대체 기준선으로
-                day_hr = fallback[0]
-            w = w.assign(date=date, day_baseline_hr=day_hr)
+                day_hr, substituted = fallback[0], pd.notna(fallback[0])
+            # 대체 기준선 날의 분은 오늘 IF 주의에는 쓰고, IF 학습(_fit_iforests)에서는 뺀다 (PR #100 리뷰)
+            w = w.assign(date=date, day_baseline_hr=day_hr, day_baseline_fallback=substituted)
         if reference is None:
             bl_today = baselines.get(key)
             cautions = if_cautions(w, bl_today, bst) if (w is not None and bl_today is not None) else []
+            # 점심 경계: 시간표면 점심 시작, 라벨이면 칸을 나누는 label_lunch_at (점심 전 주의는 오전 휴식에만)
+            lunch_at = (info["lunch_start"] if args.shift_start and pd.notna(info["lunch_start"])
+                        else pd.Timestamp(f"{date} {st.label_lunch_at}"))
+            placed, dropped = place_cautions(ev, cautions, lunch_at)
+            info["if_caution_dropped"] = format_dropped(dropped)
             if cautions:
+                kept = sorted(c for cs in placed.values() for c in cs)
                 print("  IF 주의 (작업 중 움직임에 비해 심박이 높음, 알림 없음): "
-                      + ", ".join(f"{c:%H:%M}" for c in cautions) + " → 다음 휴식 회복 규칙 기준 "
-                      + f"{bst.caution_rule_drop:.0%}")
-            ev = judge_personal(mark_next_rest(ev, cautions), bl_today, st, bst)
+                      + (", ".join(f"{c:%H:%M}" for c in kept) + f" → 다음 휴식 회복 규칙 기준 {bst.caution_rule_drop:.0%}"
+                         if kept else "")
+                      + (" · " if kept and dropped else "")
+                      + (", ".join(f"{c:%H:%M}" for c, _ in dropped) + " → 휴식에 넘기지 않음 ("
+                         + ", ".join(sorted({why for _, why in dropped})) + ")" if dropped else ""))
+            ev = judge_personal(mark_next_rest(ev, cautions, lunch_at), bl_today, st, bst)
         info.update({f"n_{v}": int((ev["verdict"] == v).sum()) if len(ev) else 0 for v in VERDICTS})
         days.append({"participant": key, "date": date, **info})
         day_infos.setdefault(key, []).append(info)   # 근무일 정보의 기준선은 그날 잰 값만 (대체 값은 안 넣음)
