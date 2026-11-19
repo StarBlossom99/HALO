@@ -5,8 +5,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from anomaly.baseline import (NO_REFERENCE_NOTE, BaselineSettings, expected, if_cautions, if_flags, judge_personal,
-                              learn_baseline, mahal_threshold, mark_next_rest,
+from anomaly.baseline import (NO_REFERENCE_NOTE, BaselineSettings, expected, format_dropped, if_cautions, if_flags,
+                              judge_personal, learn_baseline, mahal_threshold, mark_next_rest, place_cautions,
                               mahalanobis_d2, training_rests)
 from anomaly.recovery import (ALERT_CANCELLED, ALERT_NONE, ALERT_SENT, CANDIDATE, LEARNING, NORMAL, RecoverySettings,
                               apply_learning)
@@ -511,6 +511,9 @@ def test_caution_not_carried_over_lunch():
     lunch = pd.Timestamp("2026-11-06 12:00")
     out = mark_next_rest(ev, [pd.Timestamp("2026-11-06 11:40"), pd.Timestamp("2026-11-06 13:10")], lunch)
     assert list(out["if_caution"]) == ["", "13:10"]   # 11:40 은 오전 휴식이 더 없어 버림, 점심 뒤 주의는 그대로
+    # 버린 주의는 이유와 함께 남긴다 (근무일 요약 if_caution_dropped·콘솔, PR #101 리뷰)
+    _, dropped = place_cautions(ev, [pd.Timestamp("2026-11-06 11:40"), pd.Timestamp("2026-11-06 15:00")], lunch)
+    assert format_dropped(dropped) == "11:40(점심 전),15:00(마지막 휴식 뒤)"
     assert list(mark_next_rest(ev, [pd.Timestamp("2026-11-06 11:40")])["if_caution"]) == ["", "11:40"]   # 경계 없으면 예전대로
 
     bl = _flat(slots=(AM, PM))

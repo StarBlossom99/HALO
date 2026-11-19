@@ -375,22 +375,46 @@ def keep_window_minutes(frames: list[pd.DataFrame], work_days: list, st: Baselin
     return [f for f in frames if len(f) and _dates(f["date"]).iloc[0] in keep]
 
 
+CAUTION_LUNCH, CAUTION_LAST = "점심 전", "마지막 휴식 뒤"   # 휴식에 적지 못한 주의의 이유
+
+
+def place_cautions(events: pd.DataFrame, cautions: list[pd.Timestamp], lunch_at: pd.Timestamp | None = None
+                   ) -> tuple[dict, list[tuple[pd.Timestamp, str]]]:
+    """주의마다 적을 휴식을 정한다: 주의 뒤 첫 휴식(rest_time ≥ 주의 시각). lunch_at(점심 경계)을 주면 그 전에 난
+    주의는 그 전 휴식에만 (점심을 넘기지 않음, 맨 위 설명). ({휴식 index: [주의]}, [(못 적은 주의, 이유)])
+    못 적은 주의는 버리지만 콘솔·근무일 요약(if_caution_dropped)에 남긴다 (PR #101 리뷰)."""
+    placed: dict = {}
+    dropped: list[tuple[pd.Timestamp, str]] = []
+    times = pd.to_datetime(events["rest_time"]) if len(events) else pd.Series(dtype="datetime64[ns]")
+    for c in cautions:
+        nxt = times[times >= c]
+        why = CAUTION_LAST
+        if lunch_at is not None and not pd.isna(lunch_at) and c < lunch_at:
+            if len(nxt) and not (nxt < lunch_at).any():
+                why = CAUTION_LUNCH
+            nxt = nxt[nxt < lunch_at]
+        if len(nxt):
+            placed.setdefault(nxt.idxmin(), []).append(c)
+        else:
+            dropped.append((c, why))
+    return placed, dropped
+
+
+def format_dropped(dropped: list[tuple[pd.Timestamp, str]]) -> str:
+    """못 적은 주의 → 'HH:MM(점심 전),HH:MM(마지막 휴식 뒤)'. 없으면 ''."""
+    return ",".join(f"{c:%H:%M}({why})" for c, why in dropped)
+
+
 def mark_next_rest(events: pd.DataFrame, cautions: list[pd.Timestamp],
                    lunch_at: pd.Timestamp | None = None) -> pd.DataFrame:
-    """주의가 난 뒤 첫 휴식(rest_time ≥ 주의 시각)의 if_caution 열에 주의 시각 'HH:MM' 을 적는다.
-    lunch_at(점심 경계)을 주면 그 전에 난 주의는 그 전 휴식에만 적는다 (점심을 넘기지 않음, 맨 위 설명)."""
+    """주의가 난 뒤 첫 휴식의 if_caution 열에 주의 시각 'HH:MM' 을 적는다 (어느 휴식인지는 place_cautions)."""
     ev = events.copy()
     ev["if_caution"] = ""
     if ev.empty or not cautions:
         return ev
-    times = pd.to_datetime(ev["rest_time"])
-    for c in cautions:
-        nxt = times[times >= c]
-        if lunch_at is not None and not pd.isna(lunch_at) and c < lunch_at:
-            nxt = nxt[nxt < lunch_at]
-        if len(nxt):
-            i = nxt.idxmin()
-            ev.at[i, "if_caution"] = ",".join(x for x in [ev.at[i, "if_caution"], f"{c:%H:%M}"] if x)
+    placed, _ = place_cautions(ev, cautions, lunch_at)
+    for i, cs in placed.items():
+        ev.at[i, "if_caution"] = ",".join(f"{c:%H:%M}" for c in cs)
     return ev
 
 

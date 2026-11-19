@@ -40,7 +40,7 @@ import yaml
 
 from analyze import collect_csvs
 from anomaly.baseline import (BaselineSettings, if_cautions, judge_personal, keep_window_minutes, learn_baseline,
-                               mark_next_rest, training_rests)
+                               format_dropped, mark_next_rest, place_cautions, training_rests)
 from anomaly.features import window_features
 from anomaly.recovery import (DAY_COLUMNS, VERDICTS, RecoverySettings, apply_learning, check_reference, day_signals,
                               recovery_events, rests_from_labels,
@@ -180,13 +180,19 @@ def main(argv: list[str] | None = None) -> int:
         if reference is None:
             bl_today = baselines.get(key)
             cautions = if_cautions(w, bl_today, bst) if (w is not None and bl_today is not None) else []
-            if cautions:
-                print("  IF 주의 (작업 중 움직임에 비해 심박이 높음, 알림 없음): "
-                      + ", ".join(f"{c:%H:%M}" for c in cautions) + " → 다음 휴식 회복 규칙 기준 "
-                      + f"{bst.caution_rule_drop:.0%}")
             # 점심 경계: 시간표면 점심 시작, 라벨이면 칸을 나누는 label_lunch_at (점심 전 주의는 오전 휴식에만)
             lunch_at = (info["lunch_start"] if args.shift_start and pd.notna(info["lunch_start"])
                         else pd.Timestamp(f"{date} {st.label_lunch_at}"))
+            placed, dropped = place_cautions(ev, cautions, lunch_at)
+            info["if_caution_dropped"] = format_dropped(dropped)
+            if cautions:
+                kept = sorted(c for cs in placed.values() for c in cs)
+                print("  IF 주의 (작업 중 움직임에 비해 심박이 높음, 알림 없음): "
+                      + (", ".join(f"{c:%H:%M}" for c in kept) + f" → 다음 휴식 회복 규칙 기준 {bst.caution_rule_drop:.0%}"
+                         if kept else "")
+                      + (" · " if kept and dropped else "")
+                      + (", ".join(f"{c:%H:%M}" for c, _ in dropped) + " → 휴식에 넘기지 않음 ("
+                         + ", ".join(sorted({why for _, why in dropped})) + ")" if dropped else ""))
             ev = judge_personal(mark_next_rest(ev, cautions, lunch_at), bl_today, st, bst)
         info.update({f"n_{v}": int((ev["verdict"] == v).sum()) if len(ev) else 0 for v in VERDICTS})
         days.append({"participant": key, "date": date, **info})

@@ -92,8 +92,9 @@ COLUMNS = ["rest_no", "slot", "rest_time", "recovery_start", "start_offset_s", "
            "half_recovery_s", "half_recovery_over_s", "rest_end_hr", "spo2",
            "score_acc_sd_median", "rest_acc_sd_median", "rest_active_ratio",
            "hold_reason", "verdict", "alerted", "judgeable", "learning_count", "notes"]
+# if_caution_dropped: 휴식에 적지 못한 IF 주의 'HH:MM(점심 전)' 등 (baseline.place_cautions, 개인 기준선 판정 때만)
 DAY_COLUMNS = ["shift_start", "baseline_hr", "baseline_rmssd", "lunch_start", "rests",
-               *[f"n_{v}" for v in VERDICTS]]
+               *[f"n_{v}" for v in VERDICTS], "if_caution_dropped"]
 
 
 @dataclass(frozen=True)
