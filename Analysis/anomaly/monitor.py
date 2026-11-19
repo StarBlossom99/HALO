@@ -31,7 +31,8 @@
     연결 끊김 알림 60초보다 짧다. bio_data 계단 세트·주말 105/15 수집에서 정상 공백은 가장 길어야 21초였다(11-19).
   후보로 치지 않는 간격:
     - 그 사이 미착용 줄(HR status −3)이 있음 (점심에 벗어 둔 시간 포함. 미착용은 기기 사유로 따로 다룬다)
-    - 후보 시각까지의 10초 가속도 SD 중앙값이 still_sd(60, 정지 경계) 이상 (움직이고 있음)
+    - 후보 시각까지의 10초 가속도 SD 중앙값이 still_sd(정지 경계 = config accel.grade_edges 앞 값, 기본 60) 이상
+      (움직이고 있음. 1분 요약 활동 등급과 같은 경계를 쓴다, PR #116 리뷰 3번)
     - 가속도 칸이 하나도 없음 (가속도만 멈춤 등으로 움직임을 가릴 수 없음)
   데이터 마지막 유효 값 뒤 ~ 마지막 센서 줄까지의 간격도 본다(쓰러진 뒤 기록이 끝난 경우).
   첫 유효 값 앞(측정을 켠 직후)은 보지 않는다.
@@ -53,9 +54,10 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from resilience.ibi import apply_filters, extract_beats
 from resilience.metrics import ACC_GRADE_EDGES, OFF_BODY_STATUS, acc_std_bins, hr_series
 
+from .features import check_grade_edges
+from .recovery import DaySignals, day_signals
 from .schedule import SPO2, Interval
 
 MIN_SAFETY, PULSE_LOSS = "MIN_SAFETY", "PULSE_LOSS"
@@ -72,12 +74,31 @@ class MonitorSettings:
     max_gap_s: float = 60               # 유효 HR 이 이보다 오래 비면 줄을 끊음 (임시값, 체크리스트 B-5)
     pulse_measured_s: float = 60        # 맥박 소실: 잰 시간 60초 (임시값, 체크리스트 A-3)
     pulse_wall_s: float = 90            #   또는 벽시계 90초(SpO2 뺌) 중 먼저
-    still_sd: float = ACC_GRADE_EDGES[0]  # 10초 가속도 SD 중앙값이 이 값 미만이면 움직임 없음 (등급 0 경계와 같음)
+    still_sd: float = ACC_GRADE_EDGES[0]  # 10초 가속도 SD 중앙값이 이 값 미만이면 움직임 없음 (from_config 는 accel.grade_edges[0])
     max_silence_s: float = 30           # 맥박 소실: 센서 줄이 이보다 오래 없으면 간격을 끊음 (임시값, PR #116 리뷰 2번)
+
+    @classmethod
+    def from_config(cls, accel_cfg: dict | None, **kw) -> "MonitorSettings":
+        """still_sd 를 config accel.grade_edges 의 정지 경계로 맞춘다. 1분 요약 활동 등급과 같은 경계를 써야
+        한 분이 등급으로는 가벼움, 맥박 소실로는 정지가 되지 않는다 (PR #116 리뷰 3번). 없으면 기본 경계."""
+        e = (accel_cfg or {}).get("grade_edges")
+        return cls(still_sd=check_grade_edges(ACC_GRADE_EDGES if e is None else e)[0], **kw)
 
 
 def _empty() -> pd.DataFrame:
     return pd.DataFrame(columns=COLUMNS)
+
+
+def _off_between(off_t: np.ndarray, a: np.datetime64, b: np.datetime64) -> bool:
+    """정렬한 미착용 시각 off_t 중 a < t < b 인 것이 있나 (searchsorted, PR #116 리뷰 7번)."""
+    return bool(np.searchsorted(off_t, b, side="left") > np.searchsorted(off_t, a, side="right"))
+
+
+def _sd10(rows: pd.DataFrame, accel_cfg: dict | None) -> pd.Series:
+    """10초 가속도 SD (accel_cfg 가 없으면 빈 Series)."""
+    if not accel_cfg:
+        return pd.Series(dtype=float)
+    return acc_std_bins(rows, accel_cfg.get("bin_s", 10), accel_cfg.get("min_samples", 25))
 
 
 def _segment_at(t: pd.Timestamp, intervals: list[Interval]) -> str:
@@ -114,27 +135,30 @@ def _grade_of(times: pd.Series, grades: pd.Series) -> np.ndarray:
 
 def min_safety_line(rows: pd.DataFrame, birth_year: int | None, minutes: pd.DataFrame | None = None,
                     intervals: list[Interval] | None = None, accel_cfg: dict | None = None,
-                    settings: MonitorSettings | None = None) -> pd.DataFrame:
-    """최소 안전선 후보 표. 생년이 없거나 유효 HR 이 없으면 빈 표."""
-    st = settings or MonitorSettings()
+                    settings: MonitorSettings | None = None, *, hr: pd.DataFrame | None = None,
+                    sd10: pd.Series | None = None) -> pd.DataFrame:
+    """최소 안전선 후보 표. 생년이 없거나 유효 HR 이 없으면 빈 표.
+    hr·sd10: 이미 구한 hr_series(rows)·10초 가속도 SD (monitor_events 가 하루 한 번 구해 넘김, PR #116 리뷰 6번)."""
+    st = settings or MonitorSettings.from_config(accel_cfg)
     if not birth_year or rows.empty:
         return _empty()
-    hr = hr_series(rows).sort_values("t")
+    hr = (hr_series(rows) if hr is None else hr).sort_values("t")
     if hr.empty:
         return _empty()
     year = int(hr["t"].iloc[0].year)
     thr = st.hr_ceiling_base - (year - int(birth_year))
-    off_t = hr.loc[hr["hr_device_status"].eq(OFF_BODY_STATUS), "t"].to_numpy()
+    off_t = np.sort(hr.loc[hr["hr_device_status"].eq(OFF_BODY_STATUS), "t"].to_numpy())
     ok = hr[hr["usable"]]
     if ok.empty:
         return _empty()
-    t = ok["t"].reset_index(drop=True)
+    t = pd.DatetimeIndex(ok["t"])
+    t64 = t.to_numpy()
     v = ok["hr_device"].to_numpy(dtype=float)
     g = _grade_of(t, minute_grades(minutes))
-    sd10 = acc_std_bins(rows, (accel_cfg or {}).get("bin_s", 10), (accel_cfg or {}).get("min_samples", 25)) if accel_cfg else pd.Series(dtype=float)
+    sd10 = _sd10(rows, accel_cfg) if sd10 is None else sd10
     max_gap = pd.Timedelta(seconds=st.max_gap_s)
     out = []
-    run = None   # dict: start, last, peak, fired, still_start
+    run = None   # dict: start, last, last64, peak, fired, still_start
 
     def close(r, end):
         if r and r["fired"]:
@@ -145,10 +169,9 @@ def min_safety_line(rows: pd.DataFrame, birth_year: int | None, minutes: pd.Data
                         "acc_sd": _acc_median(sd10, r["start"], fired_at)})
 
     for i in range(len(t)):
-        ti = t.iloc[i]
+        ti = t[i]
         if run is not None:
-            gap_off = len(off_t) and ((off_t > run["last"].to_datetime64()) & (off_t < ti.to_datetime64())).any()
-            if ti - run["last"] > max_gap or gap_off:
+            if ti - run["last"] > max_gap or (len(off_t) and _off_between(off_t, run["last64"], t64[i])):
                 close(run, run["last"])
                 run = None
         if v[i] <= thr:
@@ -157,8 +180,8 @@ def min_safety_line(rows: pd.DataFrame, birth_year: int | None, minutes: pd.Data
                 run = None
             continue
         if run is None:
-            run = {"start": ti, "last": ti, "peak": v[i], "fired": None, "still_start": None}
-        run["last"], run["peak"] = ti, max(run["peak"], v[i])
+            run = {"start": ti, "last": ti, "last64": t64[i], "peak": v[i], "fired": None, "still_start": None}
+        run["last"], run["last64"], run["peak"] = ti, t64[i], max(run["peak"], v[i])
         if g[i] in st.still_grades:
             if run["still_start"] is None:
                 run["still_start"] = ti
@@ -174,20 +197,23 @@ def min_safety_line(rows: pd.DataFrame, birth_year: int | None, minutes: pd.Data
 
 
 def pulse_loss(rows: pd.DataFrame, ibi_cfg: dict, accel_cfg: dict, intervals: list[Interval] | None = None,
-               settings: MonitorSettings | None = None) -> pd.DataFrame:
-    """맥박 신호 소실 후보 표."""
-    st = settings or MonitorSettings()
+               settings: MonitorSettings | None = None, *, signals: DaySignals | None = None,
+               sd10: pd.Series | None = None) -> pd.DataFrame:
+    """맥박 신호 소실 후보 표.
+    signals·sd10: 이미 구한 하루 HR·필터한 박동(recovery.day_signals)·10초 가속도 SD. 주지 않으면 여기서 구한다
+    (박동 추출·필터를 하루 한 번만 돌리려고, PR #116 리뷰 6번)."""
+    st = settings or MonitorSettings.from_config(accel_cfg)
     if rows.empty:
         return _empty()
-    hr = hr_series(rows)
-    beats = apply_filters(extract_beats(rows), **ibi_cfg)
+    sig = signals or day_signals(rows, ibi_cfg)
+    hr, beats = sig.hr, sig.beats
     ev = pd.DatetimeIndex(hr.loc[hr["usable"], "t"])
     if len(beats):
         ev = ev.union(pd.DatetimeIndex(beats.loc[beats["valid"].astype(bool), "t"]))
     ev = ev.sort_values()
     if len(ev) == 0:
         return _empty()
-    off_t = pd.DatetimeIndex(hr.loc[hr["hr_device_status"].eq(OFF_BODY_STATUS), "t"])
+    off_t = np.sort(hr.loc[hr["hr_device_status"].eq(OFF_BODY_STATUS), "t"].to_numpy())
     acc_cols = [c for c in ("acc_x", "acc_y", "acc_z") if c in rows]
     acc_rows = rows.loc[rows[acc_cols].notna().any(axis=1), "t"] if acc_cols else rows["t"].iloc[:0]
     acc_sec = pd.DatetimeIndex(acc_rows.dt.floor("s").unique()).sort_values()
@@ -199,7 +225,7 @@ def pulse_loss(rows: pd.DataFrame, ibi_cfg: dict, accel_cfg: dict, intervals: li
     quiet_s = (sensor_t[1:] - sensor_t[:-1]).total_seconds().to_numpy() if len(sensor_t) > 1 else np.array([])
     long_quiet = np.flatnonzero(quiet_s > st.max_silence_s)
     silences = [(sensor_t[i], sensor_t[i + 1]) for i in long_quiet]
-    sd10 = acc_std_bins(rows, accel_cfg["bin_s"], accel_cfg["min_samples"])
+    sd10 = _sd10(rows, accel_cfg) if sd10 is None else sd10
     spo2 = [(iv.start, iv.end) for iv in (intervals or []) if iv.segment == SPO2]
     need = min(st.pulse_measured_s, st.pulse_wall_s)
 
@@ -210,7 +236,7 @@ def pulse_loss(rows: pd.DataFrame, ibi_cfg: dict, accel_cfg: dict, intervals: li
     for a, b, closed in gaps:
         if (b - a).total_seconds() < need:
             continue
-        if len(off_t) and ((off_t > a) & (off_t < b)).any():
+        if len(off_t) and _off_between(off_t, a.to_datetime64(), b.to_datetime64()):
             continue   # 미착용과 겹침 → 맥박 소실이 아님
         for pa, pb, pclosed in _split_at_silences(a, b, closed, silences):
             row = _pulse_loss_piece(pa, pb, pclosed, acc_sec, spo2, sd10, intervals, st)
@@ -265,10 +291,17 @@ def _pulse_loss_piece(a, b, closed, acc_sec, spo2, sd10, intervals, st):
 
 def monitor_events(rows: pd.DataFrame, ibi_cfg: dict, accel_cfg: dict, *, birth_year: int | None,
                    minutes: pd.DataFrame | None = None, intervals: list[Interval] | None = None,
-                   settings: MonitorSettings | None = None) -> pd.DataFrame:
-    """하루 상시 감시 후보 (최소 안전선 + 맥박 신호 소실), 후보 시각 순."""
-    parts = [min_safety_line(rows, birth_year, minutes, intervals, accel_cfg, settings),
-             pulse_loss(rows, ibi_cfg, accel_cfg, intervals, settings)]
+                   settings: MonitorSettings | None = None, signals: DaySignals | None = None) -> pd.DataFrame:
+    """하루 상시 감시 후보 (최소 안전선 + 맥박 신호 소실), 후보 시각 순.
+    minutes: 1분 요약 또는 활동 등급만(features.activity_grades). signals: recovery.day_signals(rows) 를 이미 구했으면
+    넘긴다. HR·박동·10초 가속도 SD 를 하루 한 번만 구해 두 판정이 같이 쓴다 (PR #116 리뷰 6번)."""
+    st = settings or MonitorSettings.from_config(accel_cfg)
+    if rows.empty:
+        return _empty()
+    sig = signals or day_signals(rows, ibi_cfg)
+    sd10 = _sd10(rows, accel_cfg)
+    parts = [min_safety_line(rows, birth_year, minutes, intervals, accel_cfg, st, hr=sig.hr, sd10=sd10),
+             pulse_loss(rows, ibi_cfg, accel_cfg, intervals, st, signals=sig, sd10=sd10)]
     parts = [p for p in parts if not p.empty]
     if not parts:
         return _empty()

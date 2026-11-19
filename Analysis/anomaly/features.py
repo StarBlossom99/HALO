@@ -135,6 +135,36 @@ def rest_hr_by_minute(minutes: pd.Series, hr_ok: pd.DataFrame, intervals: list[I
     return out
 
 
+def _acc_minutes(rows: pd.DataFrame, accel_cfg: dict, origin: pd.Timestamp | None) -> pd.DataFrame:
+    """1분 칸별 10초 가속도 SD 중앙값(acc_sd)과 칸 수(acc_bins). index = 1분 칸 시작."""
+    acc = acc_std_bins(rows, accel_cfg["bin_s"], accel_cfg["min_samples"], origin=origin)
+    if len(acc):
+        return acc.groupby(_floor(acc.index, origin)).agg(acc_sd="median", acc_bins="count")
+    return pd.DataFrame(columns=["acc_sd", "acc_bins"])
+
+
+def _grades(acc_sd: pd.Series, acc_bins: pd.Series, st: WindowSettings) -> np.ndarray:
+    """활동 등급 0 정지 / 1 가벼움 / 2 활동, 10초 칸이 acc_min_bins 보다 적으면 −1."""
+    acc_sd = acc_sd.astype(float)
+    grade = np.digitize(acc_sd, st.grade_edges)
+    return np.where(acc_sd.notna() & (acc_bins >= st.acc_min_bins), grade, -1).astype(int)
+
+
+def activity_grades(rows: pd.DataFrame, accel_cfg: dict, settings: WindowSettings | None = None, *,
+                    origin: pd.Timestamp | None = None) -> pd.DataFrame:
+    """1분 요약의 활동 등급만 (minute, grade). window_features 의 grade 와 같은 값이다.
+    상시 감시(최소 안전선 STILL)에 등급만 필요할 때 1분 요약 전체를 구하지 않으려고 둔다 (PR #116 리뷰 5번).
+    가속도 칸이 없는 분은 행이 없다 (monitor._grade_of 가 −1 로 본다)."""
+    st = settings or WindowSettings.from_config(accel_cfg)
+    if origin is not None:
+        origin = pd.Timestamp(origin)
+        rows = rows[rows["t"] >= origin]
+    acc_g = _acc_minutes(rows, accel_cfg, origin) if len(rows) else pd.DataFrame(columns=["acc_sd", "acc_bins"])
+    if acc_g.empty:
+        return pd.DataFrame({"minute": pd.DatetimeIndex([]), "grade": pd.Series(dtype=int)})
+    return pd.DataFrame({"minute": pd.DatetimeIndex(acc_g.index), "grade": _grades(acc_g["acc_sd"], acc_g["acc_bins"], st)})
+
+
 def window_features(rows: pd.DataFrame, ibi_cfg: dict, accel_cfg: dict,
                     settings: WindowSettings | None = None, *, intervals: list[Interval] | None = None,
                     birth_year: int | None = None, origin: pd.Timestamp | None = None) -> pd.DataFrame:
@@ -156,11 +186,7 @@ def window_features(rows: pd.DataFrame, ibi_cfg: dict, accel_cfg: dict,
     hr_g = hr.groupby(_floor(hr["t"], origin))["hr_device"].agg(hr_mean="mean", hr_n="count")
     off = hr_all["hr_device_status"].eq(OFF_BODY_STATUS).groupby(_floor(hr_all["t"], origin)).mean().rename("off_ratio")
 
-    acc = acc_std_bins(rows, accel_cfg["bin_s"], accel_cfg["min_samples"], origin=origin)
-    if len(acc):
-        acc_g = acc.groupby(_floor(acc.index, origin)).agg(acc_sd="median", acc_bins="count")
-    else:
-        acc_g = pd.DataFrame(columns=["acc_sd", "acc_bins"])
+    acc_g = _acc_minutes(rows, accel_cfg, origin)
 
     beats = apply_filters(extract_beats(rows), **ibi_cfg)
     if len(beats):
@@ -202,8 +228,7 @@ def window_features(rows: pd.DataFrame, ibi_cfg: dict, accel_cfg: dict,
         w[c] = w[c].fillna(0).astype(int)
     w["acc_sd"] = w["acc_sd"].astype(float)
     w["acc_log"] = np.log1p(w["acc_sd"])
-    grade = np.digitize(w["acc_sd"], st.grade_edges)
-    w["grade"] = np.where(w["acc_sd"].notna() & (w["acc_bins"] >= st.acc_min_bins), grade, -1).astype(int)
+    w["grade"] = _grades(w["acc_sd"], w["acc_bins"], st)
     w["feature_set"] = np.select([w["grade"] == 0, w["grade"] > 0], ["STATIC", "MOVING"], "")
 
     # 모드·칸, 안정 심박, %HRR

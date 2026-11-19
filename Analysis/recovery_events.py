@@ -44,8 +44,8 @@ from analyze import collect_csvs
 from anomaly.baseline import (BaselineSettings, if_cautions, judge_personal, keep_window_minutes, learn_baseline,
                                format_dropped, mark_next_rest, place_cautions, start_baseline_fallback,
                                training_rests)
-from anomaly.features import window_features
-from anomaly.monitor import alert_dates, monitor_events
+from anomaly.features import activity_grades, window_features
+from anomaly.monitor import monitor_events
 from anomaly.recovery import (DAY_COLUMNS, VERDICTS, RecoverySettings, apply_learning, check_reference, day_signals,
                               recovery_events, rests_from_labels,
                               rests_from_schedule, workday_info)
@@ -200,20 +200,22 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  시험 세트 {sorted(set(tests.values()))} → 판정은 하되 학습 기간 셈·기준선 학습에 안 넣음")
         if len(ev) and ev["baseline_source"].isin(["대체", "RMSSD 대체"]).any():
             print("  근무 시작 기준선을 못 재 대체 기준선(앞 근무일 중앙값)으로 계산 → 그 휴식은 학습에 안 셈")
-        # 1분 요약: 최소 안전선의 활동 등급(생년이 있을 때만 돎), 오늘 IF 주의(전날까지의 기준선)와 오늘 밤 IF 학습에 쓴다.
-        # --reference 면 개인 기준선을 안 쓰므로 IF 는 안 씀. 맥박 신호 소실은 1분 요약 없이 돈다
+        # 1분 요약(w): 오늘 IF 주의(전날까지의 기준선)와 오늘 밤 IF 학습에만 쓴다. --reference 면 개인 기준선을 안 쓰므로
+        # IF 는 안 씀. 최소 안전선은 1분 활동 등급만 쓰므로(생년이 있을 때만 돎), IF 를 안 쓰면 등급만 구한다 (PR #116 리뷰 5·9번)
         use_if = not args.no_iforest and reference is None
-        w = window_features(rows, cfg.ibi, cfg.accel, intervals=intervals, birth_year=by, origin=origin) \
-            if (use_if or (not args.no_monitor and by)) else None
+        w = window_features(rows, cfg.ibi, cfg.accel, intervals=intervals, birth_year=by, origin=origin) if use_if else None
         if not args.no_monitor:
-            mon = monitor_events(rows, cfg.ibi, cfg.accel, birth_year=by, minutes=w, intervals=intervals)
+            grades = w if w is not None else (activity_grades(rows, cfg.accel, origin=origin) if by else None)
+            mon = monitor_events(rows, cfg.ibi, cfg.accel, birth_year=by, minutes=grades, intervals=intervals, signals=sig)
             report_monitor(mon)
+            mpath = out / f"{key}_{date}_상시감시.csv"
             if len(mon):
-                mpath = out / f"{key}_{date}_상시감시.csv"
                 mon.to_csv(mpath, index=False, encoding="utf-8-sig")
                 print(f"  저장: {mpath}")
-                if date in alert_dates(mon):
-                    alert_days.setdefault(key, set()).add(date)
+                alert_days.setdefault(key, set()).add(date)   # iter_days 가 날짜별로 나누므로 후보는 모두 이 날 것
+            elif mpath.exists():   # 설정을 바꿔 다시 돌려 0건이 된 날의 지난 결과를 남기지 않는다 (PR #116 리뷰 4번)
+                mpath.unlink()
+                print(f"  지난 실행의 {mpath.name} 지움 (이번 실행은 후보 없음)")
         alert_day = date in alert_days.get(key, set())
         if alert_day:
             print("  상시 감시 알림이 난 날 → 이 날 휴식은 학습 셈·기준선 학습에 넣지 않음")
@@ -222,9 +224,7 @@ def main(argv: list[str] | None = None) -> int:
             n = learned[key]
             print(f"  학습 {min(n, st.learning_rests)}/{st.learning_rests}" + (" → 학습 끝, 이후 판정" if n >= st.learning_rests else " (학습 중 휴식은 알림 없음)"))
         info = workday_info(intervals, rows, ev, cfg.ibi, st, signals=sig, windows=cfg.windows)   # 하루 한 번 (판정별 수만 뒤에 다시 셈)
-        if not use_if:
-            w = None
-        else:
+        if w is not None:
             day_hr, substituted = info["baseline_hr"], False
             if pd.isna(day_hr) and fallback is not None:   # 근무 시작 기준선이 없으면 IF 특징도 대체 기준선으로
                 day_hr, substituted = fallback[0], pd.notna(fallback[0])

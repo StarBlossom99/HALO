@@ -5,7 +5,9 @@ import math
 
 import numpy as np
 import pandas as pd
+import pytest
 
+from anomaly.features import activity_grades, window_features
 from anomaly.monitor import (LONG, MEASURED, MIN_SAFETY, PULSE_LOSS, STILL, WALL, MonitorSettings, alert_dates,
                              min_safety_line, monitor_events, pulse_loss)
 from anomaly.schedule import SPO2, WORK, Interval
@@ -209,3 +211,60 @@ def test_monitor_events_and_alert_dates():
     assert ev["fired_at"].is_monotonic_increasing
     assert alert_dates(ev) == {"2026-11-19"}
     assert alert_dates(ev.iloc[:0]) == set()
+
+
+# ---------------------------------------------------------------- PR #116 리뷰 3~9번
+
+def test_still_sd_follows_config_grade_edges():
+    # 1분 요약 등급과 같은 정지 경계를 쓴다 (리뷰 3번). make_rows 의 정지 가속도는 10초 SD 약 10.7
+    assert MonitorSettings.from_config({"grade_edges": [40, 300]}).still_sd == 40
+    assert MonitorSettings.from_config({}).still_sd == MonitorSettings().still_sd == 60
+    rows = make_rows(200, hr_status=lambda s: 1 if s < 60 else -10)
+    assert len(pulse_loss(rows, IBI, ACCEL)) == 1
+    assert pulse_loss(rows, IBI, {**ACCEL, "grade_edges": [5, 300]}).empty   # 경계 5 → SD 10.7 은 움직임
+    with pytest.raises(ValueError):
+        MonitorSettings.from_config({"grade_edges": [300, 60]})
+
+
+def test_activity_grades_match_window_features():
+    # 등급만 구해도 1분 요약 grade 와 같다 (리뷰 5번). 정지 → 움직임 → 가속도 끊김
+    n = 5 * 60
+    rows = make_rows(n, moving=lambda s: 120 <= s < 200, acc_on=lambda s: not (230 <= s < 300))
+    origin = T0 + pd.Timedelta(seconds=7)
+    for o in (None, origin):
+        w = window_features(rows, IBI, ACCEL, origin=o)
+        g = activity_grades(rows, ACCEL, origin=o)
+        want = w.loc[w["grade"] >= 0, ["minute", "grade"]].reset_index(drop=True)
+        got = g.loc[g["grade"] >= 0].reset_index(drop=True)
+        pd.testing.assert_frame_equal(got, want, check_dtype=False)
+        # 등급이 −1 인 분은 activity_grades 에 없거나 −1 → 최소 안전선에서는 같은 뜻
+        assert set(g["minute"]) <= set(w["minute"])
+    assert activity_grades(rows.iloc[:0], ACCEL).empty
+
+
+def test_monitor_events_reuses_day_signals(monkeypatch):
+    # signals 를 넘기면 박동 추출·필터를 다시 돌리지 않고 결과는 같다 (리뷰 6번)
+    import anomaly.recovery as recovery
+    n = 3 * 60
+    rows = make_rows(n, hr=lambda s: 160 if s < 100 else 80, hr_status=lambda s: -10 if s >= 100 else 1,
+                     ibi_ok=lambda s: s < 100)
+    sig = recovery.day_signals(rows, IBI)
+    want = monitor_events(rows, IBI, ACCEL, birth_year=BIRTH, minutes=grades(n, 0))
+
+    def boom(*a, **k):
+        raise AssertionError("박동을 다시 추출함")
+    import anomaly.monitor as monitor
+    for mod, name in ((recovery, "extract_beats"), (recovery, "hr_series"), (monitor, "hr_series"), (monitor, "day_signals")):
+        monkeypatch.setattr(mod, name, boom)
+    got = monitor_events(rows, IBI, ACCEL, birth_year=BIRTH, minutes=grades(n, 0), signals=sig)
+    pd.testing.assert_frame_equal(got, want)
+
+
+def test_off_wrist_between_uses_open_interval():
+    # 미착용 줄이 줄 끝 표본과 같은 시각이면 '사이'가 아니다 (searchsorted 로 바꾼 뒤에도 a < t < b, 리뷰 7번)
+    from anomaly.monitor import _off_between
+    off = np.sort(np.array(["2026-11-19T09:00:10", "2026-11-19T09:00:30"], dtype="datetime64[ns]"))
+    t = lambda s: np.datetime64(f"2026-11-19T09:00:{s:02d}", "ns")
+    assert not _off_between(off, t(10), t(30))
+    assert _off_between(off, t(9), t(11)) and _off_between(off, t(20), t(31))
+    assert not _off_between(off, t(11), t(29)) and not _off_between(off[:0], t(0), t(59))
