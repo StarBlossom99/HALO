@@ -48,7 +48,7 @@ from anomaly.recovery import (DAY_COLUMNS, VERDICTS, RecoverySettings, apply_lea
                               rests_from_schedule, workday_info)
 from anomaly.schedule import BASELINE
 from resilience.config import load_config
-from window_features import add_schedule_args, check_schedule_args, day_intervals, iter_days
+from window_features import add_schedule_args, check_schedule_args, day_intervals, iter_days, test_set_rests
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -167,6 +167,11 @@ def main(argv: list[str] | None = None) -> int:
         fallback = start_baseline_fallback(day_infos.get(key, []), bst)   # 앞 근무일들의 근무 시작 기준선 (대체 기준선)
         ev = recovery_events(rows, rests, intervals, cfg.ibi, cfg.windows, birth_year=by, reference=reference, settings=st,
                              signals=sig, accel_cfg=cfg.accel, baseline_note=note, fallback_baseline=fallback)
+        if len(ev) and not args.shift_start:   # 시험 세트(시범·L1·L2): 판정은 하되 학습에서 뺀다 (11-19 결정)
+            tests = test_set_rests(cfg, rows, pid, date)
+            ev["test_set"] = ev["rest_time"].map(lambda t: tests.get(t, ""))
+            if tests:
+                print(f"  시험 세트 {sorted(set(tests.values()))} → 판정은 하되 학습 기간 셈·기준선 학습에 안 넣음")
         if len(ev) and ev["baseline_source"].isin(["대체", "RMSSD 대체"]).any():
             print("  근무 시작 기준선을 못 재 대체 기준선(앞 근무일 중앙값)으로 계산 → 그 휴식은 학습에 안 셈")
         alert_day = date in alert_days.get(key, set())

@@ -607,3 +607,44 @@ def test_cli_uses_fallback_baseline_from_previous_day(tmp_path):
     assert d1["verdict"][0] == "학습 중" and int(d1["learning_count"][0]) == 1   # 판정은 기록, 학습에는 안 셈
     days_csv = pd.read_csv(out / "근무일.csv")
     assert pd.isna(days_csv["baseline_hr"].iloc[1])   # 근무일 정보에는 그날 잰 값만
+
+
+# ---------------------------------------------------------------- 시험 세트 (11-19 결정: 판정은 하되 학습에서 뺌)
+
+def _cli_with(tmp_path, extra: str):
+    from recovery_events import main
+    (tmp_path / "in").mkdir()
+    make_csv(tmp_path / "in" / "d0.csv", day="2026-11-10", starts=("09:00:00", "10:30:00"))
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"reports_dir: {tmp_path / 'r'}\nparticipants:\n  P9: [\"abcd1234\"]\n{extra}", encoding="utf-8")
+    out = tmp_path / "o"
+    assert main([str(tmp_path / "in"), "--config", str(cfg), "--out", str(out), "--no-iforest"]) == 0
+    return pd.read_csv(next(out.glob("*_휴식요약.csv")), keep_default_na=False)
+
+
+def test_cli_test_set_by_override_id_not_learned(tmp_path, capsys):
+    # 오전 세트 뒤의 가벼운 부하 세트(ID 를 P9_L2_1 로 지정, 일차 L2 는 skip_days) → 판정은 기록, 학습 셈에 안 들어감
+    ev = _cli_with(tmp_path, "days:\n  \"2026-11-10\": D5\nexcel:\n  skip_days: [D0, L1, L2]\n"
+                             "set_overrides:\n  - \"P9 2026-11-10 10:30 P9_L2_1\"\n")
+    assert list(ev["test_set"]) == ["", "P9_L2_1"]
+    assert list(ev["learning_count"]) == [1, 1] and list(ev["verdict"]) == [LEARNING, LEARNING]
+    assert "시험 세트(P9_L2_1)" in ev["notes"][1] and pd.notna(ev["frac_1min"][1])   # 지표는 그대로
+    assert "시험 세트 ['P9_L2_1']" in capsys.readouterr().out
+
+
+def test_cli_test_set_by_pilot_day(tmp_path):
+    # 그날 일차가 skip_days(시범)면 그날 세트 모두
+    ev = _cli_with(tmp_path, "days:\n  \"2026-11-10\": T1\nexcel:\n  skip_days: [D0, T1]\n")
+    assert list(ev["test_set"]) == ["T1", "T1"] and list(ev["learning_count"]) == [0, 0]
+
+
+def test_cli_no_test_set_for_normal_day(tmp_path):
+    ev = _cli_with(tmp_path, "days:\n  \"2026-11-10\": D5\n")
+    assert list(ev["test_set"]) == ["", ""] and list(ev["learning_count"]) == [1, 2]
+
+
+def test_test_set_rests_excluded_from_training():
+    d = days(4)
+    rows = [rest(x) for x in d] + [rest(d[0], test_set="P1_L2_1", frac_1min=0.3)]
+    tr, why = training_rests(history(rows), d)
+    assert len(tr) == 4 and why == {"시험 세트 (시범·가벼운 부하 L1·L2)": 1}

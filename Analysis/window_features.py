@@ -25,14 +25,17 @@ import argparse
 import sys
 from collections import defaultdict
 from pathlib import Path
+from types import SimpleNamespace
 
 import pandas as pd
 
 from analyze import collect_csvs, split_by_day
 from anomaly.features import WindowSettings, window_features
 from anomaly.schedule import SEGMENTS, day_schedule, rest_times, segments_from_labels
-from resilience.config import SetOverride, apply_label_fixes, find_participant, load_config
+from resilience.config import DEFAULTS, SetOverride, apply_label_fixes, find_participant, load_config
 from resilience.loader import Recording, load_csv, merge_recordings
+from resilience.metrics import anchor_recovery
+from resilience.sets import find_blocks, find_sets
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -45,6 +48,36 @@ def _hm(date: str, hm: str) -> pd.Timestamp:
 def excluded_overrides(overrides: list[SetOverride], pid: str | None, date: str) -> list[SetOverride]:
     """config set_overrides 중 이 참가자·날짜의 '제외' 줄. ID 지정 줄은 모드에 영향이 없어 고르지 않는다."""
     return [o for o in overrides if pid and o.pid == pid and o.date == date and o.exclude]
+
+
+def test_set_rests(cfg, rows: pd.DataFrame, pid: str | None, date: str) -> dict[pd.Timestamp, str]:
+    """라벨 방식: 시험 세트의 휴식 → 세트 ID 나 일차. 키는 휴식 블록 시작(= rests_from_labels 의 T).
+
+    시험 세트 = 현황판에도 쓰지 않는 일차(config excel.skip_days)의 세트다.
+      - 그날 일차(config days·day_overrides)가 skip_days 면(시범 D0·T1·T2) 그날 모든 세트 → 값은 그 일차
+      - set_overrides 로 ID 를 준 세트 중 ID 의 일차가 skip_days 인 것(R1, 가벼운 부하 L1·L2) → 값은 그 ID
+    세트는 세트 분석(analyze.py assign_ids)처럼 회복 시작을 가속도로 옮긴 세트에 SetWindow.covers 로 고른다."""
+    skip = set((cfg.excel or {}).get("skip_days") or [])
+    if not skip:
+        return {}
+    win = {**DEFAULTS["windows"], **(cfg.windows or {})}
+    sets, _ = find_sets(find_blocks(rows, cfg.quality.get("label_break_s", 60)), cfg.labels, win)
+    shim = SimpleNamespace(windows=win)
+    anchored = [anchor_recovery(rows, sw, shim) for sw in sets]
+    day = cfg.day_for(pid, date)
+    out: dict[pd.Timestamp, str] = {}
+    for sw, an in zip(sets, anchored):
+        if sw.rest is None:
+            continue
+        hit = [o for o in cfg.set_overrides if pid and o.pid == pid and o.date == date and not o.exclude
+               and an.covers(o.at)]
+        if hit:
+            code = hit[0].action.rsplit("_", 2)[-2] if hit[0].action.count("_") >= 2 else ""
+            if code in skip:
+                out[sw.rest.start] = hit[0].action
+        elif day in skip:
+            out[sw.rest.start] = day
+    return out
 
 
 def report(w: pd.DataFrame) -> None:
