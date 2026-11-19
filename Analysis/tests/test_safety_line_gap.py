@@ -77,3 +77,28 @@ def test_product_cycle_gap_is_worst_phase():
     thinned = product_cycle_hr(hr, T0)
     sec = (thinned["t"] - T0).dt.total_seconds() % 120
     assert (sec < 105).all() and not thinned.loc[sec < 3, "usable"].any()
+
+
+def test_stair_load_blocks_drops_tiny_and_unclosed_blocks():
+    from types import SimpleNamespace
+    from resilience.config import DEFAULTS
+    from safety_line_gap import stair_load_blocks
+    cfg = SimpleNamespace(labels={"baseline": "안정 앉음", "load": ["선 채 팔 작업", "기타"], "rest": "휴식",
+                                  "load_memo": "", "skip_memos": ["자전거"], "only_memos": []},
+                          quality={"label_break_s": 60}, windows=dict(DEFAULTS["windows"]))
+    rows = make_rows(900)
+    s = (rows["t"] - T0).dt.total_seconds()
+    lab = pd.Series("", index=rows.index)
+    lab[s < 120] = "안정 앉음"                                   # 세트 1: 기준선 → 부하 120초 → 휴식
+    lab[(s >= 120) & (s < 240)] = "선 채 팔 작업"
+    lab[(s >= 240) & (s < 360)] = "휴식"
+    lab[(s >= 360) & (s < 480)] = "안정 앉음"                     # 세트 2: 부하가 줄 하나(0.2초) — 버튼 오입력
+    lab[(s >= 480) & (s < 480.1)] = "선 채 팔 작업"
+    lab[(s >= 480.1) & (s < 600)] = "휴식"
+    lab[(s >= 600) & (s < 720)] = "안정 앉음"                     # 세트 3: 부하 뒤에 휴식 없음
+    lab[s >= 720] = "선 채 팔 작업"
+    rows["label_block"], rows["memo"] = lab, ""
+    keep, dropped, short = stair_load_blocks(cfg, rows, max_block_s=600)
+    assert [round(b.duration_s) for b in keep] == [120]
+    assert short == 1
+    assert len(dropped) == 1 and "휴식 라벨 없음" in dropped[0]

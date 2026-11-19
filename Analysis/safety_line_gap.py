@@ -1,10 +1,12 @@
 """최소 안전선 '10분 이상' 세는 방법 비교 — 체크리스트 B-5 (무효 HR 처리). 판정 코드는 바꾸지 않는다.
 
 [1] 계단 세트(resilience.sets.find_sets)의 부하 블록에서 워치 HR 상태 코드 분포, 블록별 유효 HR 비율, 연속 무효 구간 길이,
-    유효 HR 간격. 아침 실내 자전거('기타' 라벨, skip_memos)는 세트가 아니라 빠진다. 휴식 라벨이 뒤따르지 않거나
+    유효 HR 간격. 아침 실내 자전거('기타' 라벨, skip_memos)와 앞뒤가 기준선·휴식이 아닌 블록은 세트가 아니라 빠진다.
+    --min-block-s(30초)보다 짧은 블록은 버튼 오입력으로 보고 개수만 찍고 뺀다(PR #119 리뷰). 휴식 라벨이 뒤따르지 않거나
     --max-block-s(600초)보다 긴 블록은 라벨이 안 닫힌 것으로 보고 빼고 이유를 찍는다(PR #116 리뷰, 11-19).
     연속 무효 구간 = HR 줄 중 유효(status 1, > 0)가 아닌 줄이 이어진 구간, 길이 = 첫 줄 ~ 끝 줄 + 1초.
     유효 HR 간격 = 블록과 겹치는 '앞뒤 유효 HR 사이' 시간(블록 앞뒤로 걸친 것 포함). max_gap_s 가 실제로 비교하는 값이다.
+      블록 앞뒤 30분 안의 HR 로 잰다. 그 안에 유효 HR 이 없으면 간격이 그 끝에서 잘린다.
       실제       수집 앱 주기 그대로
       제품 주기  120초마다 마지막 15초 줄을 지우고 쉼 뒤 --restart-s(3초) 줄은 무효로 둠. 쉼이 걸리는 위치(위상)를
                  5초씩 옮겨 가며 가장 나쁜 값
@@ -105,32 +107,44 @@ def worst_product_gap(hr: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp, 
                for p in np.arange(0, cycle_s, phase_step_s))
 
 
-def stair_load_blocks(cfg, rows: pd.DataFrame, max_block_s: float) -> tuple[list, list[str]]:
+def stair_load_blocks(cfg, rows: pd.DataFrame, max_block_s: float,
+                      min_block_s: float = 30) -> tuple[list, list[str], int]:
     """계단 세트(resilience.sets.find_sets)의 부하 블록만. 아침 실내 자전거처럼 skip_memos 로 빠지는 '기타' 블록은
-    세지 않는다. 휴식 라벨이 뒤따르지 않거나 max_block_s 보다 긴 블록은 라벨이 닫히지 않은 것으로 보고 뺀다(이유를 돌려줌)."""
+    세지 않는다. min_block_s 보다 짧은 블록은 버튼 오입력으로 보고 조용히 뺀다(개수만 돌려줌. 0.006초짜리 블록 셋이
+    같은 공백을 세 번 세던 것, PR #119 리뷰 1번). 휴식 라벨이 뒤따르지 않거나 max_block_s 보다 긴 블록은 라벨이
+    닫히지 않은 것으로 보고 뺀다(이유를 돌려줌). (남긴 블록, 뺀 이유, 짧아서 뺀 개수)"""
     blocks = find_blocks(rows, cfg.quality["label_break_s"])
     with contextlib.redirect_stdout(io.StringIO()):
         sets, _ = find_sets(blocks, cfg.labels, cfg.windows)
-    keep, dropped = [], []
+    keep, dropped, short = [], [], 0
     for sw in sets:
         b = sw.load
-        if sw.rest is None:
+        if b.duration_s < min_block_s:
+            short += 1
+        elif sw.rest is None:
             dropped.append(f"{b.start:%Y-%m-%d %H:%M:%S} 부하 {b.duration_s:.0f}초: 뒤에 휴식 라벨 없음")
         elif b.duration_s > max_block_s:
             dropped.append(f"{b.start:%Y-%m-%d %H:%M:%S} 부하 {b.duration_s:.0f}초: {max_block_s:.0f}초 넘음 (라벨이 안 닫힌 것으로 봄)")
         else:
             keep.append(b)
-    return keep, dropped
+    return keep, dropped, short
 
 
-def load_blocks(cfg, files, *, max_block_s: float = 600, restart_s: float = 3) -> tuple[pd.DataFrame, list[str]]:
-    """계단 부하 블록마다 1행과 뺀 블록 목록."""
-    rows_out, dropped = [], []
+NEAR = pd.Timedelta(minutes=30)   # 간격을 잴 때 블록 앞뒤로 보는 범위. 이 안에 유효 HR 이 없으면 간격이 여기서 잘린다
+
+
+def load_blocks(cfg, files, *, max_block_s: float = 600, min_block_s: float = 30,
+                restart_s: float = 3) -> tuple[pd.DataFrame, list[str], int]:
+    """계단 부하 블록마다 1행, 뺀 블록 목록, 짧아서 뺀 블록 수.
+    유효 HR 간격은 블록 앞뒤 NEAR(30분) 안의 HR 로 잰다. 그 안에 유효 HR 이 없으면 간격이 그 끝에서 잘려 짧게 잡힌다
+    (PR #119 리뷰 3번: 예전 5분에서 넓힘)."""
+    rows_out, dropped, short = [], [], 0
     with contextlib.redirect_stdout(io.StringIO()):     # iter_days 머리줄은 숨김
         days = list(iter_days(cfg, files))
     for _who, pid, date, _rec, rows in days:
-        blocks, gone = stair_load_blocks(cfg, rows, max_block_s)
+        blocks, gone, n_short = stair_load_blocks(cfg, rows, max_block_s, min_block_s)
         dropped += [f"{pid} {g}" for g in gone]
+        short += n_short
         day_hr = hr_series(rows).sort_values("t").reset_index(drop=True)
         for b in blocks:
             hr = day_hr[(day_hr["t"] >= b.start) & (day_hr["t"] < b.end)]
@@ -138,7 +152,7 @@ def load_blocks(cfg, files, *, max_block_s: float = 600, restart_s: float = 3) -
                 continue
             counts = hr["hr_device_status"].value_counts()
             runs = invalid_runs(hr)
-            near = day_hr[(day_hr["t"] >= b.start - pd.Timedelta(minutes=5)) & (day_hr["t"] < b.end + pd.Timedelta(minutes=5))]
+            near = day_hr[(day_hr["t"] >= b.start - NEAR) & (day_hr["t"] < b.end + NEAR)]
             rows_out.append({"participant": pid, "date": date, "start": b.start, "duration_s": b.duration_s,
                              "hr_rows": len(hr), "valid_ratio": float(hr["usable"].mean()),
                              "longest_invalid_s": max(runs) if runs else 0.0,
@@ -148,7 +162,7 @@ def load_blocks(cfg, files, *, max_block_s: float = 600, restart_s: float = 3) -
     df = pd.DataFrame(rows_out)
     status_cols = sorted([c for c in df.columns if c.startswith("status_")], key=lambda c: int(c.split("_")[1]))
     df = df[[c for c in df.columns if not c.startswith("status_")] + status_cols].fillna({c: 0 for c in status_cols})
-    return df, dropped
+    return df, dropped, short
 
 
 def thin_cycle(rows: pd.DataFrame, cycle_s: float = 120, rest_s: float = 15) -> pd.DataFrame:
@@ -223,6 +237,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--run-window", required=True, help="볼 구간 HH:MM-HH:MM (그 날짜 안)")
     ap.add_argument("--config", default=str(Path(__file__).with_name("config.yaml")))
     ap.add_argument("--out", help="출력 폴더 (기본 <reports_dir>/safety_line_gap)")
+    ap.add_argument("--min-block-s", type=float, default=30,
+                    help="이보다 짧은 부하 블록은 버튼 오입력으로 보고 뺀다 (기본 30초, 개수만 찍음)")
     ap.add_argument("--max-block-s", type=float, default=600,
                     help="이보다 긴 부하 블록은 라벨이 안 닫힌 것으로 보고 뺀다 (기본 600초)")
     ap.add_argument("--restart-s", type=float, default=3,
@@ -234,11 +250,14 @@ def main(argv: list[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
 
     # [1] 계단 부하 블록
-    blocks, dropped = load_blocks(cfg, collect_csvs(args.inputs), max_block_s=args.max_block_s, restart_s=args.restart_s)
+    blocks, dropped, short = load_blocks(cfg, collect_csvs(args.inputs), max_block_s=args.max_block_s,
+                                         min_block_s=args.min_block_s, restart_s=args.restart_s)
     blocks.to_csv(out / "부하블록.csv", index=False, encoding="utf-8-sig")
     status_cols = [c for c in blocks.columns if c.startswith("status_")]
     tot = blocks[status_cols].sum()
     print(f"[1] 계단 세트 부하 블록 {len(blocks)}개 · 길이 중앙값 {blocks['duration_s'].median():.0f}초 · 최대 {blocks['duration_s'].max():.0f}초")
+    if short:
+        print(f"  [뺌] {args.min_block_s:g}초보다 짧은 부하 블록 {short}개 (버튼 오입력으로 봄)")
     for d in dropped:
         print(f"  [뺌] {d}")
     print("  HR 상태 코드:", ", ".join(f"{c.split('_')[1]}: {int(v)} ({v / tot.sum():.0%})"
