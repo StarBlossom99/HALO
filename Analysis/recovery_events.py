@@ -40,7 +40,8 @@ import yaml
 
 from analyze import collect_csvs
 from anomaly.baseline import (BaselineSettings, if_cautions, judge_personal, keep_window_minutes, learn_baseline,
-                               format_dropped, mark_next_rest, place_cautions, training_rests)
+                               format_dropped, mark_next_rest, place_cautions, start_baseline_fallback,
+                               training_rests)
 from anomaly.features import window_features
 from anomaly.recovery import (DAY_COLUMNS, VERDICTS, RecoverySettings, apply_learning, check_reference, day_signals,
                               recovery_events, rests_from_labels,
@@ -144,6 +145,7 @@ def main(argv: list[str] | None = None) -> int:
     history: dict[str, list[pd.DataFrame]] = {}   # 작업자별 휴식 요약 (date 열 붙임)
     minutes: dict[str, list[pd.DataFrame]] = {}   # 작업자별 1분 요약 (Isolation Forest 용)
     work_days: dict[str, list[str]] = {}
+    day_infos: dict[str, list[dict]] = {}         # 작업자별 근무일 정보 (대체 기준선용)
     baselines: dict = {}                          # 작업자별 지금 쓰는 개인 기준선 (전날까지로 학습)
     if reference:
         for slot, ref in reference.items():
@@ -161,9 +163,12 @@ def main(argv: list[str] | None = None) -> int:
         if by is None:
             print("  [경고] 생년 없음 (config local_config 의 birth_years) → 출발 %HRR 빈칸, 부하 미달 확인 안 함")
         sig = day_signals(rows, cfg.ibi)   # 하루 박동 추출·필터는 한 번만 (PR #79 리뷰)
-        ev = recovery_events(rows, rests, intervals, cfg.ibi, cfg.windows, birth_year=by, reference=reference, settings=st,
-                             signals=sig, accel_cfg=cfg.accel, baseline_note=note)
         key = pid or who
+        fallback = start_baseline_fallback(day_infos.get(key, []), bst)   # 앞 근무일들의 근무 시작 기준선 (대체 기준선)
+        ev = recovery_events(rows, rests, intervals, cfg.ibi, cfg.windows, birth_year=by, reference=reference, settings=st,
+                             signals=sig, accel_cfg=cfg.accel, baseline_note=note, fallback_baseline=fallback)
+        if len(ev) and ev["baseline_source"].isin(["대체", "RMSSD 대체"]).any():
+            print("  근무 시작 기준선을 못 재 대체 기준선(앞 근무일 중앙값)으로 계산 → 그 휴식은 학습에 안 셈")
         alert_day = date in alert_days.get(key, set())
         if alert_day:
             print("  상시 감시 알림이 난 날 → 이 날 휴식은 학습 셈·기준선 학습에 넣지 않음")
@@ -176,7 +181,11 @@ def main(argv: list[str] | None = None) -> int:
         # 1분 요약: 오늘 IF 주의(전날까지의 기준선)와 오늘 밤 IF 학습에 쓴다. --reference 면 개인 기준선을 안 쓰므로 구하지 않음
         if not args.no_iforest and reference is None:
             w = window_features(rows, cfg.ibi, cfg.accel, intervals=intervals, birth_year=by, origin=origin)
-            w = w.assign(date=date, day_baseline_hr=info["baseline_hr"])
+            day_hr, substituted = info["baseline_hr"], False
+            if pd.isna(day_hr) and fallback is not None:   # 근무 시작 기준선이 없으면 IF 특징도 대체 기준선으로
+                day_hr, substituted = fallback[0], pd.notna(fallback[0])
+            # 대체 기준선 날의 분은 오늘 IF 주의에는 쓰고, IF 학습(_fit_iforests)에서는 뺀다 (PR #100 리뷰)
+            w = w.assign(date=date, day_baseline_hr=day_hr, day_baseline_fallback=substituted)
         if reference is None:
             bl_today = baselines.get(key)
             cautions = if_cautions(w, bl_today, bst) if (w is not None and bl_today is not None) else []
@@ -196,6 +205,7 @@ def main(argv: list[str] | None = None) -> int:
             ev = judge_personal(mark_next_rest(ev, cautions, lunch_at), bl_today, st, bst)
         info.update({f"n_{v}": int((ev["verdict"] == v).sum()) if len(ev) else 0 for v in VERDICTS})
         days.append({"participant": key, "date": date, **info})
+        day_infos.setdefault(key, []).append(info)   # 근무일 정보의 기준선은 그날 잰 값만 (대체 값은 안 넣음)
 
         # 근무 종료 뒤 학습: 오늘까지의 기록으로 개인 기준선을 다시 만든다 (내일부터 씀)
         if not ev.empty:   # 휴식이 없는 날은 근무일로만 센다 (빈 표를 이어 붙이면 열이 object 가 됨)

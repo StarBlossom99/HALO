@@ -6,6 +6,8 @@
 학습에 쓰는 휴식 (training_rests)
   - 휴식 요약(recovery.py)의 판정 가능한 휴식(judgeable)만: 휴식 미확인·보류·부하 미달·근무 시작 기준선 없음·
     판정 지표 없음은 뺀다
+  - 대체 기준선(근무 시작 기준선을 못 재 앞 근무일 값으로 계산, recovery.py baseline_source)으로 계산한 휴식은 뺀다.
+    지표가 그날 실제 안정 상태가 아니라 다른 날 값에 기대기 때문이다. 학습 기간 셈(apply_learning)에서도 빠진다
   - 알림이 난 휴식(alerted '알림'), 작업자가 취소한 휴식('취소')은 뺀다 (2026-11-13). 후보(verdict '후보')도 알림이
     안 갔어도 뺀다 (폰은 중복 알림을 막아 후보인데 alerted 가 '없음'인 휴식이 생길 수 있음, PR #87 리뷰)
   - 상시 감시 알림(최소 안전선·맥박 신호 소실·SOS)이 난 날의 휴식은 모두 뺀다 (2026-11-16. 학습 기간에는 회복
@@ -32,7 +34,10 @@
      d² 는 χ² 가 아니라 F 를 따른다. 처음 쓴 χ² 문턱값은 n = 12 에서 정상 휴식의 약 9.7% 가, 50개 이상에서 쓴 학습 d² 99% 분위는
      약 5% 가 넘었다 (목표 1%, PR #87·#95 리뷰). 칸 δ·β 까지 추정한 잔차라 실제로는 조금 더 보수적이어야 한다
   ④ Isolation Forest 3개(활동 등급 0 정지 / 1 가벼움 / 2 활동): 학습 날짜의 작업·휴식 후반 1분 요약 중 usable 인 분으로.
-     특징 = (심박 − 기대 안정 심박, acc_log). 등급마다 if_min_minutes 분 이상일 때만 만든다
+     특징 = (심박 − 기대 안정 심박, acc_log). 등급마다 if_min_minutes 분 이상일 때만 만든다.
+     근무 시작 기준선 HR 을 못 재 대체 기준선으로 계산한 날(1분 요약 day_baseline_fallback)의 분은 뺀다. 휴식을 빼는
+     것과 같은 이유다: hr_excess 가 그날 실제 안정 심박이 아니라 다른 날 값에 기댄다 (PR #100 리뷰). 그날 IF 주의는
+     대체 기준선으로 그대로 본다
 
 판정 (step-plan 13-B 5번, judge_personal) — 셋 중 하나라도 걸리면 후보(VITAL_ANOMALY 10초 취소)
   기대 값 = 그 휴식 칸·출발 %HRR 의 expected (칸 값 + β 보정). 그 칸 δ 가 없으면 셋 다 보지 않는다
@@ -87,6 +92,7 @@ GRADES = (0, 1, 2)
 class BaselineSettings:
     min_rests: int = 12            # 학습 휴식이 이보다 적으면 기준선을 만들지 않음 (RecoverySettings.learning_rests 와 같게)
     recent_days: int = 20          # 최근 20 근무일
+    fallback_days: int = 5         # 대체 기준선 = 앞 근무일 중 근무 시작 기준선을 잰 최근 5일의 중앙값 (임시값)
     anchor_days: int = 28          # 첫 4주 장기 앵커 (첫 근무일부터 달력 날짜)
     min_slot_rests: int = 3        # 칸 δ 를 만들 최소 휴식 수 (임시값)
     min_beta_rests: int = 10       # 부하 보정 β 를 넣을 최소 휴식 수 (임시값)
@@ -169,6 +175,22 @@ def window_days(work_days, st: BaselineSettings) -> set:
     return set(days[-st.recent_days:]) | {d for d in days if d < days[0] + pd.Timedelta(days=st.anchor_days)}
 
 
+def start_baseline_fallback(days: list[dict], settings: BaselineSettings | None = None) -> tuple[float, float] | None:
+    """대체 기준선 (step-plan 13단계 "근무 시작 기준선" 2번): 본인 앞 근무일들의 근무 시작 기준선 대표값.
+    days: 그날보다 앞선 근무일 정보(workday_info)를 시간 순서로. 쓰는 값은 baseline_hr·baseline_rmssd 이고, 둘 다
+    그날 실제로 잰 근무 시작 기준선이다(대체 값은 근무일 정보에 넣지 않으므로 대체의 대체는 생기지 않음).
+    HR 과 RMSSD 를 따로, 그 값을 잰 최근 fallback_days 근무일의 중앙값으로 한다. 잰 날이 하나도 없으면 None
+    (첫날 → 그날 회복 판정 보류, 3번). 개인 기준선 학습 기간과 상관없이 첫 근무일 다음 날부터 쓸 수 있다."""
+    st = settings or BaselineSettings()
+
+    def recent(k):
+        v = pd.to_numeric(pd.Series([d.get(k) for d in days], dtype=object), errors="coerce").dropna()
+        return float(v.iloc[-st.fallback_days:].median()) if len(v) else np.nan
+
+    hr, rm = recent("baseline_hr"), recent("baseline_rmssd")
+    return None if np.isnan(hr) and np.isnan(rm) else (hr, rm)
+
+
 def training_rests(history: pd.DataFrame, work_days: list, alert_days=(),
                    st: BaselineSettings | None = None) -> tuple[pd.DataFrame, dict[str, int]]:
     """학습에 쓸 휴식과 뺀 이유별 개수. history: 한 작업자의 휴식 요약을 이어 붙인 표(date 열 포함).
@@ -183,7 +205,10 @@ def training_rests(history: pd.DataFrame, work_days: list, alert_days=(),
     judgeable = ev["judgeable"].fillna(False).astype(bool)
     alerted = ev["alerted"].isin([ALERT_SENT, ALERT_CANCELLED]) | ev["verdict"].eq(CANDIDATE)
 
+    src = ev["baseline_source"].fillna("") if "baseline_source" in ev else pd.Series("근무 시작", index=ev.index)
+    substitute = ~src.isin(["근무 시작", ""])
     reasons = [("판정 못 함 (휴식 미확인·보류·부하 미달·기준선 없음)", ~judgeable),
+               ("대체 기준선으로 계산한 휴식", substitute),
                ("상시 감시 알림이 난 날", alert),
                ("후보·알림·취소된 휴식", alerted),
                ("학습 기간 밖 (최근 근무일·첫 4주 아님)", ~in_window)]
@@ -314,8 +339,10 @@ def mahal_threshold(n: int, p: int = len(MAHAL_FEATURES), level: float = 0.99) -
 def _fit_iforests(minutes: pd.DataFrame, train_days: set, bl: PersonalBaseline, st: BaselineSettings):
     from sklearn.ensemble import IsolationForest
 
+    measured = (~minutes["day_baseline_fallback"].fillna(False).astype(bool) if "day_baseline_fallback" in minutes
+                else pd.Series(True, index=minutes.index))   # 대체 기준선 날은 뺀다 (맨 위 ④)
     m = minutes[minutes["segment"].isin([WORK, REST_LATE]) & minutes["usable"].astype(bool)
-                & _dates(minutes["date"]).isin(train_days)]
+                & _dates(minutes["date"]).isin(train_days) & measured]
     X = if_features(m, bl)
     ok = X.notna().all(axis=1)
     models, counts, medians, maxima = {}, {}, {}, {}

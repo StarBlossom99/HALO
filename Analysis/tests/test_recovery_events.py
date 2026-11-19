@@ -413,3 +413,41 @@ def test_departure_hrr_pct_blank_when_hr_max_not_above_baseline(synth):
     from anomaly.features import tanaka_hr_max
     from resilience.metrics import tanaka_hr_max as m_tanaka
     assert tanaka_hr_max is m_tanaka
+
+
+# ---------------------------------------------------------------- 대체 기준선 (step-plan 13단계 "근무 시작 기준선" 2·3번)
+
+def test_fallback_baseline_used_when_start_baseline_missing(tmp_path):
+    rows = load_csv(make_csv(tmp_path / "s.csv", starts=("09:00:00",), no_baseline=(0,))).rows
+    iv, _ = segments_from_labels(rows, DEFAULTS["labels"])
+    r = run(rows, iv, birth_year=1996, fallback_baseline=(70.0, 40.0)).iloc[0]
+    assert r["baseline_source"] == "대체" and r["baseline_hr"] == 70.0 and r["baseline_rmssd"] == 40.0
+    assert r["frac_1min"] == pytest.approx(0.61, abs=0.03) and r["rmssd_ratio"] == pytest.approx(0.5, abs=0.05)
+    assert bool(r["judgeable"]) and "대체 기준선 (근무 시작 기준선 없음" in r["notes"]
+    judged = run(rows, iv, birth_year=1996, fallback_baseline=(70.0, 40.0),
+                 reference={"rmssd_ratio": 0.5, "frac_1min": 0.6}).iloc[0]
+    assert judged["verdict"] == NORMAL   # 대체 기준선으로도 판정은 한다
+
+
+def test_fallback_ignored_when_start_baseline_measured(synth):
+    rows, iv = synth
+    r = run(rows, iv, birth_year=1996, fallback_baseline=(90.0, 10.0)).iloc[0]
+    assert r["baseline_source"] == "근무 시작" and r["baseline_hr"] == pytest.approx(70, abs=1)
+
+
+def test_no_fallback_still_holds(tmp_path):
+    rows = load_csv(make_csv(tmp_path / "s.csv", starts=("09:00:00",), no_baseline=(0,))).rows
+    iv, _ = segments_from_labels(rows, DEFAULTS["labels"])
+    r = run(rows, iv, birth_year=1996, fallback_baseline=None).iloc[0]
+    assert r["baseline_source"] == "" and r["verdict"] == "" and not bool(r["judgeable"])
+
+
+def test_substitute_baseline_rests_not_counted_for_learning():
+    from anomaly.recovery import LEARNING, apply_learning
+    ev = pd.DataFrame({"verdict": ["", "", ""], "alerted": "", "notes": "", "judgeable": True, "learning_count": np.nan,
+                       "baseline_source": ["근무 시작", "대체", "RMSSD 대체"]})
+    out, n = apply_learning(ev, 0, RecoverySettings(learning_rests=12))
+    assert n == 1 and list(out["learning_count"]) == [1, 1, 1]
+    assert set(out["verdict"]) == {LEARNING} and "대체 기준선이라 안 셈" in out["notes"][1]
+    done, _ = apply_learning(ev, 12, RecoverySettings(learning_rests=12))
+    assert list(done["verdict"]) == ["", "", ""]   # 학습이 끝났으면 판정 대상 (셈만 안 함)
