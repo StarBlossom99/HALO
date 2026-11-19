@@ -23,6 +23,7 @@ import com.google.android.gms.wearable.Wearable
  *   측정을 켠다([WatchSettingsActivity]가 권한 요청과 측정 켜기·끄기를 맡는다).
  * - 작업자 홈 상태 알약: 근무 시작 전·근무 끝이면 회색 '근무 전'(워치 하루 시간표로 앎). 근무 중 '정상'과 '확인 필요'는
  *   폰 → 워치 경로가 필요해 [HaloFeatures]로 꺼 두었다.
+ * - 디버그 빌드는 맨 뒤 쪽에 시안 화면 미리보기 목록([HaloPreviewActivity.listView])을 둔다.
  * - 홈을 길게 누르면 설정(측정 상태·켜기/끄기·버전, 디버그 빌드는 화면 미리보기)으로 간다. 예전 첫 화면의
  *   '연동 시작/해제' 버튼은 시안 홈에 없어 설정으로 옮겼다(폰이 근무 시작·종료로 측정을 켜고 끈다).
  */
@@ -106,6 +107,13 @@ class MainActivity : Activity() {
             if (HaloFeatures.WATCH_SOS) pages += SosHoldView(kit) { /* 워치 → 폰 SOS 경로를 붙일 때 여기서 보낸다. */ }
         } else if (HaloFeatures.MANAGER_LIST) {
             pages += screens.managerList(0, emptyList())
+        }
+        // 디버그 빌드만: 맨 뒤 쪽에 시안 화면 미리보기 목록을 둔다. 고르면 그 화면을 미리보기로 연다(폰에 보내지 않음).
+        if (HaloFeatures.isDebuggable(this)) {
+            val names = HaloPreviewActivity.boards(kit, screens).map { it.first }
+            pages += HaloPreviewActivity.listView(kit, names) { i ->
+                startActivity(Intent(this, HaloPreviewActivity::class.java).putExtra(HaloPreviewActivity.EXTRA_INDEX, i))
+            }
         }
         pager.setPages(pages)
         updateDots(pager.current)
