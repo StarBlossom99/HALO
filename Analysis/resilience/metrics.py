@@ -272,7 +272,12 @@ def departure_peak(hr: pd.DataFrame, beats: pd.DataFrame, la, lb, stop_t, W: dic
     # 크면 높다). 높은 값을 고르면 IBI 가 높게 튄 세트만 올라간다(11-11 P4 오전 워치 117, IBI 125). PR #47 리뷰 답
     ibi_peak, ibi_t = np.nan, None
     if W.get("peak_use_ibi", True):
-        vb = _between(beats, la, lb)
+        # IBI 쪽 창 끝만 peak_ibi_after_s(38초)까지 늘린다(워치 HR 창은 peak_after_s 30초 그대로). 11-19 IBI 묶음 시각을
+        # 바로잡자(줄 시각 = 묶음 시작) 첫 유효 IBI 가 묶음 하나(약 8초)만큼 늦어져, 창을 그대로 두면 IBI 보완이 필요한 휴식
+        # 4개(계단 세트 48개 중)에서 IBI 출발 심박이 사라졌다. 옛 결과의 창은 실제 시각으로 약 38초까지였다
+        # (분석설계_결정사항 '출발 심박 IBI 보완 창 38초', troubleshooting 2026-11-19_IBI_묶음_시각_고침_출발심박_창.md)
+        vb = _between(beats, la, lb + pd.Timedelta(seconds=W.get("peak_ibi_after_s", W.get("peak_after_s", 30))
+                                                  - W.get("peak_after_s", 30)))
         vb = vb[vb["valid"]]
         if len(vb) >= 3:
             ih = (60000.0 / vb.set_index("t")["ibi"]).rolling(5, center=True, min_periods=3).median().dropna()

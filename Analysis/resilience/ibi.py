@@ -1,7 +1,10 @@
 """IBI 펼치기·필터·RMSSD.
 
 CSV 한 줄의 ibi_list 는 약 8초 묶음(';' 구분)이고 ibi_status_list 와 순서가 같다.
-묶음 안 박동 시각은 '줄 시각 = 마지막 박동 시각'으로 보고 뒤에서부터 IBI 를 빼서 추정한다.
+묶음 안 박동 시각은 '줄 시각 = 묶음 시작'으로 보고 앞에서부터 IBI 를 더해 추정한다(박동 i = 줄 시각 + IBI 0~i 합).
+삼성 SDK 는 HR 배치의 IBI 를 첫 데이터 포인트에 담기 때문이다(CLAUDE.md "SDK 데이터 특이사항", GalaxyPPG README).
+2026-11-19 까지는 줄 시각을 묶음 끝으로 보고 거꾸로 채워 박동이 묶음 길이(약 3~9초)만큼 앞당겨졌다
+(Analysis/troubleshooting/2026-11-19_IBI_묶음_시각_앞당겨짐.md).
 
 필터 (분석설계 7절):
   1) status == 0
@@ -33,13 +36,12 @@ def extract_beats(rows: pd.DataFrame) -> pd.DataFrame:
             print(f"  [경고] {t}: ibi_list({len(vals)})와 ibi_status_list({len(sts)}) 개수 다름 → 앞 {n}개만 사용")
         vals, sts = vals[:n], sts[:n]
         span = np.nansum(vals)
-        # 뒤쪽 박동부터 거꾸로 누적: 각 박동 이후 남은 IBI 합만큼 앞당긴다
-        after = np.concatenate([np.cumsum(vals[::-1])[::-1][1:], [0.0]]) if n else np.array([])
-        after = np.nan_to_num(after)
+        # 줄 시각 = 묶음 시작. 박동 i 는 그때부터 IBI 0~i 를 더한 시각 (값이 없는 IBI 는 0 으로 셈)
+        upto = np.cumsum(np.nan_to_num(vals)) if n else np.array([])
         for i in range(n):
             recs.append(
                 {
-                    "t": t - pd.to_timedelta(after[i], unit="ms"),
+                    "t": t + pd.to_timedelta(upto[i], unit="ms"),
                     "chunk_t": t,
                     "chunk": chunk_no,
                     "chunk_span_ms": span,
@@ -66,10 +68,11 @@ def apply_filters(beats: pd.DataFrame, min_ms: float, max_ms: float, max_change:
     b["ok_status"] = b["status"] == 0
     b["ok_range"] = b["ok_status"] & b["ibi"].between(min_ms, max_ms)
 
-    # 연속 구간 번호: 라벨이 바뀌거나, 묶음 시작(줄 시각 − 묶음 길이)이 앞 묶음 끝보다 max_chunk_gap_s 이상 늦으면 끊김
+    # 연속 구간 번호: 라벨이 바뀌거나, 묶음 시작(줄 시각)이 앞 묶음 끝(앞 줄 시각 + 앞 묶음 길이)보다
+    # max_chunk_gap_s 이상 늦으면 끊김
     first = b.groupby("chunk", sort=True).first()
-    gap = (first["chunk_t"] - pd.to_timedelta(first["chunk_span_ms"], unit="ms")
-           - first["chunk_t"].shift()).dt.total_seconds()
+    end = first["chunk_t"] + pd.to_timedelta(first["chunk_span_ms"], unit="ms")
+    gap = (first["chunk_t"] - end.shift()).dt.total_seconds()
     new_seg = (gap > max_chunk_gap_s) | (first["label"] != first["label"].shift())
     seg_of_chunk = new_seg.cumsum()
     b["seg"] = b["chunk"].map(seg_of_chunk).astype(int)

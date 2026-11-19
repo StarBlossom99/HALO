@@ -127,7 +127,8 @@ def test_pulse_loss_measured_60s_when_still():
     assert len(ev) == 1
     r = ev.iloc[0]
     assert (r.kind, r.rule, r.measured_s, r.segment) == (PULSE_LOSS, MEASURED, 60, WORK)
-    assert r.start == T0 + pd.Timedelta(seconds=59, milliseconds=900)
+    # 마지막 IBI 줄은 59.9초(800ms 한 박) → 박동은 줄 시각부터 앞으로 놓여 60.7초 (resilience/ibi.extract_beats)
+    assert r.start == T0 + pd.Timedelta(seconds=60, milliseconds=700)
     assert r.end == T0 + pd.Timedelta(seconds=200, milliseconds=500)
 
 

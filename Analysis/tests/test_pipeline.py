@@ -62,6 +62,26 @@ def test_filter_does_not_lock_on_outlier():
     assert b["valid"].tolist() == [True, True, False, True, True, True]
 
 
+def test_chunk_beats_are_placed_forward_from_row_time():
+    # 삼성 SDK 는 묶음을 첫 데이터 포인트에 담는다 → 줄 시각부터 앞으로: 08 + 0.8 = 08.8, + 1.0 = 09.8 (11-19 고침)
+    b = extract_beats(pd.DataFrame({"t": [pd.Timestamp("2026-11-10 09:00:08")], "label_block": ["휴식"],
+                                    "ibi_list": ["800;1000"], "ibi_status_list": ["0;0"]}))
+    assert b["t"].tolist() == [pd.Timestamp("2026-11-10 09:00:08.800"), pd.Timestamp("2026-11-10 09:00:09.800")]
+    assert (b["chunk_t"] == pd.Timestamp("2026-11-10 09:00:08")).all()
+
+
+def test_chunk_gap_uses_previous_chunk_end():
+    # 묶음 1: 00초 시작 8초 → 08초 끝. 묶음 2가 08초에 시작하면 이어지고(같은 구간), 15초에 시작하면 7초 빔 → 새 구간
+    def seg(second_start):
+        rows = pd.DataFrame({"t": [pd.Timestamp("2026-11-10 09:00:00"), pd.Timestamp("2026-11-10 09:00:00")
+                                   + pd.Timedelta(seconds=second_start)],
+                             "label_block": ["휴식", "휴식"], "ibi_list": ["4000;4000", "800"],
+                             "ibi_status_list": ["0;0", "0"]})
+        return apply_filters(extract_beats(rows), 300, 5000, 0.9, 5)["seg"].tolist()
+    assert seg(8) == [1, 1, 1]
+    assert seg(15) == [1, 1, 2]
+
+
 def test_rmssd_uses_only_adjacent_valid_pairs():
     b = _beats([800, 840, 800, 2300, 800, 840, 800])
     val, pairs = rmssd(b, min_pairs=1)
@@ -940,3 +960,22 @@ def test_baseline_hr_or_ibi_mean_and_median():
     assert baseline_hr_or_ibi(hw, beats, 0.5, "median")[:2] == (pytest.approx(60), "ibi")
     assert baseline_hr_or_ibi(hw, beats, 0.3, "mean")[:2] == (pytest.approx(80), "hr")          # 40% ≥ 30% → 워치
     assert baseline_hr_or_ibi(hw, beats.iloc[:2], 0.5, "mean")[:2] == (pytest.approx(80), "hr")  # 박동 3개 미만 → 워치
+
+
+def test_departure_ibi_window_reaches_38s_but_watch_window_stays_30s():
+    # 11-19: IBI 묶음 시각을 바로잡자 첫 유효 IBI 가 묶음 하나만큼 늦어져, IBI 보완만 멈춘 뒤 38초까지 본다
+    from resilience.metrics import departure_peak
+    stop = pd.Timestamp("2026-11-16 15:21:45")
+    la, lb = stop - pd.Timedelta(seconds=10), stop + pd.Timedelta(seconds=30)
+    t = [stop + pd.Timedelta(seconds=s) for s in (-1, 0, 1, 34, 35, 36)]
+    hr = pd.DataFrame({"t": t, "hr_device": [87.0, 86, 87, 150, 150, 150], "usable": True})   # 34~36초 워치 150 은 창 밖
+    bt = [stop + pd.Timedelta(seconds=34 + 0.4 * i) for i in range(8)]                          # 첫 유효 IBI 34~37초
+    beats = pd.DataFrame({"t": bt, "ibi": 430.0, "valid": True})                                 # 약 140bpm
+    W = {"hr_smooth_samples": 1, "peak_after_s": 30, "peak_ibi_after_s": 38, "peak_watch_low_bpm": 25,
+         "peak_hr_late_s": 10, "peak_use_ibi": True}
+    dp = departure_peak(hr, beats, la, lb, stop, W)
+    assert dp["watch_peak"] == 87 and dp["ibi_peak"] == pytest.approx(60000 / 430)
+    assert (dp["source"], dp["why"]) == ("ibi", "low")
+    # 38초 설정이 없으면(= 30초) IBI 가 창 밖이라 틀린 워치 값 87 이 출발 심박이 된다 (P2 11-16 휴식 2 사례)
+    dp30 = departure_peak(hr, beats, la, lb, stop, {**W, "peak_ibi_after_s": 30})
+    assert (dp30["source"], dp30["peak"]) == ("hr", 87)

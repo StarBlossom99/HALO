@@ -77,9 +77,12 @@ def make_csv(path: Path, day: str = "2026-11-10", starts: tuple[str, ...] = ("09
             for s in range(dur):
                 add(p0 + timedelta(seconds=s, milliseconds=500),
                     **{"hr_device[bpm]": f"{hr_at(phase, s):.0f}", "hr_device_status[code]": "1", "label_block": label})
-            # IBI: 박동을 이어 붙이고 8초마다 한 줄
-            bt, sign, chunk, n = 0.0, 1, [], 0
+            # IBI: 박동을 이어 붙이고 8초마다 한 줄. 줄 시각 = 묶음 시작(삼성 SDK 는 묶음을 첫 데이터 포인트에 담음,
+            # resilience/ibi.extract_beats 가 줄 시각부터 앞으로 놓는다. 11-19 까지는 묶음 끝 시각에 썼음)
+            bt, sign, chunk, n, chunk_start = 0.0, 1, [], 0, 0.0
             while bt < dur:
+                if not chunk:
+                    chunk_start = bt
                 ibi = 60000.0 / hr_at(phase, bt) + sign * jitter
                 sign = -sign
                 n += 1
@@ -87,7 +90,7 @@ def make_csv(path: Path, day: str = "2026-11-10", starts: tuple[str, ...] = ("09
                 chunk.append((ibi, -1 if bad else 0))
                 bt += ibi / 1000
                 if sum(x for x, _ in chunk) >= 8000 or bt >= dur:
-                    tt = p0 + timedelta(seconds=min(bt, dur - 0.001))
+                    tt = p0 + timedelta(seconds=chunk_start)
                     add(tt, **{"ibi_list[ms]": ";".join(f"{x:.0f}" for x, _ in chunk),
                                "ibi_status_list[code]": ";".join(str(s) for _, s in chunk), "label_block": label})
                     chunk = []
