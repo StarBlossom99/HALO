@@ -22,12 +22,17 @@
 맥박 신호 소실 (pulse_loss) — 1차: 상태 코드와 가속도 (원시 PPG 링 버퍼는 2차)
   유효 HR 과 유효 IBI 박동(resilience.ibi 필터를 통과한 박동)이 둘 다 없는 간격에서,
     잰 시간(가속도 줄이 들어온 초, features.measured_s 와 같은 기준) pulse_measured_s(60초) 또는
-    벽시계(SpO2 구간은 뺌) pulse_wall_s(90초) 중 먼저 닿는 시각에 후보를 낸다.
+    벽시계 pulse_wall_s(90초) 중 먼저 닿는 시각에 후보를 낸다. SpO2 구간은 둘 다에서 뺀다
+    (PPG 를 꺼 HR 이 없는 게 정상이고, 가속도는 계속 올 수 있다. PR #116 리뷰 1번).
   이 값은 주말 평상시 시범의 분석 쪽 제안이고 팀 결정 대기다(체크리스트 A-3, 사양은 "30~60초").
+  센서 줄(가속도·PPG·HR)이 max_silence_s(30초, 임시값) 넘게 하나도 없으면 간격을 거기서 끊는다(PR #116 리뷰 2번).
+    끊긴 동안은 연결 끊김·측정 멈춤이라 기기 사유가 맡는다. 앞 조각은 끊기기 전 마지막 줄에서 닫히고(그 전에 기준에
+    닿았으면 후보), 뒤 조각은 줄이 다시 들어온 시각부터 새로 센다. 30초는 측정 쉼 15초 + PPG 다시 켜는 3~5초보다 길고
+    연결 끊김 알림 60초보다 짧다. bio_data 계단 세트·주말 105/15 수집에서 정상 공백은 가장 길어야 21초였다(11-19).
   후보로 치지 않는 간격:
     - 그 사이 미착용 줄(HR status −3)이 있음 (점심에 벗어 둔 시간 포함. 미착용은 기기 사유로 따로 다룬다)
     - 후보 시각까지의 10초 가속도 SD 중앙값이 still_sd(60, 정지 경계) 이상 (움직이고 있음)
-    - 가속도 칸이 하나도 없음 (연결 끊김·측정 멈춤이라 움직임을 가릴 수 없음. 연결 끊김은 기기 사유)
+    - 가속도 칸이 하나도 없음 (가속도만 멈춤 등으로 움직임을 가릴 수 없음)
   데이터 마지막 유효 값 뒤 ~ 마지막 센서 줄까지의 간격도 본다(쓰러진 뒤 기록이 끝난 경우).
   첫 유효 값 앞(측정을 켠 직후)은 보지 않는다.
 
@@ -68,6 +73,7 @@ class MonitorSettings:
     pulse_measured_s: float = 60        # 맥박 소실: 잰 시간 60초 (임시값, 체크리스트 A-3)
     pulse_wall_s: float = 90            #   또는 벽시계 90초(SpO2 뺌) 중 먼저
     still_sd: float = ACC_GRADE_EDGES[0]  # 10초 가속도 SD 중앙값이 이 값 미만이면 움직임 없음 (등급 0 경계와 같음)
+    max_silence_s: float = 30           # 맥박 소실: 센서 줄이 이보다 오래 없으면 간격을 끊음 (임시값, PR #116 리뷰 2번)
 
 
 def _empty() -> pd.DataFrame:
@@ -186,7 +192,13 @@ def pulse_loss(rows: pd.DataFrame, ibi_cfg: dict, accel_cfg: dict, intervals: li
     acc_rows = rows.loc[rows[acc_cols].notna().any(axis=1), "t"] if acc_cols else rows["t"].iloc[:0]
     acc_sec = pd.DatetimeIndex(acc_rows.dt.floor("s").unique()).sort_values()
     sensor_cols = [c for c in ("acc_x", "ppg_green", "hr_device", "hr_device_status") if c in rows]
-    data_end = rows.loc[rows[sensor_cols].notna().any(axis=1), "t"].max()
+    sensor_t = pd.DatetimeIndex(rows.loc[rows[sensor_cols].notna().any(axis=1), "t"]).sort_values()
+    data_end = sensor_t.max() if len(sensor_t) else pd.NaT
+    # 센서 줄이 max_silence_s 넘게 없는 곳 (연결 끊김·측정 멈춤): 앞 줄 시각, 다음 줄 시각
+    # asi8 는 pandas 3 에서 us 단위일 수 있어 쓰지 않는다 (troubleshooting 2026-11-16_pandas3_시각단위_us)
+    quiet_s = (sensor_t[1:] - sensor_t[:-1]).total_seconds().to_numpy() if len(sensor_t) > 1 else np.array([])
+    long_quiet = np.flatnonzero(quiet_s > st.max_silence_s)
+    silences = [(sensor_t[i], sensor_t[i + 1]) for i in long_quiet]
     sd10 = acc_std_bins(rows, accel_cfg["bin_s"], accel_cfg["min_samples"])
     spo2 = [(iv.start, iv.end) for iv in (intervals or []) if iv.segment == SPO2]
     need = min(st.pulse_measured_s, st.pulse_wall_s)
@@ -200,29 +212,55 @@ def pulse_loss(rows: pd.DataFrame, ibi_cfg: dict, accel_cfg: dict, intervals: li
             continue
         if len(off_t) and ((off_t > a) & (off_t < b)).any():
             continue   # 미착용과 겹침 → 맥박 소실이 아님
-        secs = pd.date_range(a.floor("s") + pd.Timedelta(seconds=1), b.floor("s"), freq="1s")
-        if len(secs) == 0:
-            continue
-        in_spo2 = np.zeros(len(secs), dtype=bool)
-        for s0, s1 in spo2:
-            in_spo2 |= (secs > s0) & (secs <= s1)
-        measured = np.cumsum(secs.isin(acc_sec))
-        wall = np.cumsum(~in_spo2)
-        hit = np.flatnonzero((measured >= st.pulse_measured_s) | (wall >= st.pulse_wall_s))
-        if len(hit) == 0:
-            continue
-        k = hit[0]
-        fired_at = secs[k]
-        if fired_at >= b and closed:
-            continue
-        acc = _acc_median(sd10, a, fired_at)
-        if not (acc < st.still_sd):
-            continue   # 움직이고 있거나 가속도가 없어 가릴 수 없음
-        rule = MEASURED if measured[k] >= st.pulse_measured_s else WALL
-        out.append({"kind": PULSE_LOSS, "rule": rule, "start": a, "fired_at": fired_at, "end": b if closed else pd.NaT,
-                    "segment": _segment_at(fired_at, intervals or []), "threshold": np.nan, "hr_peak": np.nan,
-                    "measured_s": int(measured[k]), "wall_s": int(wall[k]), "acc_sd": acc})
+        for pa, pb, pclosed in _split_at_silences(a, b, closed, silences):
+            row = _pulse_loss_piece(pa, pb, pclosed, acc_sec, spo2, sd10, intervals, st)
+            if row:
+                out.append(row)
     return pd.DataFrame(out, columns=COLUMNS) if out else _empty()
+
+
+def _split_at_silences(a, b, closed, silences):
+    """간격 (a, b) 를 센서 줄이 오래 없는 곳에서 끊는다. 끊긴 앞 조각은 끊기기 전 마지막 줄에서 닫히고,
+    뒤 조각은 줄이 다시 들어온 시각부터 새로 센다 (끊긴 동안은 연결 끊김 사유가 맡는다)."""
+    pieces, cur = [], a
+    for s0, s1 in silences:
+        if s1 <= a or s0 >= b:
+            continue
+        if s0 > cur:
+            pieces.append((cur, s0, True))
+        cur = max(cur, s1)
+    if cur < b:
+        pieces.append((cur, b, closed))
+    return pieces
+
+
+def _pulse_loss_piece(a, b, closed, acc_sec, spo2, sd10, intervals, st):
+    """끊긴 조각 하나의 맥박 소실 후보 (없으면 None)."""
+    if (b - a).total_seconds() < min(st.pulse_measured_s, st.pulse_wall_s):
+        return None
+    secs = pd.date_range(a.floor("s") + pd.Timedelta(seconds=1), b.floor("s"), freq="1s")
+    if len(secs) == 0:
+        return None
+    in_spo2 = np.zeros(len(secs), dtype=bool)
+    for s0, s1 in spo2:
+        in_spo2 |= (secs > s0) & (secs <= s1)
+    # SpO2 동안은 PPG 를 꺼 HR 이 없는 게 정상이라 잰 시간·벽시계 둘 다에서 뺀다 (PR #116 리뷰 1번)
+    measured = np.cumsum(secs.isin(acc_sec) & ~in_spo2)
+    wall = np.cumsum(~in_spo2)
+    hit = np.flatnonzero((measured >= st.pulse_measured_s) | (wall >= st.pulse_wall_s))
+    if len(hit) == 0:
+        return None
+    k = hit[0]
+    fired_at = secs[k]
+    if fired_at >= b and closed:
+        return None
+    acc = _acc_median(sd10, a, fired_at)
+    if not (acc < st.still_sd):
+        return None   # 움직이고 있거나 가속도가 없어 가릴 수 없음
+    rule = MEASURED if measured[k] >= st.pulse_measured_s else WALL
+    return {"kind": PULSE_LOSS, "rule": rule, "start": a, "fired_at": fired_at, "end": b if closed else pd.NaT,
+            "segment": _segment_at(fired_at, intervals or []), "threshold": np.nan, "hr_peak": np.nan,
+            "measured_s": int(measured[k]), "wall_s": int(wall[k]), "acc_sd": acc}
 
 
 def monitor_events(rows: pd.DataFrame, ibi_cfg: dict, accel_cfg: dict, *, birth_year: int | None,

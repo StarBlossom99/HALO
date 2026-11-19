@@ -157,6 +157,42 @@ def test_spo2_time_is_not_wall_clock():
     assert ev.iloc[0].fired_at == T0 + pd.Timedelta(seconds=59 + 90 + 45)
 
 
+def test_spo2_seconds_are_not_measured_time():
+    # PR #116 리뷰 1번. 휴식 중 SpO2 45초(100~145초): PPG 가 꺼져 HR 줄이 없고, 가속도는 계속 들어오며 작업자는
+    # 가만히 앉아 있다. PPG 를 다시 켠 뒤 HR 이 잡히기까지 30초(CLAUDE.md: 멈춘 뒤 20~40초) 걸려 175초에 돌아온다.
+    # 마지막 유효 HR(99.5초) ~ 175.5초 간격 76초 중 SpO2 를 뺀 잰 시간은 약 31초라 후보가 아니어야 한다
+    spo2 = Interval(T0 + pd.Timedelta(seconds=100), T0 + pd.Timedelta(seconds=145), SPO2)
+
+    def hr_back_at(back):
+        return dict(hr=lambda s: None if 100 <= s < 145 else 80,
+                    hr_status=lambda s: 1 if s < 100 or s >= back else -10)
+
+    assert pulse_loss(make_rows(240, **hr_back_at(175)), IBI, ACCEL, [spo2]).empty
+    # HR 이 끝내 안 돌아오면(300초) SpO2 를 뺀 잰 시간 60초에 후보가 나야 한다 — SpO2 뒤 59초 이후
+    ev = pulse_loss(make_rows(360, **hr_back_at(300)), IBI, ACCEL, [spo2])
+    assert list(ev["rule"]) == [MEASURED] and ev.iloc[0].measured_s == 60
+    assert ev.iloc[0].fired_at >= spo2.end + pd.Timedelta(seconds=59)
+
+
+def test_no_data_seconds_are_not_pulse_loss():
+    # PR #116 리뷰 2번. 앉아 쉬다가 마지막 유효 HR(59.5초) 뒤 가속도·HR(−10) 줄이 15초 들어오고,
+    # 워치와 폰 연결이 5분 끊겨(75~375초) 센서 줄이 하나도 없다가 다시 들어온다.
+    # 줄이 없는 시간은 연결 끊김(기기 사유)이라 맥박 신호 소실 후보가 아니어야 한다
+    gone = lambda s: 75 <= s < 375
+    rows = make_rows(480, hr=lambda s: None if gone(s) else 80,
+                     hr_status=lambda s: 1 if s < 60 or s >= 375 else -10,
+                     acc_on=lambda s: not gone(s))
+    assert pulse_loss(rows, IBI, ACCEL).empty
+    # 끊기기 전에 이미 잰 시간 60초가 찼으면 그 후보는 그대로 낸다. 간격은 끊기기 전 마지막 줄에서 닫힌다
+    gone = lambda s: 150 <= s < 450
+    rows = make_rows(540, hr=lambda s: None if gone(s) else 80,
+                     hr_status=lambda s: 1 if s < 60 or s >= 450 else -10,
+                     acc_on=lambda s: not gone(s))
+    ev = pulse_loss(rows, IBI, ACCEL)
+    assert list(ev["rule"]) == [MEASURED] and ev.iloc[0].fired_at == T0 + pd.Timedelta(seconds=119)
+    assert ev.iloc[0].end == T0 + pd.Timedelta(seconds=149, milliseconds=800)
+
+
 def test_trailing_gap_until_end_of_data():
     rows = make_rows(200, hr_status=lambda s: 1 if s < 60 else -10)
     ev = pulse_loss(rows, IBI, ACCEL)
