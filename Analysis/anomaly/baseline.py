@@ -45,12 +45,24 @@
                      칸마다 기대 값이 다르므로(오후는 원래 낮음) 값 대신 '값 ÷ 기대 값'으로 비교한다.
                      걸린 뒤에도 계속 떨어지면 휴식마다 다시 건다 (같은 날 추세 알림을 한 번만 낼지는 폰 알림 단계
                      CancelRules 와 함께 정함, PR #95 리뷰)
-  Isolation Forest '주의'(작업 중 감시, 다음 휴식 기준 10%로 낮춤)는 아직 판정에 연결하지 않았다
-  열: mahal_d2 (마할라노비스 d², 못 구하면 빈칸), triggers (걸린 규칙 '회복 규칙;마할라노비스;추세', 없으면 빈칸)
+  Isolation Forest '주의' (작업 중 감시, if_cautions · mark_next_rest) — 혼자서는 알림 없음
+                     작업(WORK) 1분 요약마다 그 활동 등급의 모델이 이상(predict −1)으로 보거나 hr_excess 가 그 등급
+                     학습 분의 최댓값을 넘고, 심박이 그 등급 학습 분의 중앙값보다 높으면(움직임에 비해 심박이 높음)
+                     표시한다. 최댓값 규칙은 Isolation Forest 점수가 학습 범위 밖에서 더 커지지 않아(범위 끝 값과
+                     같은 잎에 들어감) 아주 높은 심박을 정상으로 볼 수 있어서 둔다. 최근 caution_window_min(5)분 중
+                     caution_min_flags(3)분이 표시되면 '주의'. 이어지는 주의 분은 한 번으로 친다.
+                     주의가 난 뒤 첫 휴식은 회복 규칙 기준을 rule_drop(20%) 대신 caution_rule_drop(10%)로 낮춘다.
+                     그 휴식을 개인 기준선으로 판정하지 못하면(보류·부하 미달·휴식 미확인·학습 중·그 칸 기준값 없음)
+                     주의를 같은 날 다음 판정 휴식으로 넘긴다 (작업 중 심박이 높았는데 휴식도 못 잰 경우라 주의를 버리지
+                     않음, PR #97 리뷰). 그날 판정 휴식이 더 없으면 다음 날로 넘기지 않는다.
+                     등급 모델이 없거나(학습 분 부족) usable 이 아닌 분은 표시하지 않는다
+  열: mahal_d2 (마할라노비스 d², 못 구하면 빈칸), triggers (걸린 규칙 '회복 규칙;마할라노비스;추세', 없으면 빈칸),
+      if_caution (이 휴식 앞에 난 IF 주의 시각 'HH:MM', 여럿이면 ',' 로 이음. 앞 휴식에서 넘어온 주의도 이 휴식에 적음.
+      없으면 빈칸)
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 
 import numpy as np
 import pandas as pd
@@ -77,7 +89,11 @@ class BaselineSettings:
     mahal_level: float = 0.99      # 마할라노비스 문턱값의 F 분포 예측 구간 수준 (정상 휴식이 넘는 비율 1 − 이 값)
     if_min_minutes: int = 30       # 등급별 Isolation Forest 를 만들 최소 분 수 (임시값)
     if_trees: int = 100
+    if_contamination: float = 0.05  # 학습 분 중 이상으로 볼 비율 (임시값, sklearn 기본 'auto' 대신 정해 둠)
     seed: int = 0
+    caution_window_min: int = 5    # IF 주의: 최근 5분 중
+    caution_min_flags: int = 3     # 3분이 표시되면
+    caution_rule_drop: float = 0.10  # 주의 뒤 첫 휴식의 회복 규칙 기준 (20% → 10%)
     trend_min_rests: int = 3       # 추세 규칙: 그날 판정 휴식이 이만큼 있어야 봄
     trend_drops: int = 2           # 연속 하락 횟수
     trend_drop: float = 0.15       # 그날 첫 판정 휴식 대비 이만큼 나쁨 (임시값)
@@ -102,6 +118,8 @@ class PersonalBaseline:
     mahal_n: int
     mahal_threshold: float
     if_minutes: dict[int, int] = field(default_factory=dict)
+    if_hr_median: dict[int, float] = field(default_factory=dict)   # 등급 → 학습 분 hr_excess 중앙값 ('심박이 높음' 기준)
+    if_hr_max: dict[int, float] = field(default_factory=dict)      # 등급 → 학습 분 hr_excess 최댓값 (넘으면 이상)
     models: dict = field(default_factory=dict, repr=False)
     excluded: dict[str, int] = field(default_factory=dict)   # 뺀 이유 → 휴식 수
 
@@ -218,6 +236,9 @@ def learn_baseline(history: pd.DataFrame, work_days: list, *, minutes: pd.DataFr
     tr, excluded = training_rests(history, work_days, alert_days, st)
     if len(tr) < st.min_rests:
         return None
+    # 휴식이 없던 날의 빈 표가 이어 붙으면 열이 object 가 되므로 숫자로 되돌린다 (주말 11-14 처럼 라벨 없는 날)
+    for c in [*DIRECTIONS, "departure_hrr_pct", "baseline_hr", "rest_end_hr"]:
+        tr[c] = pd.to_numeric(tr[c], errors="coerce")
     tr["ln_rmssd_ratio"] = np.log(tr["rmssd_ratio"].where(tr["rmssd_ratio"] > 0))
     slots = tr["slot"].fillna("")
     counts = slots.value_counts()
@@ -262,7 +283,7 @@ def learn_baseline(history: pd.DataFrame, work_days: list, *, minutes: pd.DataFr
 
     # ④ Isolation Forest (활동 등급별)
     if minutes is not None and len(minutes):
-        bl.models, bl.if_minutes = _fit_iforests(minutes, window_days(work_days, st) - _day_set(alert_days), bl, st)
+        bl.models, bl.if_minutes, bl.if_hr_median, bl.if_hr_max = _fit_iforests(minutes, window_days(work_days, st) - _day_set(alert_days), bl, st)
     return bl
 
 
@@ -288,13 +309,77 @@ def _fit_iforests(minutes: pd.DataFrame, train_days: set, bl: PersonalBaseline, 
                 & _dates(minutes["date"]).isin(train_days)]
     X = if_features(m, bl)
     ok = X.notna().all(axis=1)
-    models, counts = {}, {}
+    models, counts, medians, maxima = {}, {}, {}, {}
     for g in GRADES:
         xg = X[ok & (m["grade"] == g)]
         counts[g] = len(xg)
         if len(xg) >= st.if_min_minutes:
-            models[g] = IsolationForest(n_estimators=st.if_trees, random_state=st.seed).fit(xg.to_numpy())
-    return models, counts
+            models[g] = IsolationForest(n_estimators=st.if_trees, contamination=st.if_contamination,
+                                        random_state=st.seed).fit(xg.to_numpy())
+            medians[g] = float(xg["hr_excess"].median())
+            maxima[g] = float(xg["hr_excess"].max())
+    return models, counts, medians, maxima
+
+
+def if_flags(minutes: pd.DataFrame, bl: PersonalBaseline) -> pd.Series:
+    """작업(WORK) 1분마다 '움직임에 비해 심박이 높음' 표시 (True/False). minutes 는 day_baseline_hr 열이 있는 하루 1분 요약.
+    (그 등급 모델이 이상(−1) 또는 hr_excess 가 학습 분 최댓값 초과) 이고 hr_excess 가 학습 분 중앙값보다 높을 때만 True."""
+    flags = pd.Series(False, index=minutes.index)
+    if not bl.models or minutes.empty:
+        return flags
+    m = minutes[minutes["segment"].eq(WORK) & minutes["usable"].astype(bool)]
+    X = if_features(m, bl)
+    ok = X.notna().all(axis=1)
+    for g, model in bl.models.items():
+        xg = X[ok & (m["grade"] == g)]
+        if xg.empty:
+            continue
+        hx = xg["hr_excess"].to_numpy()
+        odd = (model.predict(xg.to_numpy()) == -1) | (hx > bl.if_hr_max.get(g, np.inf))
+        high = hx > bl.if_hr_median.get(g, np.inf)
+        flags.loc[xg.index] = odd & high
+    return flags
+
+
+def if_cautions(minutes: pd.DataFrame, bl: PersonalBaseline, settings: BaselineSettings | None = None) -> list[pd.Timestamp]:
+    """하루 1분 요약 → IF '주의' 시각 목록. 최근 caution_window_min 분(지금 분 포함, 시각으로 셈) 중 표시된 분이
+    caution_min_flags 개 이상이면 그 분에 주의. 주의가 이어지는 동안은 첫 분 하나만 남긴다."""
+    st = settings or BaselineSettings()
+    flags = if_flags(minutes, bl)
+    if not flags.any():
+        return []
+    t = pd.to_datetime(minutes["minute"])
+    flagged = t[flags].sort_values()
+    out, on = [], False
+    for now in t.sort_values().unique():
+        lo = now - pd.Timedelta(minutes=st.caution_window_min - 1)
+        hit = int(((flagged >= lo) & (flagged <= now)).sum()) >= st.caution_min_flags
+        if hit and not on:
+            out.append(pd.Timestamp(now))
+        on = hit
+    return out
+
+
+def keep_window_minutes(frames: list[pd.DataFrame], work_days: list, st: BaselineSettings) -> list[pd.DataFrame]:
+    """날짜별 1분 요약 목록에서 학습 기간(window_days) 안의 날짜만 남긴다. learn_baseline 도 그 날짜만 쓰므로 결과는
+    같고, 날마다 다시 학습할 때 쌓이는 양만 줄인다 (PR #87 리뷰 7번·#97 리뷰)."""
+    keep = window_days(work_days, st)
+    return [f for f in frames if len(f) and _dates(f["date"]).iloc[0] in keep]
+
+
+def mark_next_rest(events: pd.DataFrame, cautions: list[pd.Timestamp]) -> pd.DataFrame:
+    """주의가 난 뒤 첫 휴식(rest_time ≥ 주의 시각)의 if_caution 열에 주의 시각 'HH:MM' 을 적는다."""
+    ev = events.copy()
+    ev["if_caution"] = ""
+    if ev.empty or not cautions:
+        return ev
+    times = pd.to_datetime(ev["rest_time"])
+    for c in cautions:
+        nxt = times[times >= c]
+        if len(nxt):
+            i = nxt.idxmin()
+            ev.at[i, "if_caution"] = ",".join(x for x in [ev.at[i, "if_caution"], f"{c:%H:%M}"] if x)
+    return ev
 
 
 def expected(bl: PersonalBaseline, slot: str, load: float | None) -> dict[str, float] | None:
@@ -382,25 +467,48 @@ def judge_personal(events: pd.DataFrame, bl: PersonalBaseline | None,
     ev = events.copy()
     if "mahal_d2" not in ev:
         ev["mahal_d2"] = np.nan
-    if "triggers" not in ev:
-        ev["triggers"] = ""
-    ev["triggers"] = ev["triggers"].fillna("")
+    for col in ("triggers", "if_caution"):
+        if col not in ev:
+            ev[col] = ""
+        ev[col] = ev[col].fillna("")
     todo = ev["judgeable"].fillna(False).astype(bool) & ev["verdict"].fillna("").eq("")   # 학습 중·보류 등은 verdict 가 있음
     judged: list[tuple[dict, dict]] = []   # 그날 판정한 휴식 (행, 기대 값), 추세 규칙용
-    for i in ev.index[todo]:
+    carry: list[str] = []                  # 판정 못 한 휴식에서 넘어온 IF 주의 시각 (PR #97 리뷰)
+    for i in ev.index:
+        own = [c for c in str(ev.at[i, "if_caution"]).split(",") if c]
+        tags = carry + [c for c in own if c not in carry]
+        ref = None
+        if todo[i] and bl is not None:
+            row = ev.loc[i].to_dict()
+            ref = expected(bl, row.get("slot") or "", row.get("departure_hrr_pct"))
+        if ref is None:   # 이 휴식은 개인 기준선으로 판정하지 않음 → 주의는 다음 휴식으로 넘김
+            if tags:
+                carry = tags
+                ev.at[i, "notes"] = "; ".join([n for n in str(ev.at[i, "notes"] or "").split("; ") if n]
+                                              + [f"IF 주의 {','.join(tags)} → 이 휴식은 판정 못 해 다음 휴식으로 넘김"])
+            if not todo[i]:
+                continue
+        else:
+            carry = []
+            ev.at[i, "if_caution"] = ",".join(tags)
         notes = [n for n in str(ev.at[i, "notes"] or "").split("; ") if n and n != NO_REFERENCE_NOTE]
         hits: list[str] = []
         if bl is None:
             verdict, why = "", ["개인 기준선 아직 없음 (근무 종료 뒤 학습, 다음 근무일부터 판정)"]
         else:
-            row = ev.loc[i].to_dict()
-            ref = expected(bl, row.get("slot") or "", row.get("departure_hrr_pct"))
             if ref is None:
                 verdict, why = "", [f"이 시간대({row.get('slot') or '칸 없음'}) 개인 기준값 없음 "
                                     f"(학습 휴식 {bl.slot_n.get(row.get('slot') or '', 0)}개)"]
             else:
-                verdict, w = judge(row, ref, st)
+                rst = st
                 why = []
+                if tags:   # IF 주의 뒤 첫 판정 휴식: 회복 규칙 기준을 낮춘다
+                    rst = replace(st, rule_drop=min(st.rule_drop, bst.caution_rule_drop))
+                    why.append(f"IF 주의 {','.join(tags)} → 회복 규칙 기준 {rst.rule_drop:.0%}")
+                verdict, w = judge(row, ref, rst)
+                if not verdict and tags:   # 판정 지표를 못 구했으면 주의도 다음 휴식으로 넘긴다
+                    carry = tags
+                    why.append(f"IF 주의 {','.join(tags)} → 판정 지표를 못 구해 다음 휴식으로 넘김")
                 if verdict == CANDIDATE:
                     hits.append(RULE)
                     why.append("개인 " + w)
