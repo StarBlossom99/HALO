@@ -21,14 +21,27 @@ import android.widget.TextView
  * 화면은 값만 받아 그리고, 메시지를 보내거나 받는 일은 각 Activity가 한다.
  */
 
+/**
+ * 작업자 홈 상태 알약(시안 Main). 같은 자리에 하나만 뜬다.
+ * - [NORMAL] '정상': 폰 → 워치 상태 경로가 필요해 아직 쓰지 않는다([HaloFeatures.STATUS_PILL]).
+ * - [OFF_DUTY] '근무 전': 근무 시작 전·근무 끝(워치의 하루 시간표로 안다, 추가 시안).
+ * - [CHECK] '확인 필요': 10초 확인 뒤 관리자에게 알린 다음. 관리자 확인을 워치가 알 경로가 없어 아직 쓰지 않는다
+ *   ([HaloFeatures.CHECK_PENDING], 추가 시안).
+ */
+enum class WorkerStatus(val label: String, val bg: Int, val fg: Int, val dot: Int) {
+    NORMAL("정상", HaloColors.OK_BG, HaloColors.OK_FG, HaloColors.OK_DOT),
+    OFF_DUTY("근무 전", HaloColors.OFF_BG, HaloColors.OFF_FG, HaloColors.OFF_DOT),
+    CHECK("확인 필요", HaloColors.WARN_PILL, HaloColors.WARN_TEXT, HaloColors.WARN),
+}
+
 /** 홈 화면에 그릴 값. null은 '아직 모름'이다. */
 data class HomeState(
     val phoneConnected: Boolean?,
     val battery: Int?,
     val charging: Boolean = false,
-    // 작업자 상태 문구('정상'). 폰 → 워치 상태 경로를 붙이기 전에는 null이라 알약을 그리지 않는다.
-    val status: String? = null,
-    // 측정을 한 번도 켜지 않은 작업자 워치면 상태 알약 대신 '측정 켜기' 버튼을 보인다.
+    // 작업자 상태 알약. null이면 그리지 않는다(근무 중인데 '정상' 경로가 아직 없을 때).
+    val status: WorkerStatus? = null,
+    // 측정(폰 연동)을 켜지 않은 워치면 홈 대신 워치 연동 화면(W00)을 보인다.
     val needsStart: Boolean = false,
     // 관리자: 확인이 필요한 알림 수. 경로를 붙이기 전에는 null이라 폰 연결 알약을 대신 보인다.
     val pendingCount: Int? = null,
@@ -40,34 +53,64 @@ data class HomeState(
  */
 class HomeView(private val kit: HaloKit, private val manager: Boolean, private val onStart: () -> Unit) : FrameLayout(kit.context) {
     private val s = kit.s
+    // 알약은 세로로 쌓는다(상태 알약 위, 폰 연결 아래). 키운 글자로 한 줄에 두 개를 놓으면 둥근 가장자리를 넘는다.
     private val pills = LinearLayout(context).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
     }
+
+    // 홈 내용(HALO·시각·알약)과 워치 연동 화면. 연동 전이면 연동 화면만 보인다.
+    private lateinit var homeContent: View
+    private val pairView: View = HaloScreens(kit).pair(onStart).apply { visibility = View.GONE }
 
     init {
         setBackgroundColor(HaloColors.BLACK)
-        val title = kit.text("HALO", 18f, 900, HaloColors.BRAND, spacing = 0.16f).apply {
+        val title = kit.text("HALO", 22f, 900, HaloColors.BRAND, spacing = 0.16f).apply {
             // 자간이 글자 뒤에만 붙어 왼쪽으로 쏠리므로 시안처럼 앞에도 같은 만큼 띄운다.
-            setPadding(s.px(18 * 0.16f), 0, 0, 0)
+            setPadding(s.px(22 * 0.16f), 0, 0, 0)
         }
         val clock = TextClock(context).apply {
             format12Hour = "HH:mm"
             format24Hour = "HH:mm"
             setTextColor(HaloColors.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, s.f(100f))
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, s.f(96f))
             typeface = Typeface.create(Typeface.DEFAULT, 300, false)
             letterSpacing = -0.03f
             includeFontPadding = false
             gravity = Gravity.CENTER
             fontFeatureSettings = "tnum"
         }
-        val content = kit.column(6f, title, clock, pills, View(context).apply { layoutParams = LinearLayout.LayoutParams(1, s.px(6)) })
-        // 알약 줄은 시안처럼 좌우 여백(-20)을 넘어 넓게 쓸 수 있게 화면 여백을 34로 둔다.
+        val content = kit.column(4f, title, clock, pills)
+        homeContent = content
+        // 쪽 표시 점(위 344)과 겹치지 않게 가운데보다 조금 위에 둔다.
         addView(content, LayoutParams(-1, -2, Gravity.CENTER).apply {
-            leftMargin = s.px(34)
-            rightMargin = s.px(34)
+            leftMargin = s.px(24)
+            rightMargin = s.px(24)
+            bottomMargin = s.px(16)
         })
+        addView(pairView, LayoutParams(-1, -1))
+    }
+
+    // 길게 누르기(설정 열기)를 끌기와 구분하려고 누른 자리를 기억한다.
+    private var touchDownX = 0f
+    private var touchDownY = 0f
+
+    /**
+     * 손가락이 slop 넘게 움직이면 길게 누르기를 취소한다. 쪽이 하나뿐이면(연동 화면 등) 쪽 넘기기가 터치를 가로채지 않아,
+     * 천천히 옆으로 끄는 동작이 길게 누르기로 잡혀 설정이 열렸다(2026-11-19 실기기).
+     */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                touchDownX = ev.x
+                touchDownY = ev.y
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+                if (kotlin.math.abs(ev.x - touchDownX) > slop || kotlin.math.abs(ev.y - touchDownY) > slop) cancelLongPress()
+            }
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     /** 쪽 표시 점을 붙인다. 쪽이 하나면 아무것도 그리지 않는다. */
@@ -79,25 +122,25 @@ class HomeView(private val kit: HaloKit, private val manager: Boolean, private v
     /** 알약 줄을 [state]에 맞춰 다시 그린다. */
     fun render(state: HomeState) {
         pills.removeAllViews()
-        if (state.needsStart) {
-            pills.addView(kit.button("측정 켜기", 148f, 48f, HaloColors.BLUE_BTN, HaloColors.WHITE, 17f, onStart))
-            return
-        }
+        // 연동 전이면 홈 대신 워치 연동 화면(W00)만 보인다(쪽 표시 점도 가리지 않게 홈 내용만 숨김).
+        pairView.visibility = if (state.needsStart) View.VISIBLE else View.GONE
+        homeContent.visibility = if (state.needsStart) View.GONE else View.VISIBLE
+        if (state.needsStart) return
         if (manager && state.pendingCount != null) {
             val label = if (state.pendingCount > 0) "확인 필요 ${state.pendingCount}명" else "모두 확인했어요"
             val (bg, fg, dot) = if (state.pendingCount > 0) Triple(HaloColors.WARN_PILL, HaloColors.WARN_TEXT, HaloColors.WARN)
             else Triple(HaloColors.OK_BG, HaloColors.OK_FG, HaloColors.OK_DOT)
-            pills.addView(kit.pill(label, bg, fg, dot, size = 16f, padV = 7f, padH = 14f, dotSize = 9f))
+            pills.addView(kit.pill(label, bg, fg, dot, size = 22f, padV = 9f, padH = 16f, dotSize = 12f), LinearLayout.LayoutParams(-2, -2))
             return
         }
         if (!manager && state.status != null) {
-            pills.addView(kit.pill(state.status, HaloColors.OK_BG, HaloColors.OK_FG, HaloColors.OK_DOT))
+            pills.addView(kit.pill(state.status.label, state.status.bg, state.status.fg, state.status.dot), LinearLayout.LayoutParams(-2, -2))
         }
         // 배터리 칩: 워치 자기 배터리. 충전 중이면 앞에 표시를 붙인다.
         val chip = state.battery?.let {
-            kit.text(if (state.charging) "⚡$it%" else "$it%", 13f, 700, HaloColors.CHIP_FG).apply {
+            kit.text(if (state.charging) "⚡$it%" else "$it%", 19f, 700, HaloColors.CHIP_FG).apply {
                 background = kit.round(HaloColors.CHIP_BG, 999f)
-                setPadding(s.px(9), s.px(3), s.px(9), s.px(3))
+                setPadding(s.px(11), s.px(4), s.px(11), s.px(4))
             }
         }
         val phone = when (state.phoneConnected) {
@@ -105,7 +148,7 @@ class HomeView(private val kit: HaloKit, private val manager: Boolean, private v
             false -> kit.pill("폰 연결 끊김", HaloColors.WARN_PILL, HaloColors.WARN_TEXT, HaloColors.WARN, tail = chip)
             null -> kit.pill("연결 확인 중", HaloColors.CHIP_BG, HaloColors.CHIP_FG, HaloColors.DOT_OFF, tail = chip)
         }
-        pills.addView(phone, LinearLayout.LayoutParams(-2, -2).apply { if (pills.childCount > 0) marginStart = s.px(6) })
+        pills.addView(phone, LinearLayout.LayoutParams(-2, -2).apply { if (pills.childCount > 0) topMargin = s.px(8) })
     }
 
     private companion object {
@@ -124,20 +167,20 @@ class HaloScreens(val kit: HaloKit) {
     fun signals(v: SignalValues): View {
         fun cell(iconRes: Int, label: String, value: String, unit: String): View = LinearLayout(kit.context).apply {
             orientation = LinearLayout.VERTICAL
-            background = kit.round(HaloColors.CARD, 18f)
-            setPadding(s.px(12), s.px(10), s.px(12), s.px(10))
-            addView(kit.row(4f, kit.icon(iconRes, 12f, HaloColors.CARD_LABEL), kit.text(label, 11f, 700, HaloColors.CARD_LABEL)).apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL })
+            background = kit.round(HaloColors.CARD, 20f)
+            setPadding(s.px(12), s.px(9), s.px(10), s.px(9))
+            addView(kit.row(4f, kit.icon(iconRes, 17f, HaloColors.CARD_LABEL), kit.text(label, 16f, 700, HaloColors.CARD_LABEL)).apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL })
             addView(LinearLayout(kit.context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.BOTTOM
-                addView(kit.text(value, 22f, 800, HaloColors.WHITE))
-                addView(kit.text(unit, 11f, 600, HaloColors.UNIT), LinearLayout.LayoutParams(-2, -2).apply { marginStart = s.px(2); bottomMargin = s.px(3) })
+                addView(kit.text(value, 34f, 800, HaloColors.WHITE, lineHeight = 1.15f))
+                addView(kit.text(unit, 15f, 600, HaloColors.UNIT), LinearLayout.LayoutParams(-2, -2).apply { marginStart = s.px(3); bottomMargin = s.px(4) })
             }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = s.px(2) })
         }
         fun grid(a: View, b: View) = LinearLayout(kit.context).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(a, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = s.px(8) })
+            addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = s.px(6) })
         }
         val dash = "–"
         val table = LinearLayout(kit.context).apply {
@@ -149,28 +192,29 @@ class HaloScreens(val kit: HaloKit) {
             addView(grid(
                 cell(R.drawable.halo_ic_thermo, "피부 온도", v.skinTemp?.let { "%.1f".format(it) } ?: dash, "°C"),
                 cell(R.drawable.halo_ic_droplet, "산소포화도", v.spo2?.toString() ?: dash, "%"),
-            ), LinearLayout.LayoutParams(-1, -2).apply { topMargin = s.px(8) })
-            layoutParams = LinearLayout.LayoutParams(s.px(244), -2)
+            ), LinearLayout.LayoutParams(-1, -2).apply { topMargin = s.px(6) })
+            layoutParams = LinearLayout.LayoutParams(s.px(292), -2)
         }
         val content = kit.column(
             8f,
-            kit.text("내 몸의 신호", 16f, 800, HaloColors.WHITE),
-            kit.text(v.measuredAt?.let { "$it 측정" } ?: "아직 값이 없어요", 11f, 500, HaloColors.CHIP_FG).apply { layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = -s.px(4) } },
-            table.apply { (layoutParams as LinearLayout.LayoutParams).topMargin = s.px(4) },
+            kit.text("내 몸의 신호", 22f, 800, HaloColors.WHITE),
+            kit.text(v.measuredAt?.let { "$it 측정" } ?: "아직 값이 없어요", 16f, 500, HaloColors.CHIP_FG).apply { layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = -s.px(5) } },
+            table.apply { (layoutParams as LinearLayout.LayoutParams).topMargin = s.px(2) },
         )
-        return kit.screen(HaloColors.BLACK, content, padH = 40f)
+        // 쪽 표시 점(위 344)과 겹치지 않게 조금 위로 올린다.
+        return kit.screen(HaloColors.BLACK, content, top = 52f, padH = 30f)
     }
 
     /** W09 관리자에게 알렸어요: 종 배지, 문구, '확인' 버튼. */
     fun sentToManager(onConfirm: () -> Unit): View = with(kit) {
         val content = column(
             6f,
-            badge(R.drawable.halo_ic_bell, 60f, 30f, HaloColors.WARN, HaloColors.WARN_INK),
-            text("관리자에게 알렸어요", 20f, 800, HaloColors.WARN_TEXT).mt(4f),
-            text("곧 관리자가 확인해요\n안전한 곳에서 잠시 쉬어 주세요", 13f, 500, HaloColors.WARN_SUB),
-            button("확인", 120f, 46f, HaloColors.WARN_PILL, HaloColors.WARN_TEXT, 15f, onConfirm).mt(12f),
+            badge(R.drawable.halo_ic_bell, 60f, 32f, HaloColors.WARN, HaloColors.WARN_INK),
+            text("관리자에게 알렸어요", 28f, 800, HaloColors.WARN_TEXT).mt(6f),
+            text("곧 관리자가 확인해요\n안전한 곳에서 잠시 쉬어 주세요", 19f, 500, HaloColors.WARN_SUB, lineHeight = 1.35f),
+            button("확인", 156f, 58f, HaloColors.WARN_PILL, HaloColors.WARN_TEXT, 23f, onConfirm).mt(10f),
         )
-        screen(HaloColors.WARN_BG, content)
+        screen(HaloColors.WARN_BG, content, padH = 30f)
     }
 
     /**
@@ -188,41 +232,81 @@ class HaloScreens(val kit: HaloKit) {
         subColor: Int = HaloColors.MUTED,
     ): View = with(kit) {
         val views = mutableListOf<View>(
-            badge(iconRes, 48f, 26f, badgeBg, badgeFg),
-            text(title, 24f, 800, HaloColors.WHITE).mt(12f),
-            text(sub, 13f, 500, subColor, lineHeight = 1.4f).mt(8f),
+            badge(iconRes, 56f, 30f, badgeBg, badgeFg),
+            text(title, 30f, 800, HaloColors.WHITE).mt(10f),
+            text(sub, 20f, 500, subColor, lineHeight = 1.35f).mt(8f),
         )
-        if (hint != null) views += text(hint, 13f, 700, HaloColors.WARN_TEXT).mt(16f)
-        screen(bg, column(0f, *views.toTypedArray()), top = 86f)
+        if (hint != null) views += text(hint, 18f, 700, HaloColors.WARN_TEXT).mt(14f)
+        screen(bg, column(0f, *views.toTypedArray()), top = 66f, padH = 30f)
     }
+
+    /** [notice]와 같은 배치(배지·제목·설명)에 안내 줄 대신 버튼(148×44)을 둔 화면. */
+    private fun prompt(
+        iconRes: Int,
+        title: String,
+        titleSize: Float,
+        sub: String,
+        bg: Int,
+        badgeBg: Int,
+        subColor: Int,
+        button: String,
+        buttonBg: Int,
+        buttonFg: Int,
+        onClick: () -> Unit,
+    ): View = with(kit) {
+        screen(
+            bg,
+            column(
+                0f,
+                badge(iconRes, 56f, 30f, badgeBg, HaloColors.WHITE),
+                text(title, titleSize, 800, HaloColors.WHITE).mt(10f),
+                text(sub, 19f, 500, subColor, lineHeight = 1.35f).mt(8f),
+                button(button, 184f, 58f, buttonBg, buttonFg, 23f, onClick).mt(14f),
+            ),
+            top = 62f,
+            padH = 30f,
+        )
+    }
+
+    /** W00 워치 연동(작업자·관리자 공통): 처음 켤 때와 연동이 풀렸을 때. '연동 시작'은 설정에서 권한을 받고 측정을 켠다. */
+    fun pair(onStart: () -> Unit): View = prompt(
+        R.drawable.halo_ic_link, "폰과 연동해 주세요", 30f, "HALO 폰 앱을 켜 두고\n아래 버튼을 눌러 주세요",
+        HaloColors.BLACK, HaloColors.BLUE_BTN, HaloColors.CHIP_FG, "연동 시작", HaloColors.BLUE_BTN, HaloColors.WHITE, onStart,
+    )
+
+    /** W12b SOS 전송 실패: 워치와 폰 연결이 끊겨 SOS가 폰까지 가지 못했을 때. 워치 SOS를 켤 때 쓴다([HaloFeatures.WATCH_SOS]). */
+    fun sosFailed(onRetry: () -> Unit): View = prompt(
+        R.drawable.halo_ic_alert, "SOS를 보내지 못했어요", 28f, "워치와 폰 연결이 끊겼어요\n폰에서 SOS를 눌러 주세요",
+        HaloColors.SOS_BG, HaloColors.SOS_RED, HaloColors.SOS_SUB, "다시 보내기", HaloColors.WHITE, HaloColors.SOS_BTN_INK, onRetry,
+    )
 
     /** W12 SOS 전달됨(acked=false) / W13 관리자 확인(acked=true): 배지, 문구, 3단계 막대, 위치 표시. */
     fun sosStatus(acked: Boolean, withLocation: Boolean): View = with(kit) {
         fun step(label: String, on: Boolean): View = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            addView(View(context).apply { background = round(if (on) HaloColors.SOS_RED else HaloColors.SOS_STEP_OFF, 3f) }, LinearLayout.LayoutParams(-1, s.px(5)))
-            addView(text(label, 10.5f, 700, if (on) HaloColors.WHITE else HaloColors.STEP_OFF_TEXT), LinearLayout.LayoutParams(-2, -2).apply { topMargin = s.px(5) })
+            addView(View(context).apply { background = round(if (on) HaloColors.SOS_RED else HaloColors.SOS_STEP_OFF, 4f) }, LinearLayout.LayoutParams(-1, s.px(7)))
+            addView(text(label, 15f, 700, if (on) HaloColors.WHITE else HaloColors.STEP_OFF_TEXT), LinearLayout.LayoutParams(-2, -2).apply { topMargin = s.px(6) })
         }
         val steps = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             listOf("보내는 중" to true, "전달됨" to true, "관리자 확인" to acked).forEachIndexed { i, (label, on) ->
                 addView(step(label, on), LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > 0) marginStart = s.px(6) })
             }
-            layoutParams = LinearLayout.LayoutParams(s.px(226), -2)
+            layoutParams = LinearLayout.LayoutParams(s.px(286), -2)
         }
         val views = mutableListOf(
-            if (acked) badge(R.drawable.halo_ic_check, 48f, 26f, HaloColors.OK_DOT, HaloColors.OK_INK)
-            else badge(R.drawable.halo_ic_alert, 48f, 26f, HaloColors.SOS_RED, HaloColors.WHITE),
-            text(if (acked) "관리자가 확인했어요" else "SOS 요청 중", 24f, if (acked) 800 else 900, HaloColors.WHITE).mt(12f),
-            text(if (acked) "곧 도착하거나 연락할 거예요" else "관리자에게 전달됐어요\n안전한 곳에서 기다려 주세요", 13f, 500,
-                if (acked) HaloColors.MUTED else HaloColors.SOS_SUB, lineHeight = 1.4f).mt(8f),
-            steps.mt(16f),
+            if (acked) badge(R.drawable.halo_ic_check, 52f, 28f, HaloColors.OK_DOT, HaloColors.OK_INK)
+            else badge(R.drawable.halo_ic_alert, 52f, 28f, HaloColors.SOS_RED, HaloColors.WHITE),
+            text(if (acked) "관리자가 확인했어요" else "SOS 요청 중", 29f, if (acked) 800 else 900, HaloColors.WHITE).mt(8f),
+            text(if (acked) "곧 도착하거나 연락할 거예요" else "관리자에게 전달됐어요\n안전한 곳에서 기다려 주세요", 18f, 500,
+                if (acked) HaloColors.MUTED else HaloColors.SOS_SUB, lineHeight = 1.3f).mt(6f),
+            steps.mt(14f),
         )
         if (!acked && withLocation) {
-            views += row(4f, icon(R.drawable.halo_ic_pin, 12f, HaloColors.SOS_PIN), text("위치 함께 보냄", 11f, 700, HaloColors.SOS_PIN)).mt(18f)
+            views += row(5f, icon(R.drawable.halo_ic_pin, 17f, HaloColors.SOS_PIN), text("위치 함께 보냄", 16f, 700, HaloColors.SOS_PIN)).mt(12f)
         }
-        screen(HaloColors.SOS_BG, column(0f, *views.toTypedArray()), top = 86f)
+        screen(HaloColors.SOS_BG, column(0f, *views.toTypedArray()), top = 58f, padH = 30f)
     }
 
     /** 관리자 알림 종류. 시안 M02 일반(진동), M03 SOS, M06 다시 알림. */
@@ -237,46 +321,46 @@ class HaloScreens(val kit: HaloKit) {
      */
     fun managerAlert(kind: ManagerKind, title: String, who: String, meta: String, repeat: Int, withPin: Boolean, onConfirm: () -> Unit): ManagerAlertHolder = with(kit) {
         val sos = kind == ManagerKind.SOS
-        val button = if (sos) button("확인", 148f, 50f, HaloColors.WHITE, HaloColors.SOS_BTN_INK, 18f, onConfirm)
-        else button("확인", 148f, 48f, HaloColors.BLUE_BTN, HaloColors.WHITE, 17f, onConfirm)
+        val button = if (sos) button("확인", 180f, 60f, HaloColors.WHITE, HaloColors.SOS_BTN_INK, 25f, onConfirm)
+        else button("확인", 180f, 60f, HaloColors.BLUE_BTN, HaloColors.WHITE, 24f, onConfirm)
         val head: View = when (kind) {
-            ManagerKind.NORMAL -> badge(R.drawable.halo_ic_bell, 46f, 24f, HaloColors.WARN, HaloColors.WARN_INK)
+            ManagerKind.NORMAL -> badge(R.drawable.halo_ic_bell, 50f, 27f, HaloColors.WARN, HaloColors.WARN_INK)
             ManagerKind.SOS -> chip("긴급", HaloColors.SOS_RED, HaloColors.WHITE)
             ManagerKind.RENOTIFY -> chip("다시 알림 · ${repeat}회", HaloColors.WARN, HaloColors.WARN_INK)
         }
         // 위치 핀은 위치가 실제로 붙은 SOS([withPin])에만 그린다.
-        val metaView: View = if (sos && withPin) row(4f, icon(R.drawable.halo_ic_pin, 12f, HaloColors.SOS_PIN), text(meta, 12f, 600, HaloColors.SOS_PIN))
-        else text(meta, 12f, if (sos) 600 else 500, if (sos) HaloColors.SOS_PIN else HaloColors.MUTED)
+        val metaView: View = if (sos && withPin) row(5f, icon(R.drawable.halo_ic_pin, 17f, HaloColors.SOS_PIN), text(meta, 17f, 600, HaloColors.SOS_PIN))
+        else text(meta, 17f, if (sos) 600 else 500, if (sos) HaloColors.SOS_PIN else HaloColors.MUTED)
         val content = column(
-            if (sos) 6f else 5f,
+            5f,
             head,
-            text(title, if (sos) 28f else 22f, if (sos) 900 else 800, if (sos) HaloColors.WHITE else HaloColors.WARN_TEXT),
-            text(who, 16f, 700, HaloColors.WHITE),
+            text(title, if (sos) 34f else 29f, if (sos) 900 else 800, if (sos) HaloColors.WHITE else HaloColors.WARN_TEXT),
+            text(who, 21f, 700, HaloColors.WHITE),
             metaView,
-            button.mt(if (sos) 12f else 11f),
+            button.mt(8f),
         )
         val ring = if (sos) RingView(context, 176f, 10f, HaloColors.SOS_RED, null) else RingView(context, 178f, 6f, HaloColors.WARN, null)
-        ManagerAlertHolder(screen(if (sos) HaloColors.SOS_BG else HaloColors.BLACK, content, null, 54f, ring), button)
+        ManagerAlertHolder(screen(if (sos) HaloColors.SOS_BG else HaloColors.BLACK, content, null, 34f, ring), button)
     }
 
     /** M04 확인했어요: 초록 배지, 문구, '대응 완료는 폰에서' 안내 카드. */
     fun managerAck(sub: String): View = with(kit) {
         val card = row(
             8f,
-            icon(R.drawable.halo_ic_phone, 16f, HaloColors.BRAND),
-            text("대응 완료는 메모와 함께\n폰에서 기록해요", 12f, 600, HaloColors.CARD_NOTE, lineHeight = 1.4f).apply { gravity = Gravity.START },
+            icon(R.drawable.halo_ic_phone, 21f, HaloColors.BRAND),
+            text("대응 완료는 메모와 함께\n폰에서 기록해요", 17f, 600, HaloColors.CARD_NOTE, lineHeight = 1.3f).apply { gravity = Gravity.START },
         ).apply {
-            background = round(HaloColors.CHIP_BG, 16f)
-            setPadding(s.px(14), s.px(10), s.px(14), s.px(10))
+            background = round(HaloColors.CHIP_BG, 18f)
+            setPadding(s.px(16), s.px(10), s.px(16), s.px(10))
         }
         val content = column(
             6f,
-            badge(R.drawable.halo_ic_check, 50f, 28f, HaloColors.OK_DOT, HaloColors.OK_INK),
-            text("확인했어요", 23f, 800, HaloColors.WHITE),
-            text(sub, 13f, 500, HaloColors.MUTED),
-            card.mt(10f),
+            badge(R.drawable.halo_ic_check, 58f, 32f, HaloColors.OK_DOT, HaloColors.OK_INK),
+            text("확인했어요", 30f, 800, HaloColors.WHITE),
+            text(sub, 19f, 500, HaloColors.MUTED),
+            card.mt(8f),
         )
-        screen(HaloColors.BLACK, content)
+        screen(HaloColors.BLACK, content, padH = 30f)
     }
 
     /** 관리자 알림 목록 한 줄. [tone]은 색 묶음(SOS 빨강, WARN 주황, INFO 파랑). */
@@ -297,25 +381,26 @@ class HaloScreens(val kit: HaloKit) {
                 addView(LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.BOTTOM
-                    addView(text(item.kind, 13f, 700, c[2]))
-                    addView(text(item.name, 15f, 800, HaloColors.WHITE), LinearLayout.LayoutParams(-2, -2).apply { marginStart = s.px(6) })
+                    addView(text(item.kind, 17f, 700, c[2]))
+                    addView(text(item.name, 20f, 800, HaloColors.WHITE), LinearLayout.LayoutParams(-2, -2).apply { marginStart = s.px(6) })
                 })
-                addView(text(item.sub, 11f, 400, HaloColors.LIST_SUB).apply { gravity = Gravity.START }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = s.px(2) })
+                addView(text(item.sub, 15f, 500, HaloColors.LIST_SUB).apply { gravity = Gravity.START }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = s.px(1) })
             }
             return LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = round(c[0], 18f)
-                setPadding(s.px(14), s.px(10), s.px(14), s.px(10))
-                addView(dot(c[1], 8f))
-                addView(middle, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = s.px(10) })
-                addView(chip(item.state, c[3], c[4], 10.5f, 3f, 7f), LinearLayout.LayoutParams(-2, -2).apply { marginStart = s.px(10) })
-                layoutParams = LinearLayout.LayoutParams(s.px(272), -2)
+                background = round(c[0], 20f)
+                setPadding(s.px(14), s.px(7), s.px(12), s.px(7))
+                addView(dot(c[1], 10f))
+                addView(middle, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = s.px(9) })
+                addView(chip(item.state, c[3], c[4], 14f, 4f, 8f), LinearLayout.LayoutParams(-2, -2).apply { marginStart = s.px(8) })
+                layoutParams = LinearLayout.LayoutParams(s.px(300), -2)
             }
         }
-        val views = mutableListOf<View>(text("알림 · 확인 필요 $pending", 14f, 800, HaloColors.WHITE))
+        val views = mutableListOf<View>(text("알림 · 확인 필요 $pending", 19f, 800, HaloColors.WHITE))
         items.take(3).forEach { views += line(it) }
-        screen(HaloColors.BLACK, column(6f, *views.toTypedArray()), padH = 30f)
+        // 세로 가운데에 둔다(줄 3개여도 쪽 표시 점 위 344보다 위에서 끝남).
+        screen(HaloColors.BLACK, column(5f, *views.toTypedArray()), padH = 20f)
     }
 }
 
@@ -325,21 +410,21 @@ class HaloScreens(val kit: HaloKit) {
  */
 class Check10View(private val kit: HaloKit, showHelp: Boolean, onOk: () -> Unit, onHelp: () -> Unit) : FrameLayout(kit.context) {
     private val ring = RingView(context, 178f, 10f, HaloColors.WARN, HaloColors.WARN_TRACK)
-    private val reason = kit.text("", 14f, 700, HaloColors.WARN_TEXT)
-    private val seconds = kit.text("", 54f, 800, HaloColors.WHITE, spacing = -0.04f, lineHeight = 1f)
+    private val reason = kit.text("", 21f, 700, HaloColors.WARN_TEXT)
+    private val seconds = kit.text("", 66f, 800, HaloColors.WHITE, spacing = -0.04f, lineHeight = 1f)
 
     /** '괜찮아요' 버튼. 누른 뒤 글자를 바꾸는 데 쓴다. */
-    val okButton: TextView = kit.button("괜찮아요", 172f, 54f, HaloColors.WARN, HaloColors.WARN_INK, 19f, onOk)
+    val okButton: TextView = kit.button("괜찮아요", 204f, 64f, HaloColors.WARN, HaloColors.WARN_INK, 26f, onOk)
 
     init {
         val views = mutableListOf<View>(
             reason,
-            kit.text("괜찮으세요?", 20f, 800, HaloColors.WHITE),
+            kit.text("괜찮으세요?", 27f, 800, HaloColors.WHITE),
             seconds.apply { layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = kit.s.px(2); bottomMargin = kit.s.px(2) } },
             okButton,
         )
         if (showHelp) {
-            views += kit.text("도움이 필요해요", 13f, 600, HaloColors.WARN_TEXT).apply {
+            views += kit.text("도움이 필요해요", 18f, 600, HaloColors.WARN_TEXT).apply {
                 paintFlags = paintFlags or Paint.UNDERLINE_TEXT_FLAG
                 minHeight = kit.s.px(44)
                 setPadding(kit.s.px(12), kit.s.px(8), kit.s.px(12), kit.s.px(8))
@@ -348,7 +433,7 @@ class Check10View(private val kit: HaloKit, showHelp: Boolean, onOk: () -> Unit,
             }
         }
         val content = kit.column(4f, *views.toTypedArray())
-        replaceWithScreen(kit.screen(HaloColors.WARN_BG, content, null, 54f, ring))
+        replaceWithScreen(kit.screen(HaloColors.WARN_BG, content, null, 34f, ring))
     }
 
     private fun replaceWithScreen(v: View) = addView(v, LayoutParams(-1, -1))
@@ -371,7 +456,7 @@ class SosHoldView(private val kit: HaloKit, private val onTriggered: () -> Unit)
     private val handler = Handler(Looper.getMainLooper())
     private var pressedAt = 0L
     private val ring = RingView(context, 174f, 16f, HaloColors.WHITE, HaloColors.SOS_TRACK)
-    private val holdLeft = kit.text("", 18f, 800, HaloColors.WHITE)
+    private val holdLeft = kit.text("", 24f, 800, HaloColors.WHITE)
     private val idle: View
     private val hold: View
     private val dots = FrameLayout(context)
@@ -398,13 +483,13 @@ class SosHoldView(private val kit: HaloKit, private val onTriggered: () -> Unit)
         // 처음 화면: 지름 272 빨간 원과 그 둘레 8px 옅은 빛(시안 box-shadow).
         val circle = kit.column(
             12f,
-            kit.text("도움이 필요할 때", 15f, 700, HaloColors.WHITE),
-            kit.text("SOS", 72f, 900, HaloColors.WHITE, spacing = 0.02f, lineHeight = 1f),
-            kit.text("3초 동안 길게 눌러요", 15f, 800, HaloColors.WHITE),
+            kit.text("도움이 필요할 때", 21f, 700, HaloColors.WHITE),
+            kit.text("SOS", 80f, 900, HaloColors.WHITE, spacing = 0.02f, lineHeight = 1f),
+            kit.text("3초 동안 길게 눌러요", 21f, 800, HaloColors.WHITE),
         ).apply {
             gravity = Gravity.CENTER
             background = kit.oval(HaloColors.SOS)
-            setPadding(s.px(30), 0, s.px(30), 0)
+            setPadding(s.px(20), 0, s.px(20), 0)
         }
         idle = FrameLayout(context).apply {
             addView(View(context).apply { background = kit.oval(withAlpha(HaloColors.SOS, 0.22f)) }, LayoutParams(s.px(288), s.px(288), Gravity.CENTER))
@@ -414,7 +499,7 @@ class SosHoldView(private val kit: HaloKit, private val onTriggered: () -> Unit)
             HaloColors.SOS,
             kit.column(
                 16f,
-                kit.text("손을 떼면 취소돼요", 15f, 700, HaloColors.WHITE),
+                kit.text("손을 떼면 취소돼요", 22f, 700, HaloColors.WHITE),
                 kit.text("SOS", 84f, 900, HaloColors.WHITE, spacing = 0.02f, lineHeight = 1f),
                 holdLeft,
             ),

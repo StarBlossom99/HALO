@@ -15,7 +15,7 @@ import androidx.core.content.ContextCompat
 /**
  * 워치 설정 화면(HALO 시안 적용 때 예전 첫 화면을 옮김). 홈([MainActivity])을 길게 누르면 열린다.
  * 측정 상태 문구, '연동 시작/해제' 버튼, 앱 버전을 보이고, 디버그 빌드에서는 '화면 미리보기'([HaloPreviewActivity])를 연다.
- * 홈의 '측정 켜기'로 열리면([EXTRA_AUTO_START]) 바로 권한을 받고 측정을 켠다.
+ * 홈 워치 연동 화면의 '연동 시작'으로 열리면([EXTRA_AUTO_START]) 바로 권한을 받고 측정을 켠다.
  *
  * Status display + a single start/release toggle. The actual Samsung Health Sensor SDK connection
  * lives in [SamsungTrackingService] (a foreground service) so tracking survives the screen turning
@@ -119,13 +119,15 @@ class WatchSettingsActivity : AppCompatActivity(), SamsungHealthSensorManager.Li
             setOnClickListener { startActivity(Intent(this@WatchSettingsActivity, HaloPreviewActivity::class.java)) }
         }
 
-        // 홈의 '측정 켜기'로 열렸으면 바로 시작한다. 화면을 다시 만들 때(회전 등) 두 번 시작하지 않게 처음 한 번만.
-        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_AUTO_START, false) && !SamsungTrackingService.isRunning) {
-            requestStart()
-        }
+        // 홈 워치 연동 화면의 '연동 시작'으로 열렸으면 바로 시작한다. 화면을 다시 만들 때(회전 등) 두 번 시작하지 않게 처음 한 번만.
+        // 시작은 onResume에서 한다(여기서 켜면 onStart·onResume의 버튼 갱신이 서비스가 뜨기 전 상태로 되돌린다).
+        autoStartPending = savedInstanceState == null && intent.getBooleanExtra(EXTRA_AUTO_START, false) && !SamsungTrackingService.isRunning
     }
 
     /** 권한이 있으면 측정을 켜고, 없으면 권한부터 요청한다. */
+    // 홈에서 '연동 시작'으로 열려 아직 시작하지 않았는지([onResume]에서 한 번 시작한다).
+    private var autoStartPending = false
+
     private fun requestStart() {
         if (hasBodySensorsPermission()) {
             startTrackingService()
@@ -144,6 +146,10 @@ class WatchSettingsActivity : AppCompatActivity(), SamsungHealthSensorManager.Li
     override fun onResume() {
         super.onResume()
         renderToggle()
+        if (autoStartPending) {
+            autoStartPending = false
+            requestStart()
+        }
     }
 
     override fun onStop() {

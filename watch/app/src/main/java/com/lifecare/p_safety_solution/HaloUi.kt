@@ -67,6 +67,9 @@ object HaloColors {
     const val SOS_PIN = 0xFFFDA29B.toInt()
     const val SOS_BTN_INK = 0xFFB42318.toInt()
     const val MUTED = 0xFFA7ADB8.toInt()          // 보조 글자
+    const val OFF_BG = 0xFF2C313B.toInt()         // '근무 전' 알약 배경(추가 시안)
+    const val OFF_FG = 0xFFD0D5DD.toInt()
+    const val OFF_DOT = 0xFF98A2B3.toInt()
     const val STEP_OFF_TEXT = 0xFF8A92A1.toInt()
     const val DOT_OFF = 0xFF4A505C.toInt()        // 쪽 표시 점(꺼짐)
     const val BLUE_BTN = 0xFF3B5BFD.toInt()       // 관리자 '확인' 버튼
@@ -77,7 +80,11 @@ object HaloColors {
     const val LIST_SUB = 0xFFE4E7EC.toInt()
 }
 
-/** 시안 부품을 만드는 함수 모음. 모두 [HaloScale] 기준 시안 px로 받는다. */
+/**
+ * 시안 부품을 만드는 함수 모음. 모두 [HaloScale] 기준 시안 px로 받는다.
+ * 글자 크기는 시안보다 약 1.4~1.6배 키운 값을 쓴다. 시안 1px이 실제 워치(40mm 432px·44mm 480px, 밀도 약 340)에서 약 0.53dp라
+ * 시안의 11~15px 글자는 6~8sp로 너무 작았다(2026-11-19 실기기, 사용자 요청: 40·44mm 모두 한눈에 보이게).
+ */
 class HaloKit(val context: Context) {
     val s = HaloScale(context)
 
@@ -137,24 +144,24 @@ class HaloKit(val context: Context) {
         bg: Int,
         fg: Int,
         dotColor: Int?,
-        size: Float = 15f,
-        padV: Float = 6f,
-        padH: Float = 12f,
-        dotSize: Float = 8f,
+        size: Float = 21f,
+        padV: Float = 8f,
+        padH: Float = 15f,
+        dotSize: Float = 11f,
         tail: View? = null,
     ): LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         background = round(bg, 999f)
-        // 뒤에 칩이 붙으면 오른쪽 여백을 4로 줄인다(시안 padding 4px 4px 4px 12px).
-        setPadding(s.px(padH), s.px(if (tail != null) 4f else padV), s.px(if (tail != null) 4f else padH), s.px(if (tail != null) 4f else padV))
+        // 뒤에 칩이 붙으면 위아래·오른쪽 여백을 5로 줄인다(시안 padding 4px 4px 4px 12px를 키운 값).
+        setPadding(s.px(padH), s.px(if (tail != null) 5f else padV), s.px(if (tail != null) 5f else padH), s.px(if (tail != null) 5f else padV))
         if (dotColor != null) addView(dot(dotColor, dotSize))
-        addView(text(label, size, 700, fg), LinearLayout.LayoutParams(-2, -2).apply { marginStart = if (dotColor != null) s.px(6) else 0 })
-        if (tail != null) addView(tail, LinearLayout.LayoutParams(-2, -2).apply { marginStart = s.px(6) })
+        addView(text(label, size, 700, fg), LinearLayout.LayoutParams(-2, -2).apply { marginStart = if (dotColor != null) s.px(8) else 0 })
+        if (tail != null) addView(tail, LinearLayout.LayoutParams(-2, -2).apply { marginStart = s.px(8) })
     }
 
     /** 글자만 있는 작은 칩('긴급', '다시 알림 · 1회', '확인 필요'). */
-    fun chip(label: String, bg: Int, fg: Int, size: Float = 12f, padV: Float = 5f, padH: Float = 11f): TextView =
+    fun chip(label: String, bg: Int, fg: Int, size: Float = 17f, padV: Float = 6f, padH: Float = 14f): TextView =
         text(label, size, 700, fg).apply {
             background = round(bg, 999f)
             setPadding(s.px(padH), s.px(padV), s.px(padH), s.px(padV))
