@@ -85,10 +85,10 @@ class HaloPreviewActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(s.px(48), s.px(70), s.px(48), s.px(90))
-            addView(kit.text("화면 미리보기", 18f, 800, HaloColors.BRAND))
+            addView(kit.text("화면 미리보기", 22f, 800, HaloColors.BRAND))
         }
         boards.forEach { (name, make) ->
-            column.addView(kit.text(name, 15f, 600, HaloColors.WHITE).apply {
+            column.addView(kit.text(name, 19f, 600, HaloColors.WHITE).apply {
                 background = kit.round(HaloColors.CHIP_BG, 16f)
                 setPadding(s.px(14), s.px(12), s.px(14), s.px(12))
                 setOnClickListener { open(make()) }
