@@ -40,60 +40,76 @@
   dd { margin: 0; font-size: 9.3pt; }
   .opts { margin: 0; padding-left: 16px; } .opts li { margin: 0; }
   .memo { margin: 5px 0 0 21px; border-top: 1px dashed var(--line); padding-top: 4px; color: #9aa1ad; font-size: 8.5pt; }
+  .memo.dec { color: #1f7a3d; font-size: 9pt; } .memo.dec.hold { color: var(--muted); }
+  .cb.on { background: #1f7a3d; border-color: #1f7a3d; color: #fff; font-size: 9px; line-height: 11px; text-align: center; font-weight: 700; }
   .src { font-size: 8.5pt; color: var(--muted); }
   code { font-family: Menlo, monospace; font-size: 8.5pt; background: #eef1f5; padding: 0 3px; border-radius: 3px; }
   .pb { break-before: page; }
   .gloss { columns: 2; column-gap: 18px; font-size: 9pt; }
   .gloss p { margin: 0 0 5px; break-inside: avoid; }
+  .t-new { background: #e7f6ec; color: #1f7a3d; }
+  dt.upd { color: #1f7a3d; } dd.upd { background: #f3faf5; border-radius: 4px; padding: 1px 4px; }
 </style>
 </head>
 <body>
 
 <h1>SAFE SHIFT 팀 결정 사항 체크리스트</h1>
-<p class="sub">세세한 영재 · 2026-11-19 기준 · 분석 파트 / 앱 파트(폰·워치·서버·관리자 화면) 회의용</p>
+<p class="sub">세세한 영재 · 2026-11-19 기준(오후 보강, 회의 결과 기입) · 분석 파트 / 앱 파트(폰·워치·서버·관리자 화면) 회의용</p>
 
 <div class="box">
   <p><b>이 문서는</b> 저장소 문서(CLAUDE.md 진행 상황, guide.md "팀이 결정해야 할 사항", step-plan.md 13·14단계, 분석설계_결정사항, 주말평상시기록_시범결과, 산출문서 README)에 <b>"미정·팀 결정 필요·임시값·보류"</b>로 남아 있는 항목만 모은 것입니다. 이미 확정된 항목은 넣지 않았습니다.</p>
   <p><b>항목 읽는 법</b> — <b>배경</b>: 이 문제가 왜·어디서 생겼는지 · <b>정할 것</b>: 회의에서 고를 내용(선택지·제안) · <b>출처</b>: 근거 문서. 아래 빈 줄에 회의 결과를 적습니다.</p>
   <p><span class="tag t-hot">시급</span> 기한이 가까움 &nbsp; <span class="tag t-data">데이터 대기</span> 데이터가 모여야 정할 수 있음 &nbsp; <span class="tag t-api">다른 파트 영향</span> 서버 API·DB·워치 메시지 변경 &nbsp; <span class="tag t-ui">화면</span> 화면·문구만</p>
+  <p><b>11-19 회의 결과</b> — A-1~B-10의 아래 줄에 적었습니다. 초록 체크(✓)는 정한 항목, 회색 줄은 보류·다시 확인입니다. B-5와 B-11~B-15, C 항목은 아직 정하지 않았습니다. 정한 내용은 분석설계_결정사항 8-6, step-plan 13단계, guide.md에도 반영했습니다.</p>
+  <p><span class="tag t-new">보강</span> 11-19 오후에 고친 항목입니다. main(PR #106·#99·#107, <b>11-19 병합된 PR #109</b>(L1·L2·워치 바꿔 차기·보류 규칙 비교))과 <b>리뷰 중인 PR #102</b>(워치 화면)에서 나온 결과를 초록 <b>새 결과</b> 줄에 적었습니다. #102의 내용은 합쳐지기 전이라 바뀔 수 있습니다.</p>
 </div>
 
 <table class="sum">
   <tr><th style="width:22%">구분</th><th style="width:10%">항목 수</th><th>먼저 볼 것</th></tr>
-  <tr><td>공통(두 파트 함께)</td><td>3</td><td>정상 복귀 조건, 위험 기준 20%, 맥박 소실 시간 — 폰 분석기 구현에 바로 들어가는 값</td></tr>
-  <tr><td>분석 파트</td><td>14</td><td>부하 미달 30%(11-19 데이터), Watch6 품질 기준(11-19 오후 바꿔 차기), 완료 기준 목표 숫자</td></tr>
-  <tr><td>앱 파트</td><td>19</td><td>최종 시연 방식(13단계 무렵 기한), 워치 재부팅 뒤 측정 보류, 시안 v8 차이</td></tr>
+  <tr><td>공통(두 파트 함께)</td><td>4</td><td>정상 복귀 조건, 위험 기준 20%, 맥박 소실 시간 — 폰 분석기 구현에 바로 들어가는 값 · 워치 '맥박 신호 약함' 조건(새 항목 A-4)</td></tr>
+  <tr><td>분석 파트</td><td>15</td><td>11-19 결과가 나온 부하 미달 30%(B-3)·Watch6 품질 기준(B-9)·보류 규칙(B-10), 수집 계획 보강(새 항목 B-15), 완료 기준 목표 숫자</td></tr>
+  <tr><td>앱 파트</td><td>19</td><td>최종 시연 방식(13단계 무렵 기한), 워치 재부팅 뒤 측정 보류, 시안 v8 차이 · 보강: 재알림에 추세 규칙 포함(C-2), 워치 화면 PR #102로 '도움이 필요해요'·꺼 둔 화면 켜기(C-11·C-15)</td></tr>
 </table>
 
 <!-- ===================== 공통 ===================== -->
 <h2 class="both">A. 두 파트가 함께 정할 것</h2>
 
 <div class="item both">
-  <div class="head"><div class="cb"></div><div class="title"><span class="no">A-1</span>생체 이상 "정상 복귀" 조건<span class="tag t-hot">시급</span><span class="tag t-api">다른 파트 영향</span></div></div>
+  <div class="head"><div class="cb on">✓</div><div class="title"><span class="no">A-1</span>생체 이상 "정상 복귀" 조건<span class="tag t-hot">시급</span><span class="tag t-api">다른 파트 영향</span></div></div>
   <dl>
     <dt>배경</dt><dd>지금 생체 이상(<code>VITAL_ANOMALY</code>)은 <b>관리자가 '대응 완료'를 누르거나 근무를 종료해야만</b> 닫힙니다(11단계 PR #83). 작업자가 실제로 회복해도 경고 상태가 계속 남습니다. 회복을 언제 "괜찮아졌다"고 볼지는 판정 기준(분석)과 상태 엔진(앱)에 모두 걸려 있어 guide.md에서 미체크로 남았습니다. SOS는 "작업자 취소 또는 관리자 대응 완료로만 닫는다"로 이미 정했습니다.</dd>
     <dt>정할 것</dt><dd><ul class="opts"><li>자동 복귀를 둘지, 지금처럼 관리자 대응 완료로만 닫을지</li><li>자동 복귀라면 기준: 예) 심박이 기준선 범위로 N분 유지, 최소 안전선 아래로 N분</li><li>자동으로 닫힐 때 관리자에게 알릴지</li></ul></dd>
     <dt>출처</dt><dd class="src">guide.md "팀이 결정해야 할 사항" · step-plan.md 11단계 PR #83 리뷰 반영("근무 중 정상 복귀 조건은 13단계")</dd>
   </dl>
-  <div class="memo">결정: ______________________________________________ 담당: ________</div>
+  <div class="memo dec">결정(11-19): <b>자동 복귀는 두지 않는다. 지금처럼 관리자 대응 완료(또는 근무 종료)로만 닫는다</b></div>
 </div>
 
 <div class="item both">
-  <div class="head"><div class="cb"></div><div class="title"><span class="no">A-2</span>회복 판정 위험 기준 "평소 대비 20% 저하" 유지 여부<span class="tag t-data">데이터 대기</span></div></div>
+  <div class="head"><div class="cb on">✓</div><div class="title"><span class="no">A-2</span>회복 판정 위험 기준 "평소 대비 20% 저하" 유지 여부<span class="tag t-data">데이터 대기</span></div></div>
   <dl>
     <dt>배경</dt><dd>휴식 회복 지표가 본인 평소보다 20% 이상 나쁘면 알림 후보가 됩니다. 20%는 처음부터 <b>팀 임시값</b>이었습니다. 지금은 1인당 평소 세트가 3개뿐이라, 20%가 "진짜 피로"인지 "날마다 흔들리는 정도"인지 가를 수 없습니다. 또 P3처럼 HRR60이 10~18bpm인 사람은 20%가 2~4bpm밖에 안 돼서, IBI로 잡은 출발 심박 오차(최대 약 +8bpm)보다 작습니다.</dd>
     <dt>정할 것</dt><dd><ul class="opts"><li>20%를 유지할지, 바꿀지(1인 평소 세트 10개 도달 뒤. 예상 11-28~12월 첫째 주)</li><li>% 기준에 절대값 하한이나 본인 표준편차 기준을 같이 쓸지</li><li>폰(Kotlin) 구현은 임시값으로 먼저 넣고 나중에 바꿀지</li></ul></dd>
     <dt>출처</dt><dd class="src">수집계획 "데이터가 얼마나 모여야 하나" · step-plan.md 13단계 "판정(학습 기간 뒤)"</dd>
   </dl>
-  <div class="memo">결정: ______________________________________________ 담당: ________</div>
+  <div class="memo dec">결정(11-19): <b>20% 유지. 근거 논문을 더 찾는다</b></div>
 </div>
 
 <div class="item both">
   <div class="head"><div class="cb"></div><div class="title"><span class="no">A-3</span>맥박 신호 소실 시간 기준<span class="tag t-api">다른 파트 영향</span></div></div>
   <dl>
-    <dt>배경</dt><dd>착용 중인데 움직임 없이 HR·IBI가 함께 사라지면 쓰러짐 등을 의심해 알림 후보로 보냅니다. 사양은 "30~60초"로 폭만 정해져 있습니다. 주말 평상시 시범(6일치)에서 벽시계 30초는 <b>측정 쉼(15초)마다 후보가 생겼고</b>, 잰 시간 30초도 <b>식사 중에 2번 걸렸습니다</b>. 점심에도 이 감시는 돌기 때문에 점심마다 오경보가 날 수 있습니다.</dd>
-    <dt>정할 것</dt><dd><ul class="opts"><li>분석 쪽 제안: "워치가 잰 시간 60초 또는 벽시계 90초 중 먼저"(SpO2 재는 시간은 벽시계에서 뺌). 제안 규칙은 6일 모두 0건</li><li>"잰 시간"은 1분 요약처럼 가속도 줄이 들어온 초로 센다는 전제(PR #93, <code>measured_s</code>). 새 앱은 작업·휴식 후반·점심(105/15)에 원시 PPG를 폰으로 보내지 않고 SpO2 구간에는 PPG를 꺼서, PPG 줄로 세면 작업 중 잰 시간이 늘 0초가 됩니다</li></ul></dd>
+    <dt>배경</dt><dd>착용 중인데 움직임 없이 HR·IBI가 함께 사라지면 쓰러짐 등을 의심해 알림 후보로 보냅니다. 사양은 "30~60초"로 폭만 정해져 있습니다. 끊긴 시간은 두 가지로 셀 수 있습니다: <b>실제 흐른 시간</b>(측정 쉼까지 포함한 시계 시간, 코드·주말 시범 문서의 "벽시계", <code>wall_s</code>)과 <b>잰 시간</b>(워치가 실제로 측정하던 초만, <code>measured_s</code>). 예를 들어 50초 동안 HR·IBI가 없었고 그중 15초가 측정 쉼이면 실제 흐른 시간 50초, 잰 시간 35초입니다. 주말 평상시 시범(6일치)에서 실제 흐른 시간 30초로 세면 <b>측정 쉼(15초)마다 후보가 생겼고</b>, 잰 시간 30초도 <b>식사 중에 2번 걸렸습니다</b>. 점심에도 이 감시는 돌기 때문에 점심마다 오경보가 날 수 있습니다.</dd>
+    <dt>정할 것</dt><dd><ul class="opts"><li>분석 쪽 제안: "워치가 잰 시간 60초 또는 실제 흐른 시간 90초 중 먼저"(SpO2 재는 시간은 실제 흐른 시간에서 뺌). 제안 규칙은 6일 모두 0건</li><li>"잰 시간"은 1분 요약처럼 가속도 줄이 들어온 초로 센다는 전제(PR #93, <code>measured_s</code>). 새 앱은 작업·휴식 후반·점심(105/15)에 원시 PPG를 폰으로 보내지 않고 SpO2 구간에는 PPG를 꺼서, PPG 줄로 세면 작업 중 잰 시간이 늘 0초가 됩니다</li></ul></dd>
     <dt>출처</dt><dd class="src">주말평상시기록_시범결과 "13단계 사양에 반영할 것" · step-plan.md 13단계 "맥박 신호 소실"</dd>
+  </dl>
+  <div class="memo dec hold">회의(11-19): <b>보류</b></div>
+</div>
+
+<div class="item both">
+  <div class="head"><div class="cb"></div><div class="title"><span class="no">A-4</span>워치 '맥박 신호 약함' 화면을 띄우는 조건<span class="tag t-new">보강</span><span class="tag t-api">다른 파트 영향</span></div></div>
+  <dl>
+    <dt>배경</dt><dd>HALO 워치 시안의 W14 "맥박 신호 약함" 화면은 PR #102(리뷰 중)에 만들어 두었지만 <b>꺼 두었습니다</b>. 신호 품질 판정은 13단계(분석)가 정하고, 폰이 워치로 품질 상태를 보낼 새 경로도 없습니다. A-3(맥박 신호 소실, 알림 후보)과 달리 작업자에게 다시 차 달라고 알리는 안내 화면입니다.</dd>
+    <dt>정할 것</dt><dd><ul class="opts"><li>몇 분 동안 품질이 낮으면 띄울지(예: 판정 휴식 품질 보류, 유효 IBI 70% 미만 N분) · 얼마나 좋아지면 닫을지</li><li>B-10 보류 규칙을 바꾸면 기준도 같이 맞출지 · 워치↔폰 메시지 추가 담당</li></ul></dd>
+    <dt>출처</dt><dd class="src">PR #102 "팀 결정·공지가 필요한 것"</dd>
   </dl>
   <div class="memo">결정: ______________________________________________ 담당: ________</div>
 </div>
@@ -104,33 +120,34 @@
 <h3>B-1. 13단계 판정 기준 — 데이터가 모이는 대로 정할 것</h3>
 
 <div class="item ana">
-  <div class="head"><div class="cb"></div><div class="title"><span class="no">B-1</span>판정에 쓸 지표와 "위험으로 볼 하위 비율"<span class="tag t-data">데이터 대기</span></div></div>
+  <div class="head"><div class="cb on">✓</div><div class="title"><span class="no">B-1</span>판정에 쓸 지표와 "위험으로 볼 하위 비율"<span class="tag t-data">데이터 대기</span></div></div>
   <dl>
     <dt>배경</dt><dd>회복 지표 후보는 HRR60, 1분·3분 회복분율, 1→3분 하강, RMSSD 회복률입니다. 사람 간 차이가 큰 절대값보다 비율 지표를 쓰기로 했지만, 1분 회복분율은 사람 간 SD(0.16)가 사람 안 SD(0.07)의 두 배를 넘어 기대만큼 안정적이지 않았습니다(8-4 검증). step-plan 13단계에 "이 단계에서 데이터로 정한다"로 남아 있습니다.</dd>
     <dt>정할 것</dt><dd>최종 판정 지표 조합 · 하위 몇 %를 위험으로 볼지 · 사람 안에서 날마다 덜 흔들리는 지표가 무엇인지(32세트 이상으로)</dd>
     <dt>출처</dt><dd class="src">step-plan.md 13단계 "아래는 이 단계에서 데이터로 정한다" · 분석설계_결정사항 8-4·9절</dd>
   </dl>
-  <div class="memo">결정: ______________________________________________</div>
+  <div class="memo dec">결정(11-19): <b>회복 규칙은 3분 회복 분율을 먼저 쓰고, 그 값이 없을 때만 RMSSD 회복률로 대신한다. 기준은 평소 대비 20% (분석 코드 반영 남음)</b></div>
 </div>
 
 <div class="item ana">
-  <div class="head"><div class="cb"></div><div class="title"><span class="no">B-2</span>학습 기간 휴식 수 N (지금 임시 12번)<span class="tag t-data">데이터 대기</span></div></div>
+  <div class="head"><div class="cb"></div><div class="title"><span class="no">B-2</span>학습 기간 휴식 수 N (지금 임시 12번)<span class="tag t-new">보강</span><span class="tag t-data">데이터 대기</span></div></div>
   <dl>
-    <dt>배경</dt><dd>개인 기준선이 쌓이기 전에는 회복 판정으로 알리지 않고 기록만 합니다(11-16 결정). 그 기간을 "판정 가능한 휴식 N번"으로 세는데, 12는 임시값입니다. 현장 시간표(1시간 40분/20분)면 하루 휴식 4번이라 12번 = 3근무일입니다. N이 크면 알림 공백이 길어지고, 작으면 기준선이 불안정합니다.</dd>
+    <dt>배경</dt><dd>개인 기준선이 쌓이기 전에는 회복 판정으로 알리지 않고 기록만 합니다(11-16 결정). 그 기간을 "판정 가능한 휴식 N번"으로 세는데, 12는 임시값입니다. 현장 시간표(1시간 40분/20분)면 하루 휴식 4번이라 12번 = 3근무일입니다. N이 크면 알림 공백이 길어지고, 작으면 기준선이 불안정합니다. 매일 한 세트만으로는 12번이 P1·P2 약 11-30, P3 약 12-01, <b>P4는 12-03 이후</b>에 찹니다(11-18까지 판정 가능한 휴식 P1·P2 5번, P3 4번, P4 2번). P4는 품질 보류가 잦아(16번 중 9번, B-10) 더 늦어질 수 있어 학습 기간이 가장 긴 사람입니다.</dd>
     <dt>정할 것</dt><dd>매일 한 세트 데이터로 "세트 수에 따라 기준선이 얼마나 안정되는지"를 보고 N 확정</dd>
-    <dt>출처</dt><dd class="src">분석설계_결정사항 8-4 · step-plan.md 13단계 "학습 기간"</dd>
+    <dt>출처</dt><dd class="src">분석설계_결정사항 8-4 · step-plan.md 13단계 "학습 기간" · progress-log.md "13단계 수집 계획 검토(11-19)"</dd>
   </dl>
-  <div class="memo">결정: ______________________________________________</div>
+  <div class="memo dec hold">회의(11-19): <b>보류 (임시 12번 유지)</b></div>
 </div>
 
 <div class="item ana">
-  <div class="head"><div class="cb"></div><div class="title"><span class="no">B-3</span>부하 미달 기준 "출발 %HRR 30%" 조정<span class="tag t-data">11-19 데이터</span></div></div>
+  <div class="head"><div class="cb on">✓</div><div class="title"><span class="no">B-3</span>부하 미달 기준 "출발 %HRR 30%" 조정<span class="tag t-new">보강</span></div></div>
   <dl>
     <dt>배경</dt><dd>직전 작업이 가벼웠던 휴식은 회복할 게 별로 없어서 판정하면 오히려 오알림이 됩니다. 그래서 출발 %HRR 30% 미만은 판정에서 뺍니다. 그런데 지금까지 세트는 모두 30%를 넘어서(본 수집 최저 47.7%) 이 규칙이 실제로 걸러내는지 확인한 적이 없습니다. 이를 보려고 11-19에 가벼운 세트 L1(평지 걷기)·L2(박스 없이 2개 층)를 일부러 만들었습니다.</dd>
-    <dt>정할 것</dt><dd>L1이 30% 아래·표준 세트가 30% 위로 갈리는지, L2가 어느 쪽인지 보고 30%를 올릴지 내릴지 · 부하가 약해도 덜 흔들리는 지표</dd>
-    <dt>출처</dt><dd class="src">수집계획 "가벼운 부하 세트 L1·L2 (11-19)"</dd>
+    <dt class="upd">새 결과</dt><dd class="upd">PR #109(11-19 병합): L1 출발 %HRR 19~24%로 4명 모두 걸러지고, L2는 41~54%였습니다. 사이가 비어 경계를 25~40% 어디에 두어도 결과가 같습니다. 규칙이 없으면 L1이 오알림이 됩니다(HRR60 D1_1 대비 0.41·0.63배, RMSSD 회복률 0.60배). 한 번 잰 8세트이고 30% 근처(25~40%) 부하는 없었습니다</dd>
+    <dt>정할 것</dt><dd><ul class="opts"><li>30%를 그대로 둘지 / 올릴지 / 내릴지 — <b>분석 제안: 30% 유지</b></li><li>경계를 더 좁히려면 30% 근처 부하(예: 박스 없이 1개 층)를 더 잴지</li><li>부하가 약해도 덜 흔들리는 지표(이번 결과로는 없음: HRR60은 나빠 보이고 1분 회복분율은 좋아 보임)</li></ul></dd>
+    <dt>출처</dt><dd class="src">수집계획 "가벼운 부하 세트 L1·L2 (11-19)" · PR #109</dd>
   </dl>
-  <div class="memo">결정: ______________________________________________</div>
+  <div class="memo dec">결정(11-19): <b>L1·L2 결과를 반영해 고친다: 30% 유지 (L1 19~24% 모두 걸러짐, L2 41~54% 판정)</b></div>
 </div>
 
 <div class="item ana">
@@ -140,7 +157,7 @@
     <dt>정할 것</dt><dd>비교 스크립트 작성 담당·시점 · 제품 회복 측정 길이 확정</dd>
     <dt>출처</dt><dd class="src">분석설계_결정사항 8-3 "회복 측정 길이" · 수집계획 "분석 쪽 할 일"</dd>
   </dl>
-  <div class="memo">결정: ______________________________________________</div>
+  <div class="memo dec hold">회의(11-19): <b>비교 스크립트를 만든 뒤 다시 확인</b></div>
 </div>
 
 <div class="item ana">
@@ -160,52 +177,55 @@
     <dt>정할 것</dt><dd>목표 지표(후보 수/시간, 오알람률 등)와 숫자 · 15단계 평가 지표와 맞추기</dd>
     <dt>출처</dt><dd class="src">step-plan.md 13단계 완료 기준 · 수집계획 "데이터가 얼마나 모여야 하나"</dd>
   </dl>
-  <div class="memo">결정: ______________________________________________</div>
+  <div class="memo dec hold">회의(11-19): <b>나중에 정한다</b></div>
 </div>
 
 <h3>B-2. 주말 평상시 시범에서 나온 제안 — 사양 반영 전</h3>
 <div class="box"><p>11-14·15 주말에 105/15 측정으로 평상시 생활을 기록해 13단계 사양(1분 요약, 활동 등급, Isolation Forest, 맥박 소실)대로 돌려 본 결과입니다. 문서에 "팀 결정 필요"로 표시돼 있고, 아직 step-plan과 분석 코드에 반영되지 않았습니다(시범 스크립트에만 있음). 같은 결과의 "IF 특징에서 HRV 빼기" 제안은 이미 코드에 반영돼 있어(PR #87, 특징은 심박 − 기대 안정 심박과 가속도 두 개) 목록에서 뺐습니다.</p></div>
 
 <div class="item ana">
-  <div class="head"><div class="cb"></div><div class="title"><span class="no">B-7</span>Isolation Forest "운동 직후" 제외 규칙</div></div>
+  <div class="head"><div class="cb on">✓</div><div class="title"><span class="no">B-7</span>Isolation Forest "운동 직후" 제외 규칙<span class="tag t-new">보강</span></div></div>
   <dl>
     <dt>배경</dt><dd>IF는 작업 중 "움직임에 비해 심박이 높음"을 잡아 '주의'만 기록합니다(5분 중 3분이면 다음 휴식 판정 기준을 10%로 낮춤, PR #97). 그런데 평상시 가장 많이 걸린 것이 <b>운동 직후</b>였습니다. 움직임은 멈췄는데 심박은 아직 높아서 정상인데도 걸립니다.</dd>
     <dt>주의</dt><dd>아래 숫자는 <b>평상시 전체 분</b>을 본 주말 시범 값입니다. 제품 IF '주의'는 <b>작업(WORK) 분만</b> 보므로(#97) 가리는 비율이 이와 다를 수 있습니다. 제품 기준 숫자는 근무일 데이터로 다시 봐야 합니다.</dd>
-    <dt>정할 것</dt><dd><ul class="opts"><li>제안: 지속 활동(5분 중 4분 이상 '활동') 뒤 10분 동안의 정지·가벼움 분은 '주의'에 세지 않음(가리는 시간 11~21%)</li><li>쓰지 않을 안: '활동' 뒤 N분을 모두 빼기(32~90%를 가리고 식사 중 주의도 가림)</li></ul></dd>
-    <dt>출처</dt><dd class="src">주말평상시기록_시범결과 "종합" 표</dd>
+    <dt>근거</dt><dd><ul class="opts"><li>IF '주의'는 혼자 알림을 만들지 않고 다음 휴식 판정 기준을 20% → 10%로 낮추기만 합니다. 운동 직후 '주의'가 잘못 붙으면 다음 휴식이 예민해져 오알림이 그쪽에서 생깁니다</li><li>그 10분을 빼도 다른 장치가 봅니다: 활동 뒤 회복이 느린지는 휴식 회복 판정(HRR60·회복분율·마할라노비스)이, 쓰러짐은 상시 감시(맥박 신호 소실·최소 안전선)가 IF와 관계없이 잡습니다</li><li>"심박이 내려올 때까지" 빼면 회복이 느린 사람(피로 신호)일수록 오래 가려지므로, <b>정해진 시간(10분)</b>으로만 뺍니다</li></ul></dd>
+    <dt>정할 것</dt><dd><ul class="opts"><li>제안: 지속 활동(5분 중 4분 이상 '활동') 뒤 10분 동안의 정지·가벼움 분은 '주의'에 세지 않음(가리는 시간 11~21%). 4분·10분은 임시값으로 두고 근무일 데이터로 가리는 비율을 다시 확인</li><li>쓰지 않을 안: '활동' 뒤 N분을 모두 빼기(32~90%를 가리고 식사 중 주의도 가림)</li></ul></dd>
+    <dt>출처</dt><dd class="src">주말평상시기록_시범결과 "종합" 표 · step-plan.md 13단계(IF '주의'·상시 감시) · PR #97</dd>
   </dl>
-  <div class="memo">결정: ______________________________________________</div>
+  <div class="memo dec">결정(11-19): <b>지속 활동(5분 중 4분 이상 '활동') 뒤 10분 동안의 정지·가벼움 분은 '주의'에 세지 않는다 (4분·10분은 임시값)</b></div>
 </div>
 
 
 <div class="item ana">
-  <div class="head"><div class="cb"></div><div class="title"><span class="no">B-8</span>식후 시간 처리 (보류 중)<span class="tag t-data">데이터 대기</span></div></div>
+  <div class="head"><div class="cb on">✓</div><div class="title"><span class="no">B-8</span>식후 시간 처리 (보류 중)<span class="tag t-data">데이터 대기</span></div></div>
   <dl>
     <dt>배경</dt><dd>주말 시범(평상시 전체 분)에서는 3명 모두 식사 중이나 직후에 IF가 걸렸습니다. 식후에는 소화 때문에 심박이 올라갑니다. 제품 IF '주의'는 작업(WORK) 분만 보고(#97) 점심 전에 난 주의는 점심을 넘기지 않으므로(#101) 식사 중에는 걸리지 않습니다. 남는 문제는 <b>점심 직후 작업 분</b>입니다. 회복 판정에는 이미 "점심 직후 칸 δ" 보정이 있지만 IF에는 없습니다.</dd>
     <dt>정할 것</dt><dd>점심 직후 작업 분에 IF 칸을 따로 둘지 / 점심 끝 뒤 N분 '주의'를 세지 않을지 — 근무일 점심 데이터(11-17~)로 다시 확인</dd>
     <dt>출처</dt><dd class="src">주말평상시기록_시범결과 "종합" 표</dd>
   </dl>
-  <div class="memo">결정: ______________________________________________</div>
+  <div class="memo dec">결정(11-19): <b>점심 직후 작업 분에 IF 칸을 따로 둔다</b></div>
 </div>
 
 <div class="item ana">
-  <div class="head"><div class="cb"></div><div class="title"><span class="no">B-9</span>Watch6 착용자 품질 기준 (유효 IBI 70%)<span class="tag t-data">11-20 데이터</span></div></div>
+  <div class="head"><div class="cb on">✓</div><div class="title"><span class="no">B-9</span>회복 품질이 낮은 착용자 대응 (유효 IBI 70%, 바꿔 차기 결과 기종 탓 아님)<span class="tag t-new">보강</span></div></div>
   <dl>
-    <dt>배경</dt><dd>회복 구간 유효 IBI가 70% 미만이면 판정을 보류하고, 3번 연속이면 <code>MEASUREMENT_POOR</code>로 관리자에게 알립니다. 그런데 Watch6 착용자(P3·P4)는 정지 상태에서도 57~75%라 기준에 붙어 있습니다. 이대로면 Watch6 사용자에게 착용 안내·측정 불량 알림이 자주 납니다. 1인 1워치라 <b>기종 탓인지 사람·착용 탓인지</b> 가를 수 없어서, 11-19(목) 오후에 워치를 바꿔 차고 잽니다(처음 계획은 11-20 오전).</dd>
-    <dt>정할 것</dt><dd>기준을 기종별로 둘지 / 스트랩 착용 안내를 먼저 할지 / 그대로 둘지</dd>
-    <dt>출처</dt><dd class="src">주말평상시기록_시범결과 "추가로 보인 것" · 분석설계_결정사항 10절 "기종과 사람이 묶여 있다"</dd>
+    <dt>배경</dt><dd>회복 구간 유효 IBI가 70% 미만이면 판정을 보류하고, 3번 연속이면 <code>MEASUREMENT_POOR</code>로 관리자에게 알립니다. 그런데 Watch6 착용자(P3·P4)는 정지 상태에서도 57~75%라 기준에 붙어 있습니다. 이대로면 Watch6 사용자에게 착용 안내·측정 불량 알림이 자주 납니다. 1인 1워치라 <b>기종 탓인지 사람·착용 탓인지</b> 가를 수 없어서, 11-19(목) 오후에 워치를 바꿔 차고 쟀습니다(처음 계획은 11-20 오전).</dd>
+    <dt class="upd">새 결과</dt><dd class="upd">PR #109(11-19 병합), 11-19 오후 바꿔 차기(짝 P1↔P3, P2↔P4): 회복 유효 IBI(<code>watch_swap.py</code>, 회복 시작부터 310초)가 Watch6을 찬 P1·P2는 91%·97%로 높았고, Watch6 주인 P3·P4는 다른 워치를 차도 65%·37%로 낮았습니다(자기 워치, 오전 L2 79%·31%). 사람별로는 P1 91%(두 번 모두), P2 79~97%, P3 65~79%, P4 31~37%입니다. <b>품질은 기종이 아니라 착용자를 따라갑니다.</b> 삼성 무효 표시는 쉬는 동안의 작은 손목 움직임과 크게 겹쳤습니다: 박동이 든 10초 칸 가속도 SD가 20 이하(손목이 가만히 있음)일 때 무효 표시 비율은 P4 12%·전체 5%, 20을 넘으면(조금 움직임, 걷기 기준 300의 1/15) P4 42%·전체 22%였습니다(<code>hold_rule_compare.py</code> 콘솔의 "가만히 있음·움직임" 줄, 11-09~11-19 휴식 66개의 RMSSD 구간). 바꿔 차기는 한 번만 잰 결과라 경향으로 봅니다</dd>
+    <dt>정할 것</dt><dd><ul class="opts"><li>기준을 기종별로 둘지 / 스트랩 착용 안내를 먼저 할지 / 그대로 둘지 — <b>분석 제안: 기종별 기준은 두지 않고, 휴식 안내("손을 무릎 위에 두고 가만히")와 착용 안내를 먼저</b></li><li>보류를 줄이는 규칙은 B-10에서</li></ul></dd>
+    <dt>출처</dt><dd class="src">주말평상시기록_시범결과 "추가로 보인 것" · 분석설계_결정사항 10절 "기종과 사람이 묶여 있다" · PR #109</dd>
   </dl>
-  <div class="memo">결정: ______________________________________________</div>
+  <div class="memo dec">결정(11-19): <b>기종별 기준은 두지 않고 착용 방법을 바꿔 해결한다</b></div>
 </div>
 
 <div class="item ana">
-  <div class="head"><div class="cb"></div><div class="title"><span class="no">B-10</span>슬라이딩 창 품질 기준 (팀 결정 필요)</div></div>
+  <div class="head"><div class="cb"></div><div class="title"><span class="no">B-10</span>품질 보류 규칙 (슬라이딩 창 등, 팀 결정 필요)<span class="tag t-new">보강</span></div></div>
   <dl>
     <dt>배경</dt><dd>지금은 "채점 구간 전체의 유효 IBI가 70% 이상"이어야 판정합니다. 구간 일부만 나빠도 전체가 보류돼서 보류와 <code>MEASUREMENT_POOR</code>가 늘어납니다(B-9와 같은 문제). 분석툴 개선안 4번은 판정 시점 주변에서 품질 좋은 창을 골라, 그 창 안의 박동으로 RMSSD를 구하자는 안입니다. 스크립트는 이미 있습니다.</dd>
-    <dt>정할 것</dt><dd>옛 규칙과 나란히 계산해 보류·측정 불량이 얼마나 줄어드는지 숫자로 본 뒤 바꿀지 · 바꾼다면 폰(Kotlin) 이식 범위</dd>
-    <dt>출처</dt><dd class="src">분석툴_개선안 표 4번 · CLAUDE.md 진행 상황 "13단계 분석기 Python"</dd>
+    <dt class="upd">새 결과</dt><dd class="upd">PR #109(11-19 병합) <code>hold_rule_compare.py</code>, 11-09~11-19 휴식 66개에서 <b>품질 보류에 걸리지 않는 휴식 수</b>(P3·P4 각 16번 중): 지금 P3 13·P4 7 → A 지표별(1분 회복분율은 워치 HR) 16·13, B 슬라이딩 창(좋은 IBI 창 50% 이상) 16·13, C 2~5분 구간만 품질 판정 16·11(가장 단순), <b>A+B 16·14(P4 품질 보류 9 → 2, <code>judge_AB</code>)</b>. 원시 PPG SQI로 창 고르기·삼성 상태 코드 무시는 쓰지 않음(앉은 휴식에선 효과 없음 / RMSSD 부풂)<br><b>주의:</b> 이 수는 품질 보류만 따진 것이라 시범·L1·L2와 부하 미달 휴식도 들어 있습니다. B-2·B-15의 "판정 가능한 휴식"(학습 기간에 세는 휴식, 11-18 기준 P3 4·P4 2)과 다르므로, 학습 기간이 줄어드는 정도는 이보다 작습니다</dd>
+    <dt>정할 것</dt><dd>A·B·C 중 무엇을 채택할지(분석 쪽 제안 A+B) · 보류가 줄면 개인 기준선이 생긴 뒤 후보(알림)가 늘 수 있어 오알림과 같이 볼지 · 폰(Kotlin) 이식 범위</dd>
+    <dt>출처</dt><dd class="src">분석툴_개선안 표 4번·5절 "4번" · CLAUDE.md 진행 상황 "13단계 분석기 Python" · PR #109 <code>reports/hold_rule/휴식별.csv</code>의 <code>judge_now</code>·<code>judge_A</code>·<code>judge_B</code>·<code>judge_C</code>·<code>judge_AB</code></dd>
   </dl>
-  <div class="memo">결정: ______________________________________________</div>
+  <div class="memo dec hold">회의(11-19): <b>최신 문서로 고친 뒤 다시 확인</b></div>
 </div>
 
 <div class="item ana">
@@ -231,11 +251,12 @@
 </div>
 
 <div class="item ana">
-  <div class="head"><div class="cb"></div><div class="title"><span class="no">B-13</span>폰 계산 HR1(<code>hr_raw</code>)을 쓸지</div></div>
+  <div class="head"><div class="cb"></div><div class="title"><span class="no">B-13</span>폰 계산 HR1(<code>hr_raw</code>)을 쓸지<span class="tag t-new">보강</span></div></div>
   <dl>
-    <dt>배경</dt><dd>폰이 PPG로 계산하는 심박 HR1은 8초마다 나와야 하는데 간격 중앙값이 8~40초였고, 어떤 파일은 PPG 약 7만 행에 HR1이 59건뿐이었습니다. 원인(추정기 조건, 전송 묶음 등)이 확인되지 않았습니다.</dd>
-    <dt>정할 것</dt><dd>원인 확인을 할지, 13단계 입력에서 HR1을 빼고 삼성 HR만 쓸지</dd>
-    <dt>출처</dt><dd class="src">CLAUDE.md "확인이 필요한 점"</dd>
+    <dt>배경</dt><dd>폰이 PPG로 계산하는 심박 HR1은 8초마다 나와야 하는데, 10-30·11-03 수집에서는 간격 중앙값이 8~40초였고 11-03 Watch6 파일은 PPG 약 7만 행에 HR1이 59건뿐이었습니다. 원인(추정기 조건, 전송 묶음 등)은 확인되지 않았습니다.</dd>
+    <dt class="upd">새 결과</dt><dd class="upd">11-11~11-18 CSV 34개(수집 앱 0.1.71, 600초 측정 / 1초 쉼): 간격 중앙값은 거의 모두 8초로 좋아졌지만, 실제 HR1은 기대 개수(PPG가 흐른 초 ÷ 8)의 <b>22~93%</b>입니다(대부분 40~55%, 11-18은 56~93%). 11-16·11-18의 PPG가 끊기지 않은 구간 45개에서 보면 ① PPG가 다시 들어온 뒤 첫 HR1까지 중앙 23초(사분위 16~32초, 길면 2분 넘음) ② 2분보다 짧은 구간은 17개 중 6개가 HR1 0개, 전체로 기대의 20% ③ 한번 나오면 간격의 80%가 8초 안팎. "전송 묶음"보다 <b>추정기 조건(켜지는 시간, 짧은 구간에서 실패)</b>에 가깝습니다(코드로는 확인 안 함). 제품 주기 105/15는 PPG 구간이 105초라 ②에 걸려 더 드물 수 있습니다.<br><b>105/15 확인(11-14·15 주말 시범, 같은 수집 앱 0.1.71, 4개 파일):</b> HR1은 기대 개수의 <b>Watch7 52%·68%, Watch6 19%·34%</b>입니다. 105초 구간(90~120초) 952개에서는 기대의 51%, 14%(132개)가 HR1 0개였고, 첫 HR1까지 중앙 15초(사분위 12~27초)입니다. Watch6은 105초 구간 안에서도 PPG가 2~10초씩 끊겨(11-14 하루 267번) 구간이 짧아지고(중앙 42초) 더 드뭅니다.<br>새 앱(<code>safe_shift</code>)으로는 다시 확인할 수 없습니다. <code>hr_raw</code>는 기존 수집 앱의 폰 쪽 추정기(<code>SamsungFullNativeWriter.kt</code>)가 만드는 값이라 새 앱 폰·워치 코드에는 없고, 새 앱은 작업·휴식 후반·점심에 원시 PPG를 폰으로 보내지 않습니다(A-3, <code>DayPlan.kt</code> <code>rawPpg=false</code>). 추정기를 옮겨 와도 작업 중에는 HR1을 구할 수 없습니다.</dd>
+    <dt>정할 것</dt><dd><ul class="opts"><li>13단계 입력에서 HR1을 빼고 삼성 HR만 쓸지</li><li>휴식 창(원시 PPG를 계속 보내는 구간)에서만 HR1을 쓸지 — 이때는 기존 앱의 추정기를 새 앱으로 옮겨야 함(작업 범위·담당)</li></ul></dd>
+    <dt>출처</dt><dd class="src">CLAUDE.md "확인이 필요한 점" · 11-19 일회성 확인(저장소 밖 스크립트, <code>bio_data/</code> 11-11~11-18, 105/15는 11-14·15의 <code>hr_raw[bpm]</code>·<code>ppg_green[raw]</code>·<code>ppg_green_status[code]</code>)</dd>
   </dl>
   <div class="memo">결정: ______________________________________________</div>
 </div>
@@ -246,6 +267,16 @@
     <dt>배경</dt><dd>피로 세트가 3개뿐이라 "피로를 놓치는지" 검증이 약합니다. 수면 부족 조건을 넣으면 피로 데이터가 늘지만, 참가자 부담과 안전 문제가 있어 보류됐습니다.</dd>
     <dt>정할 것</dt><dd>넣을지 / 뺄지 / 대체 피로 조건(연속 세트 등)으로 갈지</dd>
     <dt>출처</dt><dd class="src">분석설계_결정사항 9절 "남은 일"</dd>
+  </dl>
+  <div class="memo">결정: ______________________________________________</div>
+</div>
+
+<div class="item ana">
+  <div class="head"><div class="cb"></div><div class="title"><span class="no">B-15</span>13단계 수집 계획 보강 (연속 3세트 하루, 앱 운영 시험일)<span class="tag t-new">보강</span><span class="tag t-data">데이터 대기</span></div></div>
+  <dl>
+    <dt>배경</dt><dd>매일 한 세트만으로는 개인 기준선이 P1·P2 약 11-30, P3 약 12-01, P4는 12-03 이후(보류가 잦아 더 늦어질 수 있음)에야 생깁니다(B-2). 그 뒤에도 지금 계획으로는 <b>데이터가 생기지 않는 것</b>이 있습니다: 기준선이 생긴 뒤의 피로 검증·추세 규칙(하루 판정 휴식 3번 이상 필요), 오후 칸, 등급별 IF(작업 분 30분 이상), 105/15·점심 모드·상시 감시 오경보·배터리.</dd>
+    <dt>정할 것</dt><dd>분석 쪽 제안: 기준선이 생긴 뒤 연속 3세트 하루 · 앱을 실제 근무처럼 켜는 운영 시험일 1~2번 — 할지, 날짜, B-14(수면 부족)와 합칠지</dd>
+    <dt>출처</dt><dd class="src">progress-log.md "13단계 수집 계획 검토(11-19)"(팀 결정 대기)</dd>
   </dl>
   <div class="memo">결정: ______________________________________________</div>
 </div>
@@ -266,11 +297,11 @@
 </div>
 
 <div class="item app">
-  <div class="head"><div class="cb"></div><div class="title"><span class="no">C-2</span>최소 안전선이 계속 넘을 때 재알림 횟수</div></div>
+  <div class="head"><div class="cb"></div><div class="title"><span class="no">C-2</span>최소 안전선·추세 규칙이 계속 걸릴 때 재알림 횟수<span class="tag t-new">보강</span></div></div>
   <dl>
-    <dt>배경</dt><dd>심박이 기준을 10분 넘게 넘으면 첫 알림이 갑니다. 그 뒤에도 계속 넘으면 같은 사유로 또 알릴 수 있습니다. <code>VITAL_ANOMALY</code>는 11-17부터 서버 5분 억제에서 빠졌고 중복은 폰이 막으므로, 몇 번 알릴지는 폰 <code>CancelRules</code>에서 정해야 합니다(분석 파트가 11단계 담당에게 넘긴 항목).</dd>
+    <dt>배경</dt><dd>심박이 기준을 10분 넘게 넘으면 첫 알림이 갑니다. 그 뒤에도 계속 넘으면 같은 사유로 또 알릴 수 있습니다. <code>VITAL_ANOMALY</code>는 11-17부터 서버 5분 억제에서 빠졌고 중복은 폰이 막으므로, 몇 번 알릴지는 폰 <code>CancelRules</code>에서 정해야 합니다(분석 파트가 11단계 담당에게 넘긴 항목). 회복 <b>추세 규칙</b>도 걸린 뒤 계속 떨어지면 휴식마다 다시 걸립니다(PR #95 리뷰). 같은 날 한 번만 알릴지 함께 정해야 합니다.</dd>
     <dt>정할 것</dt><dd>한 번만 / N분마다 다시 / 관리자 대응 완료 전까지 막기</dd>
-    <dt>출처</dt><dd class="src">분석설계_결정사항 8-5 "재알림 (11단계 담당에게 넘김)"</dd>
+    <dt>출처</dt><dd class="src">분석설계_결정사항 8-5 "재알림 (11단계 담당에게 넘김)" · progress-log.md "마할라노비스 문턱값"</dd>
   </dl>
   <div class="memo">결정: ______________________________________________ 담당: ________</div>
 </div>
@@ -361,11 +392,12 @@
 <div class="box"><p>시안 v8에 계획에 없는 기능이나 문구가 들어간 곳입니다. 팀이 정할 때까지는 계획대로 만듭니다.</p></div>
 
 <div class="item app">
-  <div class="head"><div class="cb"></div><div class="title"><span class="no">C-11</span>10초 취소 화면의 '도움이 필요해요' 버튼</div></div>
+  <div class="head"><div class="cb"></div><div class="title"><span class="no">C-11</span>10초 취소 화면의 '도움이 필요해요' 버튼<span class="tag t-new">보강</span></div></div>
   <dl>
     <dt>배경</dt><dd>지금은 생체 이상 후보가 나면 작업자가 10초 안에 취소하거나, 10초가 지나면 관리자에게 갑니다. 시안은 10초를 기다리지 않고 바로 알리는 버튼을 넣었습니다. 실제로 몸이 안 좋은 작업자에게는 10초도 깁니다.</dd>
-    <dt>정할 것</dt><dd>넣을지(워치·폰 취소 화면 둘 다 영향)</dd>
-    <dt>출처</dt><dd class="src">산출문서 README · step-plan.md 11단계</dd>
+    <dt class="upd">새 결과</dt><dd class="upd">PR #102(리뷰 중): 워치 10초 화면(W08)에 버튼을 그려 두고 <b>꺼 두었습니다</b>. 켜려면 워치→폰 "바로 보내기" 메시지가 새로 필요합니다. 제안: 누르면 10초를 기다리지 않고 바로 관리자에게 보냄</dd>
+    <dt>정할 것</dt><dd>넣을지(워치·폰 취소 화면 둘 다 영향) · 넣는다면 워치↔폰 메시지 담당</dd>
+    <dt>출처</dt><dd class="src">산출문서 README · step-plan.md 11단계 · PR #102</dd>
   </dl>
   <div class="memo">결정: ______________________________________________</div>
 </div>
@@ -401,11 +433,12 @@
 </div>
 
 <div class="item app">
-  <div class="head"><div class="cb"></div><div class="title"><span class="no">C-15</span>작업자 워치 평소 화면 구성<span class="tag t-ui">화면</span></div></div>
+  <div class="head"><div class="cb"></div><div class="title"><span class="no">C-15</span>작업자 워치 평소 화면 구성<span class="tag t-new">보강</span><span class="tag t-ui">화면</span></div></div>
   <dl>
     <dt>배경</dt><dd>계획의 워치 화면은 알림 화면(10초 취소, 관리자 알림·확인)뿐입니다. 시안은 평소 화면(측정 중·시각·작업 단계·심박)을 그렸습니다. 화면을 켜 두는 만큼 워치 배터리에도 영향이 있습니다.</dd>
-    <dt>정할 것</dt><dd>평소 화면에 무엇을 보일지(프론트·워치 담당)</dd>
-    <dt>출처</dt><dd class="src">산출문서 README</dd>
+    <dt class="upd">새 결과</dt><dd class="upd">PR #102(리뷰 중): HALO 시안대로 홈(HALO, 큰 시각, 폰 연결·워치 배터리)을 만들었습니다. '정상' 상태 알약, W04 내 몸의 신호(심박·박동 간격), 워치 SOS(W10~W13)는 새 경로가 필요해 화면만 만들고 꺼 두었습니다. 상태·신호 값은 폰→워치, <b>워치 SOS는 양방향</b>(워치→폰 SOS 요청, 폰→워치 진행 단계)이 필요합니다. 한쪽만 만들면 눌러도 아무것도 보내지 않는 SOS 버튼이 됩니다</dd>
+    <dt>정할 것</dt><dd>꺼 둔 화면 중 무엇을 켤지(특히 심박 표시: 배터리·생체 신호 표시 범위) · 필요한 워치↔폰 경로(SOS는 양방향) 담당·시점</dd>
+    <dt>출처</dt><dd class="src">산출문서 README · PR #102</dd>
   </dl>
   <div class="memo">결정: ______________________________________________</div>
 </div>
@@ -468,6 +501,7 @@
   <p><b>Isolation Forest(IF)</b> — 작업 중 1분 요약에서 "움직임에 비해 심박이 높음"을 찾는 모델. 혼자서는 알림 없이 '주의'만.</p>
   <p><b>칸별 δ</b> — 오전 / 점심 직후 / 오후 시간대마다 평소 값 차이를 보정하는 값.</p>
   <p><b>105/15</b> — 워치 기본 측정 주기. 105초 재고 15초 쉽니다.</p>
+  <p><b>실제 흐른 시간 / 잰 시간</b> — 맥박 소실(A-3)을 세는 두 방법. 실제 흐른 시간은 측정 쉼까지 포함한 시계 시간(코드·주말 시범 문서의 "벽시계", <code>wall_s</code>), 잰 시간은 워치가 실제로 측정하던 초만(<code>measured_s</code>).</p>
   <p><b>유효 IBI 70%</b> — 회복 구간 박동 간격 중 유효한 비율. 미달이면 판정 보류.</p>
   <p><b><code>MEASUREMENT_POOR</code></b> — 판정 휴식 3번 연속 품질 보류 때 여는 사유 코드(측정 불량).</p>
   <p><b><code>PHONE_OFFLINE</code></b> — 근무 중 하트비트가 3분 넘게 없을 때 서버가 여는 사유.</p>

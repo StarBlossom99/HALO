@@ -44,6 +44,34 @@ PowerShell에서 활성화가 막히면 `Set-ExecutionPolicy -Scope CurrentUser 
 - 새 행도 평소 대비(D1_1)와 회복 판정 수식이 돈다. `현황판` 시트 집계(5~36행)에는 섞이지 않는다
 - `excel.skip_days`의 세트는 현황판 세트기록에 쓰지 않는다. 지금 값은 D0(11-09)·T1(11-10)·T2(11-11 오전)·R1(11-11 오후 새 방식 리허설) 시범이고, 값은 현황판 `시범_11-09`·`시범_11-10~11` 시트에 정리했다. 세트 ID 일차는 대문자 1개 + 숫자(`D1`, `T1`, `R1` …)
 
+## 시험 세트 시트 (L1·L2, 11-19~)
+
+가벼운 부하 세트 L1·L2는 `excel.skip_days`라 세트기록·현황판 집계에 들어가지 않는다. 대신 [test_sets_sheet.py](test_sets_sheet.py)가 현황판에 따로 된 시트 `시험_L1·L2_11-19`를 통째로 다시 만든다(세트기록은 건드리지 않음). 세트 지표, 판정 출발 %HRR·판정, 본인 D1_1 대비 비율을 한 줄에 모은다. 열 정의는 파일 맨 위에 있고, 결과·해석은 [수집계획.md](../docs/분석관련문서/수집계획.md) "가벼운 부하 세트 L1·L2" 절에 있다.
+
+```powershell
+.\.venv\Scripts\python analyze.py data/2026-11-19 --no-excel   # 세트요약 (set_overrides 로 P?_L1_1·P?_L2_1)
+.\.venv\Scripts\python recovery_events.py data/2026-11-19 --no-iforest   # 휴식요약 (test_set 열)
+.\.venv\Scripts\python test_sets_sheet.py --note "P1_L2_1=휴식 +421초에 일어남"
+```
+
+워치 바꿔 차기(11-19)는 [watch_swap.py](watch_swap.py)로 본다. 워치마다 0시부터 내보낸 CSV를 `data/swap/`에 두면(계단 세트 폴더와 따로), 같은 파일에서 오전 L2(자기 워치)와 바꿔 찬 구간을 가속도로 잘라 앉음·회복(회복 시작부터 310초)의 삼성 유효 IBI·PPG 유효 박동을 비교한다. 결과는 `reports/watch_swap/비교.csv`, 해석은 수집계획.md "워치 바꿔 차기" 절.
+
+```powershell
+.\.venv\Scripts\python watch_swap.py data/swap
+```
+
+손목 안쪽 착용 시험(11-19 14:39, P3·P4만 안쪽)은 [wrist_position.py](wrist_position.py)로 본다. CSV는 `data/wrist_inner/`에 두고, 같은 워치끼리 오전 L2(손목 위)와 비교한다. 블록 라벨이 있어 `analyze.py`에는 넣지 않는다. 결과는 `reports/wrist_position/비교.csv`.
+
+```powershell
+.\.venv\Scripts\python wrist_position.py data/wrist_inner
+```
+
+품질 보류 규칙 비교는 [hold_rule_compare.py](hold_rule_compare.py)로 본다(분석툴 개선안 4번 시험, 판정은 그대로). 지금 규칙(채점 구간 전체 유효 IBI 70%)과 A 지표별·B 슬라이딩 창·C RMSSD 구간만 보기·D 원시 PPG SQI로 창 고르기·E 삼성 상태 코드 무시·F 손목이 가만히 있던 칸만 상태 코드 무시로 판정 가능한 휴식 수를 세고, 삼성 IBI와 우리 PPG 박동을 한 박씩(손목이 가만히 있을 때와 움직일 때로도 나눠) 비교하며, 좋은 휴식에서 구간을 절반 빼 RMSSD가 얼마나 같게 나오는지 검증한다. 먼저 `recovery_events.py`를 그 날짜들로 돌린다. 결과는 `reports/hold_rule/휴식별.csv`, 해석은 [분석툴_개선안.md](../docs/분석관련문서/분석툴_개선안.md) 5절 "4번".
+
+```powershell
+.\.venv\Scripts\python hold_rule_compare.py data/2026-11-09 data/2026-11-10 data/2026-11-11 data/2026-11-12 data/2026-11-13 data/2026-11-16 data/2026-11-18 data/2026-11-19
+```
+
 ## 주말 평상시 기록 시범 (11-14·15)
 
 블록 버튼 없이 105s/15s로 5시간 이상 찬 주말 기록을 13단계 측정 사양(1분 요약, 활동 등급, 등급별 Isolation Forest, 맥박 소실)대로 돌려 본다. 계단 분석·현황판과 별개다. 결과와 해석은 [주말평상시기록_시범결과.md](../docs/분석관련문서/주말평상시기록_시범결과.md)에 모은다.
@@ -141,11 +169,11 @@ step-plan 13-B "만들 것" 4번(학습)·6번(피드백)의 Python 버전이다
 
 step-plan 13단계 "SQI는 ①·③ 구간에서 계산·기록만"의 Python 버전이다. **판정·알림·현황판에는 쓰지 않는다.** 원시 PPG를 보내는 구간(시작 기준선, 휴식 창)을 짧은 창으로 밀며 창마다 신호가 좋은지 매긴다. 멘토 SQA 도구(11-18 받음, `mentor_ref/`·git 제외)의 방식을 참고해 다시 짰고 코드는 가져오지 않았다. 개선안 전체와 근거는 [분석툴_개선안.md](../docs/분석관련문서/분석툴_개선안.md)에 있다.
 
-- 박동: [resilience/ppg.py](resilience/ppg.py). 원시 PPG(status 0, 값 ≠ 0)를 0.12초 넘는 공백과 **값 뜀**(표본 사이 변화가 구간 중앙값의 50배 초과, [기록](troubleshooting/2026-11-18_PPG_상태0_값_뜀.md))에서 조각으로 끊는다. 조각마다 0.5–4Hz 대역 필터 → 피크(뒤집지 않음, 포물선 보간) → PPI → 삼성 IBI와 같은 필터(300~2000ms, ±20%)를 거친다. 기준선에서 유효 박동 93~98%, 삼성 IBI 심박과 차이 중앙값 0.2~0.3bpm이다. **HRV는 삼성 IBI로 둔다**: PPG 박동 RMSSD는 상관 0.89~0.90이지만 1.15~1.24배로 높다. 처음엔 신호를 뒤집어 잡아 틀린 결론을 냈다([기록](troubleshooting/2026-11-18_PPG_뒤집기_설정_오판.md))
+- 박동: [resilience/ppg.py](resilience/ppg.py). 원시 PPG(status 0, 값 ≠ 0)를 0.12초 넘는 공백과 **값 뜀**(표본 사이 변화가 구간 중앙값의 50배 초과, [기록](troubleshooting/2026-11-18_PPG_상태0_값_뜀.md))에서 조각으로 끊는다. 조각마다 0.5–4Hz 대역 필터 → 피크(뒤집지 않음, 포물선 보간) → PPI → 삼성 IBI와 같은 필터(300~2000ms, ±20%)를 거친다. 11-12·13·16 기준선 24개에서 유효 박동이 참가자별 평균 93~96%(아래 `구간품질.csv` `ppg_valid_ratio`)였다. **HRV는 삼성 IBI로 둔다**: PPG 박동 RMSSD는 상관 0.89~0.90이지만 1.15~1.24배로 높다. 처음엔 신호를 뒤집어 잡아 틀린 결론을 냈다([기록](troubleshooting/2026-11-18_PPG_뒤집기_설정_오판.md))
 - 창 품질: [anomaly/quality.py](anomaly/quality.py). 기본 30초 창 · 10초 이동이다. 판정 항목은 멘토 도구의 4가지(신호 불량 30%, PPI 공백 20%, PPI 이상값 20%, 워치 HR과 25bpm 차이)에 값 뜀·가속도 움직임(2초 SD > 300이 30%)·삼성 유효 IBI 70%를 더했다. 열 정의는 파일 맨 위에 있다
 - `cover_ibi_fixed60`은 구간 시작부터 1분 고정 칸으로 잘라 칸을 통째로 쓰거나 버릴 때의 덮임이다. 슬라이딩(`cover_ibi`)·PPG 창(`cover_ppg`)과 비교해 "1분 요약이면 얼마나 잃나"를 숫자로 본다
 - 11-12·13·16 계단 세트 휴식 32개, 채점 구간 덮임 중앙값: 1분 칸 81% → 30초 창 87% → PPG 창 95%. 60초/10초, 30초/5초로 바꿔도 거의 같았다(89%·100%, 88%·98%). 보류 6개(모두 Watch6)는 PPG 창 덮임이 68~97%였다. 다만 PPG 창이 좋다고 박동이 맞다는 보장은 없다. 워치 HR이 없는 구간에서는 HR 불일치를 볼 수 없다
-- 실행 (결과는 `reports/signal_quality/`의 `<P>_<날짜>_창품질.csv`(창 1행), `구간품질.csv`(기준선·휴식 1행, 휴식은 휴식 요약 판정과 채점 구간 덮임을 같이 둠)):
+- 실행 (결과는 `reports/signal_quality/`의 `<P>_<날짜>_창품질.csv`(창 1행), `구간품질.csv`(기준선·휴식 1행, 휴식은 휴식 요약 판정과 채점 구간 덮임을 같이 둠)). 유효 박동 비율 열은 `ibi_valid_ratio`·`ppg_valid_ratio`(구간 전체), `recovery_ibi_valid_ratio`·`score_ppg_valid_ratio`(휴식의 채점 구간)이고, 문서에 옮길 때는 열 이름과 집계 방식(예: 참가자별 평균)을 같이 적는다. 11-18 계획표에 넣었던 "P4 유효 IBI 38%"는 30초 창 값의 중앙값이라 아무도 재현하지 못했다:
 
   ```powershell
   .\.venv\Scripts\python signal_quality.py data/2026-11-12 data/2026-11-13 data/2026-11-16

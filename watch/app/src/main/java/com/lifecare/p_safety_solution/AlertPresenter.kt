@@ -46,6 +46,12 @@ object AlertPresenter {
     const val EXTRA_TEXT = "text"
     const val EXTRA_REASON = "reason"
     const val EXTRA_DEADLINE_ELAPSED = "deadlineElapsed"
+
+    // HALO 시안 관리자 화면용 선택 값. 폰이 아직 보내지 않으면 기본값(0·없음·거짓)으로 그린다.
+    // repeat: 미확인 다시 알림 회차(14단계 푸시의 repeat), zone: 작업자 구역 이름, hasLocation: SOS에 위치가 붙었는지.
+    const val EXTRA_REPEAT = "repeat"
+    const val EXTRA_ZONE = "zone"
+    const val EXTRA_HAS_LOCATION = "hasLocation"
     const val ACTION_DISMISS = "com.lifecare.p_safety_solution.ALERT_DISMISS"
 
     // 닫기 방송에 싣는 끝난 까닭(11단계). 폰 `CancelRules.DismissResult`와 값이 같아야 한다.
@@ -89,6 +95,9 @@ object AlertPresenter {
             .putExtra(EXTRA_TEXT, text)
             .putExtra(EXTRA_REASON, reason)
             .putExtra(EXTRA_DEADLINE_ELAPSED, deadline)
+            .putExtra(EXTRA_REPEAT, json.optInt("repeat", 0))
+            .putExtra(EXTRA_ZONE, json.optString("zone", ""))
+            .putExtra(EXTRA_HAS_LOCATION, json.optBoolean("hasLocation", false))
         val pending = PendingIntent.getActivity(
             app, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -111,7 +120,7 @@ object AlertPresenter {
         val canFullScreen = Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()
         val notification = Notification.Builder(app, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("SAFE SHIFT")
+            .setContentTitle("HALO")
             .setContentText(text)
             .setCategory(Notification.CATEGORY_ALARM)
             .setContentIntent(pending)
@@ -165,7 +174,7 @@ object AlertPresenter {
 
     /** 알림 채널을 만든다(이미 있으면 그대로). 채널 진동은 끄고 [vibrate]로 직접 울린다. */
     private fun ensureChannel(manager: NotificationManager) {
-        val channel = NotificationChannel(CHANNEL_ID, "SAFE SHIFT 알림", NotificationManager.IMPORTANCE_HIGH).apply {
+        val channel = NotificationChannel(CHANNEL_ID, "HALO 알림", NotificationManager.IMPORTANCE_HIGH).apply {
             enableVibration(false)
             setSound(null, null)
         }

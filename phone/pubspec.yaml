@@ -63,6 +63,8 @@ flutter:
   # 수집 동의서 본문. 팀이 문구를 고치기 쉽도록 코드가 아니라 파일로 둔다(5단계).
   assets:
     - assets/consent/
+    # 앱 로고(HALO). 로그인 화면 제목 옆에 쓴다.
+    - assets/brand/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

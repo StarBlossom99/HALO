@@ -11,6 +11,11 @@
   <P>_<날짜>_창품질.csv   창 하나 = 1행 (kind, no 로 구간 구분)
   구간품질.csv            구간 하나 = 1행. 휴식은 recovery_events 의 판정·보류 이유·유효 IBI 와 채점 구간 덮임 비율을 같이 둔다
                           (score_cover_ibi_fixed60 = 지금처럼 1분 칸 통째로 볼 때, score_cover_ibi = 슬라이딩, score_cover_ppg = PPG 창)
+    유효 박동 비율 열 (문서에 숫자를 옮길 때는 열 이름과 '참가자별 평균' 같은 집계 방식을 같이 적는다, 11-19)
+      ibi_valid_ratio        구간 전체 삼성 IBI 박동 중 유효(status 0·300~2000ms·직전 대비 ±20%) 비율
+      ppg_valid_ratio        구간 전체 PPG 박동(간격이 있는 박동, 조각 첫 박동 제외) 중 유효(300~2000ms·±20%) 비율
+      recovery_ibi_valid_ratio  휴식만: 채점 구간(회복 시작 ~ +5분 10초) 삼성 유효 IBI 비율 = 휴식 요약 값, 70% 미만이면 보류
+      score_ppg_valid_ratio  휴식만: 같은 채점 구간의 PPG 유효 박동 비율
 
 실행 (Analysis 폴더에서):
   .\\.venv\\Scripts\\python signal_quality.py data/2026-11-12 data/2026-11-13 data/2026-11-16
@@ -36,8 +41,21 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
 INTERVAL_COLUMNS = ["participant", "date", "kind", "no", "start", "end", "seconds", *SUMMARY_COLUMNS,
-                    "verdict", "hold_reason", "recovery_ibi_valid_ratio", "score_start", "score_s",
+                    "ibi_valid_ratio", "ppg_valid_ratio",
+                    "verdict", "hold_reason", "recovery_ibi_valid_ratio", "score_ppg_valid_ratio", "score_start", "score_s",
                     "score_cover_ppg", "score_cover_ibi", "score_cover_ibi_fixed60"]
+
+
+def ibi_valid_ratio(beats, a, b) -> float:
+    """[a, b) 삼성 IBI 박동 중 유효 비율 (박동이 없으면 NaN)."""
+    w = beats[(beats["t"] >= a) & (beats["t"] < b)]
+    return float(w["valid"].mean()) if len(w) else float("nan")
+
+
+def ppg_valid_ratio(ppg, a, b) -> float:
+    """[a, b) PPG 박동 중 간격이 있는 박동(조각 첫 박동 제외)의 유효 비율 (없으면 NaN)."""
+    w = ppg[(ppg["t"] >= a) & (ppg["t"] < b) & ppg["ppi"].notna()]
+    return float(w["valid"].astype(bool).mean()) if len(w) else float("nan")
 
 
 def _pct(v) -> str:
@@ -56,7 +74,8 @@ def day_quality(rows, intervals, rests, ev, sig, qs: QualitySettings):
         ppg = detect_beats(ppg_samples(rows, a, b))
         qm = quality_map(rows, a, b, sig.beats, sig.hr, qs, ppg_beats=ppg)
         item = {"kind": kind, "no": no, "start": a, "end": b, "seconds": (b - a) / pd.Timedelta(seconds=1),
-                **summarize(qm, a, b, sig.beats, qs)}
+                **summarize(qm, a, b, sig.beats, qs),
+                "ibi_valid_ratio": ibi_valid_ratio(sig.beats, a, b), "ppg_valid_ratio": ppg_valid_ratio(ppg, a, b)}
         if kind == "REST" and len(ev) >= no:
             e = ev.iloc[no - 1]
             item.update(verdict=e["verdict"], hold_reason=e["hold_reason"],
@@ -67,6 +86,7 @@ def day_quality(rows, intervals, rests, ev, sig, qs: QualitySettings):
                 sq = quality_map(rows, sa, sb, sig.beats, sig.hr, qs, ppg_beats=ppg)
                 s = summarize(sq, sa, sb, sig.beats, qs)
                 item.update(score_start=sa, score_s=float(e["scored_s"]), score_cover_ppg=s["cover_ppg"],
+                            score_ppg_valid_ratio=ppg_valid_ratio(ppg, sa, sb),
                             score_cover_ibi=s["cover_ibi"], score_cover_ibi_fixed60=s["cover_ibi_fixed60"])
         items.append(item)
         if not qm.empty:

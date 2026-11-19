@@ -179,6 +179,9 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
     private var lastSentCharging: Boolean? = null
     private var batteryReceiverRegistered = false
 
+    // HALO 시안 기기 안내(배터리 부족·폰 연결 끊김). 근무 중일 때만 띄운다.
+    private var noticeWatcher: DeviceNoticeWatcher? = null
+
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             guarded("battery") { relayBattery(intent, force = false) }
@@ -203,6 +206,7 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         if (level < 0 || scale <= 0) return
         val percent = (level * 100) / scale
         val charging = isCharging(intent)
+        guarded("battery notice") { noticeWatcher?.onBattery(percent, charging) }
         if (!force && percent == lastSentBatteryPercent && charging == lastSentCharging) return
         lastSentBatteryPercent = percent
         lastSentCharging = charging
@@ -559,6 +563,8 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
             WatchLifecycleLog.log(applicationContext, "DAY_PLAN_BAD")
             return
         }
+        // 폰이 보낸 시간표이므로 기기 안내가 믿어도 된다(재부팅 뒤 이어 돌던 시간표를 폰이 다시 보낸 경우 포함).
+        noticeWatcher?.onPlanFromPhone()
         if (plan.id == dayPlan?.id) {
             WatchLifecycleLog.log(applicationContext, "DAY_PLAN_SAME ${plan.id}")
             return
@@ -707,14 +713,19 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
             handler.postDelayed(measureRunnable, measureOffMs())
         }
         // 10단계: 저장된 하루 시간표가 있으면 지금 구간부터 이어서 돈다(재부팅·서비스 재시작).
-        getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_DAY_PLAN, null)
+        // 이어 도는 시간표는 기기 안내가 폰 확인 전까지 믿지 않는다(아래 noticeWatcher, PR #102 리뷰 2번).
+        val resumedPlan = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_DAY_PLAN, null)
             ?.let { WatchDayPlan.parse(it) }
             ?.let {
                 WatchLifecycleLog.log(app, "DAY_PLAN_RESUME ${it.id}")
                 startDayPlan(it)
-            }
+            } != null
         handler.post(maintenanceRunnable)
         handler.postDelayed(watchdogRunnable, WATCHDOG_INTERVAL_MS)
+        noticeWatcher = DeviceNoticeWatcher(app, handler) { dayPlan }.also {
+            if (resumedPlan) it.onPlanResumed()
+            it.start()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -757,6 +768,8 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         }
         handler.removeCallbacks(maintenanceRunnable)
         handler.removeCallbacks(watchdogRunnable)
+        noticeWatcher?.stop()
+        noticeWatcher = null
         if (batteryReceiverRegistered) {
             try {
                 unregisterReceiver(batteryReceiver)
