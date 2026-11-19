@@ -470,6 +470,8 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
     private fun startSchedule(json: String, steps: List<Step>) {
         scheduleJson = json
         schedule = steps
+        // 홈 '근무 전' 판단용: 센서를 켜는 단계가 있으면 근무 중 일정이다(근무 종료 때 오는 일정은 센서 없음).
+        scheduleCollecting = steps.any { it.sensors.isNotEmpty() }
         stepIndex = 0
         // Optional {"edaDuty": {"onMs", "periodMs"}} (0.1.9+); absent = EDA continuous.
         val duty = runCatching { JSONObject(json).optJSONObject("edaDuty") }.getOrNull()
@@ -832,10 +834,13 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
      * (see [ppgFlushRunnable]), so this is one message per tick. Runs on an SDK callback thread,
      * hence [guarded]. */
     override fun onHrDeviceBatch(samples: List<SamsungHealthSensorManager.HrDeviceSample>) {
+        // 워치 '내 몸의 신호' 화면용 최신값(폰으로 보내는 것과 별개).
+        guarded("hr signals") { WatchSignals.onHr(samples) }
         guarded("hr relay") { relay.sendHrDeviceBatch(samples) }
     }
 
     override fun onSkinTemperatureBatch(samples: List<SamsungHealthSensorManager.SkinTemperatureSample>) {
+        guarded("temperature signals") { WatchSignals.onSkinTemperature(samples) }
         buffer(temperatureBuffer, samples)
     }
 
@@ -847,6 +852,7 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
      * trigger a 10s ANR ("Input dispatching timed out"). Buffering collapses the whole burst into
      * one message per [FLUSH_INTERVAL_MS], same as the other high-frequency streams. */
     override fun onSpo2Batch(samples: List<SamsungHealthSensorManager.Spo2Sample>) {
+        guarded("spo2 signals") { WatchSignals.onSpo2(samples) }
         // 10-5: 하루 시간표의 SpO2 시도 결과를 센다(값은 남기지 않음).
         spo2Attempt?.let { attempt ->
             attempt.samples += samples.size
@@ -901,13 +907,33 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         var activeDayPlan: WatchDayPlan? = null
             private set
 
+        /** 지금 도는 반복 일정에 센서를 켜는 단계가 있는지(근무 중 운영 일정이면 참, 근무 종료 뒤 센서 없는 일정·일정 없음이면 거짓). */
+        @Volatile
+        @JvmStatic
+        var scheduleCollecting = false
+            private set
+
         /**
-         * 홈의 '근무 전' 알약을 띄울 때인지: 측정 서비스가 돌고 있고, 하루 시간표가 없거나(근무 시작 전·근무 종료 뒤)
-         * 첫 구간 전이거나 '끝' 구간이면 참. 점심은 근무 중으로 본다.
+         * 기기 안내([DeviceNoticeWatcher])가 지금 하루 시간표를 믿는지. 재부팅 뒤 이어 도는 옛 시간표는 폰 확인 전까지 거짓이다.
+         * 홈 '근무 전'도 같은 기준을 쓴다(PR #114 리뷰 3번).
+         */
+        @Volatile
+        @JvmStatic
+        var dayPlanTrusted = true
+            internal set
+
+        /**
+         * 홈의 '근무 전' 알약을 띄울 때인지. 측정 서비스가 돌고 있을 때만 참이 될 수 있다.
+         * - 하루 시간표가 없으면 반복 일정으로 본다. 센서가 켜진 운영 일정(105초/15초)이면 근무 중이다. 폰은 워치가 하루 시간표를
+         *   아는지 확인하기 전(근무 시작 직후 약 1분)이나 하루 시간표 전송이 실패하면 운영 일정을 보내기 때문이다(PR #114 리뷰 1번).
+         *   센서 없는 일정(근무 종료)이나 일정이 없으면 근무 전이다.
+         * - 하루 시간표가 있어도 기기 안내가 아직 믿지 않는 옛 시간표면(재부팅 뒤 폰 확인 전, #89) 근무 전으로 본다.
+         * - 그 밖에는 첫 구간 전이거나 '끝' 구간이면 근무 전. 점심은 근무 중으로 본다.
          */
         fun isOffDuty(now: Long = System.currentTimeMillis()): Boolean {
             if (!isRunning) return false
-            val plan = activeDayPlan ?: return true
+            val plan = activeDayPlan ?: return !scheduleCollecting
+            if (!dayPlanTrusted) return true
             val index = plan.indexAt(now)
             return index < 0 || plan.segments[index].name == "end"
         }

@@ -10,11 +10,13 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.View
+import android.widget.FrameLayout
 import com.google.android.gms.wearable.Wearable
 
 /**
- * 워치 앱 첫 화면(HALO 시안 홈). 작업자는 홈 · (내 몸의 신호) · (SOS), 관리자는 홈 · (알림 목록)을 좌우로 넘긴다.
- * 괄호 쪽은 [HaloFeatures]에서 켠 것만 보인다(지금은 홈 하나).
+ * 워치 앱 첫 화면(HALO 시안 홈). 작업자는 홈 · 내 몸의 신호 · (SOS), 관리자는 홈 · (알림 목록)을 좌우로 넘긴다.
+ * 괄호 쪽은 [HaloFeatures]에서 켠 것만 보인다(지금 작업자는 홈 · 내 몸의 신호, 관리자는 홈 하나).
+ * 내 몸의 신호는 워치 자기 측정값([WatchSignals])을 화면이 보이는 동안 [REFRESH_MS]마다 다시 그린다.
  *
  * - 홈 알약: 폰 연결(근처에 있는 폰이 있는지)과 워치 배터리. 화면이 보이는 동안 [REFRESH_MS]마다 다시 본다.
  * - 측정(폰 연동)을 켜지 않은 워치는 홈 대신 워치 연동 화면(추가 시안 W00)을 보이고, '연동 시작'을 누르면 권한을 받아
@@ -29,6 +31,8 @@ class MainActivity : Activity() {
     private lateinit var screens: HaloScreens
     private lateinit var pager: HaloPager
     private lateinit var home: HomeView
+    // 내 몸의 신호 쪽을 담는 틀(값이 바뀌면 안의 화면만 바꾼다). 꺼져 있거나 관리자면 null.
+    private var signalsPage: FrameLayout? = null
     private val handler = Handler(Looper.getMainLooper())
 
     // 마지막으로 확인한 폰 연결. 처음에는 모름(null).
@@ -36,6 +40,8 @@ class MainActivity : Activity() {
     private var battery: Int? = null
     private var charging = false
     private var manager = false
+    // 측정(폰 연동)이 켜져 있는지. 관리자는 측정을 켜지 않으므로 늘 참으로 본다.
+    private var paired = true
 
     // 배터리가 바뀌면 알약을 다시 그린다.
     private val batteryReceiver = object : BroadcastReceiver() {
@@ -77,11 +83,13 @@ class MainActivity : Activity() {
         super.onPause()
     }
 
-    /** 역할에 맞춰 쪽을 다시 만든다. 역할은 폰이 보내므로 화면을 다시 볼 때마다 확인한다. */
+    /** 역할과 연동 여부에 맞춰 쪽을 다시 만든다. 역할은 폰이 보내고 연동은 설정에서 바뀌므로 화면을 다시 볼 때마다 확인한다. */
     private fun buildPages() {
         val wasManager = manager
+        val wasPaired = paired
         manager = WatchRole.isManager(this)
-        if (::home.isInitialized && wasManager == manager) return
+        paired = manager || TrackingPrefs.isEnabled(this)
+        if (::home.isInitialized && wasManager == manager && wasPaired == paired) return
         home = HomeView(kit, manager) { startMeasuring() }.apply {
             isLongClickable = true
             setOnLongClickListener {
@@ -90,8 +98,11 @@ class MainActivity : Activity() {
             }
         }
         val pages = mutableListOf<View>(home)
-        if (!manager) {
-            if (HaloFeatures.SIGNALS_PAGE) pages += screens.signals(SignalValues(null, null, null, null, null))
+        signalsPage = null
+        if (!paired) {
+            // 연동 전: 연동 화면(홈이 그림) 한 쪽만. 신호·SOS 쪽은 연동 뒤에 붙는다.
+        } else if (!manager) {
+            if (HaloFeatures.SIGNALS_PAGE) pages += FrameLayout(this).also { signalsPage = it }
             if (HaloFeatures.WATCH_SOS) pages += SosHoldView(kit) { /* 워치 → 폰 SOS 경로를 붙일 때 여기서 보낸다. */ }
         } else if (HaloFeatures.MANAGER_LIST) {
             pages += screens.managerList(0, emptyList())
@@ -104,6 +115,7 @@ class MainActivity : Activity() {
     private fun updateDots(index: Int) {
         val count = pager.childCount
         home.setDots(count, index)
+        renderSignals()
         (0 until count).map { pager.getChildAt(it) }.filterIsInstance<SosHoldView>().forEach { it.setDots(count, index) }
     }
 
@@ -130,8 +142,18 @@ class MainActivity : Activity() {
             }
     }
 
+    /** 내 몸의 신호 쪽을 최신 워치 값으로 다시 그리고, 그 쪽의 쪽 표시 점을 붙인다. */
+    private fun renderSignals() {
+        val page = signalsPage ?: return
+        val view = screens.signals(WatchSignals.current()) as FrameLayout
+        val index = (0 until pager.childCount).indexOfFirst { pager.getChildAt(it) === page }
+        view.addView(kit.pageDots(pager.childCount, index))
+        page.replaceWith(view)
+    }
+
     private fun render() {
         if (!::home.isInitialized) return
+        renderSignals()
         home.render(
             HomeState(
                 phoneConnected = phoneConnected,

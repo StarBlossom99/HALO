@@ -89,6 +89,28 @@ class HomeView(private val kit: HaloKit, private val manager: Boolean, private v
         addView(pairView, LayoutParams(-1, -1))
     }
 
+    // 길게 누르기(설정 열기)를 끌기와 구분하려고 누른 자리를 기억한다.
+    private var touchDownX = 0f
+    private var touchDownY = 0f
+
+    /**
+     * 손가락이 slop 넘게 움직이면 길게 누르기를 취소한다. 쪽이 하나뿐이면(연동 화면 등) 쪽 넘기기가 터치를 가로채지 않아,
+     * 천천히 옆으로 끄는 동작이 길게 누르기로 잡혀 설정이 열렸다(2026-11-19 실기기).
+     */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                touchDownX = ev.x
+                touchDownY = ev.y
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+                if (kotlin.math.abs(ev.x - touchDownX) > slop || kotlin.math.abs(ev.y - touchDownY) > slop) cancelLongPress()
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
     /** 쪽 표시 점을 붙인다. 쪽이 하나면 아무것도 그리지 않는다. */
     fun setDots(count: Int, index: Int) {
         findViewWithTag<View>(DOTS_TAG)?.let { removeView(it) }
