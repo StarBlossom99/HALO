@@ -460,6 +460,8 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
     private fun setSchedule(json: String) {
         // 폰은 근무 종료 때 센서 없는 일정을 이 경로로 보낸다. 하루 시간표가 돌고 있으면 끝낸다(10단계).
         clearDayPlan("set_schedule")
+        // 센서 없는 일정(근무 종료)이면 '내 몸의 신호'에 지난 근무 값이 남지 않게 비운다(PR #114 리뷰).
+        parseSchedule(json)?.let { steps -> if (steps.none { it.sensors.isNotEmpty() }) WatchSignals.clear() }
         if (json == scheduleJson) return
         val steps = parseSchedule(json) ?: return
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_SCHEDULE, json).apply()
