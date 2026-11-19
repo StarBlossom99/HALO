@@ -184,7 +184,10 @@ def main(argv: list[str] | None = None) -> int:
                 print("  IF 주의 (작업 중 움직임에 비해 심박이 높음, 알림 없음): "
                       + ", ".join(f"{c:%H:%M}" for c in cautions) + " → 다음 휴식 회복 규칙 기준 "
                       + f"{bst.caution_rule_drop:.0%}")
-            ev = judge_personal(mark_next_rest(ev, cautions), bl_today, st, bst)
+            # 점심 경계: 시간표면 점심 시작, 라벨이면 칸을 나누는 label_lunch_at (점심 전 주의는 오전 휴식에만)
+            lunch_at = (info["lunch_start"] if args.shift_start and pd.notna(info["lunch_start"])
+                        else pd.Timestamp(f"{date} {st.label_lunch_at}"))
+            ev = judge_personal(mark_next_rest(ev, cautions, lunch_at), bl_today, st, bst)
         info.update({f"n_{v}": int((ev["verdict"] == v).sum()) if len(ev) else 0 for v in VERDICTS})
         days.append({"participant": key, "date": date, **info})
 
