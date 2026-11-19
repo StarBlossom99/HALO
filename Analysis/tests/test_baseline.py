@@ -607,3 +607,93 @@ def test_cli_uses_fallback_baseline_from_previous_day(tmp_path):
     assert d1["verdict"][0] == "학습 중" and int(d1["learning_count"][0]) == 1   # 판정은 기록, 학습에는 안 셈
     days_csv = pd.read_csv(out / "근무일.csv")
     assert pd.isna(days_csv["baseline_hr"].iloc[1])   # 근무일 정보에는 그날 잰 값만
+
+
+# ---------------------------------------------------------------- 시험 세트 (11-19 결정: 판정은 하되 학습에서 뺌)
+
+def _cli_with(tmp_path, extra: str):
+    from recovery_events import main
+    (tmp_path / "in").mkdir()
+    make_csv(tmp_path / "in" / "d0.csv", day="2026-11-10", starts=("09:00:00", "10:30:00"))
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"reports_dir: {tmp_path / 'r'}\nparticipants:\n  P9: [\"abcd1234\"]\n{extra}", encoding="utf-8")
+    out = tmp_path / "o"
+    assert main([str(tmp_path / "in"), "--config", str(cfg), "--out", str(out), "--no-iforest"]) == 0
+    return pd.read_csv(next(out.glob("*_휴식요약.csv")), keep_default_na=False)
+
+
+def test_cli_test_set_by_override_id_not_learned(tmp_path, capsys):
+    # 오전 세트 뒤의 가벼운 부하 세트(ID 를 P9_L2_1 로 지정, 일차 L2 는 skip_days) → 판정은 기록, 학습 셈에 안 들어감
+    ev = _cli_with(tmp_path, "days:\n  \"2026-11-10\": D5\nexcel:\n  skip_days: [D0, L1, L2]\n"
+                             "set_overrides:\n  - \"P9 2026-11-10 10:30 P9_L2_1\"\n")
+    assert list(ev["test_set"]) == ["", "P9_L2_1"]
+    assert list(ev["learning_count"]) == [1, 1] and list(ev["verdict"]) == [LEARNING, LEARNING]
+    assert "시험 세트(P9_L2_1)" in ev["notes"][1] and pd.notna(ev["frac_1min"][1])   # 지표는 그대로
+    assert "시험 세트 ['P9_L2_1']" in capsys.readouterr().out
+
+
+def test_cli_test_set_by_pilot_day(tmp_path):
+    # 그날 일차가 skip_days(시범)면 그날 세트 모두
+    ev = _cli_with(tmp_path, "days:\n  \"2026-11-10\": T1\nexcel:\n  skip_days: [D0, T1]\n")
+    assert list(ev["test_set"]) == ["T1", "T1"] and list(ev["learning_count"]) == [0, 0]
+
+
+def test_cli_no_test_set_for_normal_day(tmp_path):
+    ev = _cli_with(tmp_path, "days:\n  \"2026-11-10\": D5\n")
+    assert list(ev["test_set"]) == ["", ""] and list(ev["learning_count"]) == [1, 2]
+
+
+def test_test_set_rests_excluded_from_training():
+    d = days(4)
+    rows = [rest(x) for x in d] + [rest(d[0], test_set="P1_L2_1", frac_1min=0.3)]
+    tr, why = training_rests(history(rows), d)
+    assert len(tr) == 4 and why == {"시험 세트 (시범·가벼운 부하 L1·L2)": 1}
+
+
+# ---------------------------------------------------------------- PR #106 리뷰: 시험 세트와 추세·IF
+
+def test_test_set_not_in_trend_sequence():
+    bl = _flat()   # 기대 frac_1min 0.6
+    vals = [(0.60, ""), (0.56, "P1_L2_1"), (0.50, "")]
+    out = judge_personal(pd.DataFrame([rest("2026-11-02", AM, frac_1min=v, test_set=t) for v, t in vals]),
+                         bl, RecoverySettings())
+    assert list(out["verdict"]) == [NORMAL, NORMAL, NORMAL]   # 표준 판정 휴식 2번뿐 → 추세 안 봄
+    assert "시험 세트라 추세 규칙에 안 넣음" in out["notes"][1]
+    plain = judge_personal(pd.DataFrame([rest("2026-11-02", AM, frac_1min=v) for v, _ in vals]), bl, RecoverySettings())
+    assert plain["triggers"].iloc[-1] == "추세"   # 시험 세트가 아니면 걸림
+
+
+def test_caution_skips_test_set_to_next_standard_rest():
+    bl = _flat()
+    ev = pd.DataFrame([rest("2026-11-02", AM, frac_1min=0.51, test_set="P1_L2_1", if_caution="09:05"),
+                       rest("2026-11-02", AM, frac_1min=0.51)])
+    out = judge_personal(ev, bl, RecoverySettings())
+    assert list(out["verdict"]) == [NORMAL, CANDIDATE]   # 시험 세트는 20% 그대로, 다음 표준 휴식이 10%
+    assert "시험 세트라 다음 휴식으로 넘김" in out["notes"][0]
+    assert out["if_caution"][1] == "09:05" and "회복 규칙 기준 10%" in out["notes"][1]
+
+
+def test_mark_test_minutes():
+    from window_features import mark_test_minutes
+    w = pd.DataFrame({"minute": pd.date_range("2026-11-19 10:00", periods=6, freq="min")})
+    spans = [(pd.Timestamp("2026-11-19 10:01:30"), pd.Timestamp("2026-11-19 10:03:00"), None, "P1_L2_1")]
+    assert list(mark_test_minutes(w, spans, False)) == [False, True, True, False, False, False]
+    assert mark_test_minutes(w, [], True).all()
+
+
+def test_test_set_minutes_excluded_from_iforest():
+    d = days(4)
+    rng = np.random.default_rng(0)
+    m = pd.DataFrame({"date": np.repeat(d, 15), "segment": WORK, "slot": AM, "usable": True, "grade": 0,
+                      "hr_mean": 90 + rng.normal(0, 3, 60), "acc_log": 3.0, "day_baseline_hr": 70.0,
+                      "test_set_minute": np.repeat([True, False, False, False], 15)})
+    bl = learn_baseline(history([rest(x) for x in d]), d, minutes=m,
+                        settings=BaselineSettings(min_rests=4, if_min_minutes=30))
+    assert bl.if_minutes[0] == 45   # 시험 날 15분은 뺌
+
+
+def test_override_id_day_takes_priority_over_pilot_day(tmp_path):
+    # 시범 날(T1)이라도 표준 일차 ID 를 준 세트는 표준 세트 (ID 의 일차가 우선)
+    ev = _cli_with(tmp_path, "days:\n  \"2026-11-10\": T1\nexcel:\n  skip_days: [D0, T1]\n"
+                             "set_overrides:\n  - \"P9 2026-11-10 10:30 P9_D9_1\"\n")
+    assert list(ev["test_set"]) == ["T1", ""]

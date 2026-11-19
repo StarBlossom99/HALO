@@ -63,6 +63,10 @@
   rest_active_ratio        휴식 전체 10초 칸 중 '활동'(SD ≥ accel.grade_edges 뒤 값, 1분 요약 등급 2) 비율.
                            조용히 쉰 휴식과 돌아다닌 휴식을 가르는 기록용, 판정에 안 씀 (PR #79 리뷰)
   hold_reason, verdict, alerted, notes
+  test_set                 시험 세트이면 그 세트 ID 나 일차 (예: P1_L2_1, T1). 수집 데이터에서 현황판에도 쓰지 않는
+                           일차(config excel.skip_days: 시범·가벼운 부하 L1·L2)다. 판정은 그대로 하지만 학습 기간 셈과
+                           개인 기준선 학습에는 넣지 않는다 (11-19 결정: 표준 부하가 아닌 시험 세트가 기준선을 흔들지 않게).
+                           부르는 쪽(recovery_events.py)이 채운다. 제품에는 없다
   judgeable                판정 가능한 휴식인지 (위 순서 1~6에 걸리지 않고 판정 지표를 하나 이상 구함). 학습 기간 셈과 직업군
                            기준값 세트 고르기에 쓴다. 기준값이 없어 verdict 를 비운 휴식도 True
   learning_count           이 휴식까지 쌓인 판정 가능한 휴식 수 (apply_learning)
@@ -97,7 +101,7 @@ COLUMNS = ["rest_no", "slot", "rest_time", "recovery_start", "start_offset_s", "
            "recovery_ibi_valid_ratio", "recovery_ibi_range_ratio", "recovery_rmssd", "rmssd_ratio",
            "half_recovery_s", "half_recovery_over_s", "rest_end_hr", "spo2",
            "score_acc_sd_median", "rest_acc_sd_median", "rest_active_ratio",
-           "hold_reason", "verdict", "alerted", "judgeable", "learning_count", "notes"]
+           "hold_reason", "verdict", "alerted", "test_set", "judgeable", "learning_count", "notes"]
 # if_caution_dropped: 휴식에 적지 못한 IF 주의 'HH:MM(점심 전)' 등 (baseline.place_cautions, 개인 기준선 판정 때만)
 DAY_COLUMNS = ["shift_start", "baseline_hr", "baseline_rmssd", "lunch_start", "rests",
                *[f"n_{v}" for v in VERDICTS], "if_caution_dropped"]
@@ -311,7 +315,7 @@ def recovery_events(rows: pd.DataFrame, rests: list[Rest], intervals: list[Inter
     for no, r in enumerate(rests, 1):
         notes: list[str] = []
         row = {c: np.nan for c in COLUMNS}
-        row.update(rest_no=no, slot=r.slot, rest_time=r.t, recovery_start=pd.NaT, partial=False, baseline_source="",
+        row.update(rest_no=no, slot=r.slot, rest_time=r.t, recovery_start=pd.NaT, partial=False, baseline_source="", test_set="",
                    departure_source="", hold_reason="", verdict="", alerted="", notes="", judgeable=False)
 
         # 휴식 끝 심박·SpO2·휴식 가속도는 판정과 상관없이 남긴다
@@ -450,7 +454,8 @@ def apply_learning(events: pd.DataFrame, done_before: int, settings: RecoverySet
     (바뀐 표, 이 표까지 쌓인 판정 가능한 휴식 수) 를 돌려준다. learning_count 열 = 이 휴식까지 쌓인 수.
     skip_day: 상시 감시 알림(최소 안전선·맥박 신호 소실·SOS)이 난 날 (2026-11-16). 그날 휴식은 세지 않고, 학습 기간 중이면
     '학습 중'으로 기록만 한다 (기준선 학습에서도 뺀다, anomaly/baseline.py training_rests).
-    대체 기준선으로 계산한 휴식(baseline_source 가 '근무 시작'이 아님)도 같은 방식으로 세지 않는다."""
+    대체 기준선으로 계산한 휴식(baseline_source 가 '근무 시작'이 아님)과 시험 세트(test_set, 수집 데이터만)도
+    같은 방식으로 세지 않는다."""
     st = settings or RecoverySettings()
     ev = events.copy()
     n = done_before
@@ -460,11 +465,12 @@ def apply_learning(events: pd.DataFrame, done_before: int, settings: RecoverySet
             continue
         substitute = "baseline_source" in ev and ev.at[i, "baseline_source"] not in ("근무 시작", "", None) \
             and not pd.isna(ev.at[i, "baseline_source"])
-        if skip_day or substitute:
+        test = "test_set" in ev and isinstance(ev.at[i, "test_set"], str) and ev.at[i, "test_set"] != ""
+        if skip_day or substitute or test:
             ev.at[i, "learning_count"] = n
             if n < st.learning_rests:
                 ev.at[i, "verdict"], ev.at[i, "alerted"] = LEARNING, ALERT_NONE
-                why = "상시 감시 알림이 난 날" if skip_day else "대체 기준선"
+                why = "상시 감시 알림이 난 날" if skip_day else ("대체 기준선" if substitute else f"시험 세트({ev.at[i, 'test_set']})")
                 note = f"학습 {n}/{st.learning_rests} ({why}이라 안 셈, 알림 없음)"
                 ev.at[i, "notes"] = note if not ev.at[i, "notes"] else f"{note}; {ev.at[i, 'notes']}"
             continue
