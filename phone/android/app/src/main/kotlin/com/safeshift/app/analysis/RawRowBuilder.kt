@@ -82,7 +82,7 @@ class RawRowBuilder(private val zone: TimeZone = TimeZone.getDefault()) {
     }
 
     companion object {
-        /** CSV 내보내기의 숫자 글자: 정수 값은 `.0` 없이, 없으면 null. IBI 목록을 CSV 와 같은 모양으로 잇는 데 쓴다. */
+        /** CSV 숫자 글자: 정수 값은 `.0` 없이, 없으면 null. CSV 내보내기(CsvExport)도 이 함수를 쓰고, IBI 목록을 CSV 와 같은 모양으로 잇는 데 쓴다. */
         fun numberText(value: Double?): String? {
             if (value == null) return null
             val whole = value.toLong()

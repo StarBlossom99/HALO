@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import com.safeshift.app.analysis.RawRowBuilder
 import java.io.BufferedWriter
 import java.io.IOException
 import java.io.OutputStreamWriter
@@ -288,12 +289,8 @@ object CsvExport {
         }
     }
 
-    /** 실수 칸을 글자로 쓴다. 정수 값은 `.0` 없이 쓴다. 값이 없으면 null이다. */
-    internal fun numberText(value: Double?): String? {
-        if (value == null) return null
-        val whole = value.toLong()
-        return if (whole.toDouble() == value) whole.toString() else value.toString()
-    }
+    /** 실수 칸을 글자로 쓴다. 정수 값은 `.0` 없이 쓴다. 값이 없으면 null이다. 분석기 입력과 같은 규칙이라 한 곳([RawRowBuilder.numberText])에 둔다. */
+    internal fun numberText(value: Double?): String? = RawRowBuilder.numberText(value)
 
     private fun Cursor.doubleOrNull(index: Int): Double? = if (isNull(index)) null else getDouble(index)
 
