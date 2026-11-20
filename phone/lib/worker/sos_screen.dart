@@ -101,7 +101,8 @@ class _SosDockState extends State<SosDock> with SingleTickerProviderStateMixin {
       return;
     }
     if (_hold.status == AnimationStatus.completed || _sending) return;
-    final barelyTouched = _hold.value < 0.05;
+    // 0.5초도 안 누르고 뗐으면 길게 누르라고 알린다. 비율(0.05)로 두면 1.5초에서 75ms라 거의 뜨지 않았다(PR #127 리뷰).
+    final barelyTouched = _hold.value * sosHoldDuration.inMilliseconds < 500;
     _hold.reverse();
     if (barelyTouched) ssToast(context, 'SOS 버튼을 1.5초 동안 길게 눌러 주세요');
   }

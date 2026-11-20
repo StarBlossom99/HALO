@@ -9,6 +9,7 @@ import android.os.BatteryManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.app.Application
 import android.view.View
 import android.widget.FrameLayout
 import com.google.android.gms.wearable.Wearable
@@ -17,7 +18,9 @@ import com.google.android.gms.wearable.Wearable
  * 워치 앱 첫 화면(HALO 시안 홈). 작업자는 (SOS) · 홈 · 내 몸의 신호, 관리자는 홈 · (알림 목록)을 좌우로 넘긴다.
  * 괄호 쪽은 [HaloFeatures]에서 켠 것만 보인다(지금 작업자는 홈 · 내 몸의 신호, 관리자는 홈 하나).
  * 작업자 SOS는 맨 앞 쪽이다(2026-11-20 앱 파트 결정): 홈 버튼 두 번으로 앱을 열면 바로 SOS가 보이게 하려는 것이다.
- * 앱 밖(워치 화면·다른 앱)에 나갔다 돌아오면 SOS 쪽으로 되돌린다. 앱 안 화면(설정·미리보기)에서 돌아올 때는 그대로 둔다.
+ * 앱 밖(홈 버튼·다른 앱·화면 꺼짐)에 나갔다 돌아오면 SOS 쪽으로 되돌린다. 이 앱의 다른 화면(설정·미리보기·알림)이
+ * 위에 떴다 닫힐 때는 그대로 둔다([onStop]에서 그 화면 수로 가른다). 화면이 다시 보인 직후 잠깐은 SOS 원 탭을
+ * 세지 않는다([SosHoldView.ignoreTapsFor], 길게 누르기는 받음). PR #127 리뷰 반영.
  * 내 몸의 신호는 워치 자기 측정값([WatchSignals])을 화면이 보이는 동안 [REFRESH_MS]마다 다시 그린다.
  *
  * - 홈 알약: 폰 연결(근처에 있는 폰이 있는지)과 워치 배터리. 화면이 보이는 동안 [REFRESH_MS]마다 다시 본다.
@@ -37,10 +40,29 @@ class MainActivity : Activity() {
     // 내 몸의 신호 쪽을 담는 틀(값이 바뀌면 안의 화면만 바꾼다). 꺼져 있거나 관리자면 null.
     private var signalsPage: FrameLayout? = null
     private val handler = Handler(Looper.getMainLooper())
-    // 앱 안 화면(설정·미리보기)을 여는 중인지. 그 화면 때문에 멈춘 것은 앱 밖으로 나간 것으로 보지 않는다.
-    private var openingOwnScreen = false
-    // 앱 밖에 나갔다 돌아왔는지. 돌아오면 SOS 쪽으로 되돌린다.
+    // 앱 밖에 나갔다 돌아왔는지(홈 버튼·다른 앱·화면 꺼짐). 돌아오면 SOS 쪽으로 되돌린다.
+    // 앱 위에 다른 화면이 뜬 것은 여기에 넣지 않는다. 손으로 세우는 표시 대신 시스템이 알려 주는 화면 시작·멈춤만 본다
+    // (PR #127 리뷰 구조 의견). 새 화면을 추가해도 따로 할 일이 없다.
     private var backFromOutside = false
+    // 지금 시작된(보이는) 이 앱의 다른 화면 수. [screenCounter]가 센다.
+    private var otherScreensStarted = 0
+
+    // 이 앱의 다른 화면이 시작·멈출 때마다 [otherScreensStarted]를 고친다.
+    private val screenCounter = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityStarted(activity: Activity) {
+            if (activity !== this@MainActivity) otherScreensStarted++
+        }
+
+        override fun onActivityStopped(activity: Activity) {
+            if (activity !== this@MainActivity) otherScreensStarted = (otherScreensStarted - 1).coerceAtLeast(0)
+        }
+
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+        override fun onActivityResumed(activity: Activity) {}
+        override fun onActivityPaused(activity: Activity) {}
+        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+        override fun onActivityDestroyed(activity: Activity) {}
+    }
 
     // 마지막으로 확인한 폰 연결. 처음에는 모름(null).
     private var phoneConnected: Boolean? = null
@@ -72,6 +94,7 @@ class MainActivity : Activity() {
         screens = HaloScreens(kit)
         pager = HaloPager(this) { index -> updateDots(index) }
         setContentView(pager)
+        application.registerActivityLifecycleCallbacks(screenCounter)
         // 10-4: 사용자가 측정을 켜 둔 채 서비스가 죽어 있으면(프로세스 종료 등) 앱을 여는 것만으로 되살린다.
         SamsungTrackingService.startIfEnabled(this, "activity open")
     }
@@ -84,28 +107,34 @@ class MainActivity : Activity() {
         handler.post(refresh)
         if (backFromOutside) {
             backFromOutside = false
-            showSosPage()
+            showFirstPage()
         }
+        // 화면이 다시 보인 직후 닿은 탭은 SOS로 세지 않는다(알림 화면에서 연달아 누르던 손가락).
+        sosView()?.ignoreTapsFor(TAP_GUARD_MS)
     }
 
     override fun onStop() {
-        // 앱 안 화면을 연 게 아니면(홈 버튼·화면 꺼짐·다른 앱) 다음에 보일 때 SOS 쪽부터 보인다.
-        if (!openingOwnScreen && !isChangingConfigurations) backFromOutside = true
-        openingOwnScreen = false
+        // 앱의 다른 화면(설정·미리보기·알림·기기 안내)이 떠서 멈춘 게 아니면(홈 버튼·다른 앱·화면 꺼짐) 앱 밖으로 나간 것이다.
+        // 새 화면은 이 화면이 멈추기 전에 시작되므로, 이때 다른 화면 수가 0이면 앱 밖이다.
+        // onUserLeaveHint는 앱이 직접 연 화면·서비스가 띄운 알림에서도 불려서 쓰지 않는다(2026-11-20 실기기 확인).
+        if (otherScreensStarted == 0 && !isChangingConfigurations) backFromOutside = true
         super.onStop()
     }
 
-    /** 앱 안 화면을 연다. 돌아왔을 때 보던 쪽을 그대로 두려고 [openingOwnScreen]을 세운다. */
-    private fun openOwnScreen(intent: Intent) {
-        openingOwnScreen = true
-        startActivity(intent)
+    override fun onDestroy() {
+        application.unregisterActivityLifecycleCallbacks(screenCounter)
+        handler.removeCallbacksAndMessages(null)
+        super.onDestroy()
     }
 
-    /** SOS 쪽이 있으면 그 쪽으로 바로 넘긴다(작업자·연동 뒤·[HaloFeatures.WATCH_SOS]일 때만 있음). */
-    private fun showSosPage() {
-        val index = (0 until pager.childCount).firstOrNull { pager.getChildAt(it) is SosHoldView } ?: return
-        pager.goTo(index, animate = false)
-        updateDots(index)
+    private fun sosView(): SosHoldView? =
+        (0 until pager.childCount).map { pager.getChildAt(it) }.filterIsInstance<SosHoldView>().firstOrNull()
+
+    /** 첫 쪽으로 바로 넘긴다. 작업자는 SOS(있을 때), 아니면 홈이다. 이미 그 쪽이면 그대로 둔다. */
+    private fun showFirstPage() {
+        val index = (0 until pager.childCount).firstOrNull { pager.getChildAt(it) is SosHoldView } ?: 0
+        // goTo가 쪽이 바뀔 때 updateDots를 부르므로 여기서 다시 부르지 않는다.
+        if (index != pager.current) pager.goTo(index, animate = false)
     }
 
     override fun onPause() {
@@ -124,7 +153,7 @@ class MainActivity : Activity() {
         home = HomeView(kit, manager) { startMeasuring() }.apply {
             isLongClickable = true
             setOnLongClickListener {
-                openOwnScreen(Intent(this@MainActivity, WatchSettingsActivity::class.java))
+                startActivity(Intent(this@MainActivity, WatchSettingsActivity::class.java))
                 true
             }
         }
@@ -145,10 +174,12 @@ class MainActivity : Activity() {
         if (paired && HaloFeatures.isDebuggable(this)) {
             val names = HaloPreviewActivity.boards(kit, screens).map { it.first }
             pages += HaloPreviewActivity.listView(kit, names) { i ->
-                openOwnScreen(Intent(this, HaloPreviewActivity::class.java).putExtra(HaloPreviewActivity.EXTRA_INDEX, i))
+                startActivity(Intent(this, HaloPreviewActivity::class.java).putExtra(HaloPreviewActivity.EXTRA_INDEX, i))
             }
         }
         pager.setPages(pages)
+        // 쪽 구성이 바뀌면 예전 쪽 번호가 다른 쪽을 가리키므로 첫 쪽(작업자 SOS, 아니면 홈)으로 간다(PR #127 리뷰 4번).
+        showFirstPage()
         updateDots(pager.current)
     }
 
@@ -208,15 +239,13 @@ class MainActivity : Activity() {
 
     /** '연동 시작': 설정 화면을 열어 권한을 받고 측정을 켠다. */
     private fun startMeasuring() {
-        openOwnScreen(Intent(this, WatchSettingsActivity::class.java).putExtra(WatchSettingsActivity.EXTRA_AUTO_START, true))
-    }
-
-    override fun onDestroy() {
-        handler.removeCallbacksAndMessages(null)
-        super.onDestroy()
+        startActivity(Intent(this, WatchSettingsActivity::class.java).putExtra(WatchSettingsActivity.EXTRA_AUTO_START, true))
     }
 
     private companion object {
+        // 화면이 다시 보인 뒤 이 시간 동안은 SOS 원 탭을 세지 않는다(길게 누르기는 받음).
+        private const val TAP_GUARD_MS = 500L
+
         // 폰 연결을 다시 보는 간격.
         const val REFRESH_MS = 10_000L
     }

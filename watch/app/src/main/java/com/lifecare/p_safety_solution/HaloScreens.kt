@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
@@ -473,6 +474,12 @@ class SosHoldView(private val kit: HaloKit, private val onTriggered: () -> Unit)
     private var lastTapUpAt = 0L
     // 마지막으로 보낸 시각(겹쳐 보내기 막기).
     private var firedAt = 0L
+    // 이 시각 전에 닿은 손가락은 탭으로 세지 않는다([ignoreTapsFor]). 길게 누르기는 그대로 받는다.
+    private var tapsAllowedAt = 0L
+    // 지금 누르고 있는 손가락을 탭으로 셀 수 있는지(닿은 순간 [tapsAllowedAt]을 지났는지).
+    private var downCountsAsTap = true
+    // 빨간 원. 누르는 순간 조금 줄여 눌렸다는 것을 바로 보인다.
+    private val circle: View
     private val ring = RingView(context, 174f, 16f, HaloColors.WHITE, HaloColors.SOS_TRACK)
     private val holdLeft = kit.text("", 24f, 800, HaloColors.WHITE)
     private val idle: View
@@ -509,7 +516,7 @@ class SosHoldView(private val kit: HaloKit, private val onTriggered: () -> Unit)
         setBackgroundColor(HaloColors.BLACK)
         // 처음 화면: 지름 272 빨간 원과 그 둘레 8px 옅은 빛(시안 box-shadow).
         // 아래 안내 문구는 임시다(시안 담당의 새 문구 이미지를 받으면 바꾼다).
-        val circle = kit.column(
+        circle = kit.column(
             12f,
             kit.text("도움이 필요할 때", 21f, 700, HaloColors.WHITE),
             kit.text("SOS", 80f, 900, HaloColors.WHITE, spacing = 0.02f, lineHeight = 1f),
@@ -548,6 +555,8 @@ class SosHoldView(private val kit: HaloKit, private val onTriggered: () -> Unit)
     private fun showIdle() {
         handler.removeCallbacks(tick)
         holdShown = false
+        circle.scaleX = 1f
+        circle.scaleY = 1f
         idle.visibility = VISIBLE
         dots.visibility = VISIBLE
         hold.visibility = GONE
@@ -566,13 +575,27 @@ class SosHoldView(private val kit: HaloKit, private val onTriggered: () -> Unit)
     private fun leftText(remainMs: Long): String =
         String.format(Locale.KOREA, "%.1f초 더 누르세요", remainMs.coerceAtLeast(100L) / 1000f)
 
-    // SOS를 보낸다. 방금 보냈으면 무시한다.
-    private fun fire() {
-        val now = SystemClock.elapsedRealtime()
-        if (firedAt != 0L && now - firedAt < FIRE_COOLDOWN_MS) return
-        firedAt = now
+    /**
+     * 앞으로 [ms] 동안 닿은 손가락은 탭으로 세지 않는다. 앱 화면이 다시 보일 때 부른다.
+     * 알림 화면의 버튼을 연달아 누르던 손가락이, 알림이 닫힌 뒤 SOS 원에 닿아 3번 탭으로 보내지는 것을 막는다(PR #127 리뷰 2번).
+     * 길게 누르기(1.5초)는 실수로 되기 어려워 막지 않는다. 홈 버튼 두 번으로 열자마자 길게 눌러도 보내진다.
+     */
+    fun ignoreTapsFor(ms: Long) {
+        tapsAllowedAt = SystemClock.elapsedRealtime() + ms
         taps = 0
         lastTapUpAt = 0L
+    }
+
+    // SOS를 보낸다. 방금 보냈으면 무시한다(PR #127 리뷰 1번).
+    // 막혔을 때도 탭 수는 버리고, 쿨다운을 그 시각부터 다시 센다. 그래서 쉬지 않고 계속 두드리는 동안은
+    // 처음 한 번만 보내지고, 3초 동안 손을 쉬어야 다시 보낼 수 있다(쿨다운이 끝날 때마다 새로 보내지지 않게).
+    private fun fire() {
+        val now = SystemClock.elapsedRealtime()
+        taps = 0
+        lastTapUpAt = 0L
+        val blocked = firedAt != 0L && now - firedAt < FIRE_COOLDOWN_MS
+        firedAt = now
+        if (blocked) return
         onTriggered()
     }
 
@@ -588,8 +611,13 @@ class SosHoldView(private val kit: HaloKit, private val onTriggered: () -> Unit)
                 // 앞 탭에서 너무 오래 지났으면 탭 수를 처음부터 센다.
                 if (lastTapUpAt == 0L || now - lastTapUpAt > TAP_GAP_MS) taps = 0
                 pressedAt = now
+                downCountsAsTap = now >= tapsAllowedAt
                 holdShown = false
                 ring.progress = 0f
+                // 누르는 순간 짧게 진동하고 원을 조금 줄인다. 누르는 중 화면은 0.25초 뒤에 떠서 그전에도 눌린 줄 알게 한다(리뷰 5번).
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                circle.scaleX = 0.94f
+                circle.scaleY = 0.94f
                 handler.removeCallbacks(tick)
                 handler.postDelayed(tick, HOLD_SHOW_MS)
                 return true
@@ -599,7 +627,11 @@ class SosHoldView(private val kit: HaloKit, private val onTriggered: () -> Unit)
                 val wasHold = holdShown
                 pressedAt = 0L
                 showIdle()
-                if (!wasHold) {
+                if (!wasHold && !downCountsAsTap) {
+                    // 화면이 막 다시 보였을 때 닿은 짧은 탭: 세지 않는다([ignoreTapsFor]).
+                    taps = 0
+                    lastTapUpAt = 0L
+                } else if (!wasHold) {
                     // 짧은 탭: 횟수를 세고, 다 차면 보낸다.
                     taps++
                     lastTapUpAt = SystemClock.elapsedRealtime()
