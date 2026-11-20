@@ -35,6 +35,25 @@ class AnalyzerParityTest {
 
     // ------------------------------------------------------------ 함수 층
 
+    /** Python f"{x:.1f}"·f"{x:.0%}"·f"{x:+.0%}" 결과 (NaN·무한대에서 예외 없이 같은 글자, PR #126 리뷰 1번). */
+    @Test
+    fun pythonNumberFormatsIncludingNanAndInfinity() {
+        val d = Diff("Python 숫자 포맷")
+        val cases = listOf(
+            Triple(Double.NaN, "nan", listOf("nan%", "+nan%")),
+            Triple(Double.POSITIVE_INFINITY, "inf", listOf("inf%", "+inf%")),
+            Triple(Double.NEGATIVE_INFINITY, "-inf", listOf("-inf%", "-inf%")),
+            Triple(0.415, "0.4", listOf("42%", "+42%")),
+            Triple(-0.004, "-0.0", listOf("-0%", "-0%")),
+        )
+        for ((x, f1, pct) in cases) {
+            d.eq("$x :.1f", f1, PyFmt.f(x, 1))
+            d.eq("$x :.0%", pct[0], PyFmt.pct(x))
+            d.eq("$x :+.0%", pct[1], PyFmt.pct(x, sign = true))
+        }
+        d.assertNone()
+    }
+
     @Test
     fun mahalanobisThresholdMatchesScipyF() {
         val d = Diff("F 분포 문턱값")

@@ -43,10 +43,22 @@ object WallClock {
     fun iso(t: Long): String = of(t).format(ISO)
 }
 
-/** Python 의 숫자 문자열 포맷(반올림은 정확한 이진 값의 짝수 반올림)과 같은 결과를 내는 포맷. */
+/**
+ * Python 의 숫자 문자열 포맷(반올림은 정확한 이진 값의 짝수 반올림)과 같은 결과를 내는 포맷.
+ * NaN·무한대는 Python 처럼 "nan"·"inf"·"-inf"(퍼센트는 "nan%"·"+inf%"…)로 찍는다. BigDecimal 은 이 값을 받지 못해
+ * 그대로 넘기면 하루 분석이 예외로 멈춘다 (PR #126 리뷰 1번: 추세 규칙에서 첫 비율이 0 이면 −inf).
+ */
 internal object PyFmt {
+    /** NaN·무한대의 Python 글자 (부호 '+' 를 붙이는 포맷이면 sign). 보통 수면 null. */
+    private fun special(x: Double, sign: Boolean): String? = when {
+        x.isNaN() -> if (sign) "+nan" else "nan"
+        x == Double.POSITIVE_INFINITY -> if (sign) "+inf" else "inf"
+        x == Double.NEGATIVE_INFINITY -> "-inf"
+        else -> null
+    }
+
     fun f(x: Double, digits: Int): String {
-        if (x.isNaN()) return "nan"
+        special(x, false)?.let { return it }
         val v = BigDecimal(x).setScale(digits, RoundingMode.HALF_EVEN)
         // Python 은 −0.4 → "-0" 처럼 부호를 남긴다 (BigDecimal 에는 −0 이 없음)
         return if (v.signum() == 0 && (x < 0 || 1.0 / x < 0)) "-" + v.toPlainString() else v.toPlainString()
@@ -57,6 +69,7 @@ internal object PyFmt {
      * 정확한 이진 값으로 곱하면 41.4999… → "41%" 가 되어 실측 비교에서 메모 하나가 달랐다 (11-20).
      */
     fun pct(x: Double, digits: Int = 0, sign: Boolean = false): String {
+        special(x, sign)?.let { return "$it%" }
         val v = BigDecimal(x * 100.0).setScale(digits, RoundingMode.HALF_EVEN)
         val negZero = v.signum() == 0 && x < 0
         val s = (if (negZero) "-" else "") + v.toPlainString()
