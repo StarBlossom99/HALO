@@ -694,6 +694,56 @@ def test_caution_skips_test_set_to_next_standard_rest():
     assert out["if_caution"][1] == "09:05" and "회복 규칙 기준 10%" in out["notes"][1]
 
 
+# ---------------------------------------------------------------- PR #123 리뷰: 작업 뒤 휴식과 추세·IF, 실제 세트 구조
+
+def test_after_work_rest_not_in_trend_sequence():
+    bl = _flat()
+    vals = [(0.60, False), (0.56, True), (0.50, False)]
+    out = judge_personal(pd.DataFrame([rest("2026-11-02", AM, frac_1min=v, after_work=a) for v, a in vals]),
+                         bl, RecoverySettings())
+    assert list(out["verdict"]) == [NORMAL, NORMAL, NORMAL]   # 표준 판정 휴식 2번뿐 → 추세 안 봄
+    assert "작업 뒤 휴식이라 추세 규칙에 안 넣음" in out["notes"][1]
+
+
+def test_caution_skips_after_work_rest_to_next_standard_rest():
+    bl = _flat()
+    ev = pd.DataFrame([rest("2026-11-02", AM, frac_1min=0.51, after_work="True", if_caution="09:05"),   # CSV 문자열 값
+                       rest("2026-11-02", AM, frac_1min=0.51)])
+    out = judge_personal(ev, bl, RecoverySettings())
+    assert list(out["verdict"]) == [NORMAL, CANDIDATE]
+    assert "작업 뒤 휴식이라 다음 휴식으로 넘김" in out["notes"][0]
+    assert out["if_caution"][1] == "09:05"
+
+
+def _long_work_day(tmp_path, gap: float = 0.0):
+    """15:30 긴 작업 세트: 표준 세트(부하 150초) → 휴식 → 1분 뒤 22분 부하(기준선 이어받음) → 휴식."""
+    from recovery_events import main
+    (tmp_path / "in").mkdir()
+    make_csv(tmp_path / "in" / "d6.csv", day="2026-11-20", starts=("15:30:00", "15:42:00"), no_baseline=(1,),
+             load_s={1: 1320}, label_gap={1: gap} if gap else None)
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"reports_dir: {tmp_path / 'r'}\nparticipants:\n  P9: [\"abcd1234\"]\ndays:\n  \"2026-11-20\": D6\n",
+                   encoding="utf-8")
+    out = tmp_path / "o"
+    assert main([str(tmp_path / "in"), "--config", str(cfg), "--out", str(out), "--no-iforest"]) == 0
+    return pd.read_csv(next(out.glob("*_휴식요약.csv")), keep_default_na=False)
+
+
+def test_cli_long_work_set_only_second_rest_is_after_work(tmp_path, capsys):
+    ev = _long_work_day(tmp_path)
+    assert list(ev["after_work"]) == [False, True]
+    assert list(ev["slot"]) == ["POST_LUNCH", "PM"]   # 제품 칸 정의: 점심 뒤 첫 휴식만 점심 직후
+    assert list(ev["learning_count"]) == [1, 1] and "작업 뒤 휴식이라 안 셈" in ev["notes"][1]
+    assert "부하 600초 이상" in capsys.readouterr().out   # 설정값으로 찍음 (리뷰 6번)
+
+
+def test_cli_long_work_split_by_label_gap_still_after_work(tmp_path):
+    # 작업 중 라벨이 90초 끊겨 부하 블록이 둘로 나뉘어도 한 부하로 합쳐 같은 결과 (리뷰 3번)
+    ev = _long_work_day(tmp_path, gap=90)
+    assert len(ev) == 2 and list(ev["after_work"]) == [False, True]
+    assert list(ev["learning_count"]) == [1, 1]
+
+
 def test_mark_test_minutes():
     from window_features import mark_test_minutes
     w = pd.DataFrame({"minute": pd.date_range("2026-11-19 10:00", periods=6, freq="min")})

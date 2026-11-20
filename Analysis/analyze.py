@@ -20,7 +20,7 @@ from resilience.ibi import apply_filters, extract_beats
 from resilience.loader import Recording, load_csv, merge_recordings
 from resilience.metrics import acc_std_bins, anchor_recovery, hr_series, load_hrr_pct, segment_summary, set_metrics
 from resilience.plots import plot_overview, plot_set
-from resilience.sets import find_blocks, find_sets
+from resilience.sets import find_blocks, find_sets, is_after_work
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -222,8 +222,8 @@ def main(argv=None) -> int:
                                    cfg.birth_years.get(pid) if pid else None, s.start.year)
             res = {"set_id": set_id, "participant": pid or who, "day": set_day if pid else (day or ""),
                    "set_no": int(set_no), "hrr60": hrr60, "rmssd_recovery_ratio": ratio, "load_hrr_pct": hrr_pct,
-                   # '작업 뒤' 세트(부하 블록 ≥ after_work_load_s, 긴 작업 세트·과부하 날): 현황판 D열 '작업 뒤', 같은 날 표준 부분 대비
-                   "after_work": bool(m["load_block_s"] >= float(cfg.windows.get("after_work_load_s", 600))),
+                   # '작업 뒤' 세트(긴 작업 세트·과부하 날): 현황판 D열 '작업 뒤', 같은 날 표준 부분 대비. 휴식 요약과 같은 함수
+                   "after_work": is_after_work(s, cfg.windows),
                    "source": "; ".join(p.name for p in rec.paths),
                    # 현황판에 쓰는 세트: 참가자·일차가 정해졌거나, set_overrides 로 ID 를 직접 지정한 세트
                    "_mapped": bool(pid) and (day is not None or not set_id.startswith(f"{tag}_")), **m}

@@ -136,8 +136,8 @@ def rest_times(intervals: list[Interval]) -> list[pd.Timestamp]:
 
 
 def segments_from_labels(rows: pd.DataFrame, labels: dict, windows: dict | None = None,
-                         break_s: float = 60, exclude_at: list[pd.Timestamp] = ()
-                         ) -> tuple[list[Interval], list[SetWindow]]:
+                         break_s: float = 60, exclude_at: list[pd.Timestamp] = (),
+                         sets: list[SetWindow] | None = None) -> tuple[list[Interval], list[SetWindow]]:
     """수집 데이터용: 계단 세트(resilience.sets.find_sets)의 블록을 모드로 바꾼다. 돌려주는 값: (구간, 뺀 세트).
 
     - 세트 분석과 같은 규칙을 쓴다: labels.skip_memos·only_memos·load_memo 로 뺀 부하 블록(P1 아침 실내 자전거 등)과
@@ -151,10 +151,12 @@ def segments_from_labels(rows: pd.DataFrame, labels: dict, windows: dict | None 
     - 세트에 들지 않은 '안정 앉음' 블록 중 첫 세트보다 앞에 끝나고 라벨을 windows.standalone_baseline_min_s(기본 120)초
       이상 켠 것은 BASELINE 으로 넣는다 (11-18~ 수·금 오전 기준선 3분). 그날 첫 BASELINE 이 근무 시작 기준선이다.
       바로 뒤가 부하 블록인 것(세트에서 뺀 부하의 기준선, 예: 아침 실내 자전거)은 넣지 않는다
+    - sets: 같은 rows·labels·windows·break_s 로 미리 구한 find_sets 결과 (주면 다시 찾지 않음, PR #123 리뷰 7번)
     """
     win = {**DEFAULTS["windows"], **(windows or {})}
     all_blocks = find_blocks(rows, break_s)
-    sets, _ = find_sets(all_blocks, labels, win)
+    if sets is None:
+        sets, _ = find_sets(all_blocks, labels, win)
     if exclude_at:
         shim = SimpleNamespace(windows=win)   # anchor_recovery 는 cfg.windows 만 읽는다
         anchored = [anchor_recovery(rows, sw, shim) for sw in sets]

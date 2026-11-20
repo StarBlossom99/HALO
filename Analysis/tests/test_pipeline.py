@@ -387,6 +387,20 @@ def test_analyze_marks_long_load_set_as_after_work(tmp_path):
     assert [ws.cell(r, 4).value for r in (37, 38)] == ["매일", "매일"]
 
 
+def test_long_work_set_split_load_is_merged_into_one_after_work_set(tmp_path, capsys):
+    # 15:30 긴 작업 세트(표준 부분 → 22분 부하), 작업 중 라벨이 90초 끊김 → 세트 2개, 둘째가 '작업 뒤' (PR #123 리뷰 3번)
+    csv = make_csv(tmp_path / "d6.csv", day="2026-11-20", starts=("15:30:00", "15:42:00"), no_baseline=(1,),
+                   load_s={1: 1320}, label_gap={1: 90})
+    cfg_path = write_config(tmp_path, days='  "2026-11-20": D6\n')
+    assert analyze.main([str(csv), "--config", str(cfg_path), "--no-plots"]) == 0
+    assert "이어 붙임" in capsys.readouterr().out
+    ws = load_workbook(tmp_path / "board.xlsx")["세트기록"]
+    assert ws.max_row == 38 and [ws.cell(r, 1).value for r in (37, 38)] == ["P2_D6_1", "P2_D6_2"]
+    assert [ws.cell(r, 4).value for r in (37, 38)] == ["매일", "작업 뒤"]
+    assert ws["Z38"].value == '=IF(X37="","",X37)' and ws["AF38"].value is None
+    assert ws["P38"].value == ws["P37"].value   # 기준선은 표준 부분 것을 이어받음
+
+
 # ---------- 11-06 사전 테스트 CSV (data/ 는 git 제외라 없으면 건너뜀) ----------
 
 @pytest.mark.skipif(not TEST_CSV.exists(), reason="data/test CSV 없음")

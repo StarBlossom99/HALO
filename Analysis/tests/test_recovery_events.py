@@ -296,10 +296,10 @@ def test_label_rests_get_slots():
     from anomaly.schedule import Interval, REST_WINDOW
     d = "2026-11-12"
     iv = [Interval(pd.Timestamp(f"{d} {hm}"), pd.Timestamp(f"{d} {hm}") + pd.Timedelta(minutes=5), REST_WINDOW)
-          for hm in ("13:45", "10:05", "16:10", "15:30", "17:10")]
-    # 11-20: 시각 기준 (12:00 전 오전, 17:00 전 점심 직후, 그 뒤 오후). 15:30 긴 작업 세트의 두 휴식은 둘 다 점심 직후
+          for hm in ("13:45", "10:05", "14:40", "15:30")]
+    # 제품 시간표 방식과 같은 뜻: 12:00 뒤 첫 휴식만 점심 직후, 다음부터 오후 (PR #123 리뷰 2번으로 시각 기준을 되돌림)
     assert [(f"{r.t:%H:%M}", r.slot) for r in rests_from_labels(iv)] == [
-        ("10:05", "AM"), ("13:45", "POST_LUNCH"), ("15:30", "POST_LUNCH"), ("16:10", "POST_LUNCH"), ("17:10", "PM")]
+        ("10:05", "AM"), ("13:45", "POST_LUNCH"), ("14:40", "PM"), ("15:30", "PM")]
 
 
 def test_rest_compared_with_its_own_slot_reference(tmp_path):
