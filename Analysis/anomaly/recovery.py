@@ -80,7 +80,7 @@ import pandas as pd
 
 from resilience.ibi import apply_filters, extract_beats, ratios, rmssd
 from resilience.metrics import (ACC_GRADE_EDGES, OFF_BODY_STATUS, _between, acc_std_bins, baseline_hr_or_ibi,
-                                departure_peak, hr_at, hr_series, load_hrr_pct, recovery_fraction, time_to_target,
+                                departure_peak, departure_window, hr_at, hr_series, load_hrr_pct, recovery_fraction, time_to_target,
                                 walk_stop)
 
 from .schedule import AM, BASELINE, LUNCH, PM, POST_LUNCH, REST_LATE, REST_WINDOW, SLOTS, SPO2, Interval
@@ -379,9 +379,8 @@ def recovery_events(rows: pd.DataFrame, rests: list[Rest], intervals: list[Inter
         row["baseline_hr"], row["baseline_rmssd"] = base.hr, base.rmssd
         if baseline_note and base.start is not None:
             notes.append(baseline_note)
-        la = stop - pd.Timedelta(seconds=W["peak_before_s"])
-        lb = min(stop + pd.Timedelta(seconds=W["peak_after_s"]), score_end)
-        dp = departure_peak(hr, beats, la, lb, stop, W)
+        la, lb, ibi_lb = departure_window(stop, W, end=score_end)
+        dp = departure_peak(hr, beats, la, lb, stop, W, ibi_lb)
         dep = dp["peak"]
         row["departure_hr"], row["departure_source"] = dep, dp["source"]
         if dp["why"] == "late":

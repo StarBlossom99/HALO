@@ -254,10 +254,24 @@ def baseline_hr_or_ibi(hw: pd.DataFrame, valid_beats: pd.DataFrame, min_ratio: f
     return watch, ("hr" if not np.isnan(watch) else ""), ratio
 
 
-def departure_peak(hr: pd.DataFrame, beats: pd.DataFrame, la, lb, stop_t, W: dict) -> dict:
+def departure_window(stop_t, W: dict, end=None) -> tuple:
+    """출발 심박 창 (la, lb, ibi_lb). 워치 HR 창 [la, lb] = 멈춘 시각 stop_t 앞 peak_before_s ~ 뒤 peak_after_s,
+    IBI 보완 창 끝 ibi_lb = stop_t 뒤 peak_ibi_after_s(11-19, 38초). end(휴식 판정 끝 등)가 있으면 두 창 끝을 모두 그 안으로 자른다.
+    창 끝을 stop_t 에서 직접 재므로, 호출자가 자른 lb 에 IBI 연장분을 더해 경계를 넘는 일이 없다 (PR #121 리뷰)"""
+    la = stop_t - pd.Timedelta(seconds=W["peak_before_s"])
+    lb = stop_t + pd.Timedelta(seconds=W["peak_after_s"])
+    ibi_lb = stop_t + pd.Timedelta(seconds=W.get("peak_ibi_after_s", W["peak_after_s"]))
+    if end is not None:
+        lb, ibi_lb = min(lb, end), min(ibi_lb, end)
+    return la, lb, ibi_lb
+
+
+def departure_peak(hr: pd.DataFrame, beats: pd.DataFrame, la, lb, stop_t, W: dict, ibi_lb=None) -> dict:
     """출발 심박(C안, 11-10·11-11): [la, lb] 안 유효 워치 HR 5개 이동 중앙값의 최고치.
-    멈춘 시각 stop_t 뒤 peak_hr_late_s 초 안에 유효 워치 HR 이 없으면(늦게 잡힘) 같은 창의 IBI 심박 최고치.
+    멈춘 시각 stop_t 뒤 peak_hr_late_s 초 안에 유효 워치 HR 이 없으면(늦게 잡힘) [la, ibi_lb] 안 IBI 심박 최고치.
     워치 최고가 IBI 심박 최고보다 peak_watch_low_bpm 넘게 낮아도 IBI 심박 (11-16).
+    ibi_lb 는 IBI 보완 창 끝(departure_window 로 구함, 보통 멈춘 뒤 38초). 없으면 lb 와 같다(창을 늘리지 않음).
+    IBI 심박 최고와 그 시각은 워치 창 끝 lb 를 넘을 수 있다(멈춘 뒤 30~38초).
     계단 세트(set_metrics)와 13단계 휴식 요약(anomaly/recovery.py)이 같이 쓴다.
     반환: peak, time, source('hr' / 'ibi' / ''), why('late' / 'low' / ''), watch_peak, ibi_peak, hr_first_after_stop_s"""
     lw = _between(hr, la, lb)
@@ -266,7 +280,7 @@ def departure_peak(hr: pd.DataFrame, beats: pd.DataFrame, la, lb, stop_t, W: dic
     watch_t = sm.idxmax() if len(sm) else None
     # 워치 HR 이 늦게 잡힌 세트만 IBI 심박으로 (11-11 결정, 3안). 오르기만 하고 바로 앉으면 워치 HR 이 다시 잡히는 데
     # 20~40초 걸려 창에 값이 없거나 올라오는 중간값만 잡힌다(11-11 리허설 P2 21초·P4 42초). 내려오고 멈춘 세트는 1초 안.
-    # IBI 심박 = 같은 창의 유효 박동(±20% 통과)을 60000/IBI 로 바꾼 5박 이동 중앙값의 최고치.
+    # IBI 심박 = [la, ibi_lb] 안 유효 박동(±20% 통과)을 60000/IBI 로 바꾼 5박 이동 중앙값의 최고치.
     # 둘 다 있을 때 높은 값을 고르지 않는 이유: 같은 시각끼리 보면 IBI 심박과 워치 HR 은 거의 같지만(18세트 중앙값
     # −0.3bpm), 창 안 최고치끼리는 세트마다 −18~+8bpm 으로 들쭉날쭉하다(멈춘 직후 박동이 걸러지면 IBI 가 낮고, 흔들림이
     # 크면 높다). 높은 값을 고르면 IBI 가 높게 튄 세트만 올라간다(11-11 P4 오전 워치 117, IBI 125). PR #47 리뷰 답
@@ -276,8 +290,7 @@ def departure_peak(hr: pd.DataFrame, beats: pd.DataFrame, la, lb, stop_t, W: dic
         # 바로잡자(줄 시각 = 묶음 시작) 첫 유효 IBI 가 묶음 하나(약 8초)만큼 늦어져, 창을 그대로 두면 IBI 보완이 필요한 휴식
         # 4개(계단 세트 48개 중)에서 IBI 출발 심박이 사라졌다. 옛 결과의 창은 실제 시각으로 약 38초까지였다
         # (분석설계_결정사항 '출발 심박 IBI 보완 창 38초', troubleshooting 2026-11-19_IBI_묶음_시각_고침_출발심박_창.md)
-        vb = _between(beats, la, lb + pd.Timedelta(seconds=W.get("peak_ibi_after_s", W.get("peak_after_s", 30))
-                                                  - W.get("peak_after_s", 30)))
+        vb = _between(beats, la, lb if ibi_lb is None else ibi_lb)
         vb = vb[vb["valid"]]
         if len(vb) >= 3:
             ih = (60000.0 / vb.set_index("t")["ibi"]).rolling(5, center=True, min_periods=3).median().dropna()
@@ -292,6 +305,10 @@ def departure_peak(hr: pd.DataFrame, beats: pd.DataFrame, la, lb, stop_t, W: dic
     # 워치 최고가 IBI 심박 최고보다 크게 낮으면 IBI (11-16 P2_D3_2: 워치 HR 이 상태 −5 에서 막 돌아오며 멈춘 직후
     # 1~2초에 '유효'로 낮은 값을 내고 30여 초 뒤에야 정상 값). 11-09~11-11 18세트에서 창 최고끼리 차이는
     # −18~+8bpm 이라 peak_watch_low_bpm(25) 보다 크게 벌어진 적이 없다 → 정상 세트는 그대로 워치 값 (PR #80 리뷰: 이 함수로 옮김)
+    # 비교하는 IBI 최고는 [la, ibi_lb](멈춘 뒤 38초) 창, 워치 최고는 [la, lb](30초) 창이라 창 끝이 8초 다르다. 11-16 의
+    # −18~+8bpm 도 박동이 약 8초 앞당겨진 옛 시각으로 잰 값이라, 실제 시각으로는 IBI 가 이미 멈춘 뒤 약 38초까지였다
+    # (11-19 재계산에서 48휴식 출발 심박이 옛 값 그대로). IBI 최고를 고르면 그 시각(time)도 멈춘 뒤 30~38초일 수 있고,
+    # time_to_target 은 그 시각부터 본다(최고점 앞의 오르는 구간을 회복으로 세지 않는 11-09 규칙 그대로, PR #121 리뷰)
     watch_low = (not np.isnan(ibi_peak) and not np.isnan(watch_peak)
                  and ibi_peak - watch_peak > W.get("peak_watch_low_bpm", 25))
     if not np.isnan(ibi_peak) and (np.isnan(watch_peak) or watch_late):
@@ -387,13 +404,14 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
     # 유효 HR 의 이동 중앙값 최고치 (C안, 11-10). 부하 블록 전체 최고는 계단 꼭대기 값이라, 걸어 내려오는
     # 2~4분 동안의 회복까지 HRR60·회복 소요에 섞였다 (11-10: 회복 소요 0~22초가 대부분).
     # 멈춘 뒤 30초를 넣는 이유: 내려오는 동안 HR 이 걸음 박자에 잠겨 낮다가 멈춘 뒤 뛰어오르는 경우 (11-09)
+    # 회복 구간이 없으면 부하 블록 전체가 창이고 IBI 창도 늘리지 않는다(멈춘 시각이 없어 38초를 잴 기준이 없음)
     if s.recovery_win:
-        ra0 = s.recovery_win[0]
-        la, lb = ra0 - pd.Timedelta(seconds=W["peak_before_s"]), ra0 + pd.Timedelta(seconds=W["peak_after_s"])
+        stop_t = s.recovery_win[0]
+        la, lb, ibi_lb = departure_window(stop_t, W)
     else:
         la, lb = s.load_win
-    stop_t = s.recovery_win[0] if s.recovery_win else la
-    dp = departure_peak(hr, beats, la, lb, stop_t, W)
+        stop_t, ibi_lb = la, lb
+    dp = departure_peak(hr, beats, la, lb, stop_t, W, ibi_lb)
     m["load_peak_hr_watch"], m["load_peak_hr_ibi"] = dp["watch_peak"], dp["ibi_peak"]
     m["hr_first_after_stop_s"] = dp["hr_first_after_stop_s"]
     m["load_peak_hr"], peak_t, m["load_peak_source"] = dp["peak"], dp["time"], dp["source"]

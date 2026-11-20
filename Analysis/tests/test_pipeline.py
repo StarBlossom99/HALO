@@ -964,18 +964,37 @@ def test_baseline_hr_or_ibi_mean_and_median():
 
 def test_departure_ibi_window_reaches_38s_but_watch_window_stays_30s():
     # 11-19: IBI 묶음 시각을 바로잡자 첫 유효 IBI 가 묶음 하나만큼 늦어져, IBI 보완만 멈춘 뒤 38초까지 본다
-    from resilience.metrics import departure_peak
+    from resilience.metrics import departure_peak, departure_window
     stop = pd.Timestamp("2026-11-16 15:21:45")
-    la, lb = stop - pd.Timedelta(seconds=10), stop + pd.Timedelta(seconds=30)
     t = [stop + pd.Timedelta(seconds=s) for s in (-1, 0, 1, 34, 35, 36)]
     hr = pd.DataFrame({"t": t, "hr_device": [87.0, 86, 87, 150, 150, 150], "usable": True})   # 34~36초 워치 150 은 창 밖
     bt = [stop + pd.Timedelta(seconds=34 + 0.4 * i) for i in range(8)]                          # 첫 유효 IBI 34~37초
     beats = pd.DataFrame({"t": bt, "ibi": 430.0, "valid": True})                                 # 약 140bpm
     W = {"hr_smooth_samples": 1, "peak_after_s": 30, "peak_ibi_after_s": 38, "peak_watch_low_bpm": 25,
-         "peak_hr_late_s": 10, "peak_use_ibi": True}
-    dp = departure_peak(hr, beats, la, lb, stop, W)
+         "peak_hr_late_s": 10, "peak_use_ibi": True, "peak_before_s": 10}
+    la, lb, ibi_lb = departure_window(stop, W)
+    assert (lb - stop, ibi_lb - stop) == (pd.Timedelta(seconds=30), pd.Timedelta(seconds=38))
+    dp = departure_peak(hr, beats, la, lb, stop, W, ibi_lb)
     assert dp["watch_peak"] == 87 and dp["ibi_peak"] == pytest.approx(60000 / 430)
     assert (dp["source"], dp["why"]) == ("ibi", "low")
     # 38초 설정이 없으면(= 30초) IBI 가 창 밖이라 틀린 워치 값 87 이 출발 심박이 된다 (P2 11-16 휴식 2 사례)
-    dp30 = departure_peak(hr, beats, la, lb, stop, {**W, "peak_ibi_after_s": 30})
+    dp30 = departure_peak(hr, beats, la, lb, stop, W)          # ibi_lb 없음 = lb (창을 늘리지 않음)
     assert (dp30["source"], dp30["peak"]) == ("hr", 87)
+
+
+def test_departure_ibi_window_respects_caller_end():
+    # PR #121 리뷰: IBI 창 끝은 멈춘 시각에서 직접 재고, 휴식 판정 끝(score_end) 같은 호출자 상한을 넘지 않는다.
+    # 옛 수정안은 호출자가 자른 lb 에 8초를 더해, 판정 끝 뒤(다음 작업 블록) 박동까지 출발 심박 후보로 봤다
+    from resilience.metrics import departure_peak, departure_window
+    stop = pd.Timestamp("2026-11-16 15:21:45")
+    W = {"hr_smooth_samples": 1, "peak_before_s": 10, "peak_after_s": 30, "peak_ibi_after_s": 38,
+         "peak_watch_low_bpm": 25, "peak_hr_late_s": 10, "peak_use_ibi": True}
+    end = stop + pd.Timedelta(seconds=20)                                     # 판정 끝이 멈춘 뒤 20초
+    la, lb, ibi_lb = departure_window(stop, W, end=end)
+    assert lb == end and ibi_lb == end
+    hr = pd.DataFrame({"t": [stop + pd.Timedelta(seconds=s) for s in (-1, 0, 1)], "hr_device": [87.0, 86, 87],
+                       "usable": True})
+    bt = [end + pd.Timedelta(seconds=2 + 0.4 * i) for i in range(8)]       # 판정 끝 뒤 박동(약 140bpm)
+    beats = pd.DataFrame({"t": bt, "ibi": 430.0, "valid": True})
+    dp = departure_peak(hr, beats, la, lb, stop, W, ibi_lb)
+    assert np.isnan(dp["ibi_peak"]) and (dp["source"], dp["peak"]) == ("hr", 87)
