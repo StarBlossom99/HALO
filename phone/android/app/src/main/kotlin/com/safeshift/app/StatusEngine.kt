@@ -770,7 +770,7 @@ object StatusEngine {
     const val CANCEL_FROM_PHONE = "PHONE"
     const val CANCEL_FROM_DEBUG = "DEBUG"
 
-    /** 후보를 만든 곳. 13단계 분석기가 붙기 전에는 디버그뿐이다. */
+    /** 후보를 만든 곳: 디버그. 13단계 분석기는 RECOVERY·MIN_SAFETY·PULSE_LOSS를 쓴다(AnalysisRules.AlertItem.source). */
     const val SOURCE_DEBUG = "DEBUG"
 
     // 워치에 보낼 알림 문구.

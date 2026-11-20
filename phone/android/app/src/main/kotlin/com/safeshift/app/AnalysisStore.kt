@@ -15,6 +15,7 @@ import com.safeshift.app.analysis.MinuteRow
 import com.safeshift.app.analysis.PersonalBaseline
 import com.safeshift.app.analysis.RecoveryEvent
 import com.safeshift.app.analysis.SavedDay
+import com.safeshift.app.analysis.Verdict
 import com.safeshift.app.analysis.WorkdayRecord
 import com.safeshift.app.analysis.WorkerAnalyzer
 
@@ -25,8 +26,8 @@ import com.safeshift.app.analysis.WorkerAnalyzer
  * - `analysis_workdays`: 근무 1회 = 1행. 근무를 시작하면 빈 행을 `OPEN`으로 만들고([startDay]), 근무 중에는 휴식 창이 끝날
  *   때마다 그날을 다시 분석한 미리보기로 덮어쓰고, 근무 종료 뒤 `COMMITTED`(학습 기간 셈·기준선 학습에 들어감)로 확정한다.
  *   근무일 정보·대체 기준선·학습 기간 셈과, `status.db` `work_events`와 맞춰 볼 근무 시작 epoch ms(`start_epoch`)를 둔다.
- * - `recovery_events`: 휴식 1회 = 1행. 하루를 다시 분석하면 같은 (근무, 휴식 번호) 행을 덮어쓰되, 상태 엔진이 적은
- *   알림 여부(`alerted`)와 알림 번호(`alert_key`, `status.db` `local_alerts.alert_key`)는 남긴다.
+ * - `recovery_events`: 휴식 1회 = 1행. 하루를 다시 분석하면 같은 (근무, 휴식 번호) 행을 덮어쓰되, 폰이 후보를 알린 결과인
+ *   알림 여부(`alerted`)·알림 번호(`alert_key`, `status.db` `local_alerts.alert_key`)·알림 처리 결과(`alert_result`)는 남긴다.
  * - `window_features`: 1분 = 1행. 확정할 때 쓰고, 개인 기준선 학습 창 밖의 근무일은 지운다([WorkerAnalyzer.minuteDatesToKeep]).
  * - `monitor_events`: 상시 감시(최소 안전선·맥박 신호 소실) 사건 1건 = 1행. 근무 중 1분마다 찾은 것과 하루 전체로 다시 분석한
  *   것을 [LiveMonitor.merge] 규칙으로 합쳐, 사건 하나는 처음 찾은 (종류, 시작 시각) 행 하나로 남고 끝 시각만 고쳐진다.
@@ -80,6 +81,7 @@ object AnalysisStore {
               shift_start INTEGER NOT NULL,
             ${defs(AnalysisRecords.EVENT_COLUMNS)},
               alert_key TEXT,
+              alert_result TEXT,
               updated_at INTEGER NOT NULL,
               PRIMARY KEY(user_id, shift_start, rest_no)
             )
@@ -103,11 +105,15 @@ object AnalysisStore {
               shift_start INTEGER NOT NULL,
             ${defs(AnalysisRecords.MONITOR_COLUMNS)},
               alert_key TEXT,
+              alert_result TEXT,
               created_at INTEGER NOT NULL,
               PRIMARY KEY(user_id, kind, start)
             )
             """.trimIndent(),
         )
+        // 5단계에서 더한 열. 4단계까지의 시험 빌드로 만든 DB에도 있게 한다.
+        addColumnIfMissing(opened, EVENTS, "alert_result", "TEXT")
+        addColumnIfMissing(opened, MONITOR, "alert_result", "TEXT")
         opened.execSQL(
             """
             CREATE TABLE IF NOT EXISTS $BASELINES(
@@ -124,6 +130,14 @@ object AnalysisStore {
         )
         db = opened
         return opened
+    }
+
+    private fun addColumnIfMissing(d: SQLiteDatabase, table: String, column: String, type: String) {
+        val has = d.rawQuery("PRAGMA table_info($table)", null).use { c ->
+            val name = c.getColumnIndexOrThrow("name")
+            generateSequence { if (c.moveToNext()) c.getString(name) else null }.any { it == column }
+        }
+        if (!has) d.execSQL("ALTER TABLE $table ADD COLUMN $column $type")
     }
 
     // ------------------------------------------------------------ 행 변환
@@ -170,27 +184,39 @@ object AnalysisStore {
 
     // ------------------------------------------------------------ 근무 중 미리보기와 확정
 
-    /** 근무 [shiftStart]의 휴식 번호 → 상태 엔진이 적은 알림 여부·번호. */
+    /** 근무 [shiftStart]의 휴식 번호 → 폰이 후보를 알린 결과(알림 여부·번호·처리 결과). */
     fun alertMarks(context: Context, userId: Long, shiftStart: Long): Map<Int, AlertMark> =
         marks(database(context), userId, shiftStart)
 
     private fun marks(d: SQLiteDatabase, userId: Long, shiftStart: Long): Map<Int, AlertMark> =
         d.rawQuery(
-            "SELECT rest_no, alerted, alert_key FROM $EVENTS WHERE user_id = ? AND shift_start = ? AND alert_key IS NOT NULL",
+            "SELECT rest_no, alerted, alert_key, alert_result FROM $EVENTS " +
+                "WHERE user_id = ? AND shift_start = ? AND (alert_key IS NOT NULL OR alert_result IS NOT NULL)",
             arrayOf(userId.toString(), shiftStart.toString()),
         ).use { c ->
-            buildMap { while (c.moveToNext()) put(c.getInt(0), AlertMark(c.getString(1) ?: "", c.getString(2))) }
+            buildMap {
+                while (c.moveToNext()) {
+                    put(c.getInt(0), AlertMark(c.getString(1) ?: "", if (c.isNull(2)) null else c.getString(2), if (c.isNull(3)) null else c.getString(3)))
+                }
+            }
         }
 
-    /** 상태 엔진이 휴식 [restNo]의 후보를 보냈거나(알림) 작업자가 취소했을 때 적는다. 다시 분석해도 이 값은 남는다. */
-    fun markEventAlert(context: Context, userId: Long, shiftStart: Long, restNo: Int, alerted: String, alertKey: String, now: Long) {
+    /** 휴식 [restNo]의 후보를 알린 결과를 적는다. 다시 분석해도 이 값은 남는다. */
+    fun markEventAlert(context: Context, userId: Long, shiftStart: Long, restNo: Int, alerted: String, alertKey: String?, result: String, now: Long) {
         database(context).update(
             EVENTS,
-            ContentValues().apply { put("alerted", alerted); put("alert_key", alertKey); put("updated_at", now) },
+            ContentValues().apply { put("alerted", alerted); put("alert_key", alertKey); put("alert_result", result); put("updated_at", now) },
             "user_id = ? AND shift_start = ? AND rest_no = ?",
             arrayOf(userId.toString(), shiftStart.toString(), restNo.toString()),
         )
     }
+
+    /** 아직 알리지 않은(처리 결과가 없는) 회복 판정 후보(휴식 번호 순). */
+    fun unhandledCandidates(context: Context, userId: Long, shiftStart: Long): List<RecoveryEvent> =
+        database(context).rawQuery(
+            "SELECT * FROM $EVENTS WHERE user_id = ? AND shift_start = ? AND verdict = ? AND alert_result IS NULL ORDER BY rest_no",
+            arrayOf(userId.toString(), shiftStart.toString(), Verdict.CANDIDATE),
+        ).use { c -> buildList { while (c.moveToNext()) add(AnalysisRecords.event(read(c, AnalysisRecords.EVENT_COLUMNS))) } }
 
     /** 확정 전 근무 하나와 그 근무 시작의 폰 epoch ms(`work_events.at_millis`). */
     data class OpenDay(val record: WorkdayRecord, val startEpoch: Long)
@@ -286,10 +312,11 @@ object AnalysisStore {
         val out = AnalysisRecords.applyMarks(events, marks)
         val keep = out.map { it.restNo.toString() }
         val notIn = if (keep.isEmpty()) "" else " AND rest_no NOT IN (${keep.joinToString(",") { "?" }})"
-        d.delete(EVENTS, "user_id = ? AND shift_start = ? AND alert_key IS NULL$notIn",
+        d.delete(EVENTS, "user_id = ? AND shift_start = ? AND alert_key IS NULL AND alert_result IS NULL$notIn",
             (listOf(userId.toString(), shiftStart.toString()) + keep).toTypedArray())
         for (e in out) {
-            val extra = mapOf("shift_start" to shiftStart, "alert_key" to marks[e.restNo]?.alertKey, "updated_at" to now)
+            val m = marks[e.restNo]
+            val extra = mapOf("shift_start" to shiftStart, "alert_key" to m?.alertKey, "alert_result" to m?.result, "updated_at" to now)
             d.insertWithOnConflict(EVENTS, null, values(userId, AnalysisRecords.eventRow(e), extra), SQLiteDatabase.CONFLICT_REPLACE)
         }
         return out
@@ -318,6 +345,23 @@ object AnalysisStore {
                     "user_id = ? AND kind = ? AND start = ?", arrayOf(userId.toString(), old.kind, old.start.toString()))
             }
         }
+    }
+
+    /** 아직 알리지 않은(처리 결과가 없는) 상시 감시 사건(발생 시각 순). */
+    fun unhandledMonitor(context: Context, userId: Long, shiftStart: Long): List<MonitorEvent> =
+        database(context).rawQuery(
+            "SELECT * FROM $MONITOR WHERE user_id = ? AND shift_start = ? AND alert_result IS NULL ORDER BY fired_at",
+            arrayOf(userId.toString(), shiftStart.toString()),
+        ).use { c -> buildList { while (c.moveToNext()) add(AnalysisRecords.monitor(read(c, AnalysisRecords.MONITOR_COLUMNS))) } }
+
+    /** 상시 감시 사건([kind], [start])을 알린 결과를 적는다. */
+    fun markMonitorAlert(context: Context, userId: Long, kind: String, start: Long, alertKey: String?, result: String) {
+        database(context).update(
+            MONITOR,
+            ContentValues().apply { put("alert_key", alertKey); put("alert_result", result) },
+            "user_id = ? AND kind = ? AND start = ?",
+            arrayOf(userId.toString(), kind, start.toString()),
+        )
     }
 
     // ------------------------------------------------------------ 읽기

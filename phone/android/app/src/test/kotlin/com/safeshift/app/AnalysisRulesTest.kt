@@ -1,8 +1,15 @@
 package com.safeshift.app
 
 import com.safeshift.app.AnalysisRules.Ending
+import com.safeshift.app.analysis.Monitor
+import com.safeshift.app.analysis.MonitorEvent
+import com.safeshift.app.analysis.RecoveryEvent
+import com.safeshift.app.analysis.Segment
+import com.safeshift.app.analysis.Verdict
 import com.safeshift.app.analysis.WallClock
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AnalysisRulesTest {
@@ -63,6 +70,71 @@ class AnalysisRulesTest {
         // 12시간을 넘긴 근무 종료는 12시간에서 자른다.
         val late = listOf(WorkEventType.WORK_START to s, WorkEventType.WORK_END to s + AnalysisRules.MAX_SHIFT_MS + 9)
         assertEquals(Ending.Ended(s + AnalysisRules.MAX_SHIFT_MS), AnalysisRules.ending(s, late, active = false, now = s + 2 * AnalysisRules.MAX_SHIFT_MS))
+    }
+
+    // ------------------------------------------------------------ 알림(5단계)
+
+    private fun rest(no: Int, t: Long, verdict: String = Verdict.CANDIDATE) =
+        RecoveryEvent(restNo = no, restTime = t, verdict = verdict, triggers = "회복 규칙")
+
+    private fun watch(kind: String, start: Long, fired: Long) =
+        MonitorEvent(kind, Monitor.LONG, start, fired, null, Segment.WORK, 150.0, Double.NaN, Double.NaN, 600.0, 300.0)
+
+    /** 회복 판정 후보는 휴식 창 끝(T + 7분), 상시 감시는 발생 시각 순으로 하나씩. 후보가 아닌 휴식은 알리지 않는다. */
+    @Test
+    fun alertsInOrderOfWhenTheyHappened() {
+        val t = start
+        val plan = AnalysisRules.planAlerts(
+            listOf(rest(1, t), rest(2, t + 30 * min, Verdict.NORMAL)),
+            listOf(watch(Monitor.MIN_SAFETY, t - 20 * min, t + 3 * min)),
+            nowWall = t + 9 * min,
+        )
+        assertEquals(emptyList<AnalysisRules.AlertItem>(), plan.stale)
+        assertEquals(AnalysisRules.AlertItem.Watch(watch(Monitor.MIN_SAFETY, t - 20 * min, t + 3 * min)), plan.next)
+        assertEquals("MIN_SAFETY", plan.next!!.source)
+        val only = AnalysisRules.planAlerts(listOf(rest(1, t)), emptyList(), t + 9 * min).next as AnalysisRules.AlertItem.Recovery
+        assertEquals(t + 7 * min, only.at)
+        assertEquals(AnalysisRules.SOURCE_RECOVERY, only.source)
+    }
+
+    /** 생긴 지 10분이 넘으면 늦게 울리지 않고 '지남'이다. */
+    @Test
+    fun staleAlertsAreNotRaised() {
+        val t = start
+        val plan = AnalysisRules.planAlerts(listOf(rest(1, t)), listOf(watch(Monitor.PULSE_LOSS, t + 15 * min, t + 16 * min)), t + 18 * min)
+        assertEquals(listOf(1), plan.stale.map { (it as AnalysisRules.AlertItem.Recovery).event.restNo })
+        assertEquals(t + 16 * min, plan.next!!.at)
+        assertEquals(10 * min, AnalysisRules.STALE_MS)
+    }
+
+    @Test
+    fun alertedReflectsWhatHappened() {
+        assertEquals(Verdict.ALERT_SENT, AnalysisRules.alertedOf(AnalysisRules.RESULT_RAISED, CancelRules.State.PENDING))
+        assertEquals(Verdict.ALERT_SENT, AnalysisRules.alertedOf(AnalysisRules.RESULT_RAISED, CancelRules.State.SENT))
+        assertEquals(Verdict.ALERT_CANCELLED, AnalysisRules.alertedOf(AnalysisRules.RESULT_RAISED, CancelRules.State.CANCELLED_BY_WORKER))
+        assertEquals(Verdict.ALERT_NONE, AnalysisRules.alertedOf(AnalysisRules.blocked("생체 이상 사유가 이미 열려 있습니다"), null))
+        assertEquals(Verdict.ALERT_NONE, AnalysisRules.alertedOf(AnalysisRules.RESULT_STALE, null))
+    }
+
+    @Test
+    fun sosInsideTheShiftOnly() {
+        assertEquals(true, AnalysisRules.sosInShift(s + 5, s, s + 10))
+        assertEquals(false, AnalysisRules.sosInShift(s - 1, s, s + 10))
+        assertEquals(false, AnalysisRules.sosInShift(null, s, s + 10))
+    }
+
+    /** 판정 근거는 JSON 이고 값이 없으면 null 이다(NaN 을 넣으면 JSONObject 가 예외를 냄). */
+    @Test
+    fun evidenceIsJsonWithoutNan() {
+        val r = JSONObject(AnalysisRules.evidence(AnalysisRules.AlertItem.Recovery(rest(3, start))))
+        assertEquals("RECOVERY", r.getString("type"))
+        assertEquals(3, r.getInt("restNo"))
+        assertEquals("회복 규칙", r.getString("triggers"))
+        assertTrue(r.isNull("frac1min"))
+        val w = JSONObject(AnalysisRules.evidence(AnalysisRules.AlertItem.Watch(watch(Monitor.MIN_SAFETY, start, start + 10 * min))))
+        assertEquals("MIN_SAFETY", w.getString("type"))
+        assertEquals(150.0, w.getDouble("threshold"), 0.0)
+        assertTrue(w.isNull("hrPeak"))
     }
 
     /** 근무 시작 기록을 찾지 못하면(기록이 지워짐) 진행 중이 아닌 한 지금 끝난 것으로 본다. */

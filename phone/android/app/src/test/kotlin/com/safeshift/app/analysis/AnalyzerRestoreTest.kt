@@ -233,7 +233,7 @@ class AnalyzerRestoreTest {
             RecoveryEvent(restNo = 1, verdict = Verdict.CANDIDATE, alerted = Verdict.ALERT_SENT),
             RecoveryEvent(restNo = 2, verdict = Verdict.NORMAL, alerted = Verdict.ALERT_NONE),
         )
-        val out = AnalysisRecords.applyMarks(events, mapOf(1 to AnalysisRecords.AlertMark(Verdict.ALERT_CANCELLED, "k1")))
+        val out = AnalysisRecords.applyMarks(events, mapOf(1 to AnalysisRecords.AlertMark(Verdict.ALERT_CANCELLED, "k1", "RAISED")))
         assertEquals(listOf(Verdict.ALERT_CANCELLED, Verdict.ALERT_NONE), out.map { it.alerted })
         assertEquals(listOf(Verdict.CANDIDATE, Verdict.NORMAL), out.map { it.verdict })
         assertEquals("원본은 그대로", Verdict.ALERT_SENT, events[0].alerted)
@@ -245,9 +245,9 @@ class AnalyzerRestoreTest {
         val keywords = SQLITE_KEYWORDS.split(Regex("\\s+")).filter { it.isNotEmpty() }.toSet()
         val tables = mapOf(
             "analysis_workdays" to AnalysisRecords.WORKDAY_COLUMNS + listOf("user_id", "start_epoch", "state", "updated_at", "committed_at").map { Column(it, "") },
-            "recovery_events" to AnalysisRecords.EVENT_COLUMNS + listOf("user_id", "shift_start", "alert_key", "updated_at").map { Column(it, "") },
+            "recovery_events" to AnalysisRecords.EVENT_COLUMNS + listOf("user_id", "shift_start", "alert_key", "alert_result", "updated_at").map { Column(it, "") },
             "window_features" to AnalysisRecords.MINUTE_COLUMNS + listOf("user_id", "shift_start").map { Column(it, "") },
-            "monitor_events" to AnalysisRecords.MONITOR_COLUMNS + listOf("user_id", "shift_start", "alert_key", "created_at").map { Column(it, "") },
+            "monitor_events" to AnalysisRecords.MONITOR_COLUMNS + listOf("user_id", "shift_start", "alert_key", "alert_result", "created_at").map { Column(it, "") },
         )
         for ((t, cols) in tables) {
             val names = cols.map { it.name }

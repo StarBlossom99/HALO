@@ -7,6 +7,7 @@ import android.util.Log
 import com.safeshift.app.analysis.AnalysisRecords
 import com.safeshift.app.analysis.DayResult
 import com.safeshift.app.analysis.LiveMonitor
+import com.safeshift.app.analysis.Monitor
 import com.safeshift.app.analysis.MonitorEvent
 import com.safeshift.app.analysis.RawRow
 import com.safeshift.app.analysis.WallClock
@@ -24,8 +25,11 @@ import com.safeshift.app.analysis.WorkerAnalyzer
  *
  * 4. 근무 중에는 1분마다 최근 15분으로 상시 감시(최소 안전선·맥박 신호 소실)를 돌려 `monitor_events`에 사건을 한 번씩 남긴다
  *    ([LiveMonitor]). 2·3의 하루 전체 결과도 같은 규칙으로 합친다.
+ * 5. 근무 중에는 1분마다 아직 알리지 않은 회복 판정 후보(학습 기간 뒤 '후보')와 상시 감시 사건을 생긴 순서대로 하나씩
+ *    [StatusEngine.raiseAnomalyCandidate](워치 10초 취소 → 관리자)에 올리고 결과를 남긴다([AnalysisRules.planAlerts]).
+ *    확정할 때는 작업자가 취소한 휴식을 '취소'로 반영하고, SOS를 누른 근무는 학습에서 뺀다.
  *
- * 아직 알림은 내지 않는다(상태 엔진 연결은 5단계). 근무 시작·종료 때 [StatusEngine]이 [poke]로 깨운다.
+ * 근무 시작·종료 때 [StatusEngine]이 [poke]로 깨운다.
  * 분석기 상태([WorkerAnalyzer])는 계정마다 DB에서 되살리고, 확정에 실패하면 버렸다가 다시 되살린다(메모리와 DB가 어긋나지 않게).
  * 기록([VitalsLog])에는 생체 값을 적지 않고 줄 수·판정 수·걸린 시간·메모리만 적는다.
  */
@@ -52,6 +56,9 @@ object AnalysisRunner {
 
     // 마지막 1분 상시 감시의 원시 줄 수와 걸린 시간(다시 분석할 때 기록에 함께 적는다).
     private var lastLive = ""
+
+    // 상태 엔진에 올린 알림의 결과를 기다리는 중인지. 결과가 오기 전에는 다음 것을 올리지 않는다.
+    private var raising = false
 
     // 디버그 입구(DEBUG_ANALYZE mode=now)로 휴식 시각과 상관없이 다음 판단에서 한 번 분석한다.
     private var forcePreview = false
@@ -82,6 +89,7 @@ object AnalysisRunner {
     fun stop() {
         handler.post {
             running = false
+            raising = false
             handler.removeCallbacks(tick)
             loaded = null
             previewed.clear()
@@ -140,6 +148,7 @@ object AnalysisRunner {
                 AnalysisRules.Ending.Ongoing -> if (isActive) {
                     previewIfDue(userId, analyzer, open, now)
                     monitorNow(userId, analyzer, open, now)
+                    alertIfDue(userId, open, now)
                 }
                 AnalysisRules.Ending.Rejected -> {
                     AnalysisStore.discardDay(appContext, userId, open.record.shiftStart)
@@ -177,8 +186,9 @@ object AnalysisRunner {
         if (!forcePreview && (due == 0 || previewed[open.startEpoch] == due)) return
         forcePreview = false
         val end = minOf(now, open.startEpoch + AnalysisRules.MAX_SHIFT_MS)
-        val r = analyze("preview", analyzer, open, end)
-        val record = WorkdayRecord.of(r, rec.shiftStart, null, rec.workMin, rec.restMin, false,
+        val sos = sosDuring(userId, open.startEpoch, end)
+        val r = analyze("preview", analyzer, open, end, sos)
+        val record = WorkdayRecord.of(r, rec.shiftStart, null, rec.workMin, rec.restMin, sos,
             analyzer.learned, AnalysisRecords.baselineVersion(analyzer.baseline))
         AnalysisStore.saveOpenDay(appContext, userId, record, open.startEpoch, r.events, now)
         recordMonitor(userId, rec.shiftStart, r.monitor, "preview", now)
@@ -211,17 +221,24 @@ object AnalysisRunner {
     }
 
     /**
-     * 근무 종료 뒤: 근무 끝까지 다시 분석해 확정하고 학습한다. 상태 엔진이 적은 알림 결과(5단계)를 덮은 휴식 요약을 이력에 넣는다.
-     * SOS 같은 분석기 밖 상시 감시 알림이 난 날(학습에서 뺌)은 5단계에서 넣는다.
+     * 근무 종료 뒤: 근무 끝까지 다시 분석해 확정하고 학습한다. 알림 결과(작업자 취소 → '취소', 올리지 못함 → '없음')를 덮은 휴식
+     * 요약을 이력에 넣는다. 근무가 끝나 알리지 못한 후보·사건은 '지남'으로 남기고, SOS를 누른 근무는 학습에서 뺀다.
      */
     private fun commit(userId: Long, analyzer: WorkerAnalyzer, open: AnalysisStore.OpenDay, endEpoch: Long, now: Long) {
         val rec = open.record
-        val r = analyze("commit", analyzer, open, endEpoch)
-        val events = AnalysisRecords.applyMarks(r.events, AnalysisStore.alertMarks(appContext, userId, rec.shiftStart))
+        val sos = sosDuring(userId, open.startEpoch, endEpoch)
+        val r = analyze("commit", analyzer, open, endEpoch, sos)
         val learnedBefore = analyzer.learned
         val version = AnalysisRecords.baselineVersion(analyzer.baseline)
+        // 마지막 결과로 휴식 행을 먼저 쓰고(아직 OPEN), 알리지 못한 후보를 '지남'으로 적은 뒤 알림 결과를 덮어 이력에 넣는다.
+        AnalysisStore.saveOpenDay(appContext, userId, WorkdayRecord.of(r, rec.shiftStart, null, rec.workMin, rec.restMin, sos,
+            learnedBefore, version), open.startEpoch, r.events, now)
+        refreshAlerted(userId, rec.shiftStart, now)
+        val stalePlan = AnalysisRules.planAlerts(AnalysisStore.unhandledCandidates(appContext, userId, rec.shiftStart), emptyList(), Long.MAX_VALUE)
+        for (item in stalePlan.stale) markAlert(userId, rec.shiftStart, item, null, AnalysisRules.RESULT_STALE, now)
+        val events = AnalysisRecords.applyMarks(r.events, AnalysisStore.alertMarks(appContext, userId, rec.shiftStart))
         val learned = analyzer.commit(r, events)
-        val record = WorkdayRecord.of(r, rec.shiftStart, WallClock.fromEpoch(endEpoch), rec.workMin, rec.restMin, false, learnedBefore, version)
+        val record = WorkdayRecord.of(r, rec.shiftStart, WallClock.fromEpoch(endEpoch), rec.workMin, rec.restMin, sos, learnedBefore, version)
         try {
             AnalysisStore.commitDay(appContext, userId, record, open.startEpoch, events, r.minutes,
                 if (learned) analyzer.baseline else null, analyzer.minuteDatesToKeep(), now)
@@ -231,18 +248,95 @@ object AnalysisRunner {
             throw e
         }
         recordMonitor(userId, rec.shiftStart, r.monitor, "commit", now)
+        for (e in AnalysisStore.unhandledMonitor(appContext, userId, rec.shiftStart)) {
+            markAlert(userId, rec.shiftStart, AnalysisRules.AlertItem.Watch(e), null, AnalysisRules.RESULT_STALE, now)
+        }
         previewed.remove(open.startEpoch)
         VitalsLog.write(appContext, "analysis committed ${WallClock.iso(rec.shiftStart)}: learned $learnedBefore -> ${analyzer.learned}" +
-            (if (learned) ", new baseline ${AnalysisRecords.baselineVersion(analyzer.baseline)}" else ""))
+            (if (learned) ", new baseline ${AnalysisRecords.baselineVersion(analyzer.baseline)}" else "") +
+            (if (sos) ", SOS day (not learned)" else ""))
+    }
+
+    /** 마지막 SOS를 [startEpoch]~[endEpoch] 근무 중에 눌렀는지. 계정마다 마지막 SOS 하나만 남는다(`sos_state`). */
+    private fun sosDuring(userId: Long, startEpoch: Long, endEpoch: Long): Boolean =
+        AnalysisRules.sosInShift(StatusStore.sos(appContext, userId)?.openedAt, startEpoch, endEpoch)
+
+    // ------------------------------------------------------------ 알림(5단계)
+
+    /**
+     * 근무 중 1분마다: 올린 알림의 결과를 휴식 요약에 반영하고, 취소를 기다리는 알림이 없으면 아직 알리지 않은 것 중 가장 이른 것을
+     * 상태 엔진에 올린다. 생긴 지 10분이 넘은 것은 올리지 않고 '지남'으로 남긴다.
+     */
+    private fun alertIfDue(userId: Long, open: AnalysisStore.OpenDay, now: Long) {
+        val rec = open.record
+        refreshAlerted(userId, rec.shiftStart, now)
+        if (raising || StatusStore.pendingAlerts(appContext).any { it.userId == userId }) return
+        val plan = AnalysisRules.planAlerts(
+            AnalysisStore.unhandledCandidates(appContext, userId, rec.shiftStart),
+            AnalysisStore.unhandledMonitor(appContext, userId, rec.shiftStart),
+            WallClock.fromEpoch(now),
+        )
+        for (item in plan.stale) markAlert(userId, rec.shiftStart, item, null, AnalysisRules.RESULT_STALE, now)
+        val next = plan.next ?: return
+        raising = true
+        StatusEngine.raiseAnomalyCandidate(
+            appContext, next.source, AnalysisRules.evidence(next), rec.baselineVersion, skipCooldown = false,
+            callback = { error ->
+                handler.post {
+                    guardedPost("alert result") {
+                        if (error != null) markAlert(userId, rec.shiftStart, next, null, AnalysisRules.blocked(error), System.currentTimeMillis())
+                    }
+                    raising = false
+                }
+            },
+            onRaised = { key ->
+                handler.post { guardedPost("alert raised") { markAlert(userId, rec.shiftStart, next, key, AnalysisRules.RESULT_RAISED, System.currentTimeMillis()) } }
+            },
+        )
+    }
+
+    /** 알림 결과를 적는다. 회복 판정은 휴식 요약 `alerted`도 함께 바꾼다(올림 → '알림', 그 밖 → '없음'). */
+    private fun markAlert(userId: Long, shiftStart: Long, item: AnalysisRules.AlertItem, key: String?, result: String, now: Long) {
+        when (item) {
+            is AnalysisRules.AlertItem.Recovery -> AnalysisStore.markEventAlert(appContext, userId, shiftStart, item.event.restNo,
+                AnalysisRules.alertedOf(result, null), key, result, now)
+            is AnalysisRules.AlertItem.Watch -> AnalysisStore.markMonitorAlert(appContext, userId, item.event.kind, item.event.start, key, result)
+        }
+        val what = when (item) {
+            is AnalysisRules.AlertItem.Recovery -> "rest ${item.event.restNo}"
+            is AnalysisRules.AlertItem.Watch -> "${item.event.kind}/${item.event.rule} ${WallClock.iso(item.event.start)}"
+        }
+        VitalsLog.write(appContext, "analysis alert ${item.source} $what -> $result${if (key != null) " $key" else ""}")
+    }
+
+    /** 올린 회복 판정 알림을 작업자가 취소했으면 휴식 요약 `alerted`를 '취소'로 바꾼다(`local_alerts` 상태를 본다). */
+    private fun refreshAlerted(userId: Long, shiftStart: Long, now: Long) {
+        for ((restNo, m) in AnalysisStore.alertMarks(appContext, userId, shiftStart)) {
+            val key = m.alertKey ?: continue
+            val alerted = AnalysisRules.alertedOf(m.result, StatusStore.alert(appContext, key)?.state)
+            if (alerted != m.alerted) {
+                AnalysisStore.markEventAlert(appContext, userId, shiftStart, restNo, alerted, key, m.result ?: AnalysisRules.RESULT_RAISED, now)
+            }
+        }
+    }
+
+    /** 다른 스레드의 콜백에서 이 스레드로 넘긴 일. 예외가 이 스레드를 죽이지 않게 삼킨다. */
+    private inline fun guardedPost(name: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (e: Exception) {
+            Log.w(TAG, "$name failed", e)
+            VitalsLog.write(appContext, "analysis $name failed: ${e.javaClass.simpleName}: ${e.message}")
+        }
     }
 
     /** 근무 시작부터 [endEpoch]까지 원시값을 읽어 그날을 분석한다. 상태는 바꾸지 않는다. */
-    private fun analyze(kind: String, analyzer: WorkerAnalyzer, open: AnalysisStore.OpenDay, endEpoch: Long): DayResult {
+    private fun analyze(kind: String, analyzer: WorkerAnalyzer, open: AnalysisStore.OpenDay, endEpoch: Long, sosDay: Boolean): DayResult {
         val rec = open.record
         val t0 = System.nanoTime()
         val rows = VitalsStore.analysisRows(appContext, open.startEpoch, endEpoch)
         val t1 = System.nanoTime()
-        val r = analyzer.preview(rows, rec.shiftStart, WallClock.fromEpoch(endEpoch), rec.workMin, rec.restMin)
+        val r = analyzer.preview(rows, rec.shiftStart, WallClock.fromEpoch(endEpoch), rec.workMin, rec.restMin, sosDay)
         val t2 = System.nanoTime()
         val rt = Runtime.getRuntime()
         val verdicts = r.events.groupingBy { it.verdict.ifEmpty { "-" } }.eachCount()
@@ -263,6 +357,9 @@ object AnalysisRunner {
      *   adb shell am broadcast -a com.safeshift.app.DEBUG_ANALYZE --es mode now
      * - `mode=bench`: [benchRows] 의 9시간 합성 원시값으로 하루 분석의 걸린 시간·힙을 잰다(저장하지 않음).
      *   adb shell am broadcast -a com.safeshift.app.DEBUG_ANALYZE --es mode bench --ei hours 9
+     * - `mode=inject`: 진행 중인 근무에 가짜 상시 감시 사건(맥박 신호 소실, 규칙 `DEBUG`)을 지금 시각으로 넣는다. 다음 판단에서
+     *   상태 엔진에 올라가 워치 10초 취소가 뜬다(알림 연결 시험). 학습에는 영향이 없다(학습은 분석기가 찾은 사건만 봄).
+     *   adb shell am broadcast -a com.safeshift.app.DEBUG_ANALYZE --es mode inject
      */
     private fun registerDebugTrigger(app: Context) {
         val debuggable = (app.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
@@ -275,6 +372,7 @@ object AnalysisRunner {
                         val hours = intent.getIntExtra("hours", 9)
                         handler.post { runBench(hours) }
                     }
+                    "inject" -> handler.post { guardedPost("debug inject") { injectDebugEvent() } }
                     else -> handler.post {
                         forcePreview = true
                         if (running) step()
@@ -285,6 +383,17 @@ object AnalysisRunner {
         androidx.core.content.ContextCompat.registerReceiver(
             app, receiver, android.content.IntentFilter(ACTION_DEBUG_ANALYZE), androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
         )
+    }
+
+    private fun injectDebugEvent() {
+        val userId = AuthSession.get(appContext).current()?.takeIf { it.role == WatchService.WORKER_ROLE }?.userId ?: return
+        val active = ShiftSchedule.active(appContext) ?: return
+        val shiftStart = WallClock.fromEpoch(active.startMs)
+        val now = WallClock.fromEpoch(System.currentTimeMillis())
+        val e = MonitorEvent(Monitor.PULSE_LOSS, "DEBUG", now - 60_000L, now, null, "", Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN)
+        AnalysisStore.saveMonitor(appContext, userId, shiftStart, LiveMonitor.Merge(listOf(e), emptyList()), System.currentTimeMillis())
+        VitalsLog.write(appContext, "analysis debug event injected ${WallClock.iso(e.start)}")
+        if (running) step()
     }
 
     private fun usedMb(gc: Boolean): Long {

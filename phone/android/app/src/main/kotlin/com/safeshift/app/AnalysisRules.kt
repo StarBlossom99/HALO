@@ -1,7 +1,13 @@
 package com.safeshift.app
 
+import com.safeshift.app.analysis.Monitor
+import com.safeshift.app.analysis.MonitorEvent
+import com.safeshift.app.analysis.RecoveryEvent
 import com.safeshift.app.analysis.Schedule
 import com.safeshift.app.analysis.Segment
+import com.safeshift.app.analysis.Verdict
+import com.safeshift.app.analysis.WallClock
+import org.json.JSONObject
 
 /**
  * 분석 실행기([AnalysisRunner])가 언제 무엇을 할지 정하는 규칙(13단계 연결 3단계). Android API 를 쓰지 않아 JVM 단위 테스트로 검사한다.
@@ -9,6 +15,8 @@ import com.safeshift.app.analysis.Segment
  * - 근무 중: 휴식 창(T − 2분 ~ T + 7분)이 끝나고 [DATA_DELAY_MS]가 지날 때마다 그날을 처음부터 다시 분석한다([dueRests]).
  * - 근무 종료 뒤: `work_events`의 다음 기록으로 끝을 정하고([ending]), 끝나고 [DATA_DELAY_MS]가 지나면 확정한다.
  *   서버가 근무 시작을 거절했으면(`WORK_START_REJECTED`) 근무가 아니므로 버린다.
+ * - 알림(5단계): 아직 알리지 않은 회복 판정 후보·상시 감시 사건을 생긴 순서대로 하나씩 상태 엔진의 10초 취소 흐름에 올린다
+ *   ([planAlerts]). 사건마다 한 번만 올리고 결과(`RAISED`·`BLOCKED: 이유`·`STALE`)를 남긴다.
  */
 object AnalysisRules {
     /**
@@ -56,5 +64,93 @@ object AnalysisRules {
             active && now < cap -> Ending.Ongoing
             else -> Ending.Ended(minOf(now, cap))
         }
+    }
+
+    // ------------------------------------------------------------ 알림(5단계)
+
+    /** 알림 처리 결과(`analysis.db`의 `alert_result`). 상태 엔진에 올렸다. */
+    const val RESULT_RAISED = "RAISED"
+
+    /** 생긴 지 [STALE_MS]가 지나서야 찾았거나(앱이 꺼져 있었음) 근무가 끝나 알리지 않았다. */
+    const val RESULT_STALE = "STALE"
+
+    /** 상태 엔진이 막았다([CancelRules.raiseBlock]의 이유: 사유가 이미 열림·취소 직후 3분·근무 밖 등). 다시 올리지 않는다. */
+    fun blocked(reason: String): String = "BLOCKED: $reason"
+
+    /**
+     * 이보다 오래된 후보는 알리지 않는다. 회복 판정은 휴식 창이 끝나고 2분 뒤, 상시 감시는 발생 뒤 1분 안에 찾으므로 보통은 바로
+     * 올린다. 앱이 꺼져 있다가 나중에 찾은 후보를 한참 늦게 울리지 않으려는 것이다(그 사이 일은 관리자가 따로 알 수 없음).
+     */
+    const val STALE_MS = 10 * 60_000L
+
+    /** 회복 판정 후보를 상태 엔진에 올릴 때의 출처(`local_alerts.source`). 상시 감시는 사건 종류(MIN_SAFETY·PULSE_LOSS)를 쓴다. */
+    const val SOURCE_RECOVERY = "RECOVERY"
+
+    /** 알릴 것 하나. [at]은 생긴 시각(분석기 시각): 회복 판정은 휴식 창 끝(T + 7분), 상시 감시는 발생 시각. */
+    sealed interface AlertItem {
+        val at: Long
+        val source: String
+
+        data class Recovery(val event: RecoveryEvent) : AlertItem {
+            override val at: Long get() = event.restTime + DayPlan.WINDOW_AFTER_MIN * 60_000L
+            override val source: String get() = SOURCE_RECOVERY
+        }
+
+        data class Watch(val event: MonitorEvent) : AlertItem {
+            override val at: Long get() = event.firedAt
+            override val source: String get() = event.kind
+        }
+    }
+
+    /** 지금 할 일: 알리지 않고 '지남'으로 남길 것들과, 다음에 올릴 것 하나. */
+    class AlertPlan(val stale: List<AlertItem>, val next: AlertItem?)
+
+    /**
+     * 아직 알리지 않은 회복 판정 후보 [candidates](판정 '후보')와 상시 감시 사건 [monitor]를 생긴 순서로 늘어놓고, 분석기 시각 [nowWall]
+     * 기준 [STALE_MS]보다 오래된 것은 '지남'으로, 나머지 중 가장 이른 것을 다음에 올릴 것으로 정한다. 한 번에 하나만 올리는 것은
+     * 상태 엔진이 취소를 기다리는 알림을 하나만 두기 때문이다(그동안 온 것은 그 결과에 따라 막히거나 다음에 올라감).
+     */
+    fun planAlerts(candidates: List<RecoveryEvent>, monitor: List<MonitorEvent>, nowWall: Long): AlertPlan {
+        val items = (candidates.filter { it.verdict == Verdict.CANDIDATE }.map { AlertItem.Recovery(it) } + monitor.map { AlertItem.Watch(it) })
+            .sortedBy { it.at }
+        val (stale, fresh) = items.partition { nowWall - it.at > STALE_MS }
+        return AlertPlan(stale, fresh.firstOrNull())
+    }
+
+    /** 휴식 요약 `alerted`: 올린 알림을 작업자가 취소했으면 '취소', 아니면 '알림'. 올리지 못했으면(막힘·지남) '없음'. */
+    fun alertedOf(result: String?, state: CancelRules.State?): String = when {
+        result != RESULT_RAISED -> Verdict.ALERT_NONE
+        state == CancelRules.State.CANCELLED_BY_WORKER -> Verdict.ALERT_CANCELLED
+        else -> Verdict.ALERT_SENT
+    }
+
+    /** SOS를 [startEpoch]~[endEpoch] 근무 중에 눌렀는지(그날 휴식은 개인 기준선 학습에서 뺀다, step-plan 13단계 6번). */
+    fun sosInShift(sosOpenedAt: Long?, startEpoch: Long, endEpoch: Long): Boolean =
+        sosOpenedAt != null && sosOpenedAt in startEpoch..endEpoch
+
+    /**
+     * 판정 근거 JSON(`local_alerts.evidence`). 폰에만 남고 서버로 보내지 않는다. 시각은 분석기 시각 글자, 값이 없으면 null.
+     * 회복 판정은 걸린 규칙과 지표, 상시 감시는 규칙·시각·기준·최고 심박이다.
+     */
+    fun evidence(item: AlertItem): String {
+        fun num(x: Double): Any = if (x.isNaN() || x.isInfinite()) JSONObject.NULL else x
+        val o = JSONObject().put("type", item.source)
+        when (item) {
+            is AlertItem.Recovery -> {
+                val e = item.event
+                o.put("restNo", e.restNo).put("restTime", WallClock.iso(e.restTime)).put("slot", e.slot)
+                    .put("triggers", e.triggers).put("ifCaution", e.ifCaution).put("notes", e.notes)
+                    .put("frac1min", num(e.frac1min)).put("frac3min", num(e.frac3min)).put("rmssdRatio", num(e.rmssdRatio))
+                    .put("mahalD2", num(e.mahalD2)).put("departureHrrPct", num(e.departureHrrPct))
+            }
+            is AlertItem.Watch -> {
+                val e = item.event
+                o.put("rule", e.rule).put("start", WallClock.iso(e.start)).put("firedAt", WallClock.iso(e.firedAt))
+                    .put("segment", e.segment)
+                if (e.kind == Monitor.MIN_SAFETY) o.put("threshold", num(e.threshold)).put("hrPeak", num(e.hrPeak))
+                else o.put("measuredS", num(e.measuredS)).put("wallS", num(e.wallS))
+            }
+        }
+        return o.toString()
     }
 }

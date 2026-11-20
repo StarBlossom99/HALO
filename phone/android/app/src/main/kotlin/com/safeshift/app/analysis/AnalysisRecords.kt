@@ -157,10 +157,11 @@ object AnalysisRecords {
     fun event(row: DbRow): RecoveryEvent = fill(EVENT_FIELDS, RecoveryEvent(), row)
 
     /**
-     * 휴식 번호 → (알림 여부, 알림 번호). 상태 엔진이 후보를 보내거나 작업자가 취소한 결과로, 하루를 다시 분석해도 덮어쓰지 않는다
-     * (분석기는 후보를 늘 '알림'으로 적지만 폰에서는 워치에서 취소될 수 있음).
+     * 휴식 번호 → (알림 여부, 알림 번호, 알림 처리 결과). 폰이 회복 판정 후보를 알린 결과로, 하루를 다시 분석해도 덮어쓰지 않는다
+     * (분석기는 후보를 늘 '알림'으로 적지만 폰에서는 워치에서 취소되거나 상태 엔진이 막을 수 있음).
+     * [alertKey] 는 알렸을 때만 있고(`local_alerts.alert_key`), [result] 는 `RAISED`·`BLOCKED: 이유`·`STALE`(com.safeshift.app.AnalysisRules).
      */
-    data class AlertMark(val alerted: String, val alertKey: String)
+    data class AlertMark(val alerted: String, val alertKey: String?, val result: String?)
 
     /** [marks] 가 있는 휴식만 알림 여부를 바꾼 복사본. */
     fun applyMarks(events: List<RecoveryEvent>, marks: Map<Int, AlertMark>): List<RecoveryEvent> =
