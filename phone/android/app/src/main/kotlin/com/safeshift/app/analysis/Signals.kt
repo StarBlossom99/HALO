@@ -14,6 +14,9 @@ const val OFF_BODY_STATUS = -3.0
 /**
  * 원시 측정 한 줄(CSV 한 행, 폰 raw_samples 한 행). 값이 없으면 NaN / 빈 문자열.
  * 목록은 [t] 순서(같은 시각이면 들어온 순서)로 넘긴다.
+ *
+ * 폰은 근무 하루치(9시간이면 80만 줄 안팎)를 메모리에 올리므로 줄 하나를 작게 둔다(13단계 연결 3단계): 25Hz 로 오는 가속도·PPG 는
+ * 줄에 바로 두고, 드문 HR·IBI·온도·SpO2·라벨은 값이 있을 때만 [Extra] 하나에 담는다. 읽는 쪽에서는 전과 같은 속성이다.
  */
 class RawRow(
     val t: Long,
@@ -22,16 +25,37 @@ class RawRow(
     val accZ: Double = Double.NaN,
     val ppgGreen: Double = Double.NaN,
     val ppgGreenStatus: Double = Double.NaN,
-    val hr: Double = Double.NaN,
-    val hrStatus: Double = Double.NaN,
-    val ibiList: String = "",
-    val ibiStatusList: String = "",
-    val tempObject: Double = Double.NaN,
-    val tempStatus: Double = Double.NaN,
-    val spo2: Double = Double.NaN,
-    val spo2Status: Double = Double.NaN,
-    val label: String = "",
+    hr: Double = Double.NaN,
+    hrStatus: Double = Double.NaN,
+    ibiList: String = "",
+    ibiStatusList: String = "",
+    tempObject: Double = Double.NaN,
+    tempStatus: Double = Double.NaN,
+    spo2: Double = Double.NaN,
+    spo2Status: Double = Double.NaN,
+    label: String = "",
 ) {
+    private class Extra(
+        val hr: Double, val hrStatus: Double, val ibiList: String, val ibiStatusList: String,
+        val tempObject: Double, val tempStatus: Double, val spo2: Double, val spo2Status: Double, val label: String,
+    )
+
+    private val extra: Extra? =
+        if (hr.isNaN() && hrStatus.isNaN() && ibiList.isEmpty() && ibiStatusList.isEmpty() && tempObject.isNaN() &&
+            tempStatus.isNaN() && spo2.isNaN() && spo2Status.isNaN() && label.isEmpty()
+        ) null else Extra(hr, hrStatus, ibiList, ibiStatusList, tempObject, tempStatus, spo2, spo2Status, label)
+
+    // 상자에 넣지 않게(?: 쓰지 않음) 값마다 따로 읽는다.
+    val hr: Double get() { val e = extra; return if (e == null) Double.NaN else e.hr }
+    val hrStatus: Double get() { val e = extra; return if (e == null) Double.NaN else e.hrStatus }
+    val ibiList: String get() = extra?.ibiList ?: ""
+    val ibiStatusList: String get() = extra?.ibiStatusList ?: ""
+    val tempObject: Double get() { val e = extra; return if (e == null) Double.NaN else e.tempObject }
+    val tempStatus: Double get() { val e = extra; return if (e == null) Double.NaN else e.tempStatus }
+    val spo2: Double get() { val e = extra; return if (e == null) Double.NaN else e.spo2 }
+    val spo2Status: Double get() { val e = extra; return if (e == null) Double.NaN else e.spo2Status }
+    val label: String get() = extra?.label ?: ""
+
     val hasAcc3: Boolean get() = !accX.isNaN() && !accY.isNaN() && !accZ.isNaN()
     val hasAnyAcc: Boolean get() = !accX.isNaN() || !accY.isNaN() || !accZ.isNaN()
 }

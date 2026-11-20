@@ -215,6 +215,7 @@ const Map<String, String> reasonLabels = {
   'OFF_WRIST': '워치 미착용',
   'WATCH_DISCONNECTED': '워치 연결 끊김',
   'VITAL_ANOMALY': '생체 이상',
+  'MEASUREMENT_POOR': '측정 불량',
   'SOS': 'SOS 요청',
 };
 
@@ -336,6 +337,9 @@ class WorkState {
     this.lastSend,
     this.workEvents = const [],
     this.sos,
+    this.learnedRests,
+    this.learningRests,
+    this.baselineReady = false,
   });
 
   /// 작업자로 로그인돼 있는지.
@@ -362,6 +366,13 @@ class WorkState {
 
   /// 마지막 SOS(9단계). 한 번도 누르지 않았으면 null이다.
   final SosInfo? sos;
+
+  /// 기준선 학습 진행(13단계): 판정 가능한 휴식 수와 학습 기간 휴식 수(임시 12번). 분석기를 아직 읽지 않았으면 null이다.
+  final int? learnedRests;
+  final int? learningRests;
+
+  /// 개인 기준선을 학습했는지.
+  final bool baselineReady;
 
   /// SOS가 진행 중인지(누른 뒤 대응 완료·취소 전).
   bool get sosActive => sos != null && !sos!.stage.closed;
@@ -390,6 +401,9 @@ class WorkState {
       lastSend: map['lastSend'] as String?,
       workEvents: events,
       sos: SosInfo.fromMap(map['sos']),
+      learnedRests: ((map['analysis'] as Map<Object?, Object?>?)?['learnedRests'] as num?)?.toInt(),
+      learningRests: ((map['analysis'] as Map<Object?, Object?>?)?['learningRests'] as num?)?.toInt(),
+      baselineReady: (map['analysis'] as Map<Object?, Object?>?)?['baselineReady'] == true,
     );
   }
 }
@@ -460,6 +474,11 @@ class WatchLink {
       'setWorkerSession',
       {'userId': userId, 'consent': consent, 'watchNodeId': watchNodeId},
     );
+  }
+
+  /// [userId] 작업자 계정의 출생연도를 네이티브 분석기에 남긴다(13단계). 서버에 값이 없으면 [birthYear]가 null이다.
+  Future<void> setBirthYear({required int userId, required int? birthYear}) async {
+    await _channel.invokeMethod<void>('setBirthYear', {'userId': userId, 'birthYear': birthYear});
   }
 
   /// 블루투스로 직접 연결된 워치. 없으면 null이다.

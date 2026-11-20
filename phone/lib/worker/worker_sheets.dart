@@ -3,19 +3,25 @@ import 'package:flutter/material.dart';
 import '../common/theme/app_colors.dart';
 import '../common/theme/app_text_styles.dart';
 import '../common/ui/ss.dart';
+import 'work_controller.dart';
 
 // 작업자 화면의 바닥 시트(시안 v8 sheetHtml의 작업자 몫, 2026-11-17).
 //
 // - 내 데이터는 어디에 있나요?(privacy): 14단계 개인정보 화면. 보존 기간과 '서버로 보냄' 목록은 동의서(V10)와 guide.md 표대로다.
 // - 수집 동의 관리·철회 확인(consentManage, withdrawConfirm): 14단계 2차 동의 철회. 지울 테이블을 13단계 담당과 정하는 중이라
 //   철회 버튼은 화면만 있고 실제 철회는 아직 하지 않는다(누르면 준비 중 안내).
-// - 기준선 학습(baseline): 13단계. 판정 가능한 휴식 수는 13단계 분석기가 생기면 연결한다. 그전에는 0번으로 보인다.
+// - 기준선 학습(baseline): 13단계. 판정 가능한 휴식 수는 네이티브 분석기가 센 값이다(상태 엔진 상태의 `analysis`).
 
-/// 기준선 학습에 필요한 판정 가능한 휴식 수(임시 12번, 2026-11-16 팀 결정).
-const int baselineLearnRests = 12;
+/// 기준선 학습에 필요한 판정 가능한 휴식 수. 네이티브 분석기가 보낸 값(`RecoverySettings.learningRests`)을 쓰고, 아직 모르면
+/// 임시 12번(2026-11-16 팀 결정)이다.
+int get baselineLearnRests => WorkController.instance.state.learningRests ?? 12;
 
-/// 판정 가능한 휴식 수. 13단계 분석기가 폰 DB에 기록하면 그 값을 읽도록 바꾼다. 지금은 분석기가 없어 0이다.
-int baselineRestCount() => 0;
+/// 기준선 학습 중인지. 판정 가능한 휴식이 다 쌓이고 개인 기준선까지 학습해야 끝난다(PR #132 리뷰: 휴식 수만 보면 기준선 학습이
+/// 실패해도 '완료'로 보였다).
+bool baselineLearning() => !WorkController.instance.state.baselineReady;
+
+/// 판정 가능한 휴식 수. 네이티브 분석기(13단계 `AnalysisRunner`)가 센 값을 상태 엔진 상태로 받는다. 아직 모르면 0이다.
+int baselineRestCount() => WorkController.instance.state.learnedRests ?? 0;
 
 /// '내 데이터는 어디에 있나요?' 시트. [consentText]는 '11월 3일 동의함'처럼 지금 동의 상태다.
 Future<void> showPrivacySheet(BuildContext context, {required String consentText}) {
@@ -109,7 +115,7 @@ Future<void> showConsentManageSheet(BuildContext context, {required String conse
 /// 기준선 학습 시트(시안 baseline). 판정 가능한 휴식 수와 학습 단계.
 Future<void> showBaselineSheet(BuildContext context) {
   final count = baselineRestCount();
-  final learning = count < baselineLearnRests;
+  final learning = baselineLearning();
   return showSsSheet<void>(
     context,
     title: '쓸수록 나에게 맞춰져요',
@@ -141,7 +147,7 @@ Future<void> showBaselineSheet(BuildContext context) {
               ClipRRect(
                 borderRadius: BorderRadius.circular(6),
                 child: LinearProgressIndicator(
-                  value: count / baselineLearnRests,
+                  value: (count / baselineLearnRests).clamp(0.0, 1.0),
                   minHeight: 12,
                   color: AppColors.brand,
                   backgroundColor: AppColors.line,
@@ -149,7 +155,7 @@ Future<void> showBaselineSheet(BuildContext context) {
               ),
               const SizedBox(height: 6),
               SsSteps(
-                labels: const ['시작\n0번', '절반\n6번', '학습 끝\n$baselineLearnRests번'],
+                labels: ['시작\n0번', '절반\n${baselineLearnRests ~/ 2}번', '학습 끝\n$baselineLearnRests번'],
                 reached: count >= baselineLearnRests ? 2 : (count >= baselineLearnRests / 2 ? 1 : 0),
               ),
             ],

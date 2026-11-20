@@ -16,6 +16,7 @@ enum Reason {
   lowBattery('LOW_BATTERY', '워치 배터리 부족'),
   offWrist('OFF_WRIST', '워치 미착용'),
   watchDisconnected('WATCH_DISCONNECTED', '워치 연결 끊김'),
+  measurementPoor('MEASUREMENT_POOR', '측정 불량'),
   phoneOffline('PHONE_OFFLINE', '폰 연결 끊김');
 
   const Reason(this.code, this.label);

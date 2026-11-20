@@ -136,6 +136,21 @@ class AccountSetup {
     }
   }
 
+  /// 서버의 출생연도를 네이티브 분석기에 알린다(13단계). 분석기는 이 값으로 최소 안전선(180 − 나이)을 정하고,
+  /// 서버에 닿지 못해도 쓰도록 네이티브가 보관한다. 작업자 화면을 띄울 때 부른다. 서버에 닿지 못하면 저장된 값을 그대로 둔다.
+  Future<void> syncBirthYear() async {
+    final userId = AuthService.instance.userId;
+    if (userId == null || AuthService.instance.role != 'WORKER') return;
+    try {
+      final me = await ApiClient.instance.get('/api/me', Me.fromJson);
+      await WatchLink.instance.setBirthYear(userId: userId, birthYear: me.birthYear);
+    } on ApiException {
+      // 다음에 작업자 화면을 띄울 때 다시 받는다. 세션이 끝났으면(401) RoleShell이 로그인 화면으로 보낸다.
+    } on MissingPluginException {
+      // 네이티브가 없는 위젯 테스트에서는 알릴 곳이 없다.
+    }
+  }
+
   /// 값을 메모리와 secure storage에 저장하고 네이티브에도 알린다.
   Future<void> _save({required bool mustChangePassword, required bool consentAgreed, required String? watchNodeId}) async {
     _mustChangePassword = mustChangePassword;

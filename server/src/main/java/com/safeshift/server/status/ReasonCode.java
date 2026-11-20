@@ -7,6 +7,8 @@ public enum ReasonCode {
     LOW_BATTERY("워치 배터리 부족", false),
     OFF_WRIST("워치 미착용", false),
     WATCH_DISCONNECTED("워치 연결 끊김", false),
+    // 판정 휴식 3번 연속 품질 보류(13단계, 폰 분석기). 다음 판정 휴식 품질 통과·다시 착용 1분·근무 종료로 폰이 닫는다.
+    MEASUREMENT_POOR("측정 불량", false),
     PHONE_OFFLINE("폰 연결 끊김", false);
 
     private final String message;

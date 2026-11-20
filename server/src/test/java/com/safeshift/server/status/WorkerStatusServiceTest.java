@@ -116,6 +116,19 @@ class WorkerStatusServiceTest {
         verify(events).publishEvent(any(AlertCreatedEvent.class));
     }
 
+    /** 13단계 측정 불량: 폰이 보내는 일반 사유라 알림을 만들고, 5분 안에 다시 열리면 다시 알리지 않는다. */
+    @Test
+    void measurementPoorFromPhoneCreatesAnAlert() {
+        var result = service.reportStatus(7L, Status.WARNING, List.of("MEASUREMENT_POOR"), T1, id(1));
+
+        assertThat(result.applied()).isTrue();
+        assertThat(result.alerted()).containsExactly(ReasonCode.MEASUREMENT_POOR);
+        assertThat(ReasonCode.MEASUREMENT_POOR.message()).isEqualTo("측정 불량");
+        assertThat(ReasonCode.MEASUREMENT_POOR.fromPhone()).isTrue();
+        assertThat(ReasonCode.MEASUREMENT_POOR.urgent()).isFalse();
+        assertThat(ReasonCode.MEASUREMENT_POOR.suppressesRealert()).isTrue();
+    }
+
     @Test
     void secondReasonWhileWarningStillAlertsAndClosingOneKeepsWarning() {
         service.reportStatus(7L, Status.WARNING, List.of("LOW_BATTERY"), T1, id(1));

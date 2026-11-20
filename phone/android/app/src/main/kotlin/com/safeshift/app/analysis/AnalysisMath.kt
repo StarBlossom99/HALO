@@ -7,6 +7,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
+import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.floor
@@ -46,6 +47,12 @@ object WallClock {
         }
         return ms(dt.withNano(dt.nano / 1_000_000 * 1_000_000))
     }
+
+    /**
+     * 폰 epoch 밀리초(`raw_samples.measured_at`, `work_events` 시각) → 분석기 시각. 폰 시간대 [zone] 의 그 순간 오프셋을 더한다.
+     * CSV 내보내기가 같은 시간대로 시각 글자를 쓰고 분석이 그 글자를 읽는 것과 같다.
+     */
+    fun fromEpoch(epochMs: Long, zone: TimeZone = TimeZone.getDefault()): Long = epochMs + zone.getOffset(epochMs)
 
     fun year(t: Long): Int = of(t).year
     fun date(t: Long): String = of(t).format(DATE)

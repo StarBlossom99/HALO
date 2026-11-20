@@ -68,12 +68,21 @@ object CancelRules {
         skipCooldown: Boolean = false,
     ): String? = when {
         !onDuty -> "근무 중이 아닙니다"
-        pending -> "취소를 기다리는 알림이 이미 있습니다"
+        pending -> BLOCK_PENDING
         reasonOpen -> "생체 이상 사유가 이미 열려 있습니다"
         !skipCooldown && lastCancelledAt != null && now - lastCancelledAt in 0 until COOLDOWN_MS ->
-            "취소한 지 ${(now - lastCancelledAt) / 1000}초라 다시 알리지 않습니다(쿨다운 ${COOLDOWN_MS / 1000}초)"
+            "$BLOCK_COOLDOWN_PREFIX ${(now - lastCancelledAt) / 1000}초라 다시 알리지 않습니다(쿨다운 ${COOLDOWN_MS / 1000}초)"
         else -> null
     }
+
+    private const val BLOCK_PENDING = "취소를 기다리는 알림이 이미 있습니다"
+    private const val BLOCK_COOLDOWN_PREFIX = "취소한 지"
+
+    /**
+     * [raiseBlock]의 이유가 잠깐 막는 것인지(다른 알림이 취소를 기다리는 중, 취소 직후 3분 쿨다운). 13단계 분석기는 상시 감시 사건이
+     * 이렇게 막히면 버리지 않고 조금 뒤 다시 올린다(PR #132 리뷰 3). 사유가 이미 열렸거나 근무 밖이면 잠깐이 아니다.
+     */
+    fun isTemporaryBlock(reason: String): Boolean = reason == BLOCK_PENDING || reason.startsWith(BLOCK_COOLDOWN_PREFIX)
 
     /** 상태 [state], 마감 [deadlineAt]인 알림에 [now]에 취소가 왔을 때 할 일. */
     fun onCancel(state: State, deadlineAt: Long, now: Long): CancelOutcome = when (state) {

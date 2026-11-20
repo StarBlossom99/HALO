@@ -19,6 +19,8 @@ object WorkerSession {
     private const val KEY_USER_ID = "user_id"
     private const val KEY_CONSENT = "consent"
     private const val KEY_NODE_ID = "watch_node_id"
+    private const val KEY_BIRTH_USER_ID = "birth_year_user_id"
+    private const val KEY_BIRTH_YEAR = "birth_year"
 
     /** [userId] 계정의 동의 여부와 등록 워치를 저장한다. 등록 전이면 [nodeId]가 null이다. */
     fun set(context: Context, userId: Long, consent: Boolean, nodeId: String?) {
@@ -62,6 +64,24 @@ object WorkerSession {
         if (prefs.getBoolean(KEY_CONSENT, false) == consent) return false
         prefs.edit().putBoolean(KEY_CONSENT, consent).commit()
         return true
+    }
+
+    /**
+     * [userId] 계정의 출생연도(`GET /api/me`의 `birthYear`, 13단계). 분석기가 서버에 닿지 못해도 최소 안전선(180 − 나이)을 쓰게
+     * 폰에 둔다. 나이는 저장하지 않고 판정할 때 그해 연도에서 뺀다(step-plan 13단계). 서버에 값이 없으면 [birthYear]가 null이다.
+     * 동의·등록 워치와 따로 계정 번호를 함께 남기고, 로그아웃([clear]) 때 같이 지운다.
+     */
+    fun setBirthYear(context: Context, userId: Long, birthYear: Int?) {
+        val edit = prefs(context).edit().putLong(KEY_BIRTH_USER_ID, userId)
+        if (birthYear == null) edit.remove(KEY_BIRTH_YEAR) else edit.putInt(KEY_BIRTH_YEAR, birthYear)
+        edit.commit()
+    }
+
+    /** [userId] 계정의 저장된 출생연도. 다른 계정의 값이거나 받은 적이 없거나 서버에 값이 없으면 null이다. */
+    fun birthYearOf(context: Context, userId: Long): Int? {
+        val prefs = prefs(context)
+        if (!prefs.contains(KEY_BIRTH_USER_ID) || prefs.getLong(KEY_BIRTH_USER_ID, 0) != userId) return null
+        return if (prefs.contains(KEY_BIRTH_YEAR)) prefs.getInt(KEY_BIRTH_YEAR, 0) else null
     }
 
     /** 저장된 값. 테스트용으로 따로 둔다. */

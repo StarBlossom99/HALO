@@ -57,6 +57,8 @@ class WatchService : Service() {
         WatchAlerts.registerDebugTrigger(applicationContext)
         // 상태 엔진(6단계)도 화면과 상관없이 이 서비스가 도는 동안 판정하고 서버에 보낸다.
         StatusEngine.start(applicationContext)
+        // 13단계 분석기도 이 서비스가 도는 동안 휴식마다 그날을 분석하고 근무 종료 뒤 확정·학습한다(작업자 계정일 때만).
+        AnalysisRunner.start(applicationContext)
         VitalsLog.write(applicationContext, "service created")
         heartbeat.run()
     }
@@ -71,6 +73,7 @@ class WatchService : Service() {
     override fun onDestroy() {
         handler.removeCallbacks(heartbeat)
         StatusEngine.stop()
+        AnalysisRunner.stop()
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
         VitalsLog.write(applicationContext, "service destroyed")

@@ -287,6 +287,32 @@ object StatusEngine {
         }
     }
 
+    /**
+     * 분석기가 정하는 사유(13단계 측정 불량)를 열거나 닫는다. 규칙 사유가 아니라서 규칙 판정은 건드리지 않고(applyRules), 근무 중일
+     * 때만 연다. 바뀌면 상태 보고를 보낸다. 결과(못 했으면 이유)를 [callback]으로 준다.
+     */
+    fun setAnalysisReason(context: Context, reason: String, open: Boolean, callback: (String?) -> Unit = {}) {
+        appContext = context.applicationContext
+        handler.post {
+            val error = try {
+                val userId = currentUserId() ?: throw IllegalStateException("작업자로 로그인되어 있지 않습니다")
+                loadPhase(userId)
+                val now = System.currentTimeMillis()
+                val current = StatusStore.reasons(appContext, userId)
+                val has = current.any { it.reason == reason }
+                when {
+                    open && !phase.onDuty -> "근무 중이 아닙니다"
+                    open && !has -> { commitIfChanged(userId, current, current + StatusStore.ActiveReason(reason, now, false), now); null }
+                    !open && has -> { commitIfChanged(userId, current, current.filter { it.reason != reason }, now); null }
+                    else -> null
+                }
+            } catch (e: Exception) {
+                e.message ?: e.javaClass.simpleName
+            }
+            callback(error)
+        }
+    }
+
     /** 화면에 보여 줄 지금 상태를 [callback]으로 알려 준다. 키는 lib/common/watch/watch_link.dart `WorkState`와 같다. */
     fun state(context: Context, callback: (Map<String, Any?>) -> Unit) {
         appContext = context.applicationContext
@@ -310,6 +336,10 @@ object StatusEngine {
                         "lastSend" to lastSend,
                         "workEvents" to StatusStore.workEvents(appContext, userId, dayStart),
                         "sos" to sosMap(userId),
+                        // 13단계 기준선 학습 진행(분석기가 아직 읽히지 않았으면 없음).
+                        "analysis" to AnalysisRunner.progress?.takeIf { it.userId == userId }?.let {
+                            mapOf("learnedRests" to it.learnedRests, "learningRests" to it.learningRests, "baselineReady" to it.baselineReady)
+                        },
                     )
                 }
             } catch (e: Exception) {
@@ -368,6 +398,8 @@ object StatusEngine {
         if (fetched != null) ShiftSchedule.start(appContext, now, fetched)
         if (action == WorkAction.END_WORK) ShiftSchedule.clear(appContext)
         VitalsLog.write(appContext, "work $action -> $nextPhase")
+        // 13단계 분석기: 근무 시작이면 빈 근무 행을 만들고, 종료면 확정을 기다리기 시작한다.
+        if (action == WorkAction.START_WORK || action == WorkAction.END_WORK) AnalysisRunner.poke()
 
         // 근무 종료면 배터리·미착용·연결 끊김 사유를 닫는다. 디버그로 강제로 연 것도 닫는다. 나머지는 규칙대로 다시 정한다.
         val current = StatusStore.reasons(appContext, userId)
@@ -768,7 +800,7 @@ object StatusEngine {
     const val CANCEL_FROM_PHONE = "PHONE"
     const val CANCEL_FROM_DEBUG = "DEBUG"
 
-    /** 후보를 만든 곳. 13단계 분석기가 붙기 전에는 디버그뿐이다. */
+    /** 후보를 만든 곳: 디버그. 13단계 분석기는 RECOVERY·MIN_SAFETY·PULSE_LOSS를 쓴다(AnalysisRules.AlertItem.source). */
     const val SOURCE_DEBUG = "DEBUG"
 
     // 워치에 보낼 알림 문구.

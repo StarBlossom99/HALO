@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import com.safeshift.app.analysis.RawRowBuilder
 import java.io.BufferedWriter
 import java.io.IOException
 import java.io.OutputStreamWriter
@@ -212,25 +213,7 @@ object CsvExport {
                     currentAt = at
                 }
                 latestReceived = maxOf(latestReceived, c.getLong(6))
-                val v1 = c.number(2)
-                val status = c.statusText(5)
-                when (c.getString(1)) {
-                    "ppg_green" -> { line["ppg_green"] = v1; line["ppg_green_status"] = status }
-                    "acc" -> { line["acc_x"] = v1; line["acc_y"] = c.number(3); line["acc_z"] = c.number(4) }
-                    "hr_device" -> { line["hr_device"] = v1; line["hr_device_status"] = status }
-                    "ibi" -> {
-                        line["ibi_list"] = line["ibi_list"]?.let { "$it;$v1" } ?: v1
-                        line["ibi_status_list"] = line["ibi_status_list"]?.let { "$it;$status" } ?: status
-                    }
-                    "temperature" -> {
-                        line["temp_object"] = v1
-                        line["temp_ambient"] = c.number(3)
-                        line["temp_status"] = status
-                    }
-                    "spo2" -> { line["spo2"] = v1; line["spo2_hr"] = c.number(3); line["spo2_status"] = status }
-                    "battery" -> { line["battery"] = v1; line["charging"] = c.number(3) }
-                    "wear" -> line["wear"] = v1
-                }
+                putSample(line, c.getString(1), c.doubleOrNull(2), c.doubleOrNull(3), c.doubleOrNull(4), if (c.isNull(5)) null else c.getInt(5))
             }
         }
         flush()
@@ -280,16 +263,36 @@ object CsvExport {
         return start to calendar.timeInMillis
     }
 
-    /** 실수 칸을 글자로 쓴다. 정수 값은 `.0` 없이 쓴다. 값이 없으면 null이다. */
-    private fun Cursor.number(index: Int): String? {
-        if (isNull(index)) return null
-        val value = getDouble(index)
-        val whole = value.toLong()
-        return if (whole.toDouble() == value) whole.toString() else value.toString()
+    /**
+     * `raw_samples` 한 행(신호 [type], 값 [v1]~[v3], 상태 코드 [status])을 CSV 한 줄의 열별 글자 [line]에 넣는다.
+     * 13단계 분석기가 DB에서 바로 읽는 [com.safeshift.app.analysis.RawRowBuilder]도 같은 규칙이다(같은지 `RawRowBuilderTest`로 확인).
+     */
+    internal fun putSample(line: MutableMap<String, String?>, type: String, v1: Double?, v2: Double?, v3: Double?, status: Int?) {
+        val first = numberText(v1)
+        val code = status?.toString() ?: ""
+        when (type) {
+            "ppg_green" -> { line["ppg_green"] = first; line["ppg_green_status"] = code }
+            "acc" -> { line["acc_x"] = first; line["acc_y"] = numberText(v2); line["acc_z"] = numberText(v3) }
+            "hr_device" -> { line["hr_device"] = first; line["hr_device_status"] = code }
+            "ibi" -> {
+                line["ibi_list"] = line["ibi_list"]?.let { "$it;$first" } ?: first
+                line["ibi_status_list"] = line["ibi_status_list"]?.let { "$it;$code" } ?: code
+            }
+            "temperature" -> {
+                line["temp_object"] = first
+                line["temp_ambient"] = numberText(v2)
+                line["temp_status"] = code
+            }
+            "spo2" -> { line["spo2"] = first; line["spo2_hr"] = numberText(v2); line["spo2_status"] = code }
+            "battery" -> { line["battery"] = first; line["charging"] = numberText(v2) }
+            "wear" -> line["wear"] = first
+        }
     }
 
-    /** 상태 코드 칸을 글자로 쓴다. 값이 없으면 빈칸이다. */
-    private fun Cursor.statusText(index: Int): String = if (isNull(index)) "" else getInt(index).toString()
+    /** 실수 칸을 글자로 쓴다. 정수 값은 `.0` 없이 쓴다. 값이 없으면 null이다. 분석기 입력과 같은 규칙이라 한 곳([RawRowBuilder.numberText])에 둔다. */
+    internal fun numberText(value: Double?): String? = RawRowBuilder.numberText(value)
+
+    private fun Cursor.doubleOrNull(index: Int): Double? = if (isNull(index)) null else getDouble(index)
 
     /** `yyyy-MM-ddTHH:mm:ss.SSS`. 초 단위까지는 1초에 한 번만 만들어 25Hz 줄을 빨리 쓴다. */
     private class TimeText {

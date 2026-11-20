@@ -93,4 +93,22 @@ void main() {
     // SOS를 한 번도 누르지 않았으면 없다.
     expect(WorkState.fromMap({'loggedIn': true}).sos, isNull);
   });
+
+  // 13단계 기준선 학습 진행: 네이티브 상태의 analysis 값(AnalysisRunner.progress)을 읽는다. 측정 불량 사유 이름도 본다.
+  test('기준선 학습 진행과 측정 불량 사유를 읽는다', () {
+    final state = WorkState.fromMap({
+      'loggedIn': true,
+      'phase': 'WORKING',
+      'reasons': [
+        {'reason': 'MEASUREMENT_POOR', 'openedAt': 1000, 'forced': false},
+      ],
+      'analysis': {'learnedRests': 7, 'learningRests': 12, 'baselineReady': false},
+    });
+    expect(state.learnedRests, 7);
+    expect(state.learningRests, 12);
+    expect(state.baselineReady, isFalse);
+    expect(state.reasons.single.label, '측정 불량');
+    // 분석기를 아직 읽지 않았으면 없다(화면은 0번으로 보인다).
+    expect(WorkState.fromMap({'loggedIn': true}).learnedRests, isNull);
+  });
 }
