@@ -368,6 +368,8 @@ object StatusEngine {
         if (fetched != null) ShiftSchedule.start(appContext, now, fetched)
         if (action == WorkAction.END_WORK) ShiftSchedule.clear(appContext)
         VitalsLog.write(appContext, "work $action -> $nextPhase")
+        // 13단계 분석기: 근무 시작이면 빈 근무 행을 만들고, 종료면 확정을 기다리기 시작한다.
+        if (action == WorkAction.START_WORK || action == WorkAction.END_WORK) AnalysisRunner.poke()
 
         // 근무 종료면 배터리·미착용·연결 끊김 사유를 닫는다. 디버그로 강제로 연 것도 닫는다. 나머지는 규칙대로 다시 정한다.
         val current = StatusStore.reasons(appContext, userId)

@@ -244,7 +244,7 @@ class AnalyzerRestoreTest {
     fun columnNamesAreSafeForSqlite() {
         val keywords = SQLITE_KEYWORDS.split(Regex("\\s+")).filter { it.isNotEmpty() }.toSet()
         val tables = mapOf(
-            "analysis_workdays" to AnalysisRecords.WORKDAY_COLUMNS + listOf("user_id", "state", "updated_at", "committed_at").map { Column(it, "") },
+            "analysis_workdays" to AnalysisRecords.WORKDAY_COLUMNS + listOf("user_id", "start_epoch", "state", "updated_at", "committed_at").map { Column(it, "") },
             "recovery_events" to AnalysisRecords.EVENT_COLUMNS + listOf("user_id", "shift_start", "alert_key", "updated_at").map { Column(it, "") },
             "window_features" to AnalysisRecords.MINUTE_COLUMNS + listOf("user_id", "shift_start").map { Column(it, "") },
             "monitor_events" to AnalysisRecords.MONITOR_COLUMNS + listOf("user_id", "shift_start", "alert_key", "created_at").map { Column(it, "") },

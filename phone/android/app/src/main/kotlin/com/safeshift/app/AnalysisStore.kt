@@ -20,8 +20,9 @@ import com.safeshift.app.analysis.WorkerAnalyzer
  * 13단계 분석기의 폰 내부 DB(`analysis.db`). 원시 측정값(`vitals.db`, 3일 보관)·상태 엔진(`status.db`)과 따로 두어
  * 동의 철회 때 파일 하나로 지울 수 있게 한다(docs/guide.md "작업자 폰 내부 DB").
  *
- * - `analysis_workdays`: 근무 1회 = 1행. 근무 중에는 `OPEN`(휴식 창이 끝날 때마다 그날을 다시 분석한 미리보기),
- *   근무 종료 뒤 `COMMITTED`(학습 기간 셈·기준선 학습에 들어감). 근무일 정보·대체 기준선·학습 기간 셈을 둔다.
+ * - `analysis_workdays`: 근무 1회 = 1행. 근무를 시작하면 빈 행을 `OPEN`으로 만들고([startDay]), 근무 중에는 휴식 창이 끝날
+ *   때마다 그날을 다시 분석한 미리보기로 덮어쓰고, 근무 종료 뒤 `COMMITTED`(학습 기간 셈·기준선 학습에 들어감)로 확정한다.
+ *   근무일 정보·대체 기준선·학습 기간 셈과, `status.db` `work_events`와 맞춰 볼 근무 시작 epoch ms(`start_epoch`)를 둔다.
  * - `recovery_events`: 휴식 1회 = 1행. 하루를 다시 분석하면 같은 (근무, 휴식 번호) 행을 덮어쓰되, 상태 엔진이 적은
  *   알림 여부(`alerted`)와 알림 번호(`alert_key`, `status.db` `local_alerts.alert_key`)는 남긴다.
  * - `window_features`: 1분 = 1행. 확정할 때 쓰고, 개인 기준선 학습 창 밖의 근무일은 지운다([WorkerAnalyzer.minuteDatesToKeep]).
@@ -61,6 +62,7 @@ object AnalysisStore {
             CREATE TABLE IF NOT EXISTS $WORKDAYS(
               user_id INTEGER NOT NULL,
             ${defs(AnalysisRecords.WORKDAY_COLUMNS)},
+              start_epoch INTEGER NOT NULL,
               state TEXT NOT NULL,
               updated_at INTEGER NOT NULL,
               committed_at INTEGER,
@@ -187,16 +189,40 @@ object AnalysisStore {
         )
     }
 
+    /** 확정 전 근무 하나와 그 근무 시작의 폰 epoch ms(`work_events.at_millis`). */
+    data class OpenDay(val record: WorkdayRecord, val startEpoch: Long)
+
+    /**
+     * 근무를 시작했다: 아직 분석하지 않은 빈 근무 행을 `OPEN`으로 만든다. 첫 휴식 전에 앱이 죽어도 근무 종료 뒤 확정할 수 있게
+     * 근무 시작·시간표를 먼저 남기는 것이다. 이미 있으면 그대로 둔다.
+     */
+    fun startDay(context: Context, userId: Long, record: WorkdayRecord, startEpoch: Long, now: Long) {
+        database(context).tx {
+            if (state(this, userId, record.shiftStart) == null) putWorkday(this, userId, record, startEpoch, STATE_OPEN, now, null)
+        }
+    }
+
     /**
      * 근무 중 미리보기 결과를 쓴다(`OPEN`). 이미 확정한 근무면 아무것도 하지 않고 null 이다.
      * 돌려주는 휴식 요약은 저장한 알림 여부를 덮은 것이다.
      */
-    fun saveOpenDay(context: Context, userId: Long, record: WorkdayRecord, events: List<RecoveryEvent>, now: Long): List<RecoveryEvent>? =
+    fun saveOpenDay(context: Context, userId: Long, record: WorkdayRecord, startEpoch: Long, events: List<RecoveryEvent>, now: Long): List<RecoveryEvent>? =
         database(context).tx {
             if (state(this, userId, record.shiftStart) == STATE_COMMITTED) return@tx null
-            putWorkday(this, userId, record, STATE_OPEN, now, null)
+            putWorkday(this, userId, record, startEpoch, STATE_OPEN, now, null)
             putEvents(this, userId, record.shiftStart, events, now)
         }
+
+    /** 서버가 근무 시작을 거절해(`WORK_START_REJECTED`) 근무가 아니었던 [shiftStart]의 미리보기를 지운다. 확정한 근무는 두지 않는다. */
+    fun discardDay(context: Context, userId: Long, shiftStart: Long) {
+        database(context).tx {
+            if (state(this, userId, shiftStart) != STATE_OPEN) return@tx
+            val args = arrayOf(userId.toString(), shiftStart.toString())
+            delete(EVENTS, "user_id = ? AND shift_start = ?", args)
+            delete(MONITOR, "user_id = ? AND shift_start = ?", args)
+            delete(WORKDAYS, "user_id = ? AND shift_start = ?", args)
+        }
+    }
 
     /**
      * 근무 종료 뒤 확정한다(`COMMITTED`): 근무일·휴식 요약·1분 요약을 쓰고, [learned] 가 있으면 기준선 행을 남기고,
@@ -206,6 +232,7 @@ object AnalysisStore {
         context: Context,
         userId: Long,
         record: WorkdayRecord,
+        startEpoch: Long,
         events: List<RecoveryEvent>,
         minutes: List<MinuteRow>,
         learned: PersonalBaseline?,
@@ -213,7 +240,7 @@ object AnalysisStore {
         now: Long,
     ) {
         database(context).tx {
-            putWorkday(this, userId, record, STATE_COMMITTED, now, now)
+            putWorkday(this, userId, record, startEpoch, STATE_COMMITTED, now, now)
             putEvents(this, userId, record.shiftStart, events, now)
             delete(MINUTES, "user_id = ? AND shift_start = ?", arrayOf(userId.toString(), record.shiftStart.toString()))
             for (m in minutes) {
@@ -241,10 +268,11 @@ object AnalysisStore {
         d.rawQuery("SELECT state FROM $WORKDAYS WHERE user_id = ? AND shift_start = ?", arrayOf(userId.toString(), shiftStart.toString()))
             .use { c -> if (c.moveToFirst()) c.getString(0) else null }
 
-    private fun putWorkday(d: SQLiteDatabase, userId: Long, record: WorkdayRecord, state: String, now: Long, committedAt: Long?) {
+    private fun putWorkday(d: SQLiteDatabase, userId: Long, record: WorkdayRecord, startEpoch: Long, state: String, now: Long, committedAt: Long?) {
+        val extra = mapOf("start_epoch" to startEpoch, "state" to state, "updated_at" to now, "committed_at" to committedAt)
         d.insertWithOnConflict(
             WORKDAYS, null,
-            values(userId, AnalysisRecords.workdayRow(record), mapOf("state" to state, "updated_at" to now, "committed_at" to committedAt)),
+            values(userId, AnalysisRecords.workdayRow(record), extra),
             SQLiteDatabase.CONFLICT_REPLACE,
         )
     }
@@ -266,12 +294,17 @@ object AnalysisStore {
 
     // ------------------------------------------------------------ 읽기
 
-    /** 근무 종료를 놓쳐 아직 `OPEN`인 근무(근무 시작 순). 앱이 다시 뜨면 원시값(3일 보관)으로 확정한다. */
-    fun openDays(context: Context, userId: Long): List<WorkdayRecord> =
+    /** 아직 확정하지 않은(`OPEN`) 근무(근무 시작 순). 진행 중인 근무와, 근무 종료 뒤 아직 확정하지 못한 근무다. */
+    fun openDays(context: Context, userId: Long): List<OpenDay> =
         database(context).rawQuery(
             "SELECT * FROM $WORKDAYS WHERE user_id = ? AND state = ? ORDER BY shift_start",
             arrayOf(userId.toString(), STATE_OPEN),
-        ).use { c -> buildList { while (c.moveToNext()) add(AnalysisRecords.workday(read(c, AnalysisRecords.WORKDAY_COLUMNS))) } }
+        ).use { c ->
+            val epoch = c.getColumnIndexOrThrow("start_epoch")
+            buildList {
+                while (c.moveToNext()) add(OpenDay(AnalysisRecords.workday(read(c, AnalysisRecords.WORKDAY_COLUMNS)), c.getLong(epoch)))
+            }
+        }
 
     /** 확정한 근무일 전부(근무 시작 순)와 지금 기준선을 학습한 날의 순번. [WorkerAnalyzer.restore] 의 입력. */
     fun savedDays(context: Context, userId: Long): Pair<List<SavedDay>, Int?> {

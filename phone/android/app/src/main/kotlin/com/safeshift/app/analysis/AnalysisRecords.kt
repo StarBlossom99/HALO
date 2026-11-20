@@ -46,6 +46,12 @@ data class WorkdayRecord(
             shiftStart, shiftEnd, r.date, workMin, restMin, r.info, r.fallback?.first ?: Double.NaN, r.fallback?.second ?: Double.NaN,
             r.alertDay, extraAlertDay, learnedBefore, r.learnedAfter, baselineVersion,
         )
+
+        /** 근무를 막 시작해 아직 분석하지 않은 근무(분석기 시각 [shiftStart]). 근무일 정보는 비어 있고 학습 셈은 그대로다. */
+        fun started(shiftStart: Long, workMin: Int, restMin: Int, learnedBefore: Int, baselineVersion: String?) = WorkdayRecord(
+            shiftStart, null, WallClock.date(shiftStart), workMin, restMin, WorkdayInfo(null, Double.NaN, Double.NaN, null, 0),
+            Double.NaN, Double.NaN, false, false, learnedBefore, learnedBefore, baselineVersion,
+        )
     }
 }
 
