@@ -1,8 +1,10 @@
 package com.safeshift.app
 
 import android.content.Context
+import android.os.BatteryManager
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.util.Log
 import com.safeshift.app.analysis.AnalysisRecords
 import com.safeshift.app.analysis.DayResult
@@ -64,11 +66,32 @@ object AnalysisRunner {
     // 상태 엔진에 올린 알림의 결과를 기다리는 중인지. 결과가 오기 전에는 다음 것을 올리지 않는다.
     private var raising = false
 
+    // 배터리 비교(7단계): 이 스레드가 판단에 쓴 CPU 시간 합계와, 마지막으로 기록에 적은 때(15분마다).
+    private const val POWER_LOG_MS = 15 * 60_000L
+    private var cpuMs = 0L
+    private var powerLoggedAt = 0L
+    private var cpuAtLastLog = 0L
+
     // 디버그 입구(DEBUG_ANALYZE mode=now)로 휴식 시각과 상관없이 다음 판단에서 한 번 분석한다.
     private var forcePreview = false
     private var debugTriggerRegistered = false
 
     private class Loaded(val userId: Long, val birthYear: Int?, val analyzer: WorkerAnalyzer)
+
+    /**
+     * 작업자 화면의 기준선 학습 진행(7단계, 시안 baseline). [learnedRests]는 판정 가능한 휴식 수로, 근무 중이면 오늘 휴식까지 센
+     * 마지막 분석 값이다. [learningRests]번이 쌓이면 학습 기간이 끝난다. [baselineReady]는 개인 기준선을 학습했는지.
+     */
+    data class Progress(val userId: Long, val learnedRests: Int, val learningRests: Int, val baselineReady: Boolean)
+
+    /** 마지막으로 안 학습 진행. 상태 엔진이 화면에 줄 상태에 싣는다([StatusEngine.state]). 분석기를 아직 읽지 않았으면 null. */
+    @Volatile
+    var progress: Progress? = null
+        private set
+
+    private fun setProgress(userId: Long, analyzer: WorkerAnalyzer, learnedRests: Int = analyzer.learned) {
+        progress = Progress(userId, learnedRests, analyzer.cfg.recovery.learningRests, analyzer.baseline != null)
+    }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -106,7 +129,9 @@ object AnalysisRunner {
     }
 
     private fun step() {
+        val cpu0 = SystemClock.currentThreadTimeMillis()
         try {
+            if (debugDisabled()) return
             stepNow()
         } catch (e: OutOfMemoryError) {
             // 하루치 원시값을 올리다 메모리가 모자라면 이번 분석만 건너뛴다. 같은 프로세스의 상태 엔진(SOS·알림)이 죽지 않게 삼킨다.
@@ -116,7 +141,28 @@ object AnalysisRunner {
         } catch (e: Exception) {
             Log.w(TAG, "analysis step failed", e)
             VitalsLog.write(appContext, "analysis failed: ${e.javaClass.simpleName}: ${e.message}")
+        } finally {
+            cpuMs += SystemClock.currentThreadTimeMillis() - cpu0
+            logPowerIfDue()
         }
+    }
+
+    /**
+     * 15분마다 그 사이 분석기 CPU 시간과 폰 배터리(%, 남은 전하 µAh)를 기록에 남긴다(7단계 배터리 비교). 분석기를 끈 시험(디버그)
+     * 때도 남겨 켠 때와 견준다. 배터리 값은 권한 없이 읽는 BatteryManager 속성이고, 기기가 주지 않으면 빈 값이다.
+     */
+    private fun logPowerIfDue() {
+        val now = SystemClock.elapsedRealtime()
+        if (powerLoggedAt != 0L && now - powerLoggedAt < POWER_LOG_MS) return
+        val battery = appContext.getSystemService(BatteryManager::class.java)
+        val pct = battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val charge = battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)?.takeIf { it > 0 && it != Int.MIN_VALUE }
+        val minutes = if (powerLoggedAt == 0L) 0 else (now - powerLoggedAt) / 60_000
+        VitalsLog.write(appContext, "analysis power: cpu ${cpuMs - cpuAtLastLog}ms in ${minutes}min (total ${cpuMs}ms), " +
+            "enabled ${!debugDisabled()}, onDuty ${StatusEngine.phase.onDuty}, phone battery $pct% charge ${charge ?: "-"}uAh, " +
+            "charging ${battery?.isCharging}")
+        powerLoggedAt = now
+        cpuAtLastLog = cpuMs
     }
 
     private fun stepNow() {
@@ -178,6 +224,9 @@ object AnalysisRunner {
         val analyzer = AnalysisStore.load(appContext, userId, birthYear)
         loaded = Loaded(userId, birthYear, analyzer)
         previewed.clear()
+        // 진행 중인 근무가 있으면 마지막 다시 분석 값(오늘 휴식까지)을, 없으면 확정한 값을 보인다.
+        val today = AnalysisStore.openDays(appContext, userId).lastOrNull()?.record?.learnedAfter
+        setProgress(userId, analyzer, maxOf(analyzer.learned, today ?: 0))
         VitalsLog.write(appContext, "analysis loaded ${analyzer.workDays.size} days, learned ${analyzer.learned}, " +
             "baseline ${AnalysisRecords.baselineVersion(analyzer.baseline)}, birthYear ${if (birthYear == null) "none" else "set"}, " +
             "${(System.nanoTime() - t0) / 1_000_000}ms")
@@ -196,6 +245,7 @@ object AnalysisRunner {
         val record = WorkdayRecord.of(r, rec.shiftStart, null, rec.workMin, rec.restMin, sos,
             analyzer.learned, AnalysisRecords.baselineVersion(analyzer.baseline))
         AnalysisStore.saveOpenDay(appContext, userId, record, open.startEpoch, r.events, now)
+        setProgress(userId, analyzer, r.learnedAfter)
         recordMonitor(userId, rec.shiftStart, r.monitor, "preview", now)
         recordPoor(userId, rec.shiftStart, LiveMonitor.poorToRecord(r.poor, ongoing = true), "preview", active = true, now = now)
         previewed[open.startEpoch] = due
@@ -253,6 +303,7 @@ object AnalysisRunner {
             loaded = null
             throw e
         }
+        setProgress(userId, analyzer)
         recordMonitor(userId, rec.shiftStart, r.monitor, "commit", now)
         for (e in AnalysisStore.unhandledMonitor(appContext, userId, rec.shiftStart)) {
             markAlert(userId, rec.shiftStart, AnalysisRules.AlertItem.Watch(e), null, AnalysisRules.RESULT_STALE, now)
@@ -412,6 +463,9 @@ object AnalysisRunner {
      * - `mode=poor`: 진행 중인 근무에 측정 불량 사건 [action](GUIDE 착용 안내, OPEN 열림)을 지금 시각으로 넣어 처리한다(6단계 시험).
      *   열림을 넣은 뒤 워치를 차고 가만히 있으면 1분마다 보는 '다시 착용 1분'으로 닫히는지 볼 수 있다.
      *   adb shell am broadcast -a com.safeshift.app.DEBUG_ANALYZE --es mode poor --es action OPEN
+     * - `mode=off`·`mode=on`: 배터리 비교 시험용으로 분석기를 끄고 켠다(앱을 다시 켜도 유지, debug 빌드에서만 읽음). 끈 동안에도
+     *   15분 배터리 기록은 남는다.
+     *   adb shell am broadcast -a com.safeshift.app.DEBUG_ANALYZE --es mode off
      */
     private fun registerDebugTrigger(app: Context) {
         val debuggable = (app.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
@@ -425,6 +479,11 @@ object AnalysisRunner {
                         handler.post { runBench(hours) }
                     }
                     "inject" -> handler.post { guardedPost("debug inject") { injectDebugEvent() } }
+                    "off", "on" -> {
+                        val off = intent.getStringExtra("mode") == "off"
+                        debugPrefs().edit().putBoolean(KEY_DEBUG_DISABLED, off).apply()
+                        VitalsLog.write(appContext, "analysis debug ${if (off) "disabled" else "enabled"}")
+                    }
                     "poor" -> {
                         val action = intent.getStringExtra("action") ?: MeasurementPoor.OPEN
                         handler.post { guardedPost("debug poor") { injectDebugPoor(action) } }
@@ -458,6 +517,17 @@ object AnalysisRunner {
         val now = System.currentTimeMillis()
         val e = PoorEvent(WallClock.fromEpoch(now), action, null, if (action == MeasurementPoor.GUIDE) 2 else 3, "DEBUG")
         recordPoor(userId, WallClock.fromEpoch(active.startMs), listOf(e), "debug", active = true, now = now)
+    }
+
+    private const val DEBUG_PREFS = "analysis_debug"
+    private const val KEY_DEBUG_DISABLED = "disabled"
+
+    private fun debugPrefs() = appContext.getSharedPreferences(DEBUG_PREFS, Context.MODE_PRIVATE)
+
+    /** 배터리 비교 시험으로 분석기를 껐는지. debug 빌드에서만 본다(release 빌드에는 끄는 입구가 없음). */
+    private fun debugDisabled(): Boolean {
+        val debuggable = (appContext.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        return debuggable && debugPrefs().getBoolean(KEY_DEBUG_DISABLED, false)
     }
 
     private fun usedMb(gc: Boolean): Long {

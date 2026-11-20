@@ -336,6 +336,10 @@ object StatusEngine {
                         "lastSend" to lastSend,
                         "workEvents" to StatusStore.workEvents(appContext, userId, dayStart),
                         "sos" to sosMap(userId),
+                        // 13단계 기준선 학습 진행(분석기가 아직 읽히지 않았으면 없음).
+                        "analysis" to AnalysisRunner.progress?.takeIf { it.userId == userId }?.let {
+                            mapOf("learnedRests" to it.learnedRests, "learningRests" to it.learningRests, "baselineReady" to it.baselineReady)
+                        },
                     )
                 }
             } catch (e: Exception) {
