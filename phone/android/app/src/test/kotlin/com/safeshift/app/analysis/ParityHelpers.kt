@@ -99,6 +99,16 @@ object Fx {
             mapDbl(py.getJSONObject("if_hr_max")).mapKeys { it.key.toInt() }, models)
     }
 
+    /** kotlin_fixture.export_forest 로 내보낸 sklearn 숲 {등급: 숲} → Kotlin 모델 (문턱값 = −offset_). */
+    fun forests(models: JSONObject): Map<Int, IsolationForestModel> = models.keyList().associate { g ->
+        val m = models.getJSONObject(g)
+        val trees = objs(m.getJSONArray("trees")).map { t ->
+            IsolationTree(ints(t.getJSONArray("left")), ints(t.getJSONArray("right")), ints(t.getJSONArray("feature")),
+                doubles(t.getJSONArray("threshold")), ints(t.getJSONArray("n_node_samples")))
+        }
+        g.toInt() to IsolationForestModel(trees, m.getInt("max_samples"), -m.getDouble("offset"))
+    }
+
     fun resource(path: String): InputStream = Fx::class.java.getResourceAsStream(path)
         ?: error("$path 없음 — Analysis 에서 python kotlin_fixture.py")
 

@@ -53,6 +53,9 @@ class DaySpec:
     off_wrist: list[tuple[str, int]] = field(default_factory=list)
     boost: list[tuple[str, int, float]] = field(default_factory=list)  # (시각, 초, 더할 bpm): 움직임은 그대로 심박만 올림
     base_jitter: float = 15.0                                          # 기준선 IBI 흔들림
+    work_pattern: list[int] | None = None   # 작업 분 활동 순서 (없으면 WORK_PATTERN)
+    work_hr: dict[int, float] | None = None  # 작업 활동별 심박 (없으면 WORK_HR)
+    hr_shift: float = 0.0                    # 하루 전체 심박에 더함 (날마다 컨디션 차이)
 
 
 def make_shift_csv(path: Path, spec: DaySpec) -> tuple[Path, list]:
@@ -85,8 +88,9 @@ def make_shift_csv(path: Path, spec: DaySpec) -> tuple[Path, list]:
     for s in range(n):
         g = seg[s]
         if g == WORK:
-            a = WORK_PATTERN[(cyc[s] // 60) % len(WORK_PATTERN)]
-            act[s], hr[s] = a, WORK_HR[a]
+            pat = spec.work_pattern or WORK_PATTERN
+            a = pat[(cyc[s] // 60) % len(pat)]
+            act[s], hr[s] = a, (spec.work_hr or WORK_HR)[a]
         elif g == LUNCH:
             act[s], hr[s] = (cyc[s] // 120) % 2, 80.0
         elif g in (REST_LATE, SPO2):
@@ -127,6 +131,8 @@ def make_shift_csv(path: Path, spec: DaySpec) -> tuple[Path, list]:
                 act[s] = 0
                 if kind == "high_hr":
                     hr[s] = 160.0
+    if spec.hr_shift:
+        hr = [h + spec.hr_shift if state[s] != "high_hr" else h for s, h in enumerate(hr)]
     for at, dur, add_bpm in spec.boost:
         a = sec(pd.Timestamp(f"{spec.day} {at}"))
         for s in range(max(0, a), min(n, a + dur)):

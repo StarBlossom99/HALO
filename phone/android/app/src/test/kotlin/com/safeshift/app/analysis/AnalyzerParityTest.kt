@@ -2,7 +2,6 @@ package com.safeshift.app.analysis
 
 import com.safeshift.app.analysis.Fx.booleans
 import com.safeshift.app.analysis.Fx.doubles
-import com.safeshift.app.analysis.Fx.ints
 import com.safeshift.app.analysis.Fx.longs
 import com.safeshift.app.analysis.Fx.objs
 import com.safeshift.app.analysis.Fx.rows
@@ -82,15 +81,7 @@ class AnalyzerParityTest {
     @Test
     fun exportedSklearnForestGivesSameFlagsAndCautions() {
         val o = fx.getJSONObject("iforest")
-        val models = o.getJSONObject("models")
-        val forests = models.keys().asSequence().associate { g ->
-            val m = models.getJSONObject(g)
-            val trees = objs(m.getJSONArray("trees")).map { t ->
-                IsolationTree(ints(t.getJSONArray("left")), ints(t.getJSONArray("right")), ints(t.getJSONArray("feature")),
-                    doubles(t.getJSONArray("threshold")), ints(t.getJSONArray("n_node_samples")))
-            }
-            g.toInt() to IsolationForestModel(trees, m.getInt("max_samples"), -m.getDouble("offset"))
-        }
+        val forests = Fx.forests(o.getJSONObject("models"))
         val bl = Fx.baseline(o.getJSONObject("baseline"), forests)
         val test = Fx.minutesIf(o.getJSONArray("test"))
         val d = Diff("sklearn 트리")

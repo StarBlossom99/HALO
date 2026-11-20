@@ -9,11 +9,14 @@
   Kotlin 쪽은 AnalyzerParityTest 가 같은 파일을 읽어 비교한다.
 실측 (--real <폴더>): 워치·날짜마다 CSV 하나를 골라 reports/kotlin_parity/real_fixture.json(git 제외)에 쓴다. 수집 데이터는
   라벨로 정한 구간·휴식 목록을, 105/15 파일은 09:00–18:00 시간표 하루도 담는다. Kotlin 쪽은 AnalyzerRealDataTest.
+무작위 (--random <시드...>): 8시간 근무 --days(기본 10)일을 시드마다 무작위로 만들어 reports/kotlin_parity/random_s<시드>/(git 제외)에
+  CSV·기준값·날마다 학습한 sklearn 숲을 쓴다. 실측이 적어 우연히 맞은 것인지 보는 용도. Kotlin 쪽은 AnalyzerRandomDaysTest.
 Python 분석 코드를 고치면 다시 만들고 Kotlin 테스트를 돌린다. 사용법·결과는 README "Kotlin 이식 비교".
 
 실행 (Analysis 폴더에서):
   .\\.venv\\Scripts\\python kotlin_fixture.py
   .\\.venv\\Scripts\\python kotlin_fixture.py --real ../bio_data
+  .\\.venv\\Scripts\\python kotlin_fixture.py --random 1 2 3 4 5
 """
 from __future__ import annotations
 
@@ -40,7 +43,7 @@ from anomaly.measurement_poor import measurement_poor  # noqa: E402
 from anomaly.monitor import monitor_events  # noqa: E402
 from anomaly.recovery import (AM, PM, POST_LUNCH, RecoverySettings, apply_learning, day_signals, is_true,  # noqa: E402
                               recovery_events, rests_from_labels, rests_from_schedule, workday_info)
-from anomaly.schedule import REST_LATE, WORK, day_schedule, segments_from_labels  # noqa: E402
+from anomaly.schedule import REST_LATE, WORK, day_schedule, rest_times, segments_from_labels  # noqa: E402
 from resilience.config import load_config  # noqa: E402
 from resilience.loader import load_csv  # noqa: E402
 from tests.synth_shift import DaySpec, RestSpec, make_shift_csv  # noqa: E402
@@ -350,17 +353,19 @@ def chain_specs() -> list[DaySpec]:
     ]
 
 
-def chain_days(cfg, tmp: Path) -> list[dict]:
+def chain_days(cfg, tmp: Path, specs: list[DaySpec] | None = None, out: Path = OUT, by: int = BIRTH_YEAR,
+               name: str = "chain_day{k}", export_models: bool = False) -> list[dict]:
     """recovery_events.py 의 작업자별 흐름 (Kotlin WorkerAnalyzer): 날마다 분석 → 근무 종료 뒤 학습 기간이 찼으면 기준선 학습."""
     st = RecoverySettings()
     bst = BaselineSettings(min_rests=max(st.learning_rests, 1))
     learned, bl = 0, None
     history, minutes, work_days, infos, alert = [], [], [], [], set()
-    out = []
-    for k, spec in enumerate(chain_specs(), 1):
-        path, _ = make_shift_csv(tmp / f"chain_day{k}.csv", spec)
-        gzip_to(path, OUT / f"chain_day{k}.csv.gz")
-        d, res = schedule_day(cfg, load_csv(path).rows, spec.day, spec.start, spec.end, spec.work, spec.rest, BIRTH_YEAR,
+    days_out = []
+    for k, spec in enumerate(specs or chain_specs(), 1):
+        stem = name.format(k=k)
+        path, _ = make_shift_csv(tmp / f"{stem}.csv", spec)
+        gzip_to(path, out / f"{stem}.csv.gz")
+        d, res = schedule_day(cfg, load_csv(path).rows, spec.day, spec.start, spec.end, spec.work, spec.rest, by,
                               learned, infos, bl)
         learned = d["learned_after"]
         if len(res["mon"]):
@@ -376,12 +381,88 @@ def chain_days(cfg, tmp: Path) -> list[dict]:
                                  alert_days=sorted(alert), settings=bst)
             if new is not None:
                 bl = new
-        d.update(file=f"chain_day{k}.csv.gz", alert_days=sorted(alert), baseline_after=baseline_json(bl))
-        out.append(d)
-        print_day(f"이어 붙인 날 {k} {spec.day}", res)
+        d.update(file=f"{stem}.csv.gz", alert_days=sorted(alert), baseline_after=baseline_json(bl))
+        if export_models:   # Kotlin 이 같은 sklearn 숲으로 이어 가게 (IF 는 난수가 달라 트리를 그대로 넘겨야 결과가 같다)
+            d["models_after"] = {str(g): export_forest(m) for g, m in bl.models.items()} if bl is not None else {}
+        days_out.append(d)
+        print_day(f"이어 붙인 날 {k} {spec.day} ({spec.start}–{spec.end}, {spec.work}/{spec.rest})", res)
         if bl is not None:
             print(f"  기준선: 휴식 {bl.n_rests} · Σ {bl.mahal_n} · IF 분 {bl.if_minutes} · 판정 {res['ev'][['verdict', 'triggers', 'if_caution']].values.tolist()}")
-    return out
+    return days_out
+
+
+# ------------------------------------------------------------------ 무작위 근무일 (git 에서 빠지는 reports/ 에만 씀)
+
+SCHEDULES = [(50, 10), (100, 20), (60, 10), (80, 15), (110, 30), (30, 10)]   # 관리자 입력 범위 안 (n 30~110, m 10~30)
+
+
+def _hms(t: pd.Timestamp) -> str:
+    return t.strftime("%H:%M:%S")
+
+
+def random_specs(seed: int, n_days: int = 10) -> tuple[list[DaySpec], int]:
+    """8시간 근무(점심 1시간 포함 9시간) n_days 일을 무작위로 만든다. 실측이 적어 우연히 맞은 것인지 보려는 것이라
+    휴식 회복 모양·품질·늦은 출발·걷지 않음·화장실, 작업 강도, 시간표, 상시 감시 사건(최소 안전선·맥박 소실·미착용)을
+    날마다 섞는다. 같은 시드면 같은 날들이 나온다."""
+    rng = np.random.RandomState(seed)
+    by = int(rng.randint(1968, 2003))
+    days = [str(d.date()) for d in pd.bdate_range("2026-12-01", periods=n_days)]
+    specs = []
+    for day in days:
+        start = pd.Timestamp(f"{day} {rng.choice(['08:00', '08:30', '09:00'])}")
+        end = start + pd.Timedelta(hours=9)
+        work, rest = SCHEDULES[rng.choice(len(SCHEDULES), p=[0.35, 0.25, 0.15, 0.1, 0.1, 0.05])]
+        n_rest = len(rest_times(day_schedule(start, work, rest, end)))
+        rests = []
+        for _ in range(n_rest):
+            slow = rng.rand() < 0.1
+            rests.append(RestSpec(
+                off=int(rng.choice([rng.randint(-60, 31), 150])) if rng.rand() < 0.08 else int(rng.randint(-60, 31)),
+                peak=float(np.clip(rng.normal(132, 7), 105, 158)),
+                tau=float(rng.uniform(110, 170) if slow else np.clip(rng.lognormal(np.log(55), 0.2), 30, 95)),
+                quality=str(rng.choice(["ok", "poor", "irregular"], p=[0.84, 0.09, 0.07])),
+                walk=bool(rng.rand() > 0.05), toilet=bool(rng.rand() < 0.08),
+                jitter=float(rng.uniform(7, 20))))
+        pattern = [int(x) for x in rng.choice([0, 1, 2], size=int(rng.randint(6, 11)), p=[0.3, 0.4, 0.3])]
+        work_hr = {0: float(rng.uniform(80, 88)), 1: float(rng.uniform(90, 99)), 2: float(rng.uniform(104, 120))}
+
+        def at(lo_min: int = 20, hi_min: int = 20) -> str:
+            span = int((end - start).total_seconds()) - (lo_min + hi_min) * 60
+            return _hms(start + pd.Timedelta(minutes=lo_min) + pd.Timedelta(seconds=int(rng.randint(0, span))))
+
+        high = [(at(), int(rng.randint(70, 700)))] if rng.rand() < 0.12 else []
+        loss = [(at(), int(rng.randint(40, 160)))] if rng.rand() < 0.12 else []
+        off = [(at(), int(rng.randint(60, 400)))] if rng.rand() < 0.12 else []
+        boost = [(at(), int(rng.randint(240, 720)), float(rng.uniform(12, 32)))] if rng.rand() < 0.35 else []
+        specs.append(DaySpec(day, start=start.strftime("%H:%M"), end=end.strftime("%H:%M"), work=int(work), rest=int(rest),
+                             rests=rests, high_hr=high, pulse_loss=loss, off_wrist=off, boost=boost,
+                             base_jitter=float(rng.uniform(11, 19)), work_pattern=pattern, work_hr=work_hr,
+                             hr_shift=float(rng.normal(0, 3))))
+    return specs, by
+
+
+def random_main(seeds: list[int], n_days: int, out: Path) -> int:
+    cfg = load_config(ROOT / "config.yaml")
+    total: dict[str, int] = {}
+    for seed in seeds:
+        specs, by = random_specs(seed, n_days)
+        folder = out / f"random_s{seed}"
+        folder.mkdir(parents=True, exist_ok=True)
+        print(f"=== 시드 {seed}: {n_days}일, 생년 {by}")
+        with tempfile.TemporaryDirectory() as tmp:
+            chain = chain_days(cfg, Path(tmp), specs, folder, by, name="day{k:02d}", export_models=True)
+        verdicts: dict[str, int] = {}
+        for d in chain:
+            for e in d["events"]:
+                v = e.get("verdict") or "(비움)"
+                verdicts[v] = verdicts.get(v, 0) + 1
+                total[v] = total.get(v, 0) + 1
+        (folder / "random_fixture.json").write_text(json.dumps(
+            {"note": "무작위 합성 근무일 (실측 아님). kotlin_fixture.py --random", "seed": seed, "birth_year": by,
+             "chain": chain}, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+        print(f"  판정 {verdicts} · 알림 난 날 {chain[-1]['alert_days']}")
+    print(f"전체 판정 {total}")
+    return 0
 
 
 # ------------------------------------------------------------------ 실측 CSV (git 에서 빠지는 reports/ 에만 씀)
@@ -461,7 +542,12 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Kotlin 분석기 비교용 기준값")
     ap.add_argument("--real", help="실측 CSV 폴더 (예: ../bio_data). 주면 실측 기준값만 reports/kotlin_parity/ 에 만든다")
     ap.add_argument("--birth-year", type=int, default=2000, help="실측 비교에 쓸 생년 (기본 2000, 비교용 임시값)")
+    ap.add_argument("--random", type=int, nargs="+", metavar="SEED",
+                    help="무작위 합성 근무일 시드 (여러 개 가능). reports/kotlin_parity/random_s<시드>/ 에 만든다")
+    ap.add_argument("--days", type=int, default=10, help="--random 근무일 수 (기본 10)")
     args = ap.parse_args()
+    if args.random:
+        return random_main(args.random, args.days, ROOT / "reports" / "kotlin_parity")
     if args.real:
         return real_main(Path(args.real), ROOT / "reports" / "kotlin_parity", args.birth_year)
     cfg = load_config(ROOT / "config.yaml")
