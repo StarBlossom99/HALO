@@ -51,8 +51,11 @@ data class RecoverySettings(
     val learningRests: Int = 12,
 )
 
-/** 휴식 요약 한 줄 (recovery.COLUMNS + 개인 기준선 판정 열). 값이 없으면 NaN / null / 빈 문자열. */
-class RecoveryEvent(
+/**
+ * 휴식 요약 한 줄 (recovery.COLUMNS + 개인 기준선 판정 열). 값이 없으면 NaN / null / 빈 문자열.
+ * data class 라 copy() 가 모든 필드를 옮긴다 (손으로 넘기면 새 필드를 빠뜨려도 컴파일러가 못 잡음, PR #126 리뷰).
+ */
+data class RecoveryEvent(
     var restNo: Int = 0,
     var slot: String = "",
     var restTime: Long = 0,
@@ -111,12 +114,6 @@ class RecoveryEvent(
         "baseline_hr" -> baselineHr
         else -> error("모르는 지표 $name")
     }
-
-    fun copy(): RecoveryEvent = RecoveryEvent(restNo, slot, restTime, recoveryStart, startOffsetS, scoredS, partial,
-        baselineSource, baselineHr, baselineRmssd, departureHr, departureSource, departureHrrPct, hr1min, hr3min, hrr60,
-        frac1min, frac3min, drop13, recoveryIbiValidRatio, recoveryIbiRangeRatio, recoveryRmssd, rmssdRatio, halfRecoveryS,
-        halfRecoveryOverS, restEndHr, spo2, scoreAccSdMedian, restAccSdMedian, restActiveRatio, holdReason, verdict,
-        alerted, testSet, afterWork, judgeable, learningCount, notes, date, mahalD2, triggers, ifCaution)
 }
 
 /** 하루 HR(hr_series)과 필터한 박동. 휴식 요약·근무일 정보·상시 감시가 한 번만 만들어 같이 쓴다. */

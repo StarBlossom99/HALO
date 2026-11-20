@@ -33,7 +33,7 @@ data class BaselineSettings(
     val trendDrop: Double = 0.15,
 )
 
-class PersonalBaseline(
+data class PersonalBaseline(
     val learnedThrough: String,
     val nRests: Int,
     val days: List<String>,
@@ -51,11 +51,7 @@ class PersonalBaseline(
     val ifHrMax: Map<Int, Double> = emptyMap(),
     val models: Map<Int, IsolationForestModel> = emptyMap(),
     val excluded: Map<String, Int> = emptyMap(),
-) {
-    fun withIf(minutes: Map<Int, Int>, med: Map<Int, Double>, max: Map<Int, Double>, models: Map<Int, IsolationForestModel>) =
-        PersonalBaseline(learnedThrough, nRests, days, usual, delta, slotN, loadMean, beta, deltaHr, cov, mahalN,
-            mahalThreshold, minutes, med, max, models, excluded)
-}
+)   // data class: 단계마다 copy(…) 로 바꾼 필드만 넘긴다 (손으로 모든 필드를 넘기지 않음, PR #126 리뷰)
 
 object Baseline {
     val MAHAL_FEATURES = listOf("frac_1min", "ln_rmssd_ratio", "frac_3min")
@@ -195,8 +191,7 @@ object Baseline {
             val mean = DoubleArray(3) { j -> res.sumOf { it[j] } / n }
             val c = Array(3) { i -> DoubleArray(3) { j -> res.sumOf { (it[i] - mean[i]) * (it[j] - mean[j]) } / (n - 1) } }
             if (LinAlg.rankSymmetric(c) == 3) {
-                bl = PersonalBaseline(bl.learnedThrough, bl.nRests, bl.days, bl.usual, bl.delta, bl.slotN, bl.loadMean,
-                    bl.beta, bl.deltaHr, c, n, mahalThreshold(n, 3, st.mahalLevel), excluded = bl.excluded)
+                bl = bl.copy(cov = c, mahalN = n, mahalThreshold = mahalThreshold(n, 3, st.mahalLevel))
             }
         }
 
@@ -227,7 +222,7 @@ object Baseline {
                 if (hw.isNotEmpty()) { med[g] = Stats.median(hw); max[g] = hw.max() }
             }
         }
-        return bl.withIf(counts, med, max, models)
+        return bl.copy(ifMinutes = counts, ifHrMedian = med, ifHrMax = max, models = models)
     }
 
     /** 작업(WORK) 1분마다 '움직임에 비해 심박이 높음' 표시. */

@@ -87,7 +87,7 @@ class AnalyzerRandomDaysTest {
                 if (learned >= cfg.recovery.learningRests && history.isNotEmpty()) {
                     Baseline.learn(history, workDays, mins, alertDays, cfg.baseline)?.let { k ->
                         blKt = k
-                        bl = k.withIf(k.ifMinutes, k.ifHrMedian, k.ifHrMax, Fx.forests(o.getJSONObject("models_after")))
+                        bl = k.copy(models = Fx.forests(o.getJSONObject("models_after")))
                     }
                 }
                 d.eq("$where 알림 난 날", strings(o.getJSONArray("alert_days")), alertDays.toList())
