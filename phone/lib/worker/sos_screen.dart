@@ -9,15 +9,15 @@ import '../common/ui/ss.dart';
 import '../common/watch/watch_link.dart';
 import 'work_controller.dart';
 
-// SOS(9단계). 2026-11-17 화면 시안 v8대로 다시 그렸다: 홈 아래 넓은 '3초 동안 길게 눌러 도움 요청' 줄(.sosdock)과
+// SOS(9단계). 2026-11-17 화면 시안 v8대로 다시 그렸다: 홈 아래 넓은 '길게 눌러 도움 요청' 줄(.sosdock)과
 // SOS 진행 화면(ovSos: 큰 빨간 카드, 진행 단계 막대, 위치 카드, 취소 버튼).
 //
 // - SOS를 보내고 받는 일은 모두 네이티브 `StatusEngine`이 한다. 화면은 2초마다 읽은 상태([WorkController])를 보여 준다.
-// - 길게 누르는 시간은 3초다(시안 v6부터). 통보 지연은 누르기를 마친 때부터 잰다.
+// - 길게 누르는 시간은 1.5초다(시안 v6의 3초를 2026-11-20 앱 파트 결정으로 줄임, 워치와 같음). 통보 지연은 누르기를 마친 때부터 잰다.
 // - 시안의 위치 지도는 그림이라 넣지 않고 위도·경도 대신 보낸 상태만 보인다(위치 값은 관리자 알림 기록에만 남김, 9단계 결정).
 
-/// SOS를 보내려면 이만큼 눌러야 한다(시안 v6).
-const Duration sosHoldDuration = Duration(seconds: 3);
+/// SOS를 보내려면 이만큼 눌러야 한다(2026-11-20 3초 → 1.5초, 워치 SOS와 같은 시간).
+const Duration sosHoldDuration = Duration(milliseconds: 1500);
 
 /// 시각을 HH:mm으로 적는다.
 String _hm(DateTime time) => '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
@@ -45,7 +45,7 @@ Future<void> sendSos(BuildContext context) async {
 Future<void> openSosScreen(BuildContext context) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SosScreen()));
 
-/// 홈 아래 SOS 줄(.sosdock/.sosbtn). 3초 길게 누르면 왼쪽부터 빨갛게 차오르고 SOS를 보낸다.
+/// 홈 아래 SOS 줄(.sosdock/.sosbtn). 1.5초 길게 누르면 왼쪽부터 빨갛게 차오르고 SOS를 보낸다.
 /// SOS가 진행 중이면 한 번 눌러 SOS 화면을 연다.
 class SosDock extends StatefulWidget {
   const SosDock({super.key});
@@ -62,7 +62,7 @@ class _SosDockState extends State<SosDock> with SingleTickerProviderStateMixin {
   // SOS를 보내는 중인지. 그동안 다시 보내지 않는다.
   bool _sending = false;
 
-  // 누르기 시작할 때 SOS가 이미 진행 중이었는지. 그러면 손을 뗄 때 SOS 화면을 연다(3초를 다 눌러 방금 열린 SOS와 구분).
+  // 누르기 시작할 때 SOS가 이미 진행 중이었는지. 그러면 손을 뗄 때 SOS 화면을 연다(1.5초를 다 눌러 방금 열린 SOS와 구분).
   bool _openOnUp = false;
 
   @override
@@ -101,9 +101,10 @@ class _SosDockState extends State<SosDock> with SingleTickerProviderStateMixin {
       return;
     }
     if (_hold.status == AnimationStatus.completed || _sending) return;
-    final barelyTouched = _hold.value < 0.05;
+    // 0.5초도 안 누르고 뗐으면 길게 누르라고 알린다. 비율(0.05)로 두면 1.5초에서 75ms라 거의 뜨지 않았다(PR #127 리뷰).
+    final barelyTouched = _hold.value * sosHoldDuration.inMilliseconds < 500;
     _hold.reverse();
-    if (barelyTouched) ssToast(context, 'SOS 버튼을 3초 동안 길게 눌러 주세요');
+    if (barelyTouched) ssToast(context, 'SOS 버튼을 1.5초 동안 길게 눌러 주세요');
   }
 
   @override
@@ -116,13 +117,13 @@ class _SosDockState extends State<SosDock> with SingleTickerProviderStateMixin {
             ? '보내는 중…'
             : active
                 ? 'SOS 진행 중 · 눌러서 보기'
-                : '3초 동안 길게 눌러 도움 요청';
+                : '1.5초 동안 길게 눌러 도움 요청';
         return Container(
           color: AppColors.bg,
           padding: const EdgeInsets.fromLTRB(ssPad, 10, ssPad, 12),
           child: Semantics(
             button: true,
-            label: active ? 'SOS 진행 중, 눌러서 보기' : 'SOS, 3초 동안 길게 눌러 요청',
+            label: active ? 'SOS 진행 중, 눌러서 보기' : 'SOS, 1.5초 동안 길게 눌러 요청',
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTapDown: (_) => _onDown(),

@@ -82,7 +82,7 @@ class _WorkerShellState extends State<WorkerShell> {
     return RoleShell(
       key: _shell,
       // SOS 줄(시안 v8 .sosdock)은 모든 탭에서, 근무 단계와 상관없이 늘 보인다.
-      // 9단계 계획: "어느 탭에서든 3초 길게 누른다", "작업자로 로그인해 있으면 근무 단계와 상관없이 보낼 수 있다".
+      // 9단계 계획: "어느 탭에서든 길게 누른다"(지금 1.5초), "작업자로 로그인해 있으면 근무 단계와 상관없이 보낼 수 있다".
       // 시안은 홈 아래에만 두지만 시안과 계획이 다르면 계획을 따른다(PR #91 리뷰).
       dock: const SosDock(),
       tabs: [
