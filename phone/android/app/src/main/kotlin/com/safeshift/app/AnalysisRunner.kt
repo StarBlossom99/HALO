@@ -6,6 +6,8 @@ import android.os.HandlerThread
 import android.util.Log
 import com.safeshift.app.analysis.AnalysisRecords
 import com.safeshift.app.analysis.DayResult
+import com.safeshift.app.analysis.LiveMonitor
+import com.safeshift.app.analysis.MonitorEvent
 import com.safeshift.app.analysis.RawRow
 import com.safeshift.app.analysis.WallClock
 import com.safeshift.app.analysis.WorkdayRecord
@@ -20,7 +22,10 @@ import com.safeshift.app.analysis.WorkerAnalyzer
  * 3. 근무가 끝나면([AnalysisRules.ending]) 근무 끝까지 다시 분석해 확정하고(`COMMITTED`), 학습 기간이 찼으면 개인 기준선을
  *    다시 학습한다. 앱이 죽어 놓친 근무도 다음에 켜질 때 원시값(3일 보관)으로 확정한다.
  *
- * 아직 알림은 내지 않는다(상시 감시·상태 엔진 연결은 4·5단계). 근무 시작·종료 때 [StatusEngine]이 [poke]로 깨운다.
+ * 4. 근무 중에는 1분마다 최근 15분으로 상시 감시(최소 안전선·맥박 신호 소실)를 돌려 `monitor_events`에 사건을 한 번씩 남긴다
+ *    ([LiveMonitor]). 2·3의 하루 전체 결과도 같은 규칙으로 합친다.
+ *
+ * 아직 알림은 내지 않는다(상태 엔진 연결은 5단계). 근무 시작·종료 때 [StatusEngine]이 [poke]로 깨운다.
  * 분석기 상태([WorkerAnalyzer])는 계정마다 DB에서 되살리고, 확정에 실패하면 버렸다가 다시 되살린다(메모리와 DB가 어긋나지 않게).
  * 기록([VitalsLog])에는 생체 값을 적지 않고 줄 수·판정 수·걸린 시간·메모리만 적는다.
  */
@@ -44,6 +49,9 @@ object AnalysisRunner {
 
     // 근무(시작 epoch ms)마다 마지막으로 분석한 때 끝나 있던 휴식 수.
     private val previewed = HashMap<Long, Int>()
+
+    // 마지막 1분 상시 감시의 원시 줄 수와 걸린 시간(다시 분석할 때 기록에 함께 적는다).
+    private var lastLive = ""
 
     // 디버그 입구(DEBUG_ANALYZE mode=now)로 휴식 시각과 상관없이 다음 판단에서 한 번 분석한다.
     private var forcePreview = false
@@ -129,7 +137,10 @@ object AnalysisRunner {
         for (open in AnalysisStore.openDays(appContext, userId)) {
             val isActive = active?.startMs == open.startEpoch
             when (val ending = AnalysisRules.ending(open.startEpoch, events, isActive, now)) {
-                AnalysisRules.Ending.Ongoing -> if (isActive) previewIfDue(userId, analyzer, open, now)
+                AnalysisRules.Ending.Ongoing -> if (isActive) {
+                    previewIfDue(userId, analyzer, open, now)
+                    monitorNow(userId, analyzer, open, now)
+                }
                 AnalysisRules.Ending.Rejected -> {
                     AnalysisStore.discardDay(appContext, userId, open.record.shiftStart)
                     previewed.remove(open.startEpoch)
@@ -170,7 +181,33 @@ object AnalysisRunner {
         val record = WorkdayRecord.of(r, rec.shiftStart, null, rec.workMin, rec.restMin, false,
             analyzer.learned, AnalysisRecords.baselineVersion(analyzer.baseline))
         AnalysisStore.saveOpenDay(appContext, userId, record, open.startEpoch, r.events, now)
+        recordMonitor(userId, rec.shiftStart, r.monitor, "preview", now)
         previewed[open.startEpoch] = due
+    }
+
+    /** 근무 중 1분마다: 최근 15분(근무 시작 기준 1분 경계부터)으로 상시 감시 사건을 찾아 기록에 합친다. */
+    private fun monitorNow(userId: Long, analyzer: WorkerAnalyzer, open: AnalysisStore.OpenDay, now: Long) {
+        val rec = open.record
+        val endEpoch = minOf(now, open.startEpoch + AnalysisRules.MAX_SHIFT_MS)
+        val endWall = WallClock.fromEpoch(endEpoch)
+        if (endWall <= rec.shiftStart) return
+        val sliceEpoch = open.startEpoch + (LiveMonitor.sliceStart(rec.shiftStart, endWall) - rec.shiftStart)
+        val t0 = System.nanoTime()
+        val rows = VitalsStore.analysisRows(appContext, sliceEpoch, endEpoch)
+        val found = LiveMonitor.detect(rows, rec.shiftStart, endWall, rec.workMin, rec.restMin, analyzer.birthYear)
+        lastLive = "live monitor rows ${rows.size} ${(System.nanoTime() - t0) / 1_000_000}ms"
+        recordMonitor(userId, rec.shiftStart, found, "live", now)
+    }
+
+    /** 찾은 상시 감시 사건 [found]를 근무 [shiftStart]의 기록에 합친다. 새 사건은 종류·규칙·시각만 기록에 적는다(생체 값은 적지 않음). */
+    private fun recordMonitor(userId: Long, shiftStart: Long, found: List<MonitorEvent>, source: String, now: Long) {
+        if (found.isEmpty()) return
+        val merge = LiveMonitor.merge(AnalysisStore.monitorEvents(appContext, userId, shiftStart), found)
+        AnalysisStore.saveMonitor(appContext, userId, shiftStart, merge, now)
+        for (e in merge.added) {
+            VitalsLog.write(appContext, "analysis monitor new ${e.kind}/${e.rule} start ${WallClock.iso(e.start)} " +
+                "fired ${WallClock.iso(e.firedAt)} ($source)")
+        }
     }
 
     /**
@@ -193,6 +230,7 @@ object AnalysisRunner {
             loaded = null
             throw e
         }
+        recordMonitor(userId, rec.shiftStart, r.monitor, "commit", now)
         previewed.remove(open.startEpoch)
         VitalsLog.write(appContext, "analysis committed ${WallClock.iso(rec.shiftStart)}: learned $learnedBefore -> ${analyzer.learned}" +
             (if (learned) ", new baseline ${AnalysisRecords.baselineVersion(analyzer.baseline)}" else ""))
@@ -211,7 +249,7 @@ object AnalysisRunner {
         VitalsLog.write(appContext, "analysis $kind ${WallClock.iso(rec.shiftStart)} to ${WallClock.iso(WallClock.fromEpoch(endEpoch))}: " +
             "rows ${rows.size}, rests ${r.events.size} $verdicts, monitor ${r.monitor.size}, minutes ${r.minutes.size}, " +
             "read ${(t1 - t0) / 1_000_000}ms, analyze ${(t2 - t1) / 1_000_000}ms, " +
-            "heap ${(rt.totalMemory() - rt.freeMemory()) / 1_048_576}/${rt.maxMemory() / 1_048_576}MB")
+            "heap ${(rt.totalMemory() - rt.freeMemory()) / 1_048_576}/${rt.maxMemory() / 1_048_576}MB, last $lastLive")
         return r
     }
 

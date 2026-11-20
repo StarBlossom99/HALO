@@ -9,6 +9,8 @@ import com.safeshift.app.analysis.AnalysisRecords.AlertMark
 import com.safeshift.app.analysis.AnalyzerConfig
 import com.safeshift.app.analysis.Column
 import com.safeshift.app.analysis.DbRow
+import com.safeshift.app.analysis.LiveMonitor
+import com.safeshift.app.analysis.MonitorEvent
 import com.safeshift.app.analysis.MinuteRow
 import com.safeshift.app.analysis.PersonalBaseline
 import com.safeshift.app.analysis.RecoveryEvent
@@ -26,7 +28,8 @@ import com.safeshift.app.analysis.WorkerAnalyzer
  * - `recovery_events`: 휴식 1회 = 1행. 하루를 다시 분석하면 같은 (근무, 휴식 번호) 행을 덮어쓰되, 상태 엔진이 적은
  *   알림 여부(`alerted`)와 알림 번호(`alert_key`, `status.db` `local_alerts.alert_key`)는 남긴다.
  * - `window_features`: 1분 = 1행. 확정할 때 쓰고, 개인 기준선 학습 창 밖의 근무일은 지운다([WorkerAnalyzer.minuteDatesToKeep]).
- * - `monitor_events`: 상시 감시(최소 안전선·맥박 신호 소실) 후보 1건 = 1행. (종류, 시작 시각)으로 한 번만 알린다(4단계에서 씀).
+ * - `monitor_events`: 상시 감시(최소 안전선·맥박 신호 소실) 사건 1건 = 1행. 근무 중 1분마다 찾은 것과 하루 전체로 다시 분석한
+ *   것을 [LiveMonitor.merge] 규칙으로 합쳐, 사건 하나는 처음 찾은 (종류, 시작 시각) 행 하나로 남고 끝 시각만 고쳐진다.
  * - `baselines`: 개인 기준선을 학습할 때마다 1행. 요약 JSON 만 두고, 앱이 다시 뜨면 [load] 가 저장한 기록으로 다시 학습한다.
  *
  * 열 이름은 Python 출력과 같다([AnalysisRecords]). 행마다 계정 번호(`user_id`)를 둔다(`status.db`와 같은 이유).
@@ -290,6 +293,31 @@ object AnalysisStore {
             d.insertWithOnConflict(EVENTS, null, values(userId, AnalysisRecords.eventRow(e), extra), SQLiteDatabase.CONFLICT_REPLACE)
         }
         return out
+    }
+
+    // ------------------------------------------------------------ 상시 감시
+
+    /** 근무 [shiftStart]의 상시 감시 기록(시작 순). */
+    fun monitorEvents(context: Context, userId: Long, shiftStart: Long): List<MonitorEvent> =
+        database(context).rawQuery(
+            "SELECT * FROM $MONITOR WHERE user_id = ? AND shift_start = ? ORDER BY start",
+            arrayOf(userId.toString(), shiftStart.toString()),
+        ).use { c -> buildList { while (c.moveToNext()) add(AnalysisRecords.monitor(read(c, AnalysisRecords.MONITOR_COLUMNS))) } }
+
+    /** [merge] 결과를 쓴다: 새 사건은 더하고, 같은 사건은 끝 시각만 고친다. */
+    fun saveMonitor(context: Context, userId: Long, shiftStart: Long, merge: LiveMonitor.Merge, now: Long) {
+        if (merge.added.isEmpty() && merge.updated.isEmpty()) return
+        database(context).tx {
+            for (e in merge.added) {
+                insertWithOnConflict(MONITOR, null,
+                    values(userId, AnalysisRecords.monitorRow(e), mapOf("shift_start" to shiftStart, "created_at" to now)),
+                    SQLiteDatabase.CONFLICT_IGNORE)
+            }
+            for ((old, next) in merge.updated) {
+                update(MONITOR, ContentValues().apply { if (next.end == null) putNull("end_at") else put("end_at", next.end) },
+                    "user_id = ? AND kind = ? AND start = ?", arrayOf(userId.toString(), old.kind, old.start.toString()))
+            }
+        }
     }
 
     // ------------------------------------------------------------ 읽기
