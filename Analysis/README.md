@@ -229,13 +229,20 @@ step-plan 13단계 "SQI는 ①·③ 구간에서 계산·기록만"의 Python �
 |---|---|---|
 | 합성 기준값 | `.\.venv\Scripts\python kotlin_fixture.py` | `phone/android/app/src/test/resources/analysis/`(저장소에 둠): 합성 근무일 CSV(gz)와 `analysis_fixture.json` |
 | 실측 기준값 | `.\.venv\Scripts\python kotlin_fixture.py --real ../bio_data` | `reports/kotlin_parity/real_fixture.json`(git 제외). 실측 생체 데이터라 저장소에 올리지 않는다 |
-| Kotlin 비교 | `cd ..\phone\android; .\gradlew.bat :app:testDebugUnitTest --tests "com.safeshift.app.analysis.*"` | 합성 `AnalyzerParityTest`, 실측 `AnalyzerRealDataTest`(실측 기준값이 없으면 건너뜀) |
+| 무작위 기준값 | `.\.venv\Scripts\python kotlin_fixture.py --random 1 2 3 4 5` (`--days`, 기본 10) | `reports/kotlin_parity/random_s<시드>/`(git 제외, 시드당 약 17MB): 8시간 근무 10일 CSV(gz), 날마다 학습한 sklearn 숲, `random_fixture.json`. 같은 시드면 같은 날들이 나온다(시드 5개에 약 5분) |
+| Kotlin 비교 | `cd ..\phone\android; .\gradlew.bat :app:testDebugUnitTest --tests "com.safeshift.app.analysis.*"` | 합성 `AnalyzerParityTest`, 실측 `AnalyzerRealDataTest`, 무작위 `AnalyzerRandomDaysTest`(실측·무작위 기준값이 없으면 건너뜀) |
 
 - **합성 데이터**([tests/synth_shift.py](tests/synth_shift.py)): 근무 시간표가 있는 근무일 CSV. 휴식 앞 걷기·회복 곡선, 105/15 측정 쉼, SpO2, 점심 미착용, 맥박 신호 소실, 최소 안전선, 접촉·박동 불규칙 보류, 부하 미달, 늦게 멈춘 휴식, 대체 기준선을 넣는다. 여러 날을 이어 학습 기간 끝 → 개인 기준선(IF 포함) 학습 → IF 주의·추세 판정까지 가는 4일(`chain`)도 있다. 휴식 요약 이력 표로 δ·β·Σ·F 문턱값과 회복 규칙·마할라노비스·추세 판정을, sklearn 트리를 내보내 IF 표시·주의를 비교한다
 - **실측 데이터**: 워치·날짜마다 0시부터 받은 가장 긴 파일 하나(37개). 수집 데이터에는 시간표가 없어 Python 이 라벨로 정한 구간·휴식 목록을 그대로 Kotlin 에 넘기고(제품 코드에 라벨 방식은 없음), 105/15 로 잰 파일은 09:00–18:00 시간표(50분/10분)를 씌워 하루 흐름 전체도 비교한다. 생년은 비교용 임시값 2000(`--birth-year`)
 - **실측으로 볼 수 없는 것**: 사람마다 판정 가능한 휴식이 2~4개라 학습 기간(12번)이 끝나지 않아, 개인 기준선 학습·IF 주의·개인 기준선 판정('정상'·'후보')이 실측에서는 한 번도 돌지 않는다. 상시 감시 후보도 0건이다. 이것들은 합성 데이터로만 비교한다
 - **11-20 결과**: 합성 테스트 8개 통과. 실측 49개 하루(1분 17,172개, 휴식 165개: 학습 중 51, 휴식 미확인 81, 보류 21, 부하 미달 4, 비움 8, 착용 안내 3번·측정 불량 열림/닫힘 1번)에서 값 370,253개를 비교해 **다른 값 0개**. 비교 중 Python 오류 1건([기록](troubleshooting/2026-11-20_줄없는_근무일_recovery_events_TypeError.md))과 Kotlin 메모 반올림 차이 1건([기록](troubleshooting/2026-11-20_Kotlin이식_퍼센트_반올림_차이.md))을 고쳤다
-- **같지 않은 것**: Kotlin Isolation Forest 는 폰에서 학습하므로 sklearn 과 난수가 달라 트리가 다르다. sklearn 트리를 넣으면 표시·주의가 같고, Kotlin 이 학습한 숲은 합성 데이터에서 표시 일치율 1.0(기준 0.95 이상)이었다. 학습 분 수·작업 분 중앙값·최댓값은 같다
+- **무작위 근무일(11-20)**: 실측이 적어 우연히 맞은 것인지 보려고, 8시간 근무(점심 포함 9시간) 10일을 시드마다 무작위로 만들어 이어 돌린다([kotlin_fixture.py](kotlin_fixture.py) `random_specs`).
+  - **섞는 것:** 날마다 시작 시각(08:00·08:30·09:00), 시간표(50/10·100/20·60/10·80/15·110/30·30/10), 작업 강도 순서·심박, 하루 심박 차이를 바꾼다. 휴식마다 늦은 출발, 회복 정점·속도(10%는 아주 느림), IBI 흔들림, 품질(접촉·박동 불규칙 보류), 걷지 않음, 화장실을 바꾼다. 날마다 일정 확률로 최소 안전선·맥박 신호 소실·미착용·심박만 오르는 구간을 넣고, 생년은 시드마다 1968~2002에서 고른다.
+  - **시드 1~5 규모:** 50근무일, 1분 27,000개, 휴식 274개(학습 중 83·정상 53·후보 64·보류 41·휴식 미확인 16·비움 17). 상시 감시 알림 난 날, IF 주의, 추세, 측정 불량 열림/닫힘이 모두 나온다.
+  - **이식 비교:** 숲만 Python 이 학습한 sklearn 숲을 넣고 나머지(학습 셈·δ·β·Σ·F 문턱값·IF 학습 분)는 Kotlin 이 계산한다. 값 581,055개 중 **다른 값 0개**.
+  - **폰 동작(Kotlin 이 숲도 학습):** 같은 기준선에서 IF 표시 일치율 0.988. 판정은 Kotlin 시드 0~3에서 274개 중 272~274개가 같고, 다른 것은 모두 '정상 → 후보'다(IF 주의로 회복 규칙 기준이 10%로 내려간 휴식). sklearn 끼리 시드만 바꿔도 272~274개라 이식 차이가 아니라 IF 난수 차이다.
+  - **IF 주의 시각은 난수에 민감하다:** Python 172개 중 sklearn 다른 시드는 127~140개, Kotlin 시드 0~3은 98~144개가 겹친다. 5분 중 3분 규칙이 문턱 근처 분의 작은 차이를 키운다. contamination 0.05 같은 임시값을 정할 때 함께 본다.
+- **같지 않은 것**: Kotlin Isolation Forest 는 폰에서 학습하므로 sklearn 과 난수가 달라 트리가 다르다. sklearn 트리를 넣으면 표시·주의가 같다. Kotlin 이 학습한 숲은 표시 일치율이 합성 데이터에서 1.0, 무작위 근무일에서 0.988이었다(기준 0.95 이상). 학습 분 수·작업 분 중앙값·최댓값은 같다
 - 옮기지 않은 것: 신호 품질 지도(`quality.py`, 기록만), 심박 보조(`hr_fallback.py`, 채택 전), 직업군 기준값(`reference.py`, 판정에 안 씀), 라벨 방식 구간(`segments_from_labels`·`rests_from_labels`, 수집 데이터 전용)
 
 ## 직업군 기준값 (앱 판정에는 안 씀, 11-16~)
