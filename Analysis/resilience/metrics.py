@@ -34,7 +34,9 @@ def acc_std_bins(rows: pd.DataFrame, bin_s: int, min_samples: int, origin: pd.Ti
     origin 을 주면 칸을 그 시각부터 나눈다 (1분 요약을 근무 시작 기준으로 자를 때). 없으면 0시 기준."""
     acc = rows[rows["acc_x"].notna() & rows["acc_y"].notna() & rows["acc_z"].notna()]
     if acc.empty:
-        return pd.Series(dtype=float)
+        # 빈 결과도 시각 인덱스로 둔다. 숫자 인덱스면 부르는 쪽의 `index >= 시각` 비교가 TypeError 로 멈춘다
+        # (11-20 Kotlin 이식 실측 비교: 근무 시간표 동안 줄이 하나도 없는 날 recovery_events 가 멈춤)
+        return pd.Series(dtype=float, index=pd.DatetimeIndex([]))
     mag = pd.Series(np.sqrt(acc["acc_x"] ** 2 + acc["acc_y"] ** 2 + acc["acc_z"] ** 2).to_numpy(), index=acc["t"])
     g = mag.resample(f"{bin_s}s", origin=origin if origin is not None else "start_day")
     std, cnt = g.std(), g.count()

@@ -451,3 +451,14 @@ def test_substitute_baseline_rests_not_counted_for_learning():
     assert set(out["verdict"]) == {LEARNING} and "대체 기준선이라 안 셈" in out["notes"][1]
     done, _ = apply_learning(ev, 12, RecoverySettings(learning_rests=12))
     assert list(done["verdict"]) == ["", "", ""]   # 학습이 끝났으면 판정 대상 (셈만 안 함)
+
+
+def test_schedule_day_without_any_rows_marks_rests_unconfirmed(synth):
+    """근무 시간표 동안 줄이 하나도 없는 날 (워치를 켜지 않음, 시간표 밖에서만 잼): 멈추지 않고 휴식 미확인.
+    가속도 SD 빈 결과가 숫자 인덱스라 `index >= 시각` 에서 TypeError 가 났다 (11-20 Kotlin 이식 실측 비교, 10-30 파일)."""
+    rows, _ = synth
+    start = pd.Timestamp("2026-11-10 18:00")   # 합성 세트(09:00·16:00) 뒤
+    ivs = day_schedule(start, 50, 10, pd.Timestamp("2026-11-10 20:00"))
+    empty = rows[rows["t"] >= pd.Timestamp("2026-11-10 23:00")]
+    ev = recovery_events(empty, rests_from_schedule(ivs), ivs, DEFAULTS["ibi"], DEFAULTS["windows"])
+    assert len(ev) == 2 and (ev["verdict"] == NO_REST).all()
