@@ -10,6 +10,7 @@
 - 패키지는 [requirements.txt](requirements.txt)에 버전을 고정했다 (pandas 3.1, numpy 2.5, matplotlib 3.11, openpyxl 3.1, PyYAML 6.0, pytest 9.2, scikit-learn 1.9 — 주말 시범의 Isolation Forest용, 11-14 추가. 받은 뒤 `pip install -r requirements.txt`를 다시 한다)
 - 개발은 이 `Analysis/` 폴더 안에서만, 가상환경 `.venv/`를 쓴다
 - Windows에서 스마트 앱 컨트롤이 `.venv`의 pandas 3.1.1을 막으면(`DLL load failed`) 같은 패키지에 pandas만 3.1.0인 `.venv-pd310/`(git 제외)으로 돌린다: `.\.venv-pd310\Scripts\python analyze.py …`. 이것도 막히면 pandas 패치 버전을 바꿔 가며 다시 만든다 ([기록](troubleshooting/2026-11-13_pandas_DLL_재차단_3.1.0도.md))
+- 스마트 앱 컨트롤이 uv 로 받은 Python 3.14 실행 파일 자체를 막는 PC 도 있다(11-20, `애플리케이션 제어 정책에서 이 파일을 차단했습니다`). 그때는 python.org 서명판 Python 3.13 으로 `.venv`를 만들면 된다(`py -3.13 -m venv .venv`, 패키지는 같은 버전이 설치됨, 테스트 311개 통과)
 
 | 할 일 | Windows (PowerShell) | macOS |
 |---|---|---|
@@ -218,6 +219,23 @@ step-plan 13단계 "SQI는 ①·③ 구간에서 계산·기록만"의 Python �
   .\.venv\Scripts\python hr_fallback_compare.py data/2026-11-12 data/2026-11-13 data/2026-11-16
   ```
 
+## Kotlin 이식 비교 (13단계 완료 기준 1번, 11-20~)
+
+폰 분석기 `phone/android/app/src/main/kotlin/com/safeshift/app/analysis/`는 `anomaly/`(시간표·1분 요약·휴식 요약·학습 기간·개인 기준선·IF·상시 감시·측정 불량)와 그것이 쓰는 `resilience/ibi.py`·`metrics.py` 함수를 옮긴 것이다. 같은 입력을 양쪽에 넣어 중간 값(상대 오차 1e-9, 기준선은 1e-8)과 판정·메모 글자까지 비교한다. **`anomaly/`나 `resilience/`의 정의를 바꾸면 기준값을 다시 만들고 Kotlin 테스트를 돌린다.**
+
+| 할 일 | 명령 (Analysis 폴더) | 결과 |
+|---|---|---|
+| 합성 기준값 | `.\.venv\Scripts\python kotlin_fixture.py` | `phone/android/app/src/test/resources/analysis/`(저장소에 둠): 합성 근무일 CSV(gz)와 `analysis_fixture.json` |
+| 실측 기준값 | `.\.venv\Scripts\python kotlin_fixture.py --real ../bio_data` | `reports/kotlin_parity/real_fixture.json`(git 제외). 실측 생체 데이터라 저장소에 올리지 않는다 |
+| Kotlin 비교 | `cd ..\phone\android; .\gradlew.bat :app:testDebugUnitTest --tests "com.safeshift.app.analysis.*"` | 합성 `AnalyzerParityTest`, 실측 `AnalyzerRealDataTest`(실측 기준값이 없으면 건너뜀) |
+
+- **합성 데이터**([tests/synth_shift.py](tests/synth_shift.py)): 근무 시간표가 있는 근무일 CSV. 휴식 앞 걷기·회복 곡선, 105/15 측정 쉼, SpO2, 점심 미착용, 맥박 신호 소실, 최소 안전선, 접촉·박동 불규칙 보류, 부하 미달, 늦게 멈춘 휴식, 대체 기준선을 넣는다. 여러 날을 이어 학습 기간 끝 → 개인 기준선(IF 포함) 학습 → IF 주의·추세 판정까지 가는 4일(`chain`)도 있다. 휴식 요약 이력 표로 δ·β·Σ·F 문턱값과 회복 규칙·마할라노비스·추세 판정을, sklearn 트리를 내보내 IF 표시·주의를 비교한다
+- **실측 데이터**: 워치·날짜마다 0시부터 받은 가장 긴 파일 하나(37개). 수집 데이터에는 시간표가 없어 Python 이 라벨로 정한 구간·휴식 목록을 그대로 Kotlin 에 넘기고(제품 코드에 라벨 방식은 없음), 105/15 로 잰 파일은 09:00–18:00 시간표(50분/10분)를 씌워 하루 흐름 전체도 비교한다. 생년은 비교용 임시값 2000(`--birth-year`)
+- **실측으로 볼 수 없는 것**: 사람마다 판정 가능한 휴식이 2~4개라 학습 기간(12번)이 끝나지 않아, 개인 기준선 학습·IF 주의·개인 기준선 판정('정상'·'후보')이 실측에서는 한 번도 돌지 않는다. 상시 감시 후보도 0건이다. 이것들은 합성 데이터로만 비교한다
+- **11-20 결과**: 합성 테스트 8개 통과. 실측 49개 하루(1분 17,172개, 휴식 165개: 학습 중 52, 휴식 미확인 81, 보류 20, 부하 미달 4, 비움 8, 착용 안내 2번·측정 불량 열림/닫힘 1번)에서 값 370,013개를 비교해 **다른 값 0개**. 비교 중 Python 오류 1건([기록](troubleshooting/2026-11-20_줄없는_근무일_recovery_events_TypeError.md))과 Kotlin 메모 반올림 차이 1건([기록](troubleshooting/2026-11-20_Kotlin이식_퍼센트_반올림_차이.md))을 고쳤다
+- **같지 않은 것**: Kotlin Isolation Forest 는 폰에서 학습하므로 sklearn 과 난수가 달라 트리가 다르다. sklearn 트리를 넣으면 표시·주의가 같고, Kotlin 이 학습한 숲은 합성 데이터에서 표시 일치율 1.0(기준 0.95 이상)이었다. 학습 분 수·작업 분 중앙값·최댓값은 같다
+- 옮기지 않은 것: 신호 품질 지도(`quality.py`, 기록만), 심박 보조(`hr_fallback.py`, 채택 전), 직업군 기준값(`reference.py`, 판정에 안 씀), 라벨 방식 구간(`segments_from_labels`·`rests_from_labels`, 수집 데이터 전용)
+
 ## 직업군 기준값 (앱 판정에는 안 씀, 11-16~)
 
 계단 세트를 휴식 요약으로 채점해 직업군 기준값을 만들고, 한 사람 빼기로 검증한다. 정의는 [anomaly/reference.py](anomaly/reference.py) 맨 위에 있다. **이번 과제의 앱은 직업군 기준선으로 판정하지 않는다**(11-16 팀 결정, [분석설계_결정사항](../docs/분석관련문서/분석설계_결정사항.md) 8-4). 학습 기간에는 상시 감시만 알리고, 직업군 기준선은 기업에 적용해 현장 데이터가 충분히 모인 뒤에 쓴다. 이 스크립트는 그때 쓸 만드는 방법과, 지금 쓰지 않기로 한 근거(11-12·13·16 한 사람 빼기 오알림)를 남긴다. 학생 4명 데이터라 실제 직업군을 대표하지 않는다.
@@ -371,6 +389,7 @@ python -m pytest -q
 - 정답을 아는 합성 세트 CSV([tests/synth.py](tests/synth.py))로 세트 분할, 각 지표, 엑셀에서 허용한 칸만 바뀌는지 확인한다
 - 신호 품질 지도는 합성 PPG(25Hz, `make_csv(..., ppg=True)`)로 박동 간격·보간(77bpm에서 보간이 없으면 PPI SD 20ms, 있으면 5ms 미만)·값 뜀·공백·평평·HR 불일치·움직임과 1분 칸 대 슬라이딩 덮임을 확인한다([tests/test_signal_quality.py](tests/test_signal_quality.py))
 - `data/test/`의 11-06 사전 테스트 CSV가 있으면 "세트 없음" 처리와 구간별 유효 IBI 비율도 확인한다 (없으면 건너뜀)
+- Kotlin 이식과의 비교는 위 "Kotlin 이식 비교"의 명령으로 따로 돌린다
 
 11-06 사전 테스트 CSV 결과 (`python analyze.py data/test --config config.test.yaml --no-excel`):
 
