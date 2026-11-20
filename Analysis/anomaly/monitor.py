@@ -96,9 +96,9 @@ def _off_between(off_t: np.ndarray, a: np.datetime64, b: np.datetime64) -> bool:
 
 
 def _sd10(rows: pd.DataFrame, accel_cfg: dict | None) -> pd.Series:
-    """10초 가속도 SD (accel_cfg 가 없으면 빈 Series)."""
+    """10초 가속도 SD (accel_cfg 가 없으면 빈 Series). 빈 결과도 acc_std_bins 처럼 시각 인덱스로 둔다."""
     if not accel_cfg:
-        return pd.Series(dtype=float)
+        return pd.Series(dtype=float, index=pd.DatetimeIndex([]))
     return acc_std_bins(rows, accel_cfg.get("bin_s", 10), accel_cfg.get("min_samples", 25))
 
 
