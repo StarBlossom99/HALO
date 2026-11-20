@@ -54,6 +54,17 @@ class AnalyzerParityTest {
         d.assertNone()
     }
 
+    /** pandas Timestamp 처럼 초·소수 초가 없거나 빈칸·시간대가 붙은 문자열도 읽는다 (PR #126 리뷰 3번). */
+    @Test
+    fun wallClockParsesPandasStyleStrings() {
+        val t = WallClock.parse("2026-11-23T09:00:00.000")
+        val d = Diff("시각 읽기")
+        for (s in listOf("2026-11-23T09:00", "2026-11-23T09:00:00", "2026-11-23 09:00:00.0", "2026-11-23T09:00:00.000000",
+                "2026-11-23T09:00:00+09:00")) d.eq(s, t, WallClock.parse(s))
+        d.eq("밀리초", t + 123, WallClock.parse("2026-11-23T09:00:00.1239"))
+        d.assertNone()
+    }
+
     @Test
     fun mahalanobisThresholdMatchesScipyF() {
         val d = Diff("F 분포 문턱값")

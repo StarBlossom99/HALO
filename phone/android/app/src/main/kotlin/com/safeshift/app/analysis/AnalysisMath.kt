@@ -3,8 +3,10 @@ package com.safeshift.app.analysis
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDateTime
+import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.floor
@@ -31,10 +33,18 @@ object WallClock {
     fun of(t: Long): LocalDateTime = LocalDateTime.ofEpochSecond(Math.floorDiv(t, 1000L), (Math.floorMod(t, 1000L) * 1_000_000).toInt(), ZoneOffset.UTC)
     fun ms(dt: LocalDateTime): Long = dt.toInstant(ZoneOffset.UTC).toEpochMilli()
 
-    /** "2026-11-23T09:00:00.000"(밀리초는 없어도 됨) → 시각. */
+    /**
+     * "2026-11-23T09:00:00.000" → 시각. pandas Timestamp 처럼 초·소수 초가 없거나("2026-11-23T09:00") 날짜와 시각 사이가 빈칸이어도
+     * 읽는다. 시간대가 붙어 있으면("+09:00") 적힌 벽시계 시각을 그대로 쓴다. 밀리초 아래는 버린다.
+     */
     fun parse(s: String): Long {
-        val text = s.trim()
-        return ms(if (text.length == 19) LocalDateTime.parse(text) else LocalDateTime.parse(text.padEnd(23, '0').take(23), ISO))
+        val text = s.trim().replaceFirst(' ', 'T')
+        val dt = try {
+            LocalDateTime.parse(text, DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+        } catch (e: DateTimeParseException) {
+            OffsetDateTime.parse(text, DateTimeFormatter.ISO_OFFSET_DATE_TIME).toLocalDateTime()
+        }
+        return ms(dt.withNano(dt.nano / 1_000_000 * 1_000_000))
     }
 
     fun year(t: Long): Int = of(t).year
