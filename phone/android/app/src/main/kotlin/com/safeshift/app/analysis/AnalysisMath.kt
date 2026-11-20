@@ -149,10 +149,10 @@ object LinAlg {
         val n = a.size
         val m = Array(n) { a[it].copyOf() }
         val v = Array(n) { i -> DoubleArray(n) { j -> if (i == j) 1.0 else 0.0 } }
-        repeat(100) {
+        for (sweep in 0 until 100) {
             var off = 0.0
             for (i in 0 until n) for (j in i + 1 until n) off += m[i][j] * m[i][j]
-            if (off < 1e-300) return@repeat
+            if (off < 1e-300) break   // 대각만 남음 (수렴)
             for (p in 0 until n) for (q in p + 1 until n) {
                 if (abs(m[p][q]) < 1e-300) continue
                 val theta = (m[q][q] - m[p][p]) / (2 * m[p][q])
