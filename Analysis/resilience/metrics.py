@@ -149,7 +149,7 @@ def walk_stop(rows: pd.DataFrame, lo, hi, walk_std: float, min_bins: int = 2,
     look_hi = hi + pd.Timedelta(seconds=still_s) if still_s else hi
     win = _between(rows, lo, look_hi)
     bins = acc_std_bins(win, 2, 5)
-    if bins.empty:   # 창 안에 가속도가 없음 (미착용·끊김). 빈 Series 는 시각 인덱스가 아니라 비교할 수 없다
+    if bins.empty:   # 창 안에 가속도가 없음 (미착용·끊김): 걷기를 찾을 수 없다
         return None
     bins = bins[(bins.index >= lo) & (bins.index < look_hi)]
     walking = list(bins[_walking_runs(bins > walk_std, min_bins)].index)
