@@ -9,6 +9,9 @@
   measurement_poor.py  연속 품질 보류: 2번째 착용 안내, 3번째 MEASUREMENT_POOR, 판정 휴식·다시 착용 1분으로 닫음
   reference.py  직업군 기준값 계산과 검증 (지금은 판정에 쓰지 않음, 2026-11-16 결정)
 
-판정의 메인은 회복 규칙이다. 마할라노비스 판정, 추세 규칙, Isolation Forest '주의'는 아직 없고,
-폰 분석기(1분 요약·판정)도 아직 없다.
+판정의 메인은 회복 규칙이고, 개인 기준선이 생긴 뒤에는 마할라노비스·추세 규칙과 Isolation Forest '주의'(다음 휴식
+기준 10%)를 더한다(baseline.judge_personal). schedule·features·recovery·baseline·monitor·measurement_poor 는 폰 Kotlin 으로 옮겼다
+(quality·hr_fallback·reference 는 판정에 안 써서 옮기지 않음)
+(phone/android/app/src/main/kotlin/com/safeshift/app/analysis/, 2026-11-20). 여기 정의를 바꾸면 ../kotlin_fixture.py 로
+비교 기준값을 다시 만들고 Kotlin 테스트를 돌린다 (README "Kotlin 이식 비교").
 """

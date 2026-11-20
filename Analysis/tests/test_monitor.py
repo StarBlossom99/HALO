@@ -269,3 +269,11 @@ def test_off_wrist_between_uses_open_interval():
     assert not _off_between(off, t(10), t(30))
     assert _off_between(off, t(9), t(11)) and _off_between(off, t(20), t(31))
     assert not _off_between(off, t(11), t(29)) and not _off_between(off[:0], t(0), t(59))
+
+
+def test_sd10_without_accel_config_keeps_a_time_index():
+    """가속도 설정이 없을 때 빈 결과도 acc_std_bins 처럼 시각 인덱스 (시각과 비교해도 TypeError 가 나지 않음, PR #126 리뷰 5번)."""
+    from anomaly.monitor import _sd10
+    sd = _sd10(pd.DataFrame({"t": pd.to_datetime([])}), None)
+    assert sd.empty and isinstance(sd.index, pd.DatetimeIndex)
+    assert sd[sd.index >= pd.Timestamp("2026-11-23 09:00")].empty
