@@ -82,6 +82,37 @@ def test_chunk_gap_uses_previous_chunk_end():
     assert seg(15) == [1, 1, 2]
 
 
+def test_missing_ibi_value_keeps_later_beat_times():
+    # '800;x;800;800': 값 없는 자리를 0 으로 세면 3·4번째 박동이 0.8초 앞당겨진다 → 묶음 중앙값(800)으로 시각만 채움
+    # (PR #121 추가 리뷰 1번). 값은 NaN 그대로라 무효
+    b = extract_beats(pd.DataFrame({"t": [pd.Timestamp("2026-11-10 09:00:00")], "label_block": ["휴식"],
+                                    "ibi_list": ["800;x;800;800"], "ibi_status_list": ["0;0;0;0"]}))
+    t0 = pd.Timestamp("2026-11-10 09:00:00")
+    assert b["t"].tolist() == [t0 + pd.Timedelta(milliseconds=ms) for ms in (800, 1600, 2400, 3200)]
+    assert b["chunk_span_ms"].iat[0] == 3200 and np.isnan(b["ibi"].iat[1])
+    assert not apply_filters(b, 300, 2000, 0.2, 5)["ok_range"].iat[1]
+
+
+def test_block_beats_include_spill_from_previous_chunk_but_not_label_off_time():
+    # 블록 A 마지막 줄(09:00:00)의 묶음 8초가 블록 B(09:00:04~) 시간대로 넘어감 → 넘어간 박동은 B 에 들어가고 A 에서는 빠짐.
+    # B 창 안에서 시작한 라벨 빈칸 묶음(라벨을 끈 시간)은 B 에 안 들어감. A·B 를 넘는 RMSSD 쌍은 없음 (PR #121 추가 리뷰 2·3번)
+    from resilience.metrics import beats_in
+    t = pd.Timestamp("2026-11-10 09:00:00")
+    rows = pd.DataFrame({"t": [t, t + pd.Timedelta(seconds=8), t + pd.Timedelta(seconds=16)],
+                         "label_block": ["안정 앉음", "휴식", ""],
+                         "ibi_list": [";".join(["1000"] * 8), ";".join(["1010", "990"] * 4), "1000;1000"],
+                         "ibi_status_list": [";".join(["0"] * 8), ";".join(["0"] * 8), "0;0"]})
+    beats = apply_filters(extract_beats(rows), 300, 2000, 0.2, 5)
+    a_end = t + pd.Timedelta(seconds=4)   # B 버튼 시각 = A 창 끝
+    in_a = beats_in(beats, t, a_end, "안정 앉음")
+    in_b = beats_in(beats, a_end, t + pd.Timedelta(seconds=30), "휴식")
+    assert len(in_a) == 3                      # 09:00:01~03 (04초 이후 박동은 시각으로 빠짐)
+    assert len(in_b) == 5 + 8                  # A 묶음에서 넘어온 04~08초 5개 + B 묶음 8개, 라벨 빈칸 묶음 2개는 뺌
+    assert (in_b["label"] == "").sum() == 0
+    _, pairs = rmssd(in_b, min_pairs=1)
+    assert pairs == 4 + 7                      # A 조각 안 4쌍 + B 묶음 안 7쌍, A↔B 경계 쌍은 없음 (seg 가 끊음)
+
+
 def test_rmssd_uses_only_adjacent_valid_pairs():
     b = _beats([800, 840, 800, 2300, 800, 840, 800])
     val, pairs = rmssd(b, min_pairs=1)
