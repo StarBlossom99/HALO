@@ -6,6 +6,7 @@ import android.os.HandlerThread
 import android.util.Log
 import com.safeshift.app.analysis.AnalysisRecords
 import com.safeshift.app.analysis.DayResult
+import com.safeshift.app.analysis.RawRow
 import com.safeshift.app.analysis.WallClock
 import com.safeshift.app.analysis.WorkdayRecord
 import com.safeshift.app.analysis.WorkerAnalyzer
@@ -44,6 +45,10 @@ object AnalysisRunner {
     // 근무(시작 epoch ms)마다 마지막으로 분석한 때 끝나 있던 휴식 수.
     private val previewed = HashMap<Long, Int>()
 
+    // 디버그 입구(DEBUG_ANALYZE mode=now)로 휴식 시각과 상관없이 다음 판단에서 한 번 분석한다.
+    private var forcePreview = false
+    private var debugTriggerRegistered = false
+
     private class Loaded(val userId: Long, val birthYear: Int?, val analyzer: WorkerAnalyzer)
 
     private val tick = object : Runnable {
@@ -57,6 +62,7 @@ object AnalysisRunner {
     /** 분석을 시작한다. 여러 번 불러도 한 번만 돈다. */
     fun start(context: Context) {
         appContext = context.applicationContext
+        registerDebugTrigger(appContext)
         handler.post {
             if (running) return@post
             running = true
@@ -157,7 +163,8 @@ object AnalysisRunner {
     private fun previewIfDue(userId: Long, analyzer: WorkerAnalyzer, open: AnalysisStore.OpenDay, now: Long) {
         val rec = open.record
         val due = AnalysisRules.dueRests(rec.shiftStart, rec.workMin, rec.restMin, WallClock.fromEpoch(now))
-        if (due == 0 || previewed[open.startEpoch] == due) return
+        if (!forcePreview && (due == 0 || previewed[open.startEpoch] == due)) return
+        forcePreview = false
         val end = minOf(now, open.startEpoch + AnalysisRules.MAX_SHIFT_MS)
         val r = analyze("preview", analyzer, open, end)
         val record = WorkdayRecord.of(r, rec.shiftStart, null, rec.workMin, rec.restMin, false,
@@ -206,6 +213,98 @@ object AnalysisRunner {
             "read ${(t1 - t0) / 1_000_000}ms, analyze ${(t2 - t1) / 1_000_000}ms, " +
             "heap ${(rt.totalMemory() - rt.freeMemory()) / 1_048_576}/${rt.maxMemory() / 1_048_576}MB")
         return r
+    }
+
+    // ------------------------------------------------------------ 디버그 입구 (debug 빌드만)
+
+    private const val ACTION_DEBUG_ANALYZE = "com.safeshift.app.DEBUG_ANALYZE"
+
+    /**
+     * 실기기 시험용 adb 입구. 앱이 debuggable(debug 빌드)일 때만 등록하므로 release 빌드에는 없다(WatchAlerts 와 같음).
+     * - `mode=now`: 진행 중인 근무를 휴식 시각과 상관없이 바로 다시 분석해 `OPEN`으로 남긴다.
+     *   adb shell am broadcast -a com.safeshift.app.DEBUG_ANALYZE --es mode now
+     * - `mode=bench`: [benchRows] 의 9시간 합성 원시값으로 하루 분석의 걸린 시간·힙을 잰다(저장하지 않음).
+     *   adb shell am broadcast -a com.safeshift.app.DEBUG_ANALYZE --es mode bench --ei hours 9
+     */
+    private fun registerDebugTrigger(app: Context) {
+        val debuggable = (app.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!debuggable || debugTriggerRegistered) return
+        debugTriggerRegistered = true
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: android.content.Intent) {
+                when (intent.getStringExtra("mode")) {
+                    "bench" -> {
+                        val hours = intent.getIntExtra("hours", 9)
+                        handler.post { runBench(hours) }
+                    }
+                    else -> handler.post {
+                        forcePreview = true
+                        if (running) step()
+                    }
+                }
+            }
+        }
+        androidx.core.content.ContextCompat.registerReceiver(
+            app, receiver, android.content.IntentFilter(ACTION_DEBUG_ANALYZE), androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
+        )
+    }
+
+    private fun usedMb(gc: Boolean): Long {
+        val rt = Runtime.getRuntime()
+        if (gc) repeat(2) { System.gc(); Thread.sleep(100) }
+        return (rt.totalMemory() - rt.freeMemory()) / 1_048_576
+    }
+
+    private fun runBench(hours: Int) {
+        try {
+            val base = usedMb(true)
+            val t0 = System.nanoTime()
+            val start = WallClock.parse("2026-11-23T08:00:00.000")
+            val rows = benchRows(start, hours)
+            val t1 = System.nanoTime()
+            val held = usedMb(true)
+            val r = WorkerAnalyzer(1995).preview(rows, start, start + hours * 3_600_000L, 50, 10)
+            val t2 = System.nanoTime()
+            val after = usedMb(false)
+            val line = "analysis bench ${hours}h: rows ${rows.size}, build ${(t1 - t0) / 1_000_000}ms, analyze ${(t2 - t1) / 1_000_000}ms, " +
+                "rests ${r.events.size}, minutes ${r.minutes.size}, heap base ${base}MB, rows held +${held - base}MB, " +
+                "after analyze ${after}MB, max ${Runtime.getRuntime().maxMemory() / 1_048_576}MB"
+            Log.i(TAG, line)
+            VitalsLog.write(appContext, line)
+        } catch (e: OutOfMemoryError) {
+            Log.e(TAG, "bench out of memory", e)
+            VitalsLog.write(appContext, "analysis bench ${hours}h: out of memory")
+        }
+    }
+
+    /**
+     * 실기기 측정용 합성 원시값: 가속도 25Hz 계속(작업 중 걷기·들기 흉내, 휴식 창에는 거의 정지), PPG 25Hz 는 휴식 창과
+     * 시작 기준선에서만(가속도와 20ms 어긋나 다른 줄), HR 1Hz 와 그 1초의 IBI. 새 앱이 9시간에 저장하는 양과 비슷하게 만든다.
+     */
+    private fun benchRows(start: Long, hours: Int): List<RawRow> {
+        val rnd = kotlin.random.Random(1)
+        val end = start + hours * 3_600_000L
+        val rests = com.safeshift.app.analysis.Schedule.day(start, 50, 10, end)
+            .filter { it.segment == com.safeshift.app.analysis.Segment.REST_WINDOW || it.segment == com.safeshift.app.analysis.Segment.BASELINE }
+        fun inRest(t: Long) = rests.any { t >= it.start && t < it.end }
+        val out = ArrayList<RawRow>(hours * 3600 * 52)
+        var t = start
+        while (t < end) {
+            val rest = inRest(t)
+            val sec = (t - start) / 1000
+            val amp = if (rest) 20.0 else if ((sec / 30) % 2 == 0L) 600.0 else 150.0
+            val hr = if (rest) 75.0 + 10 * rnd.nextDouble() else 110.0 + 20 * rnd.nextDouble()
+            if (t % 1000 == 0L) {
+                val ibi = 60_000.0 / hr
+                out.add(RawRow(t, 100 + amp * rnd.nextDouble(), 200 + amp * rnd.nextDouble(), 4000 + amp * rnd.nextDouble(),
+                    hr = hr, hrStatus = 1.0, ibiList = "%.0f".format(ibi), ibiStatusList = "0"))
+            } else {
+                out.add(RawRow(t, 100 + amp * rnd.nextDouble(), 200 + amp * rnd.nextDouble(), 4000 + amp * rnd.nextDouble()))
+            }
+            if (rest) out.add(RawRow(t + 20, ppgGreen = 1_000_000 + 5_000 * rnd.nextDouble(), ppgGreenStatus = 0.0))
+            t += 40
+        }
+        return out
     }
 
     // 근무 끝을 찾을 때 읽는 최근 근무 기록 수. 원시값 보관(3일) 동안의 근무 기록이 들어가는 양이다(하루 수십 개).
