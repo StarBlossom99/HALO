@@ -1,0 +1,309 @@
+package com.safeshift.app
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import com.safeshift.app.analysis.AnalysisRecords
+import com.safeshift.app.analysis.AnalysisRecords.AlertMark
+import com.safeshift.app.analysis.AnalyzerConfig
+import com.safeshift.app.analysis.Column
+import com.safeshift.app.analysis.DbRow
+import com.safeshift.app.analysis.MinuteRow
+import com.safeshift.app.analysis.PersonalBaseline
+import com.safeshift.app.analysis.RecoveryEvent
+import com.safeshift.app.analysis.SavedDay
+import com.safeshift.app.analysis.WorkdayRecord
+import com.safeshift.app.analysis.WorkerAnalyzer
+
+/**
+ * 13단계 분석기의 폰 내부 DB(`analysis.db`). 원시 측정값(`vitals.db`, 3일 보관)·상태 엔진(`status.db`)과 따로 두어
+ * 동의 철회 때 파일 하나로 지울 수 있게 한다(docs/guide.md "작업자 폰 내부 DB").
+ *
+ * - `analysis_workdays`: 근무 1회 = 1행. 근무 중에는 `OPEN`(휴식 창이 끝날 때마다 그날을 다시 분석한 미리보기),
+ *   근무 종료 뒤 `COMMITTED`(학습 기간 셈·기준선 학습에 들어감). 근무일 정보·대체 기준선·학습 기간 셈을 둔다.
+ * - `recovery_events`: 휴식 1회 = 1행. 하루를 다시 분석하면 같은 (근무, 휴식 번호) 행을 덮어쓰되, 상태 엔진이 적은
+ *   알림 여부(`alerted`)와 알림 번호(`alert_key`, `status.db` `local_alerts.alert_key`)는 남긴다.
+ * - `window_features`: 1분 = 1행. 확정할 때 쓰고, 개인 기준선 학습 창 밖의 근무일은 지운다([WorkerAnalyzer.minuteDatesToKeep]).
+ * - `monitor_events`: 상시 감시(최소 안전선·맥박 신호 소실) 후보 1건 = 1행. (종류, 시작 시각)으로 한 번만 알린다(4단계에서 씀).
+ * - `baselines`: 개인 기준선을 학습할 때마다 1행. 요약 JSON 만 두고, 앱이 다시 뜨면 [load] 가 저장한 기록으로 다시 학습한다.
+ *
+ * 열 이름은 Python 출력과 같다([AnalysisRecords]). 행마다 계정 번호(`user_id`)를 둔다(`status.db`와 같은 이유).
+ * 새 파일이고 `CREATE TABLE IF NOT EXISTS`로 만들어 DB 버전을 올리지 않는다. 분석기 스레드에서 부른다.
+ */
+object AnalysisStore {
+    private const val DB_NAME = "analysis.db"
+
+    const val STATE_OPEN = "OPEN"
+    const val STATE_COMMITTED = "COMMITTED"
+
+    private const val WORKDAYS = "analysis_workdays"
+    private const val EVENTS = "recovery_events"
+    private const val MINUTES = "window_features"
+    private const val MONITOR = "monitor_events"
+    private const val BASELINES = "baselines"
+
+    private var db: SQLiteDatabase? = null
+
+    /** 열 정의. 열 이름에 SQL 예약어를 쓰지 않는다(Android insert 가 열 이름을 따옴표로 감싸지 않음). */
+    private fun defs(columns: List<Column>) = columns.joinToString(",\n") { "  ${it.name} ${it.type}" }
+
+    @Synchronized
+    private fun database(context: Context): SQLiteDatabase {
+        db?.let { return it }
+        val file = context.applicationContext.getDatabasePath(DB_NAME)
+        file.parentFile?.mkdirs()
+        val opened = SQLiteDatabase.openOrCreateDatabase(file, null)
+        opened.enableWriteAheadLogging()
+        opened.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $WORKDAYS(
+              user_id INTEGER NOT NULL,
+            ${defs(AnalysisRecords.WORKDAY_COLUMNS)},
+              state TEXT NOT NULL,
+              updated_at INTEGER NOT NULL,
+              committed_at INTEGER,
+              PRIMARY KEY(user_id, shift_start)
+            )
+            """.trimIndent(),
+        )
+        opened.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $EVENTS(
+              user_id INTEGER NOT NULL,
+              shift_start INTEGER NOT NULL,
+            ${defs(AnalysisRecords.EVENT_COLUMNS)},
+              alert_key TEXT,
+              updated_at INTEGER NOT NULL,
+              PRIMARY KEY(user_id, shift_start, rest_no)
+            )
+            """.trimIndent(),
+        )
+        opened.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $MINUTES(
+              user_id INTEGER NOT NULL,
+              shift_start INTEGER NOT NULL,
+            ${defs(AnalysisRecords.MINUTE_COLUMNS)},
+              PRIMARY KEY(user_id, minute)
+            )
+            """.trimIndent(),
+        )
+        opened.execSQL("CREATE INDEX IF NOT EXISTS idx_window_features_date ON $MINUTES(user_id, date)")
+        opened.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $MONITOR(
+              user_id INTEGER NOT NULL,
+              shift_start INTEGER NOT NULL,
+            ${defs(AnalysisRecords.MONITOR_COLUMNS)},
+              alert_key TEXT,
+              created_at INTEGER NOT NULL,
+              PRIMARY KEY(user_id, kind, start)
+            )
+            """.trimIndent(),
+        )
+        opened.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $BASELINES(
+              user_id INTEGER NOT NULL,
+              shift_start INTEGER NOT NULL,
+              version TEXT NOT NULL,
+              learned_through TEXT NOT NULL,
+              n_rests INTEGER NOT NULL,
+              summary TEXT NOT NULL,
+              created_at INTEGER NOT NULL,
+              PRIMARY KEY(user_id, shift_start)
+            )
+            """.trimIndent(),
+        )
+        db = opened
+        return opened
+    }
+
+    // ------------------------------------------------------------ 행 변환
+
+    private fun values(userId: Long, row: DbRow, extra: Map<String, Any?> = emptyMap()) = ContentValues().apply {
+        put("user_id", userId)
+        for ((k, v) in row + extra) {
+            when (v) {
+                null -> putNull(k)
+                is Long -> put(k, v)
+                is Int -> put(k, v.toLong())
+                is Double -> put(k, v)
+                is String -> put(k, v)
+                else -> error("$k: 저장할 수 없는 형식 ${v.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /** 커서 지금 행에서 [columns]를 열 형식대로 읽는다. */
+    private fun read(cursor: Cursor, columns: List<Column>): DbRow {
+        val out = LinkedHashMap<String, Any?>()
+        for (c in columns) {
+            val i = cursor.getColumnIndexOrThrow(c.name)
+            out[c.name] = when {
+                cursor.isNull(i) -> null
+                c.type == AnalysisRecords.INTEGER -> cursor.getLong(i)
+                c.type == AnalysisRecords.REAL -> cursor.getDouble(i)
+                else -> cursor.getString(i)
+            }
+        }
+        return out
+    }
+
+    private fun <T> SQLiteDatabase.tx(block: SQLiteDatabase.() -> T): T {
+        beginTransaction()
+        try {
+            val out = block()
+            setTransactionSuccessful()
+            return out
+        } finally {
+            endTransaction()
+        }
+    }
+
+    // ------------------------------------------------------------ 근무 중 미리보기와 확정
+
+    /** 근무 [shiftStart]의 휴식 번호 → 상태 엔진이 적은 알림 여부·번호. */
+    fun alertMarks(context: Context, userId: Long, shiftStart: Long): Map<Int, AlertMark> =
+        marks(database(context), userId, shiftStart)
+
+    private fun marks(d: SQLiteDatabase, userId: Long, shiftStart: Long): Map<Int, AlertMark> =
+        d.rawQuery(
+            "SELECT rest_no, alerted, alert_key FROM $EVENTS WHERE user_id = ? AND shift_start = ? AND alert_key IS NOT NULL",
+            arrayOf(userId.toString(), shiftStart.toString()),
+        ).use { c ->
+            buildMap { while (c.moveToNext()) put(c.getInt(0), AlertMark(c.getString(1) ?: "", c.getString(2))) }
+        }
+
+    /** 상태 엔진이 휴식 [restNo]의 후보를 보냈거나(알림) 작업자가 취소했을 때 적는다. 다시 분석해도 이 값은 남는다. */
+    fun markEventAlert(context: Context, userId: Long, shiftStart: Long, restNo: Int, alerted: String, alertKey: String, now: Long) {
+        database(context).update(
+            EVENTS,
+            ContentValues().apply { put("alerted", alerted); put("alert_key", alertKey); put("updated_at", now) },
+            "user_id = ? AND shift_start = ? AND rest_no = ?",
+            arrayOf(userId.toString(), shiftStart.toString(), restNo.toString()),
+        )
+    }
+
+    /**
+     * 근무 중 미리보기 결과를 쓴다(`OPEN`). 이미 확정한 근무면 아무것도 하지 않고 null 이다.
+     * 돌려주는 휴식 요약은 저장한 알림 여부를 덮은 것이다.
+     */
+    fun saveOpenDay(context: Context, userId: Long, record: WorkdayRecord, events: List<RecoveryEvent>, now: Long): List<RecoveryEvent>? =
+        database(context).tx {
+            if (state(this, userId, record.shiftStart) == STATE_COMMITTED) return@tx null
+            putWorkday(this, userId, record, STATE_OPEN, now, null)
+            putEvents(this, userId, record.shiftStart, events, now)
+        }
+
+    /**
+     * 근무 종료 뒤 확정한다(`COMMITTED`): 근무일·휴식 요약·1분 요약을 쓰고, [learned] 가 있으면 기준선 행을 남기고,
+     * [keepDates] 밖 근무일의 1분 요약을 지운다. [events] 는 [alertMarks] 를 덮어 [WorkerAnalyzer.commit] 에 넘긴 것.
+     */
+    fun commitDay(
+        context: Context,
+        userId: Long,
+        record: WorkdayRecord,
+        events: List<RecoveryEvent>,
+        minutes: List<MinuteRow>,
+        learned: PersonalBaseline?,
+        keepDates: Set<String>,
+        now: Long,
+    ) {
+        database(context).tx {
+            putWorkday(this, userId, record, STATE_COMMITTED, now, now)
+            putEvents(this, userId, record.shiftStart, events, now)
+            delete(MINUTES, "user_id = ? AND shift_start = ?", arrayOf(userId.toString(), record.shiftStart.toString()))
+            for (m in minutes) {
+                insertOrThrow(MINUTES, null, values(userId, AnalysisRecords.minuteRow(m), mapOf("shift_start" to record.shiftStart)))
+            }
+            if (learned != null) {
+                insertWithOnConflict(BASELINES, null, ContentValues().apply {
+                    put("user_id", userId)
+                    put("shift_start", record.shiftStart)
+                    put("version", AnalysisRecords.baselineVersion(learned))
+                    put("learned_through", learned.learnedThrough)
+                    put("n_rests", learned.nRests)
+                    put("summary", AnalysisRecords.baselineSummary(learned))
+                    put("created_at", now)
+                }, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            val keep = keepDates.toList()
+            val marks = keep.joinToString(",") { "?" }
+            val where = if (keep.isEmpty()) "user_id = ?" else "user_id = ? AND date NOT IN ($marks)"
+            delete(MINUTES, where, (listOf(userId.toString()) + keep).toTypedArray())
+        }
+    }
+
+    private fun state(d: SQLiteDatabase, userId: Long, shiftStart: Long): String? =
+        d.rawQuery("SELECT state FROM $WORKDAYS WHERE user_id = ? AND shift_start = ?", arrayOf(userId.toString(), shiftStart.toString()))
+            .use { c -> if (c.moveToFirst()) c.getString(0) else null }
+
+    private fun putWorkday(d: SQLiteDatabase, userId: Long, record: WorkdayRecord, state: String, now: Long, committedAt: Long?) {
+        d.insertWithOnConflict(
+            WORKDAYS, null,
+            values(userId, AnalysisRecords.workdayRow(record), mapOf("state" to state, "updated_at" to now, "committed_at" to committedAt)),
+            SQLiteDatabase.CONFLICT_REPLACE,
+        )
+    }
+
+    /** 휴식 요약을 쓴다. 상태 엔진이 적은 알림 여부·번호는 남기고, 다시 분석해 사라진 휴식 행은 (알림이 없으면) 지운다. */
+    private fun putEvents(d: SQLiteDatabase, userId: Long, shiftStart: Long, events: List<RecoveryEvent>, now: Long): List<RecoveryEvent> {
+        val marks = marks(d, userId, shiftStart)
+        val out = AnalysisRecords.applyMarks(events, marks)
+        val keep = out.map { it.restNo.toString() }
+        val notIn = if (keep.isEmpty()) "" else " AND rest_no NOT IN (${keep.joinToString(",") { "?" }})"
+        d.delete(EVENTS, "user_id = ? AND shift_start = ? AND alert_key IS NULL$notIn",
+            (listOf(userId.toString(), shiftStart.toString()) + keep).toTypedArray())
+        for (e in out) {
+            val extra = mapOf("shift_start" to shiftStart, "alert_key" to marks[e.restNo]?.alertKey, "updated_at" to now)
+            d.insertWithOnConflict(EVENTS, null, values(userId, AnalysisRecords.eventRow(e), extra), SQLiteDatabase.CONFLICT_REPLACE)
+        }
+        return out
+    }
+
+    // ------------------------------------------------------------ 읽기
+
+    /** 근무 종료를 놓쳐 아직 `OPEN`인 근무(근무 시작 순). 앱이 다시 뜨면 원시값(3일 보관)으로 확정한다. */
+    fun openDays(context: Context, userId: Long): List<WorkdayRecord> =
+        database(context).rawQuery(
+            "SELECT * FROM $WORKDAYS WHERE user_id = ? AND state = ? ORDER BY shift_start",
+            arrayOf(userId.toString(), STATE_OPEN),
+        ).use { c -> buildList { while (c.moveToNext()) add(AnalysisRecords.workday(read(c, AnalysisRecords.WORKDAY_COLUMNS))) } }
+
+    /** 확정한 근무일 전부(근무 시작 순)와 지금 기준선을 학습한 날의 순번. [WorkerAnalyzer.restore] 의 입력. */
+    fun savedDays(context: Context, userId: Long): Pair<List<SavedDay>, Int?> {
+        val d = database(context)
+        val uid = userId.toString()
+        val records = d.rawQuery(
+            "SELECT * FROM $WORKDAYS WHERE user_id = ? AND state = ? ORDER BY shift_start",
+            arrayOf(uid, STATE_COMMITTED),
+        ).use { c -> buildList { while (c.moveToNext()) add(AnalysisRecords.workday(read(c, AnalysisRecords.WORKDAY_COLUMNS))) } }
+        val events = HashMap<Long, MutableList<RecoveryEvent>>()
+        d.rawQuery("SELECT * FROM $EVENTS WHERE user_id = ? ORDER BY shift_start, rest_no", arrayOf(uid)).use { c ->
+            val shift = c.getColumnIndexOrThrow("shift_start")
+            while (c.moveToNext()) {
+                events.getOrPut(c.getLong(shift)) { ArrayList() }.add(AnalysisRecords.event(read(c, AnalysisRecords.EVENT_COLUMNS)))
+            }
+        }
+        val minutes = HashMap<Long, MutableList<MinuteRow>>()
+        d.rawQuery("SELECT * FROM $MINUTES WHERE user_id = ? ORDER BY minute", arrayOf(uid)).use { c ->
+            val shift = c.getColumnIndexOrThrow("shift_start")
+            while (c.moveToNext()) {
+                minutes.getOrPut(c.getLong(shift)) { ArrayList() }.add(AnalysisRecords.minute(read(c, AnalysisRecords.MINUTE_COLUMNS)))
+            }
+        }
+        val baselineShift = d.rawQuery(
+            "SELECT shift_start FROM $BASELINES WHERE user_id = ? ORDER BY shift_start DESC LIMIT 1", arrayOf(uid),
+        ).use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+        val days = records.map { SavedDay(it, events[it.shiftStart].orEmpty(), minutes[it.shiftStart].orEmpty()) }
+        return days to days.indexOfFirst { it.record.shiftStart == baselineShift }.takeIf { it >= 0 }
+    }
+
+    /** 저장한 기록으로 [userId] 작업자의 분석기를 되살린다. 확정한 근무가 없으면 빈 분석기다. */
+    fun load(context: Context, userId: Long, birthYear: Int?, cfg: AnalyzerConfig = AnalyzerConfig()): WorkerAnalyzer {
+        val (days, baselineDay) = savedDays(context, userId)
+        return WorkerAnalyzer.restore(birthYear, cfg, days, baselineDay)
+    }
+}
