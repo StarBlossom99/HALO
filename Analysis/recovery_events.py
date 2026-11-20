@@ -37,14 +37,15 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
 import pandas as pd
 import yaml
 
 from analyze import collect_csvs
-from anomaly.baseline import (BaselineSettings, if_cautions, judge_personal, keep_window_minutes, learn_baseline,
-                               format_dropped, mark_next_rest, place_cautions, start_baseline_fallback,
+from anomaly.baseline import (BaselineSettings, _plain, if_cautions, judge_personal, keep_window_minutes,
+                               learn_baseline, format_dropped, mark_next_rest, place_cautions, start_baseline_fallback,
                                training_rests)
 from anomaly.features import activity_grades, window_features
 from anomaly.measurement_poor import GUIDE, OPEN, measurement_poor
@@ -308,6 +309,10 @@ def main(argv: list[str] | None = None) -> int:
     if baselines:
         bdir = out / "개인기준선"
         bdir.mkdir(exist_ok=True)
+        # 그림(baseline_viewer.py)이 판정과 같은 기준으로 그리도록 이번 실행의 설정을 남긴다 (PR #122 리뷰 6번)
+        path = out / "판정설정.yaml"
+        path.write_text(yaml.safe_dump({"recovery": _plain(asdict(st)), "baseline": _plain(asdict(bst))},
+                                       allow_unicode=True, sort_keys=False), encoding="utf-8")
         for key, bl in baselines.items():
             path = bdir / f"{key}.yaml"
             path.write_text(yaml.safe_dump(bl.to_dict(), allow_unicode=True, sort_keys=False), encoding="utf-8")
