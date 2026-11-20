@@ -104,10 +104,10 @@ class HaloPreviewActivity : Activity() {
 
         /** 미리보기 보드 목록(이름, 화면 만들기). 버튼을 눌러도 폰에 아무것도 보내지 않는다. */
         fun boards(kit: HaloKit, screens: HaloScreens): List<Pair<String, () -> View>> {
-            // 미리보기 홈. 쪽 점은 시안처럼 작업자 3쪽·관리자 2쪽으로 그린다.
+            // 미리보기 홈. 쪽 점은 작업자 3쪽(SOS · 홈 · 신호)·관리자 2쪽으로 그린다.
             fun home(manager: Boolean, state: HomeState): View = HomeView(kit, manager) {}.apply {
                 render(state)
-                setDots(if (manager) 2 else 3, 0)
+                setDots(if (manager) 2 else 3, if (manager) 0 else 1)
             }
             return listOf(
             "작업자 · 홈" to { home(false, HomeState(true, 78, status = WorkerStatus.NORMAL)) },
@@ -118,7 +118,7 @@ class HaloPreviewActivity : Activity() {
             "작업자 · 내 몸의 신호" to { screens.signals(SignalValues(112, 536, 33.4, 97, "10:21")) },
             "작업자 · 나를 지키는 10초" to { Check10View(kit, true, {}, {}).apply { update("회복이 느려요", 7, 0.7f) } },
             "작업자 · 관리자에게 알렸어요" to { screens.sentToManager {} },
-            "작업자 · SOS (누르기 전)" to { SosHoldView(kit) {}.apply { setDots(3, 2) } },
+            "작업자 · SOS (누르기 전)" to { SosHoldView(kit) {}.apply { setDots(3, 0) } },
             "작업자 · SOS 누르는 중" to { SosHoldView(kit) {}.apply { showHoldStill(0.67f) } },
             "작업자 · SOS 전달됨" to { screens.sosStatus(acked = false, withLocation = true) },
             "작업자 · SOS 관리자 확인" to { screens.sosStatus(acked = true, withLocation = true) },

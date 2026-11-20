@@ -45,7 +45,7 @@ class RoleShell extends StatefulWidget {
   final Map<int, int> badges;
 
   /// 모든 탭에서 탭 줄 바로 위에 늘 보이는 줄(작업자 SOS 줄). 없으면 null.
-  /// 9단계 계획 "어느 탭에서든 3초 길게 누른다"를 지키려고 탭 안이 아니라 뼈대에 둔다(PR #91 리뷰).
+  /// 9단계 계획 "어느 탭에서든 길게 누른다"(지금 1.5초)를 지키려고 탭 안이 아니라 뼈대에 둔다(PR #91 리뷰).
   final Widget? dock;
 
   @override
