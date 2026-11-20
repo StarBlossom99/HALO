@@ -14,8 +14,10 @@ data class AnalyzerConfig(
     val accel: AccelSettings = AccelSettings(),
     val window: WindowSettings = WindowSettings(),
     val recovery: RecoverySettings = RecoverySettings(),
-    val baseline: BaselineSettings = BaselineSettings(minRests = maxOf(RecoverySettings().learningRests, 1)),
-    val monitor: MonitorSettings = MonitorSettings.from(AccelSettings()),
+    // 아래 둘은 앞 설정을 따라간다 (Python 드라이버: BaselineSettings(min_rests=max(learning_rests, 1)), MonitorSettings.from_config(accel)).
+    // copy() 는 기본값을 다시 계산하지 않으므로 recovery·accel 을 바꿀 때는 생성자로 새로 만든다 (PR #126 리뷰 2번)
+    val baseline: BaselineSettings = BaselineSettings(minRests = maxOf(recovery.learningRests, 1)),
+    val monitor: MonitorSettings = MonitorSettings.from(accel),
     val poor: PoorSettings = PoorSettings(),
     val schedule: ScheduleSettings = ScheduleSettings(),
 )
