@@ -29,6 +29,7 @@ import com.safeshift.app.analysis.WorkerAnalyzer
  * - `baselines`: 개인 기준선을 학습할 때마다 1행. 요약 JSON 만 두고, 앱이 다시 뜨면 [load] 가 저장한 기록으로 다시 학습한다.
  *
  * 열 이름은 Python 출력과 같다([AnalysisRecords]). 행마다 계정 번호(`user_id`)를 둔다(`status.db`와 같은 이유).
+ * 시각 열은 모두 분석기 시각(현지 벽시계를 UTC로 본 ms, [com.safeshift.app.analysis.WallClock.fromEpoch])이다. 폰 epoch ms가 아니다.
  * 새 파일이고 `CREATE TABLE IF NOT EXISTS`로 만들어 DB 버전을 올리지 않는다. 분석기 스레드에서 부른다.
  */
 object AnalysisStore {

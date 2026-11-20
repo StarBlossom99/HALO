@@ -5,6 +5,9 @@ import android.content.Context
 import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
 import android.util.Log
+import com.safeshift.app.analysis.RawRow
+import com.safeshift.app.analysis.RawRowBuilder
+import java.util.TimeZone
 
 /**
  * 워치 측정값을 폰 SQLite(`vitals.db`)에 저장하는 네이티브 담당 객체.
@@ -13,7 +16,7 @@ import android.util.Log
  *   유효하지 않은 상태 코드의 값도 그대로 남긴다. 분석에서 공백과 나쁜 값을 구분해야 하기 때문이다.
  * - 쓰기: [WatchVitals]의 전용 스레드에서 청크마다 트랜잭션 하나로, 청크 번호와 함께 쓴다([insertChunk]). 저장에 성공한
  *   청크만 ACK하므로 ACK한 청크는 저장돼 있고, 같은 청크는 두 번 저장되지 않는다.
- * - 읽기: [CsvExport]와 '내 기록' 그래프([bucketAverages])가 다른 스레드에서 같은 연결을 쓴다. WAL을 켜서 쓰는 중에도 읽을 수 있다.
+ * - 읽기: [CsvExport], '내 기록' 그래프([bucketAverages]), 13단계 분석기([analysisRows])가 다른 스레드에서 같은 연결을 쓴다. WAL을 켜서 쓰는 중에도 읽을 수 있다.
  * - 암호화(SQLCipher 등)는 팀 결정 뒤 [database]만 바꿔 붙인다. 지금 데이터는 시험용이라 바꿀 때 지워도 된다.
  */
 object VitalsStore {
@@ -188,6 +191,24 @@ object VitalsStore {
     } catch (e: Exception) {
         Log.w(TAG, "last spo2 read failed", e)
         null
+    }
+
+    /**
+     * 13단계 분석기 입력: 측정 시각 [startMs] 이상 [endMs] 미만(폰 epoch ms)의 행을 CSV 내보내기와 같은 순서·규칙으로
+     * 분석기 원시 줄로 바꾼다([RawRowBuilder], 시각은 분석기 시각). 오래 걸리므로 메인 스레드에서 부르지 않는다.
+     */
+    fun analysisRows(context: Context, startMs: Long, endMs: Long, zone: TimeZone = TimeZone.getDefault()): List<RawRow> {
+        val builder = RawRowBuilder(zone)
+        database(context).rawQuery(
+            "SELECT measured_at, type, v1, v2, v3, status FROM $TABLE WHERE measured_at >= ? AND measured_at < ? ORDER BY measured_at, id",
+            arrayOf(startMs.toString(), endMs.toString()),
+        ).use { c ->
+            fun d(i: Int) = if (c.isNull(i)) null else c.getDouble(i)
+            while (c.moveToNext()) {
+                builder.add(c.getLong(0), c.getString(1), d(2), d(3), d(4), if (c.isNull(5)) null else c.getInt(5))
+            }
+        }
+        return builder.build()
     }
 
     /** 메타 정보 [key]를 [value]로 남긴다. 마지막 값과 같으면 쓰지 않는다. */
