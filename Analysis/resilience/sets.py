@@ -10,6 +10,11 @@
   - 앞뒤 블록이 빠지면 '라벨 불완전' 세트로 남긴다 (번호가 밀리지 않게).
   - labels.skip_memos: 부하 블록 메모에 이 말이 있으면 세트로 세지 않는다 (P1 아침 실내 자전거 → 계단 분석에서 뺌).
     labels.only_memos: 이 말이 있는 부하 블록만 센다 (config.bike.yaml 로 자전거만 따로 분석).
+  - 부하 블록이 사이에 다른 라벨 없이 이어지면(라벨이 label_break_s 넘게 끊겨 블록이 나뉜 경우) chain_max_gap_s 안이면
+    한 부하 블록으로 합친다 (PR #123 리뷰 3번: 긴 작업 세트의 작업 20분 → 오르기 사이에 라벨이 끊기면 앞 조각은 휴식 없는 세트,
+    뒤 조각은 기준선 없는 세트가 되던 문제). 끊긴 시간도 부하로 본다.
+  - '작업 뒤' 세트(after_work): 합친 부하 블록이 windows.after_work_load_s(기본 600초) 이상인 세트 (11-20~ 긴 작업 세트·과부하 날).
+    세트 분석·현황판(analyze.py)과 휴식 요약(recovery_events.py)이 이 함수 하나로 정한다.
 세트 번호는 하루 안에서 부하 블록 순서대로 1, 2, 3, 4.
 """
 from __future__ import annotations
@@ -44,6 +49,11 @@ class SetWindow:
     warnings: list[str] = field(default_factory=list)
     baseline_from: int | None = None  # 연속 세트가 기준선을 이어받은 세트 번호 (자기 기준선이면 None)
     recovery_button: pd.Timestamp | None = None  # 휴식 버튼 시각 (회복 시작을 가속도로 옮겼을 때만, metrics.anchor_recovery)
+
+    @property
+    def load_s(self) -> float:
+        """부하 블록 길이 (첫 줄 ~ 마지막 줄, 초). 이어진 부하 블록을 합쳤으면 합친 길이."""
+        return (self.load.last_row - self.load.start).total_seconds()
 
     @property
     def complete(self) -> bool:
@@ -107,6 +117,29 @@ def _memo_hit(blks: list[Block | None], kws: list[str]) -> bool:
     return any(k.replace(" ", "") in m for k in kws for m in memos)
 
 
+def is_after_work(sw: SetWindow, windows: dict) -> bool:
+    """'작업 뒤' 세트인가: 부하가 windows['after_work_load_s'] 초 이상 (긴 작업 세트의 작업 20분 + 오르기, 11-20~).
+    오르기 한 번(1분 40초~3분 20초)인 표준·연속 세트는 걸리지 않는다. windows 는 load_config 가 기본값과 합친 것."""
+    return sw.load_s >= float(windows["after_work_load_s"])
+
+
+def merge_load_runs(blocks: list[Block], load_ls: list[str], max_gap_s: float) -> tuple[list[Block], list[str]]:
+    """사이에 다른 라벨 없이 이어진 부하 블록을 하나로 합친다 (간격 max_gap_s 이하). 반환: (블록 목록, 참고 문구)."""
+    out: list[Block] = []
+    notes: list[str] = []
+    for b in blocks:
+        a = out[-1] if out else None
+        if (a is not None and a.label in load_ls and b.label in load_ls
+                and (b.start - a.last_row).total_seconds() <= max_gap_s):
+            gap = (b.start - a.last_row).total_seconds()
+            out[-1] = Block(a.label, a.start, b.end, b.last_row, a.memos + b.memos)
+            notes.append(f"{a.start:%H:%M:%S} 부하 블록: {b.start:%H:%M:%S} '{b.label}' 블록과 이어 붙임 "
+                         f"(라벨 {gap:.0f}초 끊김, 끊긴 시간도 부하로 봄)")
+        else:
+            out.append(b)
+    return out, notes
+
+
 def find_sets(blocks: list[Block], labels: dict, windows: dict) -> tuple[list[SetWindow], list[str]]:
     base_l, rest_l = labels["baseline"], labels["rest"]
     # 부하 라벨은 여러 개 허용 (11-09: '선 채 팔 작업' 블록으로 바꿈, 예전 '기타'도 받음). 메모는 비우면 확인 안 함
@@ -116,11 +149,11 @@ def find_sets(blocks: list[Block], labels: dict, windows: dict) -> tuple[list[Se
     skip_kws = _as_list(labels.get("skip_memos"))
     only_kws = _as_list(labels.get("only_memos"))
     sets: list[SetWindow] = []
-    notes: list[str] = []
     used: set[int] = set()
 
     rest_owner: dict[int, SetWindow] = {}  # 휴식 블록 번호 → 그 휴식을 회복으로 쓴 세트
     chain_gap = pd.Timedelta(seconds=windows.get("chain_max_gap_s", 900))
+    blocks, notes = merge_load_runs(blocks, load_ls, chain_gap.total_seconds())
 
     for i, blk in enumerate(blocks):
         if blk.label not in load_ls:

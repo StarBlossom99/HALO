@@ -643,6 +643,27 @@ def test_cli_no_test_set_for_normal_day(tmp_path):
     assert list(ev["test_set"]) == ["", ""] and list(ev["learning_count"]) == [1, 2]
 
 
+def test_cli_after_work_rests_not_learned(tmp_path, capsys):
+    # 부하 블록이 after_work_load_s 이상인 세트의 휴식 = 작업 뒤 (11-20 긴 작업 세트). 합성 부하는 150초라 기준을 100초로 낮춤
+    ev = _cli_with(tmp_path, "days:\n  \"2026-11-10\": D5\nwindows:\n  after_work_load_s: 100\n")
+    assert list(ev["after_work"]) == [True, True] and list(ev["learning_count"]) == [0, 0]
+    assert list(ev["verdict"]) == [LEARNING, LEARNING] and "작업 뒤 휴식이라 안 셈" in ev["notes"][0]
+    assert pd.notna(ev["frac_1min"][0])   # 지표는 그대로 구함
+    assert "작업 뒤 휴식 2개" in capsys.readouterr().out
+
+
+def test_cli_standard_sets_are_not_after_work(tmp_path):
+    ev = _cli_with(tmp_path, "days:\n  \"2026-11-10\": D5\n")   # 기본 600초 > 합성 부하 150초 (오르기 한 번과 같은 쪽)
+    assert list(ev["after_work"]) == [False, False] and list(ev["learning_count"]) == [1, 2]
+
+
+def test_after_work_rests_excluded_from_training():
+    d = days(4)
+    rows = [rest(x) for x in d] + [rest(d[0], after_work="True", frac_1min=0.3)]   # CSV 로 다시 읽은 문자열 값
+    tr, why = training_rests(history(rows), d)
+    assert len(tr) == 4 and why == {"작업 뒤 휴식 (긴 작업 세트·과부하 날)": 1}
+
+
 def test_test_set_rests_excluded_from_training():
     d = days(4)
     rows = [rest(x) for x in d] + [rest(d[0], test_set="P1_L2_1", frac_1min=0.3)]
@@ -671,6 +692,56 @@ def test_caution_skips_test_set_to_next_standard_rest():
     assert list(out["verdict"]) == [NORMAL, CANDIDATE]   # 시험 세트는 20% 그대로, 다음 표준 휴식이 10%
     assert "시험 세트라 다음 휴식으로 넘김" in out["notes"][0]
     assert out["if_caution"][1] == "09:05" and "회복 규칙 기준 10%" in out["notes"][1]
+
+
+# ---------------------------------------------------------------- PR #123 리뷰: 작업 뒤 휴식과 추세·IF, 실제 세트 구조
+
+def test_after_work_rest_not_in_trend_sequence():
+    bl = _flat()
+    vals = [(0.60, False), (0.56, True), (0.50, False)]
+    out = judge_personal(pd.DataFrame([rest("2026-11-02", AM, frac_1min=v, after_work=a) for v, a in vals]),
+                         bl, RecoverySettings())
+    assert list(out["verdict"]) == [NORMAL, NORMAL, NORMAL]   # 표준 판정 휴식 2번뿐 → 추세 안 봄
+    assert "작업 뒤 휴식이라 추세 규칙에 안 넣음" in out["notes"][1]
+
+
+def test_caution_skips_after_work_rest_to_next_standard_rest():
+    bl = _flat()
+    ev = pd.DataFrame([rest("2026-11-02", AM, frac_1min=0.51, after_work="True", if_caution="09:05"),   # CSV 문자열 값
+                       rest("2026-11-02", AM, frac_1min=0.51)])
+    out = judge_personal(ev, bl, RecoverySettings())
+    assert list(out["verdict"]) == [NORMAL, CANDIDATE]
+    assert "작업 뒤 휴식이라 다음 휴식으로 넘김" in out["notes"][0]
+    assert out["if_caution"][1] == "09:05"
+
+
+def _long_work_day(tmp_path, gap: float = 0.0):
+    """15:30 긴 작업 세트: 표준 세트(부하 150초) → 휴식 → 1분 뒤 22분 부하(기준선 이어받음) → 휴식."""
+    from recovery_events import main
+    (tmp_path / "in").mkdir()
+    make_csv(tmp_path / "in" / "d6.csv", day="2026-11-20", starts=("15:30:00", "15:42:00"), no_baseline=(1,),
+             load_s={1: 1320}, label_gap={1: gap} if gap else None)
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"reports_dir: {tmp_path / 'r'}\nparticipants:\n  P9: [\"abcd1234\"]\ndays:\n  \"2026-11-20\": D6\n",
+                   encoding="utf-8")
+    out = tmp_path / "o"
+    assert main([str(tmp_path / "in"), "--config", str(cfg), "--out", str(out), "--no-iforest"]) == 0
+    return pd.read_csv(next(out.glob("*_휴식요약.csv")), keep_default_na=False)
+
+
+def test_cli_long_work_set_only_second_rest_is_after_work(tmp_path, capsys):
+    ev = _long_work_day(tmp_path)
+    assert list(ev["after_work"]) == [False, True]
+    assert list(ev["slot"]) == ["POST_LUNCH", "PM"]   # 제품 칸 정의: 점심 뒤 첫 휴식만 점심 직후
+    assert list(ev["learning_count"]) == [1, 1] and "작업 뒤 휴식이라 안 셈" in ev["notes"][1]
+    assert "부하 600초 이상" in capsys.readouterr().out   # 설정값으로 찍음 (리뷰 6번)
+
+
+def test_cli_long_work_split_by_label_gap_still_after_work(tmp_path):
+    # 작업 중 라벨이 90초 끊겨 부하 블록이 둘로 나뉘어도 한 부하로 합쳐 같은 결과 (리뷰 3번)
+    ev = _long_work_day(tmp_path, gap=90)
+    assert len(ev) == 2 and list(ev["after_work"]) == [False, True]
+    assert list(ev["learning_count"]) == [1, 1]
 
 
 def test_mark_test_minutes():

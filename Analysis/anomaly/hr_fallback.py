@@ -22,7 +22,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from resilience.metrics import departure_peak, hr_at, recovery_fraction
+from resilience.metrics import departure_peak, departure_window, hr_at, recovery_fraction
 from resilience.ppg import ppg_hr
 
 HR, IBI, PPG = "hr", "ibi", "ppg"
@@ -109,9 +109,8 @@ def fallback_row(ev: pd.Series, hr: pd.DataFrame, beats: pd.DataFrame, ppg: pd.D
         return out
     score_end = stop + pd.Timedelta(seconds=float(ev["scored_s"]))
     notes = []
-    la = stop - pd.Timedelta(seconds=windows["peak_before_s"])
-    lb = min(stop + pd.Timedelta(seconds=windows["peak_after_s"]), score_end)
-    dp = departure_peak(hr, beats, la, lb, stop, windows)
+    la, lb, ibi_lb = departure_window(stop, windows, end=score_end)
+    dp = departure_peak(hr, beats, la, lb, stop, windows, ibi_lb)
     out["ppg_departure"] = ppg_departure(ppg, la, lb)
     if not np.isnan(dp["peak"]):
         out["departure_hr_v2"], out["departure_source_v2"] = dp["peak"], dp["source"]

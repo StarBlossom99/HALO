@@ -62,6 +62,57 @@ def test_filter_does_not_lock_on_outlier():
     assert b["valid"].tolist() == [True, True, False, True, True, True]
 
 
+def test_chunk_beats_are_placed_forward_from_row_time():
+    # 삼성 SDK 는 묶음을 첫 데이터 포인트에 담는다 → 줄 시각부터 앞으로: 08 + 0.8 = 08.8, + 1.0 = 09.8 (11-19 고침)
+    b = extract_beats(pd.DataFrame({"t": [pd.Timestamp("2026-11-10 09:00:08")], "label_block": ["휴식"],
+                                    "ibi_list": ["800;1000"], "ibi_status_list": ["0;0"]}))
+    assert b["t"].tolist() == [pd.Timestamp("2026-11-10 09:00:08.800"), pd.Timestamp("2026-11-10 09:00:09.800")]
+    assert (b["chunk_t"] == pd.Timestamp("2026-11-10 09:00:08")).all()
+
+
+def test_chunk_gap_uses_previous_chunk_end():
+    # 묶음 1: 00초 시작 8초 → 08초 끝. 묶음 2가 08초에 시작하면 이어지고(같은 구간), 15초에 시작하면 7초 빔 → 새 구간
+    def seg(second_start):
+        rows = pd.DataFrame({"t": [pd.Timestamp("2026-11-10 09:00:00"), pd.Timestamp("2026-11-10 09:00:00")
+                                   + pd.Timedelta(seconds=second_start)],
+                             "label_block": ["휴식", "휴식"], "ibi_list": ["4000;4000", "800"],
+                             "ibi_status_list": ["0;0", "0"]})
+        return apply_filters(extract_beats(rows), 300, 5000, 0.9, 5)["seg"].tolist()
+    assert seg(8) == [1, 1, 1]
+    assert seg(15) == [1, 1, 2]
+
+
+def test_missing_ibi_value_keeps_later_beat_times():
+    # '800;x;800;800': 값 없는 자리를 0 으로 세면 3·4번째 박동이 0.8초 앞당겨진다 → 묶음 중앙값(800)으로 시각만 채움
+    # (PR #121 추가 리뷰 1번). 값은 NaN 그대로라 무효
+    b = extract_beats(pd.DataFrame({"t": [pd.Timestamp("2026-11-10 09:00:00")], "label_block": ["휴식"],
+                                    "ibi_list": ["800;x;800;800"], "ibi_status_list": ["0;0;0;0"]}))
+    t0 = pd.Timestamp("2026-11-10 09:00:00")
+    assert b["t"].tolist() == [t0 + pd.Timedelta(milliseconds=ms) for ms in (800, 1600, 2400, 3200)]
+    assert b["chunk_span_ms"].iat[0] == 3200 and np.isnan(b["ibi"].iat[1])
+    assert not apply_filters(b, 300, 2000, 0.2, 5)["ok_range"].iat[1]
+
+
+def test_block_beats_include_spill_from_previous_chunk_but_not_label_off_time():
+    # 블록 A 마지막 줄(09:00:00)의 묶음 8초가 블록 B(09:00:04~) 시간대로 넘어감 → 넘어간 박동은 B 에 들어가고 A 에서는 빠짐.
+    # B 창 안에서 시작한 라벨 빈칸 묶음(라벨을 끈 시간)은 B 에 안 들어감. A·B 를 넘는 RMSSD 쌍은 없음 (PR #121 추가 리뷰 2·3번)
+    from resilience.metrics import beats_in
+    t = pd.Timestamp("2026-11-10 09:00:00")
+    rows = pd.DataFrame({"t": [t, t + pd.Timedelta(seconds=8), t + pd.Timedelta(seconds=16)],
+                         "label_block": ["안정 앉음", "휴식", ""],
+                         "ibi_list": [";".join(["1000"] * 8), ";".join(["1010", "990"] * 4), "1000;1000"],
+                         "ibi_status_list": [";".join(["0"] * 8), ";".join(["0"] * 8), "0;0"]})
+    beats = apply_filters(extract_beats(rows), 300, 2000, 0.2, 5)
+    a_end = t + pd.Timedelta(seconds=4)   # B 버튼 시각 = A 창 끝
+    in_a = beats_in(beats, t, a_end, "안정 앉음")
+    in_b = beats_in(beats, a_end, t + pd.Timedelta(seconds=30), "휴식")
+    assert len(in_a) == 3                      # 09:00:01~03 (04초 이후 박동은 시각으로 빠짐)
+    assert len(in_b) == 5 + 8                  # A 묶음에서 넘어온 04~08초 5개 + B 묶음 8개, 라벨 빈칸 묶음 2개는 뺌
+    assert (in_b["label"] == "").sum() == 0
+    _, pairs = rmssd(in_b, min_pairs=1)
+    assert pairs == 4 + 7                      # A 조각 안 4쌍 + B 묶음 안 7쌍, A↔B 경계 쌍은 없음 (seg 가 끊음)
+
+
 def test_rmssd_uses_only_adjacent_valid_pairs():
     b = _beats([800, 840, 800, 2300, 800, 840, 800])
     val, pairs = rmssd(b, min_pairs=1)
@@ -309,6 +360,76 @@ def test_daily_set_after_main_days_gets_new_row_and_pilot_day_is_skipped(tmp_pat
     assert "D37" in str(d_rule.sqref) and "매일" in d_rule.formula1
     assert any("AF37" in str(cf.sqref) for cf in ws.conditional_formatting)
     assert all(ws[f"E{r}"].value is None for r in range(5, 37))  # D0 세트는 어디에도 안 씀
+
+
+def _res(sid, after=False, base_from=""):
+    pid, day, _ = sid.split("_")
+    return {"set_id": sid, "participant": pid, "day": day, "date": "2026-11-20", "start_time": "15:30:00",
+            "load_peak_hr": 150, "recovery_1min_hr": 120, "baseline_rmssd": 40, "recovery_rmssd": 30,
+            "after_work": after, "baseline_from": base_from}
+
+
+def test_after_work_row_compares_with_same_day_standard_part(tmp_path):
+    # 11-20 긴 작업 세트: _2 = 15:30 표준 부분, _3 = 작업 20분 + 오르기 뒤('작업 뒤', 기준선은 _2 것)
+    from resilience.excel import write_sets
+    board = tmp_path / "board.xlsx"
+    shutil.copy(TEMPLATE, board)
+    res = [_res("P1_D6_1"), _res("P1_D6_2"), _res("P1_D6_3", True, "P1_D6_2")]
+    assert write_sets(board, res, "세트기록", 4, 5, tmp_path / "bk") == ["P1_D6_1", "P1_D6_2", "P1_D6_3"]
+    ws = load_workbook(board)["세트기록"]
+    assert [ws.cell(r, 4).value for r in (37, 38, 39)] == ["매일", "매일", "작업 뒤"]
+    assert ws["Z39"].value == '=IF(X38="","",X38)' and ws["AA39"].value == '=IF(Y38="","",Y38)'
+    assert ws["AF39"].value is None
+    assert ws["AB39"].value == '=IF(OR(X39="",Z39="",Z39=0),"",X39/Z39-1)'  # 변화율·유효·조치 수식은 그대로
+    assert ws["AE39"].value.startswith("=IF(E39") and ws["AG39"].value.startswith("=IF(E39")
+    assert ws["Z38"].value.startswith("=IFERROR(INDEX($X$5:$X$36,MATCH(B38")  # 표준 행은 D1_1 대비 그대로
+    d_rule = next(dv for dv in ws.data_validations.dataValidation if "D5" in str(dv.sqref))
+    assert "작업 뒤" in d_rule.formula1
+
+    # 다음 날 행은 '작업 뒤' 행이 아니라 표준 행 수식을 본뜬다
+    write_sets(board, [_res("P1_D7_1")], "세트기록", 4, 5, tmp_path / "bk")
+    ws = load_workbook(board)["세트기록"]
+    assert ws.cell(40, 4).value == "매일"
+    assert ws["Z40"].value.startswith("=IFERROR(INDEX($X$5:$X$36,MATCH(B40")
+    assert ws["AF40"].value.startswith("=IF(AE40")
+
+    # 다시 돌려 '작업 뒤'가 아니게 되면 원래 수식으로 돌아감, 표준 부분이 없으면 Z·AA 빈칸
+    write_sets(board, [_res("P1_D6_3"), _res("P1_D7_2", True, "")], "세트기록", 4, 5, tmp_path / "bk")
+    ws = load_workbook(board)["세트기록"]
+    assert ws.cell(39, 4).value == "매일" and ws["AF39"].value.startswith("=IF(AE39")
+    assert ws["Z39"].value.startswith("=IFERROR(INDEX($X$5:$X$36,MATCH(B39")
+    assert ws.cell(41, 4).value == "작업 뒤" and ws["Z41"].value is None and ws["AF41"].value is None
+
+
+def test_analyze_marks_long_load_set_as_after_work(tmp_path):
+    # 연속 세트(기준선 이어받음)의 부하가 after_work_load_s 이상이면 현황판 '작업 뒤' + 표준 부분 대비.
+    # 합성 CSV 는 두 세트 부하가 모두 150초라, 기준 100초(둘 다 '작업 뒤')와 200초(둘 다 아님)를 각각 본다
+    csv = make_csv(tmp_path / "d6.csv", day="2026-11-20", starts=("15:30:00", "15:42:00"), no_baseline=(1,))
+    cfg_path = write_config(tmp_path, days='  "2026-11-20": D6\n', extra="windows:\n  after_work_load_s: 100\n")
+    assert analyze.main([str(csv), "--config", str(cfg_path), "--no-plots"]) == 0
+    ws = load_workbook(tmp_path / "board.xlsx")["세트기록"]
+    assert [ws.cell(r, 1).value for r in (37, 38)] == ["P2_D6_1", "P2_D6_2"]
+    assert ws.cell(38, 4).value == "작업 뒤" and ws["Z38"].value == '=IF(X37="","",X37)'  # 이어받은 기준선의 세트
+    assert ws.cell(37, 4).value == "작업 뒤" and ws["Z37"].value is None  # 자기 기준선 → 비교할 표준 부분 없음
+
+    cfg_path = write_config(tmp_path, days='  "2026-11-20": D6\n', extra="windows:\n  after_work_load_s: 200\n")
+    assert analyze.main([str(csv), "--config", str(cfg_path), "--no-plots"]) == 0
+    ws = load_workbook(tmp_path / "board.xlsx")["세트기록"]
+    assert [ws.cell(r, 4).value for r in (37, 38)] == ["매일", "매일"]
+
+
+def test_long_work_set_split_load_is_merged_into_one_after_work_set(tmp_path, capsys):
+    # 15:30 긴 작업 세트(표준 부분 → 22분 부하), 작업 중 라벨이 90초 끊김 → 세트 2개, 둘째가 '작업 뒤' (PR #123 리뷰 3번)
+    csv = make_csv(tmp_path / "d6.csv", day="2026-11-20", starts=("15:30:00", "15:42:00"), no_baseline=(1,),
+                   load_s={1: 1320}, label_gap={1: 90})
+    cfg_path = write_config(tmp_path, days='  "2026-11-20": D6\n')
+    assert analyze.main([str(csv), "--config", str(cfg_path), "--no-plots"]) == 0
+    assert "이어 붙임" in capsys.readouterr().out
+    ws = load_workbook(tmp_path / "board.xlsx")["세트기록"]
+    assert ws.max_row == 38 and [ws.cell(r, 1).value for r in (37, 38)] == ["P2_D6_1", "P2_D6_2"]
+    assert [ws.cell(r, 4).value for r in (37, 38)] == ["매일", "작업 뒤"]
+    assert ws["Z38"].value == '=IF(X37="","",X37)' and ws["AF38"].value is None
+    assert ws["P38"].value == ws["P37"].value   # 기준선은 표준 부분 것을 이어받음
 
 
 # ---------- 11-06 사전 테스트 CSV (data/ 는 git 제외라 없으면 건너뜀) ----------
@@ -940,3 +1061,41 @@ def test_baseline_hr_or_ibi_mean_and_median():
     assert baseline_hr_or_ibi(hw, beats, 0.5, "median")[:2] == (pytest.approx(60), "ibi")
     assert baseline_hr_or_ibi(hw, beats, 0.3, "mean")[:2] == (pytest.approx(80), "hr")          # 40% ≥ 30% → 워치
     assert baseline_hr_or_ibi(hw, beats.iloc[:2], 0.5, "mean")[:2] == (pytest.approx(80), "hr")  # 박동 3개 미만 → 워치
+
+
+def test_departure_ibi_window_reaches_38s_but_watch_window_stays_30s():
+    # 11-19: IBI 묶음 시각을 바로잡자 첫 유효 IBI 가 묶음 하나만큼 늦어져, IBI 보완만 멈춘 뒤 38초까지 본다
+    from resilience.metrics import departure_peak, departure_window
+    stop = pd.Timestamp("2026-11-16 15:21:45")
+    t = [stop + pd.Timedelta(seconds=s) for s in (-1, 0, 1, 34, 35, 36)]
+    hr = pd.DataFrame({"t": t, "hr_device": [87.0, 86, 87, 150, 150, 150], "usable": True})   # 34~36초 워치 150 은 창 밖
+    bt = [stop + pd.Timedelta(seconds=34 + 0.4 * i) for i in range(8)]                          # 첫 유효 IBI 34~37초
+    beats = pd.DataFrame({"t": bt, "ibi": 430.0, "valid": True})                                 # 약 140bpm
+    W = {"hr_smooth_samples": 1, "peak_after_s": 30, "peak_ibi_after_s": 38, "peak_watch_low_bpm": 25,
+         "peak_hr_late_s": 10, "peak_use_ibi": True, "peak_before_s": 10}
+    la, lb, ibi_lb = departure_window(stop, W)
+    assert (lb - stop, ibi_lb - stop) == (pd.Timedelta(seconds=30), pd.Timedelta(seconds=38))
+    dp = departure_peak(hr, beats, la, lb, stop, W, ibi_lb)
+    assert dp["watch_peak"] == 87 and dp["ibi_peak"] == pytest.approx(60000 / 430)
+    assert (dp["source"], dp["why"]) == ("ibi", "low")
+    # 38초 설정이 없으면(= 30초) IBI 가 창 밖이라 틀린 워치 값 87 이 출발 심박이 된다 (P2 11-16 휴식 2 사례)
+    dp30 = departure_peak(hr, beats, la, lb, stop, W)          # ibi_lb 없음 = lb (창을 늘리지 않음)
+    assert (dp30["source"], dp30["peak"]) == ("hr", 87)
+
+
+def test_departure_ibi_window_respects_caller_end():
+    # PR #121 리뷰: IBI 창 끝은 멈춘 시각에서 직접 재고, 휴식 판정 끝(score_end) 같은 호출자 상한을 넘지 않는다.
+    # 옛 수정안은 호출자가 자른 lb 에 8초를 더해, 판정 끝 뒤(다음 작업 블록) 박동까지 출발 심박 후보로 봤다
+    from resilience.metrics import departure_peak, departure_window
+    stop = pd.Timestamp("2026-11-16 15:21:45")
+    W = {"hr_smooth_samples": 1, "peak_before_s": 10, "peak_after_s": 30, "peak_ibi_after_s": 38,
+         "peak_watch_low_bpm": 25, "peak_hr_late_s": 10, "peak_use_ibi": True}
+    end = stop + pd.Timedelta(seconds=20)                                     # 판정 끝이 멈춘 뒤 20초
+    la, lb, ibi_lb = departure_window(stop, W, end=end)
+    assert lb == end and ibi_lb == end
+    hr = pd.DataFrame({"t": [stop + pd.Timedelta(seconds=s) for s in (-1, 0, 1)], "hr_device": [87.0, 86, 87],
+                       "usable": True})
+    bt = [end + pd.Timedelta(seconds=2 + 0.4 * i) for i in range(8)]       # 판정 끝 뒤 박동(약 140bpm)
+    beats = pd.DataFrame({"t": bt, "ibi": 430.0, "valid": True})
+    dp = departure_peak(hr, beats, la, lb, stop, W, ibi_lb)
+    assert np.isnan(dp["ibi_peak"]) and (dp["source"], dp["peak"]) == ("hr", 87)

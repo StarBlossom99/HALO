@@ -5,7 +5,9 @@
 
 휴식을 정하는 방법은 window_features.py 와 같다.
   - 라벨 (기본): '휴식' 블록 = 휴식 1회. 휴식 버튼을 T 로 보고 T − 2분 ~ min(T + 7분, 블록 끝)에서 회복 시작을 찾는다.
-    기준선은 그날 첫 '안정 앉음' 블록 마지막 90초 (근무 시작 기준선). 칸은 12:00 전 오전, 뒤 첫 휴식 점심 직후, 다음 오후
+    기준선은 그날 첫 '안정 앉음' 블록 마지막 90초 (근무 시작 기준선). 칸은 12:00 전 오전, 뒤 첫 휴식 점심 직후, 다음 오후.
+    부하가 windows.after_work_load_s(기본 600초) 이상인 세트(긴 작업 세트)의 휴식은 after_work = True 로 표시하고
+    학습·추세 규칙·IF 주의에서 뺀다 (판정은 기록)
   - 시간표 (--shift-start): 하루 시간표의 휴식 창마다. 기준선은 근무 시작 기준선 2분 중 뒤 90초
 
 학습 기간 (2026-11-16 팀 결정): 작업자마다 판정 가능한 휴식이 --learning-rests 번(기본 12, 임시값) 쌓일 때까지는
@@ -55,8 +57,8 @@ from anomaly.recovery import (DAY_COLUMNS, VERDICTS, RecoverySettings, apply_lea
                               rests_from_schedule, workday_info)
 from anomaly.schedule import BASELINE
 from resilience.config import load_config
-from window_features import (add_schedule_args, check_schedule_args, day_intervals, iter_days, mark_test_minutes,
-                             test_sets)
+from window_features import (add_schedule_args, after_work_rests, check_schedule_args, day_intervals, day_sets, iter_days,
+                             mark_test_minutes, test_sets)
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -192,7 +194,8 @@ def main(argv: list[str] | None = None) -> int:
     days = []
     for who, pid, date, rec, rows in iter_days(cfg, files):
         by = cfg.birth_years.get(pid) if pid else None   # 머리줄·라벨 보정 줄은 iter_days 가 찍는다
-        intervals, rows, origin, gone = day_intervals(cfg, args, date, rows, pid)
+        sets = None if args.shift_start else day_sets(cfg, rows)   # 하루 세트 찾기는 한 번 (PR #123 리뷰 7번)
+        intervals, rows, origin, gone = day_intervals(cfg, args, date, rows, pid, sets)
         note = first_baseline_note(intervals, gone)
         rests = rests_from_schedule(intervals) if args.shift_start else rests_from_labels(intervals, st)
         if by is None:
@@ -202,13 +205,20 @@ def main(argv: list[str] | None = None) -> int:
         fallback = start_baseline_fallback(day_infos.get(key, []), bst)   # 앞 근무일들의 근무 시작 기준선 (대체 기준선)
         ev = recovery_events(rows, rests, intervals, cfg.ibi, cfg.windows, birth_year=by, reference=reference, settings=st,
                              signals=sig, accel_cfg=cfg.accel, baseline_note=note, fallback_baseline=fallback)
-        spans = test_sets(cfg, rows, pid, date) if not args.shift_start else []
+        spans = test_sets(cfg, rows, pid, date, sets) if not args.shift_start else []
         test_day = cfg.day_for(pid, date) in set((cfg.excel or {}).get("skip_days") or [])
         if len(ev) and not args.shift_start:   # 시험 세트(시범·L1·L2): 판정은 하되 학습에서 뺀다 (11-19 결정)
             tests = {rest: tag for _, _, rest, tag in spans if rest is not None}
             ev["test_set"] = ev["rest_time"].map(lambda t: tests.get(t, ""))
             if tests:
                 print(f"  시험 세트 {sorted(set(tests.values()))} → 판정은 하되 학습 기간 셈·기준선 학습에 안 넣음")
+            # 긴 작업 세트의 작업 뒤 휴식(11-20~): 판정은 기록하되 학습·추세 규칙·IF 주의에는 넣지 않는다(시험 세트와 같음,
+            # PR #123 리뷰 1번). 학습에 넣을지는 팀 결정 대기
+            ev["after_work"] = ev["rest_time"].isin(after_work_rests(cfg, rows, sets))
+            if ev["after_work"].any():
+                lim = float(cfg.windows["after_work_load_s"])
+                print(f"  작업 뒤 휴식 {int(ev['after_work'].sum())}개 (부하 {lim:.0f}초 이상, windows.after_work_load_s)"
+                      " → 판정은 기록하되 학습 기간 셈·기준선 학습·추세 규칙·IF 주의에 안 넣음")
         if len(ev) and ev["baseline_source"].isin(["대체", "RMSSD 대체"]).any():
             print("  근무 시작 기준선을 못 재 대체 기준선(앞 근무일 중앙값)으로 계산 → 그 휴식은 학습에 안 셈")
         # 1분 요약(w): 오늘 IF 주의(전날까지의 기준선)와 오늘 밤 IF 학습에만 쓴다. --reference 면 개인 기준선을 안 쓰므로
