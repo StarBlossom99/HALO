@@ -63,6 +63,7 @@ data class WindowsSettings(
     val walkStillS: Double? = 60.0,
     val peakBeforeS: Double = 10.0,
     val peakAfterS: Double = 30.0,
+    val peakIbiAfterS: Double = 38.0,   // IBI 보완 창만 멈춘 뒤 38초까지 (11-19 IBI 묶음 시각 고침, PR #121)
     val peakUseIbi: Boolean = true,
     val peakHrLateS: Double = 10.0,
     val peakWatchLowBpm: Double = 25.0,
@@ -182,7 +183,11 @@ class Beat(
 internal fun parseList(s: String): DoubleArray =
     s.split(";").map { it.trim().toDoubleOrNull() ?: Double.NaN }.toDoubleArray()
 
-/** resilience.ibi.extract_beats: 줄 시각 = 묶음의 마지막 박동 시각으로 보고 뒤에서부터 IBI 를 빼서 박동 시각을 정한다. */
+/**
+ * resilience.ibi.extract_beats: 줄 시각 = 묶음 시작으로 보고 앞에서부터 IBI 를 더해 박동 시각을 정한다
+ * (박동 i = 줄 시각 + IBI 0~i 합, 삼성 SDK 는 HR 배치의 IBI 를 첫 데이터 포인트에 담음. 11-19 PR #121 에서 바뀜).
+ * 값이 없는 IBI 는 시각을 셀 때만 그 묶음 나머지 IBI 의 중앙값으로 채운다(값은 NaN 그대로라 필터에서 무효).
+ */
 fun extractBeats(rows: List<RawRow>): List<Beat> {
     val out = ArrayList<Beat>()
     var chunkNo = 0
@@ -193,16 +198,17 @@ fun extractBeats(rows: List<RawRow>): List<Beat> {
         val n = min(vals.size, sts.size)
         vals = vals.copyOf(n)
         sts = sts.copyOf(n)
-        val span = vals.filter { !it.isNaN() }.sum()
-        // after[i] = vals[i+1..] 합 (NaN 이 섞이면 0, numpy cumsum + nan_to_num 과 같음)
-        val after = DoubleArray(n)
-        var acc = 0.0
-        for (i in n - 1 downTo 0) {
-            after[i] = if (acc.isNaN()) 0.0 else acc
-            acc += vals[i]
+        val pos = vals.copyOf()
+        if (pos.any { it.isNaN() }) {
+            val known = pos.filter { !it.isNaN() }
+            val fill = if (known.isEmpty()) 0.0 else Stats.median(known)
+            for (i in pos.indices) if (pos[i].isNaN()) pos[i] = fill
         }
+        val span = pos.sum()
+        var upto = 0.0
         for (i in 0 until n) {
-            out.add(Beat(r.t - Math.round(after[i]), r.t, chunkNo, span, vals[i], sts[i], r.label))
+            upto += pos[i]
+            out.add(Beat(r.t + Math.round(upto), r.t, chunkNo, span, vals[i], sts[i], r.label))
         }
         chunkNo++
     }
@@ -213,7 +219,7 @@ fun extractBeats(rows: List<RawRow>): List<Beat> {
 fun applyFilters(beats: List<Beat>, st: IbiSettings): List<Beat> {
     if (beats.isEmpty()) return beats
     var seg = 0
-    var prevChunkT: Long? = null
+    var prevEnd: Double? = null   // 앞 묶음 끝 = 앞 줄 시각 + 앞 묶음 길이
     var prevLabel: String? = null
     var curChunk = -1
     for ((i, b) in beats.withIndex()) {
@@ -222,10 +228,11 @@ fun applyFilters(beats: List<Beat>, st: IbiSettings): List<Beat> {
         b.okRange = b.okStatus && b.ibi >= st.minMs && b.ibi <= st.maxMs
         if (b.chunk != curChunk) {
             curChunk = b.chunk
-            val gapS = if (prevChunkT == null) Double.NaN else (b.chunkT - b.chunkSpanMs - prevChunkT) / 1000.0
+            // 묶음 시작(줄 시각)이 앞 묶음 끝보다 maxChunkGapS 넘게 늦거나 라벨이 바뀌면 끊김
+            val gapS = if (prevEnd == null) Double.NaN else (b.chunkT - prevEnd) / 1000.0
             val newSeg = (!gapS.isNaN() && gapS > st.maxChunkGapS) || prevLabel == null || b.label != prevLabel
             if (newSeg) seg++
-            prevChunkT = b.chunkT
+            prevEnd = b.chunkT + b.chunkSpanMs
             prevLabel = b.label
         }
         b.seg = seg
@@ -400,8 +407,20 @@ class DeparturePeak(
     val ibiPeak: Double,
 )
 
-/** 출발 심박 (resilience.metrics.departure_peak): [la, lb) 유효 워치 HR 5개 이동 중앙값 최고, 늦게 잡히거나 크게 낮으면 IBI 심박. */
-fun departurePeak(hr: List<HrSample>, beats: List<Beat>, la: Long, lb: Long, stopT: Long, w: WindowsSettings): DeparturePeak {
+/** 출발 심박 창 (la, lb, ibiLb) (resilience.metrics.departure_window). end 가 있으면 두 창 끝을 그 안으로 자른다. */
+fun departureWindow(stopT: Long, w: WindowsSettings, end: Long? = null): Triple<Long, Long, Long> {
+    val la = stopT - secMs(w.peakBeforeS)
+    var lb = stopT + secMs(w.peakAfterS)
+    var ibiLb = stopT + secMs(w.peakIbiAfterS)
+    if (end != null) { lb = min(lb, end); ibiLb = min(ibiLb, end) }
+    return Triple(la, lb, ibiLb)
+}
+
+/**
+ * 출발 심박 (resilience.metrics.departure_peak): [la, lb) 유효 워치 HR 5개 이동 중앙값 최고, 늦게 잡히거나 크게 낮으면
+ * [la, ibiLb) IBI 심박 최고. ibiLb 가 없으면 lb.
+ */
+fun departurePeak(hr: List<HrSample>, beats: List<Beat>, la: Long, lb: Long, stopT: Long, w: WindowsSettings, ibiLb: Long? = null): DeparturePeak {
     val sm = smooth(hr.between(la, lb), w.hrSmoothSamples)
     var watchPeak = Double.NaN
     var watchT: Long? = null
@@ -409,7 +428,7 @@ fun departurePeak(hr: List<HrSample>, beats: List<Beat>, la: Long, lb: Long, sto
     var ibiPeak = Double.NaN
     var ibiT: Long? = null
     if (w.peakUseIbi) {
-        val vb = beats.between(la, lb).filter { it.valid }
+        val vb = beats.between(la, ibiLb ?: lb).filter { it.valid }
         if (vb.size >= 3) {
             val h = vb.map { 60000.0 / it.ibi }
             for (i in h.indices) {

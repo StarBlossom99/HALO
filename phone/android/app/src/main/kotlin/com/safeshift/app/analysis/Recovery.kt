@@ -87,6 +87,7 @@ class RecoveryEvent(
     var verdict: String = "",
     var alerted: String = "",
     var testSet: String = "",
+    var afterWork: Boolean = false,   // 작업 뒤 휴식 (수집 데이터만, 11-20~ 긴 작업 세트). 학습에서 빼고 추세·IF 주의에 넣지 않음
     var judgeable: Boolean = false,
     var learningCount: Int? = null,
     var notes: String = "",
@@ -115,7 +116,7 @@ class RecoveryEvent(
         baselineSource, baselineHr, baselineRmssd, departureHr, departureSource, departureHrrPct, hr1min, hr3min, hrr60,
         frac1min, frac3min, drop13, recoveryIbiValidRatio, recoveryIbiRangeRatio, recoveryRmssd, rmssdRatio, halfRecoveryS,
         halfRecoveryOverS, restEndHr, spo2, scoreAccSdMedian, restAccSdMedian, restActiveRatio, holdReason, verdict,
-        alerted, testSet, judgeable, learningCount, notes, date, mahalD2, triggers, ifCaution)
+        alerted, testSet, afterWork, judgeable, learningCount, notes, date, mahalD2, triggers, ifCaution)
 }
 
 /** 하루 HR(hr_series)과 필터한 박동. 휴식 요약·근무일 정보·상시 감시가 한 번만 만들어 같이 쓴다. */
@@ -287,9 +288,8 @@ object Recovery {
             row.baselineHr = base.hr
             row.baselineRmssd = base.rmssd
             if (baselineNote != "" && base.start != null) notes.add(baselineNote)
-            val la = stop - secMs(w.peakBeforeS)
-            val lb = min(stop + secMs(w.peakAfterS), scoreEnd)
-            val dp = departurePeak(hr, beats, la, lb, stop, w)
+            val (la, lb, ibiLb) = departureWindow(stop, w, scoreEnd)
+            val dp = departurePeak(hr, beats, la, lb, stop, w, ibiLb)
             val dep = dp.peak
             row.departureHr = dep
             row.departureSource = dp.source
@@ -370,12 +370,13 @@ object Recovery {
             if (!e.judgeable) { e.learningCount = n; continue }
             val substitute = e.baselineSource !in setOf("근무 시작", "")
             val test = e.testSet != ""
-            if (skipDay || substitute || test) {
+            if (skipDay || substitute || test || e.afterWork) {
                 e.learningCount = n
                 if (n < st.learningRests) {
                     e.verdict = Verdict.LEARNING
                     e.alerted = Verdict.ALERT_NONE
-                    val why = if (skipDay) "상시 감시 알림이 난 날" else if (substitute) "대체 기준선" else "시험 세트(${e.testSet})"
+                    val why = if (skipDay) "상시 감시 알림이 난 날" else if (substitute) "대체 기준선"
+                        else if (test) "시험 세트(${e.testSet})" else "작업 뒤 휴식"
                     val note = "학습 $n/${st.learningRests} (${why}이라 안 셈, 알림 없음)"
                     e.notes = if (e.notes == "") note else "$note; ${e.notes}"
                 }

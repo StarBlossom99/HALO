@@ -38,7 +38,7 @@ from anomaly.baseline import (BaselineSettings, format_dropped, if_cautions, if_
 from anomaly.features import window_features  # noqa: E402
 from anomaly.measurement_poor import measurement_poor  # noqa: E402
 from anomaly.monitor import monitor_events  # noqa: E402
-from anomaly.recovery import (AM, PM, POST_LUNCH, RecoverySettings, apply_learning, day_signals,  # noqa: E402
+from anomaly.recovery import (AM, PM, POST_LUNCH, RecoverySettings, apply_learning, day_signals, is_true,  # noqa: E402
                               recovery_events, rests_from_labels, rests_from_schedule, workday_info)
 from anomaly.schedule import REST_LATE, WORK, day_schedule, segments_from_labels  # noqa: E402
 from resilience.config import load_config  # noqa: E402
@@ -87,6 +87,7 @@ def events_json(ev: pd.DataFrame) -> list[dict]:
     for r in ev.to_dict("records"):
         d = {"rest_no": int(r["rest_no"]), "rest_time": ms(r["rest_time"]), "recovery_start": ms(r.get("recovery_start")),
              "partial": bool(r["partial"]) if not pd.isna(r["partial"]) else False,
+             "after_work": is_true(r.get("after_work", False)),
              "judgeable": bool(r["judgeable"]) if not pd.isna(r["judgeable"]) else False,
              "learning_count": None if pd.isna(r.get("learning_count", np.nan)) else int(r["learning_count"])}
         d.update({k: num(r.get(k)) for k in EVENT_NUM})
@@ -155,6 +156,8 @@ def synth_history(rng: np.random.RandomState, days: list[str]) -> pd.DataFrame:
     h.loc[10, ["verdict", "alerted"]] = ["후보", "알림"]
     h.loc[17, "baseline_source"] = "대체"
     h.loc[22, "alerted"] = "취소"
+    h["after_work"] = False
+    h.loc[26, "after_work"] = True   # 작업 뒤 휴식: 학습에서 빠짐
     h.loc[30, "frac_3min"] = np.nan
     h.loc[41, "rmssd_ratio"] = np.nan
     for c in ["start_offset_s", "baseline_rmssd", "departure_hr", "hr_1min", "hr_3min", "recovery_ibi_valid_ratio",
@@ -182,8 +185,10 @@ def judge_days(bl, rng: np.random.RandomState) -> list[dict]:
                          "departure_hrr_pct": float(load), "frac_1min": f1, "rmssd_ratio": rr, "frac_3min": f3,
                          "hrr60": 30.0, "drop_1_3": 12.0, "half_recovery_s": 45.0, "rest_end_hr": 77.0, "hold_reason": "",
                          "verdict": "", "alerted": "", "test_set": "", "judgeable": True, "notes": "기준값 없음 (정상/후보 판정 안 함)",
-                         "date": d, "learning_count": 20})
+                         "date": d, "learning_count": 20, "after_work": False})
         ev = pd.DataFrame(rows)
+        if d == "2026-12-02":   # 둘째 휴식(11:00 IF 주의를 받는 휴식)은 작업 뒤 휴식 → 주의를 다음 휴식으로 넘기고 추세에 안 넣음
+            ev.loc[1, "after_work"] = True
         if d == "2026-12-03":   # 첫 휴식은 판정 못 함 → 주의를 다음 휴식으로 넘김
             ev.loc[0, ["judgeable", "verdict", "hold_reason", "alerted"]] = [False, "보류", "박동 불규칙", "없음"]
         for c in EVENT_NUM:

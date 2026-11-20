@@ -91,6 +91,7 @@ object Baseline {
         val reasons: List<Pair<String, (RecoveryEvent) -> Boolean>> = listOf(
             "판정 못 함 (휴식 미확인·보류·부하 미달·기준선 없음)" to { e -> !e.judgeable },
             "시험 세트 (시범·가벼운 부하 L1·L2)" to { e -> e.testSet != "" },
+            "작업 뒤 휴식 (긴 작업 세트·과부하 날)" to { e -> e.afterWork },
             "대체 기준선으로 계산한 휴식" to { e -> e.baselineSource !in setOf("근무 시작", "") },
             "상시 감시 알림이 난 날" to { e -> e.date in alertDays },
             "후보·알림·취소된 휴식" to { e -> e.alerted in setOf(Verdict.ALERT_SENT, Verdict.ALERT_CANCELLED) || e.verdict == Verdict.CANDIDATE },
@@ -361,7 +362,8 @@ object Baseline {
                 e.notes = (split(e.notes) + "점심 전 IF 주의 ${carry.joinToString(",")} → 점심 뒤로 넘기지 않음").joinToString("; ")
                 carry = emptyList()
             }
-            val testI = e.testSet != ""
+            // 부하가 표준과 다른 휴식(시험 세트·작업 뒤 휴식, 수집 데이터만): 판정은 하되 추세 순서·IF 주의에 넣지 않음 (PR #106·#123)
+            val oddI = if (e.testSet != "") "시험 세트라" else if (e.afterWork) "작업 뒤 휴식이라" else ""
             val own = e.ifCaution.split(",").filter { it != "" }
             var tags = carry + own.filter { it !in carry }
             val ref = if (todo[i] && bl != null) expected(bl, e.slot, e.departureHrrPct) else null
@@ -372,10 +374,10 @@ object Baseline {
                     e.notes = (split(e.notes) + "IF 주의 ${tags.joinToString(",")} → 이 휴식은 판정 못 해 다음 휴식으로 넘김").joinToString("; ")
                 }
                 if (!todo[i]) continue
-            } else if (testI && tags.isNotEmpty()) {
+            } else if (oddI != "" && tags.isNotEmpty()) {
                 carry = tags; carryAm = slotI == Slot.AM
                 e.ifCaution = tags.joinToString(",")
-                e.notes = (split(e.notes) + "IF 주의 ${tags.joinToString(",")} → 시험 세트라 다음 휴식으로 넘김").joinToString("; ")
+                e.notes = (split(e.notes) + "IF 주의 ${tags.joinToString(",")} → $oddI 다음 휴식으로 넘김").joinToString("; ")
                 tags = emptyList()
             } else {
                 carry = emptyList()
@@ -410,8 +412,8 @@ object Baseline {
                     hits.add(MAHAL)
                     why.add("마할라노비스 d² ${PyFmt.f(d2, 1)} > ${PyFmt.f(bl.mahalThreshold, 2)}")
                 }
-                if (verdict != "" && testI) {
-                    why.add("시험 세트라 추세 규칙에 안 넣음")
+                if (verdict != "" && oddI != "") {
+                    why.add("$oddI 추세 규칙에 안 넣음")
                 } else if (verdict != "") {
                     judged.add(e to ref)
                     for (k in st.ruleMetrics) {

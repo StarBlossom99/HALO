@@ -73,7 +73,8 @@ object Fx {
             recoveryRmssd = d("recovery_rmssd"), rmssdRatio = d("rmssd_ratio"), halfRecoveryS = d("half_recovery_s"),
             halfRecoveryOverS = d("half_recovery_over_s"), restEndHr = d("rest_end_hr"), spo2 = d("spo2"),
             holdReason = p.getString("hold_reason"), verdict = p.getString("verdict"), alerted = p.getString("alerted"),
-            testSet = p.getString("test_set"), judgeable = p.getBoolean("judgeable"), learningCount = int(p, "learning_count"),
+            testSet = p.getString("test_set"), afterWork = p.optBoolean("after_work", false),
+            judgeable = p.getBoolean("judgeable"), learningCount = int(p, "learning_count"),
             notes = p.getString("notes"), date = p.getString("date"), ifCaution = p.getString("if_caution"))
     }
 
@@ -182,6 +183,7 @@ object Compare {
             d.eq("$w recovery_start", Fx.lng(p, "recovery_start"), e.recoveryStart)
             d.eq("$w partial", p.getBoolean("partial"), e.partial)
             d.eq("$w judgeable", p.getBoolean("judgeable"), e.judgeable)
+            d.eq("$w after_work", p.optBoolean("after_work", false), e.afterWork)
             if (!p.isNull("learning_count") || e.learningCount != null) d.eq("$w learning_count", Fx.int(p, "learning_count"), e.learningCount)
             for ((k, f) in eventNum) d.close("$w $k", Fx.dbl(p, k), f(e))
             for ((k, f) in eventTxt) d.eq("$w $k", p.getString(k), f(e))
