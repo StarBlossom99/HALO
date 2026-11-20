@@ -4,7 +4,7 @@ CSV 한 줄의 ibi_list 는 약 8초 묶음(';' 구분)이고 ibi_status_list �
 묶음 안 박동 시각은 '줄 시각 = 묶음 시작'으로 보고 앞에서부터 IBI 를 더해 추정한다(박동 i = 줄 시각 + IBI 0~i 합).
 삼성 SDK 는 HR 배치의 IBI 를 첫 데이터 포인트에 담기 때문이다(CLAUDE.md "SDK 데이터 특이사항", GalaxyPPG README).
 2026-11-19 까지는 줄 시각을 묶음 끝으로 보고 거꾸로 채워 박동이 묶음 길이(약 3~9초)만큼 앞당겨졌다
-(Analysis/troubleshooting/2026-11-19_IBI_묶음_시각_앞당겨짐.md).
+(Analysis/troubleshooting/2026-11-19_IBI_묶음_시각_고침_출발심박_창.md).
 
 필터 (분석설계 7절):
   1) status == 0
