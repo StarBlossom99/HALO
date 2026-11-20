@@ -215,6 +215,7 @@ const Map<String, String> reasonLabels = {
   'OFF_WRIST': '워치 미착용',
   'WATCH_DISCONNECTED': '워치 연결 끊김',
   'VITAL_ANOMALY': '생체 이상',
+  'MEASUREMENT_POOR': '측정 불량',
   'SOS': 'SOS 요청',
 };
 

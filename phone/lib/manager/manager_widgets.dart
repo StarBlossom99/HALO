@@ -72,6 +72,7 @@ IconData reasonIcon(String code) => switch (code) {
       'LOW_BATTERY' => Icons.battery_alert_outlined,
       'OFF_WRIST' => Icons.watch_off_outlined,
       'WATCH_DISCONNECTED' => Icons.link_off,
+      'MEASUREMENT_POOR' => Icons.sensors_off_outlined,
       'PHONE_OFFLINE' => Icons.phonelink_erase_outlined,
       _ => Icons.monitor_heart_outlined,
     };
