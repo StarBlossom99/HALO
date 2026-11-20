@@ -121,7 +121,10 @@ object AnomalyDay {
 
 /**
  * 작업자 한 명의 날짜별 기록을 들고 날마다 [AnomalyDay.run] 을 부르고, 근무 종료 뒤 개인 기준선을 다시 학습한다
- * (recovery_events.py 의 작업자별 상태와 같음). 폰에서는 이 상태를 내부 DB 에 둔다.
+ * (recovery_events.py 의 작업자별 상태와 같음). 폰에서는 이 상태를 내부 DB(`analysis.db`)에 두고 [restore] 로 되살린다.
+ *
+ * 폰에서는 근무 중 휴식 창이 끝날 때마다 [preview] 로 그날을 처음부터 다시 분석하고(상태는 그대로), 근무가 끝나면
+ * 마지막 결과를 [commit] 한다. 하루를 여러 번 분석해도 이력이 한 번만 쌓이게 하려는 것이다. [runDay] = preview + commit.
  */
 class WorkerAnalyzer(val birthYear: Int?, val cfg: AnalyzerConfig = AnalyzerConfig()) {
     val history = ArrayList<RecoveryEvent>()
@@ -134,20 +137,72 @@ class WorkerAnalyzer(val birthYear: Int?, val cfg: AnalyzerConfig = AnalyzerConf
     var baseline: PersonalBaseline? = null
         private set
 
-    fun runDay(rows: List<RawRow>, shiftStart: Long, shiftEnd: Long?, workMin: Int, restMin: Int, extraAlertDay: Boolean = false): DayResult {
-        val r = AnomalyDay.run(rows, shiftStart, shiftEnd, workMin, restMin, birthYear, dayInfos, learned, baseline, extraAlertDay, cfg)
-        learned = r.learnedAfter
-        if (r.alertDay) alertDays.add(r.date)
-        dayInfos.add(r.info)
-        history.addAll(r.events)
-        workDays.add(r.date)
-        minutes.addAll(r.minutes)
+    /** 지금 기준선을 학습한 근무일의 [workDays] 순번. 기준선이 없으면 null. */
+    var baselineDay: Int? = null
+        private set
+
+    fun runDay(rows: List<RawRow>, shiftStart: Long, shiftEnd: Long?, workMin: Int, restMin: Int, extraAlertDay: Boolean = false): DayResult =
+        preview(rows, shiftStart, shiftEnd, workMin, restMin, extraAlertDay).also { commit(it) }
+
+    /** 지금까지 확정한 상태로 하루를 분석만 한다. 상태는 바꾸지 않는다. */
+    fun preview(rows: List<RawRow>, shiftStart: Long, shiftEnd: Long?, workMin: Int, restMin: Int, extraAlertDay: Boolean = false): DayResult =
+        AnomalyDay.run(rows, shiftStart, shiftEnd, workMin, restMin, birthYear, dayInfos, learned, baseline, extraAlertDay, cfg)
+
+    /**
+     * 근무 종료 뒤 하루 결과 [r] 을 이력에 넣고, 학습 기간이 찼으면 오늘까지의 기록으로 개인 기준선을 다시 만든다
+     * (못 만들면 지금 것 유지). 새 기준선을 만들었으면 true. [r] 은 이 분석기의 [preview] 결과여야 한다.
+     * [events] 는 폰에서 알림 결과(워치 취소 등)를 반영한 휴식 요약이다([AnalysisRecords.applyMarks]). 없으면 분석기 값 그대로.
+     */
+    fun commit(r: DayResult, events: List<RecoveryEvent> = r.events): Boolean {
+        add(r.date, r.info, events, r.minutes, r.alertDay, r.learnedAfter)
+        if (learned >= cfg.recovery.learningRests && history.isNotEmpty()) {
+            Baseline.learn(history, workDays, minutes, alertDays, cfg.baseline)?.let {
+                baseline = it
+                baselineDay = workDays.size - 1
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun add(date: String, info: WorkdayInfo, events: List<RecoveryEvent>, dayMinutes: List<MinuteRow>, alertDay: Boolean, learnedAfter: Int) {
+        learned = learnedAfter
+        if (alertDay) alertDays.add(date)
+        dayInfos.add(info)
+        history.addAll(events)
+        workDays.add(date)
+        minutes.addAll(dayMinutes)
         val keep = Baseline.windowDays(workDays, cfg.baseline)
         minutes.removeAll { it.date !in keep }
-        // 근무 종료 뒤 학습: 학습 기간이 찼으면 오늘까지의 기록으로 개인 기준선을 다시 만든다 (못 만들면 지금 것 유지)
-        if (learned >= cfg.recovery.learningRests && history.isNotEmpty()) {
-            Baseline.learn(history, workDays, minutes, alertDays, cfg.baseline)?.let { baseline = it }
+    }
+
+    /**
+     * 내부 DB 에 남길 1분 요약의 근무일: 지금 학습 창과, 지금 기준선을 학습한 날의 학습 창. 마지막 학습이 실패해 앞 기준선을
+     * 계속 쓰면 그 기준선을 [restore] 에서 다시 학습할 1분 요약이 있어야 해서 둘 다 남긴다.
+     */
+    fun minuteDatesToKeep(): Set<String> {
+        val now = Baseline.windowDays(workDays, cfg.baseline)
+        val day = baselineDay ?: return now
+        return now + Baseline.windowDays(workDays.subList(0, day + 1), cfg.baseline)
+    }
+
+    companion object {
+        /**
+         * 내부 DB 에 남긴 확정 근무일 [days](근무 시작 순, 휴식은 휴식 번호 순, 1분 요약은 시각 순)로 분석기를 되살린다.
+         * [commit] 을 날마다 다시 하는 것과 같은 순서로 쌓되, 기준선은 [baselineDayIndex] 번째 날에서 한 번만 학습한다.
+         * 학습은 같은 입력이면 같은 결과(IF 시드 고정)라 트리를 저장하지 않아도 같은 기준선이 나온다.
+         */
+        fun restore(birthYear: Int?, cfg: AnalyzerConfig, days: List<SavedDay>, baselineDayIndex: Int?): WorkerAnalyzer {
+            val wa = WorkerAnalyzer(birthYear, cfg)
+            for ((i, d) in days.withIndex()) {
+                wa.add(d.record.date, d.record.info, d.events, d.minutes, d.record.alertDay, d.record.learnedAfter)
+                if (i == baselineDayIndex) {
+                    wa.baseline = Baseline.learn(wa.history, wa.workDays, wa.minutes, wa.alertDays, cfg.baseline)
+                        ?: error("${d.record.date} 기준선을 다시 학습하지 못함 (저장한 기록이 빠짐)")
+                    wa.baselineDay = i
+                }
+            }
+            return wa
         }
-        return r
     }
 }
