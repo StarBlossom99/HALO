@@ -85,6 +85,17 @@ def test_set_rests(cfg, rows: pd.DataFrame, pid: str | None, date: str) -> dict[
     return {rest: tag for _, _, rest, tag in test_sets(cfg, rows, pid, date) if rest is not None}
 
 
+def after_work_rests(cfg, rows: pd.DataFrame) -> set[pd.Timestamp]:
+    """라벨 방식: '작업 뒤' 휴식의 휴식 블록 시작(= rests_from_labels 의 T) 모음 (11-20~ 긴 작업 세트·과부하 날).
+    부하 블록이 windows.after_work_load_s(기본 600초) 이상인 세트의 휴식이다. 표준 세트·연속 세트의 부하(오르기 한 번,
+    1분 40초~3분 20초)는 걸리지 않는다. 1분 요약의 작업 분은 그대로 둔다 (작업 중 감시 학습에 쓰려고 모으는 데이터)."""
+    win = {**DEFAULTS["windows"], **(cfg.windows or {})}
+    limit = float(win.get("after_work_load_s", 600))
+    sets, _ = find_sets(find_blocks(rows, cfg.quality.get("label_break_s", 60)), cfg.labels, win)
+    return {sw.rest.start for sw in sets if sw.rest is not None and sw.load is not None
+            and (sw.load.last_row - sw.load.start).total_seconds() >= limit}
+
+
 def mark_test_minutes(w: pd.DataFrame, spans, whole_day: bool) -> pd.Series:
     """1분 요약 중 시험 세트에 걸린 분 (True). 하루 전체가 시험(시범 날)이면 모두. Isolation Forest 학습에서 뺀다."""
     if whole_day:

@@ -5,7 +5,8 @@
 
 휴식을 정하는 방법은 window_features.py 와 같다.
   - 라벨 (기본): '휴식' 블록 = 휴식 1회. 휴식 버튼을 T 로 보고 T − 2분 ~ min(T + 7분, 블록 끝)에서 회복 시작을 찾는다.
-    기준선은 그날 첫 '안정 앉음' 블록 마지막 90초 (근무 시작 기준선). 칸은 12:00 전 오전, 뒤 첫 휴식 점심 직후, 다음 오후
+    기준선은 그날 첫 '안정 앉음' 블록 마지막 90초 (근무 시작 기준선). 칸은 12:00 전 오전, 17:00 전 점심 직후, 그 뒤 오후 (11-20).
+    부하 블록이 10분 이상인 세트(긴 작업 세트)의 휴식은 after_work = True 로 표시하고 학습에서 뺀다
   - 시간표 (--shift-start): 하루 시간표의 휴식 창마다. 기준선은 근무 시작 기준선 2분 중 뒤 90초
 
 학습 기간 (2026-11-16 팀 결정): 작업자마다 판정 가능한 휴식이 --learning-rests 번(기본 12, 임시값) 쌓일 때까지는
@@ -54,8 +55,8 @@ from anomaly.recovery import (DAY_COLUMNS, VERDICTS, RecoverySettings, apply_lea
                               rests_from_schedule, workday_info)
 from anomaly.schedule import BASELINE
 from resilience.config import load_config
-from window_features import (add_schedule_args, check_schedule_args, day_intervals, iter_days, mark_test_minutes,
-                             test_sets)
+from window_features import (add_schedule_args, after_work_rests, check_schedule_args, day_intervals, iter_days,
+                             mark_test_minutes, test_sets)
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -208,6 +209,11 @@ def main(argv: list[str] | None = None) -> int:
             ev["test_set"] = ev["rest_time"].map(lambda t: tests.get(t, ""))
             if tests:
                 print(f"  시험 세트 {sorted(set(tests.values()))} → 판정은 하되 학습 기간 셈·기준선 학습에 안 넣음")
+            # 긴 작업 세트의 작업 뒤 휴식(11-20~): 판정·추세에는 넣고, 학습에 넣을지는 팀 결정 대기라 뺀다
+            ev["after_work"] = ev["rest_time"].isin(after_work_rests(cfg, rows))
+            if ev["after_work"].any():
+                print(f"  작업 뒤 휴식 {int(ev['after_work'].sum())}개 (부하 블록 10분 이상, windows.after_work_load_s)"
+                      " → 판정은 하되 학습 기간 셈·기준선 학습에 안 넣음")
         if len(ev) and ev["baseline_source"].isin(["대체", "RMSSD 대체"]).any():
             print("  근무 시작 기준선을 못 재 대체 기준선(앞 근무일 중앙값)으로 계산 → 그 휴식은 학습에 안 셈")
         # 1분 요약(w): 오늘 IF 주의(전날까지의 기준선)와 오늘 밤 IF 학습에만 쓴다. --reference 면 개인 기준선을 안 쓰므로

@@ -8,6 +8,8 @@
     판정 지표 없음은 뺀다
   - 시험 세트(recovery.py test_set: 수집 데이터에서 현황판에도 쓰지 않는 시범·가벼운 부하 L1·L2)는 뺀다.
     표준 부하가 아닌 시험이라 기준선을 흔들면 안 된다 (11-19 결정). 학습 기간 셈에서도 빠진다
+  - 작업 뒤 휴식(recovery.py after_work: 긴 작업 세트·과부하 날의 작업 20분 + 오르기 뒤 회복, 11-20~)은 뺀다.
+    넣을지는 팀 결정 대기라 그동안 평소 세트 기준선과 섞지 않는다. 학습 기간 셈에서도 빠진다. 판정·추세 순서에는 들어간다
   - 대체 기준선(근무 시작 기준선을 못 재 앞 근무일 값으로 계산, recovery.py baseline_source)으로 계산한 휴식은 뺀다.
     지표가 그날 실제 안정 상태가 아니라 다른 날 값에 기대기 때문이다. 학습 기간 셈(apply_learning)에서도 빠진다
   - 알림이 난 휴식(alerted '알림'), 작업자가 취소한 휴식('취소')은 뺀다 (2026-11-13). 후보(verdict '후보')도 알림이
@@ -83,7 +85,7 @@ import numpy as np
 import pandas as pd
 
 from .recovery import (ALERT_CANCELLED, ALERT_NONE, ALERT_SENT, CANDIDATE, DIRECTIONS, NO_REFERENCE_NOTE,
-                       RecoverySettings, judge)
+                       RecoverySettings, is_true, judge)
 from .schedule import AM, REST_LATE, WORK
 
 MAHAL_FEATURES = ["frac_1min", "ln_rmssd_ratio", "frac_3min"]
@@ -211,8 +213,10 @@ def training_rests(history: pd.DataFrame, work_days: list, alert_days=(),
     src = ev["baseline_source"].fillna("") if "baseline_source" in ev else pd.Series("근무 시작", index=ev.index)
     substitute = ~src.isin(["근무 시작", ""])
     test = ev["test_set"].fillna("").astype(str).ne("") if "test_set" in ev else pd.Series(False, index=ev.index)
+    after = ev["after_work"].map(is_true) if "after_work" in ev else pd.Series(False, index=ev.index)
     reasons = [("판정 못 함 (휴식 미확인·보류·부하 미달·기준선 없음)", ~judgeable),
                ("시험 세트 (시범·가벼운 부하 L1·L2)", test),
+               ("작업 뒤 휴식 (긴 작업 세트·과부하 날)", after),
                ("대체 기준선으로 계산한 휴식", substitute),
                ("상시 감시 알림이 난 날", alert),
                ("후보·알림·취소된 휴식", alerted),

@@ -643,6 +643,27 @@ def test_cli_no_test_set_for_normal_day(tmp_path):
     assert list(ev["test_set"]) == ["", ""] and list(ev["learning_count"]) == [1, 2]
 
 
+def test_cli_after_work_rests_not_learned(tmp_path, capsys):
+    # 부하 블록이 after_work_load_s 이상인 세트의 휴식 = 작업 뒤 (11-20 긴 작업 세트). 합성 부하는 150초라 기준을 100초로 낮춤
+    ev = _cli_with(tmp_path, "days:\n  \"2026-11-10\": D5\nwindows:\n  after_work_load_s: 100\n")
+    assert list(ev["after_work"]) == [True, True] and list(ev["learning_count"]) == [0, 0]
+    assert list(ev["verdict"]) == [LEARNING, LEARNING] and "작업 뒤 휴식이라 안 셈" in ev["notes"][0]
+    assert pd.notna(ev["frac_1min"][0])   # 지표는 그대로 구함
+    assert "작업 뒤 휴식 2개" in capsys.readouterr().out
+
+
+def test_cli_standard_sets_are_not_after_work(tmp_path):
+    ev = _cli_with(tmp_path, "days:\n  \"2026-11-10\": D5\n")   # 기본 600초 > 합성 부하 150초 (오르기 한 번과 같은 쪽)
+    assert list(ev["after_work"]) == [False, False] and list(ev["learning_count"]) == [1, 2]
+
+
+def test_after_work_rests_excluded_from_training():
+    d = days(4)
+    rows = [rest(x) for x in d] + [rest(d[0], after_work="True", frac_1min=0.3)]   # CSV 로 다시 읽은 문자열 값
+    tr, why = training_rests(history(rows), d)
+    assert len(tr) == 4 and why == {"작업 뒤 휴식 (긴 작업 세트·과부하 날)": 1}
+
+
 def test_test_set_rests_excluded_from_training():
     d = days(4)
     rows = [rest(x) for x in d] + [rest(d[0], test_set="P1_L2_1", frac_1min=0.3)]

@@ -40,7 +40,7 @@
 
 열 (휴식 1행)
   rest_no, slot            그날 몇 번째 휴식, 시간대 칸(AM / POST_LUNCH / PM). 라벨 휴식은 버튼 시각으로 정한다
-                           (label_lunch_at 12:00 전 = AM, 그 뒤 첫 휴식 = POST_LUNCH, 다음부터 = PM, rests_from_labels)
+                           (label_lunch_at 12:00 전 = AM, label_pm_at 17:00 전 = POST_LUNCH, 그 뒤 = PM, rests_from_labels)
   rest_time                휴식 시각 T (시간표) / 휴식 버튼 시각 (라벨)
   recovery_start, start_offset_s   회복 시작과 T 에서 떨어진 초 (앞이면 음수)
   scored_s, partial        채점한 초, 부분 채점 여부
@@ -66,6 +66,11 @@
   test_set                 시험 세트이면 그 세트 ID 나 일차 (예: P1_L2_1, T1). 수집 데이터에서 현황판에도 쓰지 않는
                            일차(config excel.skip_days: 시범·가벼운 부하 L1·L2)다. 판정은 그대로 하지만 학습 기간 셈과
                            개인 기준선 학습에는 넣지 않는다 (11-19 결정: 표준 부하가 아닌 시험 세트가 기준선을 흔들지 않게).
+                           부르는 쪽(recovery_events.py)이 채운다. 제품에는 없다
+  after_work               '작업 뒤' 휴식인지 (True/False). 수집 데이터에서 부하 블록이 windows.after_work_load_s(기본 600초)
+                           이상인 세트의 휴식이다 (11-20~ 긴 작업 세트: 작업 20분 + 오르기 뒤 회복, 과부하 날). 표준 세트·연속
+                           세트의 부하(오르기 1분 40초~3분 20초)는 걸리지 않는다. 판정·추세 순서에는 넣되, 학습 기간 셈과
+                           개인 기준선 학습에는 넣을지 팀이 정할 때까지 넣지 않는다 (수집계획 '아직 정할 것').
                            부르는 쪽(recovery_events.py)이 채운다. 제품에는 없다
   judgeable                판정 가능한 휴식인지 (위 순서 1~6에 걸리지 않고 판정 지표를 하나 이상 구함). 학습 기간 셈과 직업군
                            기준값 세트 고르기에 쓴다. 기준값이 없어 verdict 를 비운 휴식도 True
@@ -101,7 +106,7 @@ COLUMNS = ["rest_no", "slot", "rest_time", "recovery_start", "start_offset_s", "
            "recovery_ibi_valid_ratio", "recovery_ibi_range_ratio", "recovery_rmssd", "rmssd_ratio",
            "half_recovery_s", "half_recovery_over_s", "rest_end_hr", "spo2",
            "score_acc_sd_median", "rest_acc_sd_median", "rest_active_ratio",
-           "hold_reason", "verdict", "alerted", "test_set", "judgeable", "learning_count", "notes"]
+           "hold_reason", "verdict", "alerted", "test_set", "after_work", "judgeable", "learning_count", "notes"]
 # if_caution_dropped: 휴식에 적지 못한 IF 주의 'HH:MM(점심 전)' 등 (baseline.place_cautions, 개인 기준선 판정 때만)
 DAY_COLUMNS = ["shift_start", "baseline_hr", "baseline_rmssd", "lunch_start", "rests",
                *[f"n_{v}" for v in VERDICTS], "if_caution_dropped"]
@@ -135,11 +140,19 @@ class RecoverySettings:
     rule_metrics: tuple[str, ...] = ("rmssd_ratio", "frac_1min")   # 회복 규칙 판정 지표 (임시, 32세트로 정함)
     rule_drop: float = 0.20          # 기준값 대비 이만큼 나쁘면 후보 (임시값)
     spo2_ok_status: int = 2          # SDK SpO2 측정 완료 (폰 WatchVitals.SPO2_STATUS_VALID)
-    label_lunch_at: str = "12:00"    # 라벨 휴식의 칸: 이 시각 전 = 오전, 뒤 첫 휴식 = 점심 직후, 그다음 = 오후.
-                                     # 수집계획의 10:00 / 13:30 세션 (13:30 첫 휴식 = 점심 직후, 두 번째 = 오후)
+    label_lunch_at: str = "12:00"    # 라벨 휴식의 칸: 이 시각 전 = 오전
+    label_pm_at: str = "17:00"       # ~ 이 시각 전 = 점심 직후, 뒤 = 오후 (11-20). 현장 시간표(1시간 40분 / 20분, 점심 14:10 끝)의
+                                     # 점심 직후 휴식(15:50 무렵)과 오후 휴식(17:50 무렵)의 가운데. 15:30 긴 작업 세트의 두 번째
+                                     # 휴식(16:10 무렵)·11-16 연속 3세트(15:21~15:34)는 모두 점심 직후다. 예전 규칙(12:00 뒤 첫
+                                     # 휴식만 점심 직후)은 하루 한 세션 계획(11-13, 접음)에 맞춘 것이었다
     learning_rests: int = 12         # 학습 기간 = 판정 가능한 휴식 이만큼 (임시값: 하루 휴식이 기본값 50분/10분이면 약 8번이라
                                      # 하루 반, 현장 시간표 1시간 40분/20분이면 4번이라 3근무일.
                                      # 매일 한 세트 데이터로 기준선이 안정되는 휴식 수를 보고 정한다)
+
+
+def is_true(v) -> bool:
+    """True/False 열 값 하나. 휴식 요약 CSV 를 다시 읽으면 문자열 'True'·'False' 나 빈칸(옛 파일)이 온다."""
+    return v is True or (isinstance(v, (bool, np.bool_)) and bool(v)) or str(v).strip().lower() == "true"
 
 
 def rests_from_schedule(intervals: list[Interval]) -> list[Rest]:
@@ -159,17 +172,17 @@ def rests_from_schedule(intervals: list[Interval]) -> list[Rest]:
 
 def rests_from_labels(intervals: list[Interval], st: RecoverySettings | None = None) -> list[Rest]:
     """segments_from_labels 구간에서 휴식 목록. '휴식' 버튼 시각을 T 로 보고, 창은 T − 2분 ~ min(T + 7분, 블록 끝).
-    칸은 시간표 방식처럼 붙인다: label_lunch_at 전 = AM, 그 뒤 첫 휴식 = POST_LUNCH, 다음부터 = PM (PR #79 리뷰)."""
+    칸은 버튼 시각으로 붙인다: label_lunch_at 전 = AM, label_pm_at 전 = POST_LUNCH, 그 뒤 = PM (PR #79 리뷰, 11-20 시각 기준으로)."""
     st = st or RecoverySettings()
     out = []
-    after_lunch = 0
     for iv in sorted((iv for iv in intervals if iv.segment == REST_WINDOW), key=lambda iv: iv.start):
         t = iv.start
         if t < pd.Timestamp(f"{t.date()} {st.label_lunch_at}"):
             slot = AM
+        elif t < pd.Timestamp(f"{t.date()} {st.label_pm_at}"):
+            slot = POST_LUNCH
         else:
-            slot = POST_LUNCH if after_lunch == 0 else PM
-            after_lunch += 1
+            slot = PM
         hi = min(t + pd.Timedelta(seconds=st.window_after_s), iv.end)
         search_hi = min(t + pd.Timedelta(seconds=st.label_search_after_s), iv.end)
         out.append(Rest(t, t - pd.Timedelta(seconds=st.window_before_s), hi, iv.end, slot, search_hi))
@@ -315,7 +328,7 @@ def recovery_events(rows: pd.DataFrame, rests: list[Rest], intervals: list[Inter
     for no, r in enumerate(rests, 1):
         notes: list[str] = []
         row = {c: np.nan for c in COLUMNS}
-        row.update(rest_no=no, slot=r.slot, rest_time=r.t, recovery_start=pd.NaT, partial=False, baseline_source="", test_set="",
+        row.update(rest_no=no, slot=r.slot, rest_time=r.t, recovery_start=pd.NaT, partial=False, baseline_source="", test_set="", after_work=False,
                    departure_source="", hold_reason="", verdict="", alerted="", notes="", judgeable=False)
 
         # 휴식 끝 심박·SpO2·휴식 가속도는 판정과 상관없이 남긴다
@@ -454,8 +467,8 @@ def apply_learning(events: pd.DataFrame, done_before: int, settings: RecoverySet
     (바뀐 표, 이 표까지 쌓인 판정 가능한 휴식 수) 를 돌려준다. learning_count 열 = 이 휴식까지 쌓인 수.
     skip_day: 상시 감시 알림(최소 안전선·맥박 신호 소실·SOS)이 난 날 (2026-11-16). 그날 휴식은 세지 않고, 학습 기간 중이면
     '학습 중'으로 기록만 한다 (기준선 학습에서도 뺀다, anomaly/baseline.py training_rests).
-    대체 기준선으로 계산한 휴식(baseline_source 가 '근무 시작'이 아님)과 시험 세트(test_set, 수집 데이터만)도
-    같은 방식으로 세지 않는다."""
+    대체 기준선으로 계산한 휴식(baseline_source 가 '근무 시작'이 아님)과 시험 세트(test_set, 수집 데이터만),
+    작업 뒤 휴식(after_work, 수집 데이터만, 11-20)도 같은 방식으로 세지 않는다."""
     st = settings or RecoverySettings()
     ev = events.copy()
     n = done_before
@@ -466,11 +479,13 @@ def apply_learning(events: pd.DataFrame, done_before: int, settings: RecoverySet
         substitute = "baseline_source" in ev and ev.at[i, "baseline_source"] not in ("근무 시작", "", None) \
             and not pd.isna(ev.at[i, "baseline_source"])
         test = "test_set" in ev and isinstance(ev.at[i, "test_set"], str) and ev.at[i, "test_set"] != ""
-        if skip_day or substitute or test:
+        after = "after_work" in ev and is_true(ev.at[i, "after_work"])
+        if skip_day or substitute or test or after:
             ev.at[i, "learning_count"] = n
             if n < st.learning_rests:
                 ev.at[i, "verdict"], ev.at[i, "alerted"] = LEARNING, ALERT_NONE
-                why = "상시 감시 알림이 난 날" if skip_day else ("대체 기준선" if substitute else f"시험 세트({ev.at[i, 'test_set']})")
+                why = ("상시 감시 알림이 난 날" if skip_day else "대체 기준선" if substitute
+                       else f"시험 세트({ev.at[i, 'test_set']})" if test else "작업 뒤 휴식")
                 note = f"학습 {n}/{st.learning_rests} ({why}이라 안 셈, 알림 없음)"
                 ev.at[i, "notes"] = note if not ev.at[i, "notes"] else f"{note}; {ev.at[i, 'notes']}"
             continue
