@@ -276,6 +276,22 @@ object AnalysisRecords {
         toDouble(row["measured_s"]), toDouble(row["wall_s"]), toDouble(row["acc_sd"]),
     )
 
+    // ------------------------------------------------------------ 측정 불량 (poor_events)
+
+    /** Python measurement_poor.COLUMNS 와 같다. */
+    val POOR_COLUMNS: List<Column> = listOf(
+        Column("at", INTEGER), Column("action", TEXT), Column("rest_no", INTEGER), Column("streak", INTEGER), Column("why", TEXT),
+    )
+
+    fun poorRow(e: PoorEvent): LinkedHashMap<String, Any?> = linkedMapOf(
+        "at" to e.at, "action" to e.action, "rest_no" to e.restNo?.toLong(), "streak" to e.streak.toLong(), "why" to e.why,
+    )
+
+    fun poor(row: DbRow): PoorEvent = PoorEvent(
+        (row["at"] as Number).toLong(), row["action"] as String, (row["rest_no"] as Number?)?.toInt(),
+        (row["streak"] as Number?)?.toInt() ?: 0, row["why"] as String? ?: "",
+    )
+
     // ------------------------------------------------------------ 개인 기준선 요약 (baselines)
 
     /**

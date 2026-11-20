@@ -7,8 +7,10 @@ import android.util.Log
 import com.safeshift.app.analysis.AnalysisRecords
 import com.safeshift.app.analysis.DayResult
 import com.safeshift.app.analysis.LiveMonitor
+import com.safeshift.app.analysis.MeasurementPoor
 import com.safeshift.app.analysis.Monitor
 import com.safeshift.app.analysis.MonitorEvent
+import com.safeshift.app.analysis.PoorEvent
 import com.safeshift.app.analysis.RawRow
 import com.safeshift.app.analysis.WallClock
 import com.safeshift.app.analysis.WorkdayRecord
@@ -28,6 +30,8 @@ import com.safeshift.app.analysis.WorkerAnalyzer
  * 5. 근무 중에는 1분마다 아직 알리지 않은 회복 판정 후보(학습 기간 뒤 '후보')와 상시 감시 사건을 생긴 순서대로 하나씩
  *    [StatusEngine.raiseAnomalyCandidate](워치 10초 취소 → 관리자)에 올리고 결과를 남긴다([AnalysisRules.planAlerts]).
  *    확정할 때는 작업자가 취소한 휴식을 '취소'로 반영하고, SOS를 누른 근무는 학습에서 뺀다.
+ * 6. 측정 불량(판정 휴식 3번 연속 품질 보류): 2·3의 분석 결과에서 새로 생긴 착용 안내(2번째)·열림(3번째)·닫힘(판정 휴식 품질 통과)을
+ *    처리하고(폰 알림, `MEASUREMENT_POOR` 사유), 열려 있는 동안 1분마다 '다시 차고 1분 동안 유효 IBI 70%'를 보면 닫는다.
  *
  * 근무 시작·종료 때 [StatusEngine]이 [poke]로 깨운다.
  * 분석기 상태([WorkerAnalyzer])는 계정마다 DB에서 되살리고, 확정에 실패하면 버렸다가 다시 되살린다(메모리와 DB가 어긋나지 않게).
@@ -148,6 +152,7 @@ object AnalysisRunner {
                 AnalysisRules.Ending.Ongoing -> if (isActive) {
                     previewIfDue(userId, analyzer, open, now)
                     monitorNow(userId, analyzer, open, now)
+                    rewearNow(userId, analyzer, open, now)
                     alertIfDue(userId, open, now)
                 }
                 AnalysisRules.Ending.Rejected -> {
@@ -192,6 +197,7 @@ object AnalysisRunner {
             analyzer.learned, AnalysisRecords.baselineVersion(analyzer.baseline))
         AnalysisStore.saveOpenDay(appContext, userId, record, open.startEpoch, r.events, now)
         recordMonitor(userId, rec.shiftStart, r.monitor, "preview", now)
+        recordPoor(userId, rec.shiftStart, LiveMonitor.poorToRecord(r.poor, ongoing = true), "preview", active = true, now = now)
         previewed[open.startEpoch] = due
     }
 
@@ -251,6 +257,8 @@ object AnalysisRunner {
         for (e in AnalysisStore.unhandledMonitor(appContext, userId, rec.shiftStart)) {
             markAlert(userId, rec.shiftStart, AnalysisRules.AlertItem.Watch(e), null, AnalysisRules.RESULT_STALE, now)
         }
+        // 측정 불량은 기록만 한다(근무 종료로 사유가 이미 닫혔고 근무 밖에는 열지 않음).
+        recordPoor(userId, rec.shiftStart, LiveMonitor.poorToRecord(r.poor, ongoing = false), "commit", active = false, now = now)
         previewed.remove(open.startEpoch)
         VitalsLog.write(appContext, "analysis committed ${WallClock.iso(rec.shiftStart)}: learned $learnedBefore -> ${analyzer.learned}" +
             (if (learned) ", new baseline ${AnalysisRecords.baselineVersion(analyzer.baseline)}" else "") +
@@ -260,6 +268,47 @@ object AnalysisRunner {
     /** 마지막 SOS를 [startEpoch]~[endEpoch] 근무 중에 눌렀는지. 계정마다 마지막 SOS 하나만 남는다(`sos_state`). */
     private fun sosDuring(userId: Long, startEpoch: Long, endEpoch: Long): Boolean =
         AnalysisRules.sosInShift(StatusStore.sos(appContext, userId)?.openedAt, startEpoch, endEpoch)
+
+    // ------------------------------------------------------------ 측정 불량(6단계)
+
+    /**
+     * 측정 불량 사건 [found]를 기록하고 새로 생긴 것만 처리한다. 진행 중인 근무([active])일 때만: 착용 안내는 생긴 지 10분 안이면
+     * 폰 알림, 열림·닫힘은 `MEASUREMENT_POOR` 사유를 열고 닫는다(상태 엔진 스레드에서 넣은 순서대로).
+     */
+    private fun recordPoor(userId: Long, shiftStart: Long, found: List<PoorEvent>, source: String, active: Boolean, now: Long) {
+        val added = AnalysisStore.savePoor(appContext, userId, shiftStart, found, source, now)
+        val nowWall = WallClock.fromEpoch(now)
+        for (e in added) {
+            VitalsLog.write(appContext, "analysis poor ${e.action} at ${WallClock.iso(e.at)} rest ${e.restNo ?: "-"} streak ${e.streak} ($source)")
+            if (!active) continue
+            when (e.action) {
+                MeasurementPoor.GUIDE -> if (nowWall - e.at <= AnalysisRules.STALE_MS) {
+                    val shown = PoorNotice.show(appContext)
+                    VitalsLog.write(appContext, "analysis poor guide notice shown=$shown")
+                }
+                MeasurementPoor.OPEN -> StatusEngine.setAnalysisReason(appContext, Reasons.MEASUREMENT_POOR, true) { error ->
+                    if (error != null) VitalsLog.write(appContext, "analysis poor open skipped: $error")
+                }
+                MeasurementPoor.CLOSE -> {
+                    StatusEngine.setAnalysisReason(appContext, Reasons.MEASUREMENT_POOR, false)
+                    PoorNotice.cancel(appContext)
+                }
+            }
+        }
+    }
+
+    /** 근무 중 1분마다: 측정 불량이 열려 있으면 최근 몇 분으로 '다시 착용 1분'을 보고, 채웠으면 닫는다. */
+    private fun rewearNow(userId: Long, analyzer: WorkerAnalyzer, open: AnalysisStore.OpenDay, now: Long) {
+        val rec = open.record
+        val opened = AnalysisStore.poorOpenSince(appContext, userId, rec.shiftStart) ?: return
+        val endEpoch = minOf(now, open.startEpoch + AnalysisRules.MAX_SHIFT_MS)
+        val endWall = WallClock.fromEpoch(endEpoch)
+        val sliceEpoch = open.startEpoch + (maxOf(rec.shiftStart, LiveMonitor.rewearSliceStart(opened, endWall)) - rec.shiftStart)
+        val rows = VitalsStore.analysisRows(appContext, sliceEpoch, endEpoch)
+        val t = LiveMonitor.rewear(rows, opened, analyzer.cfg) ?: return
+        recordPoor(userId, rec.shiftStart, listOf(PoorEvent(t, MeasurementPoor.CLOSE, null, 0, MeasurementPoor.CLOSE_REWEAR)), "live",
+            active = true, now = now)
+    }
 
     // ------------------------------------------------------------ 알림(5단계)
 
@@ -360,6 +409,9 @@ object AnalysisRunner {
      * - `mode=inject`: 진행 중인 근무에 가짜 상시 감시 사건(맥박 신호 소실, 규칙 `DEBUG`)을 지금 시각으로 넣는다. 다음 판단에서
      *   상태 엔진에 올라가 워치 10초 취소가 뜬다(알림 연결 시험). 학습에는 영향이 없다(학습은 분석기가 찾은 사건만 봄).
      *   adb shell am broadcast -a com.safeshift.app.DEBUG_ANALYZE --es mode inject
+     * - `mode=poor`: 진행 중인 근무에 측정 불량 사건 [action](GUIDE 착용 안내, OPEN 열림)을 지금 시각으로 넣어 처리한다(6단계 시험).
+     *   열림을 넣은 뒤 워치를 차고 가만히 있으면 1분마다 보는 '다시 착용 1분'으로 닫히는지 볼 수 있다.
+     *   adb shell am broadcast -a com.safeshift.app.DEBUG_ANALYZE --es mode poor --es action OPEN
      */
     private fun registerDebugTrigger(app: Context) {
         val debuggable = (app.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
@@ -373,6 +425,10 @@ object AnalysisRunner {
                         handler.post { runBench(hours) }
                     }
                     "inject" -> handler.post { guardedPost("debug inject") { injectDebugEvent() } }
+                    "poor" -> {
+                        val action = intent.getStringExtra("action") ?: MeasurementPoor.OPEN
+                        handler.post { guardedPost("debug poor") { injectDebugPoor(action) } }
+                    }
                     else -> handler.post {
                         forcePreview = true
                         if (running) step()
@@ -394,6 +450,14 @@ object AnalysisRunner {
         AnalysisStore.saveMonitor(appContext, userId, shiftStart, LiveMonitor.Merge(listOf(e), emptyList()), System.currentTimeMillis())
         VitalsLog.write(appContext, "analysis debug event injected ${WallClock.iso(e.start)}")
         if (running) step()
+    }
+
+    private fun injectDebugPoor(action: String) {
+        val userId = AuthSession.get(appContext).current()?.takeIf { it.role == WatchService.WORKER_ROLE }?.userId ?: return
+        val active = ShiftSchedule.active(appContext) ?: return
+        val now = System.currentTimeMillis()
+        val e = PoorEvent(WallClock.fromEpoch(now), action, null, if (action == MeasurementPoor.GUIDE) 2 else 3, "DEBUG")
+        recordPoor(userId, WallClock.fromEpoch(active.startMs), listOf(e), "debug", active = true, now = now)
     }
 
     private fun usedMb(gc: Boolean): Long {

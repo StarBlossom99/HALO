@@ -49,6 +49,12 @@ object Reasons {
     const val VITAL_ANOMALY = "VITAL_ANOMALY"
 
     /**
+     * 측정 불량(13단계): 판정 휴식 3번 연속 품질 보류. 규칙이 아니라 분석기([AnalysisRunner])가 열고, 다음 판정 휴식이 품질을 통과하거나
+     * 다시 차고 1분 동안 유효 IBI 70%를 넘으면 닫는다. 근무일마다 새로 세므로(임시, 팀 확인 대기) 근무 종료로도 닫는다.
+     */
+    const val MEASUREMENT_POOR = "MEASUREMENT_POOR"
+
+    /**
      * 작업자가 누른 SOS(9단계). 규칙이 닫지 않고 근무 종료로도 닫히지 않는다. 작업자 취소나 관리자 대응 완료로만 닫는다
      * (2026-11-12 팀 결정). 디버그 메뉴에도 넣지 않는다(취소 표시 없이 닫혀 관리자 알림이 열린 채 남기 때문).
      */
@@ -58,14 +64,14 @@ object Reasons {
     val RULED = setOf(LOW_BATTERY, OFF_WRIST, WATCH_DISCONNECTED)
 
     /** 디버그 메뉴에서 강제로 열고 닫을 수 있는 사유. VITAL_ANOMALY는 13단계 분석기 전까지 디버그로만 연다. */
-    val DEBUG = listOf(LOW_BATTERY, OFF_WRIST, WATCH_DISCONNECTED, VITAL_ANOMALY)
+    val DEBUG = listOf(LOW_BATTERY, OFF_WRIST, WATCH_DISCONNECTED, VITAL_ANOMALY, MEASUREMENT_POOR)
 
     /**
      * 근무 종료를 누르면 닫는 사유. 디버그로 강제로 연 것도 닫는다. 배터리도 넣었다(PR #37 리뷰): 낮은 배터리로 퇴근하면
      * 퇴근한 작업자가 관리자 화면에 계속 경고로 남기 때문이다. 생체 이상(11단계)도 넣었다(PR #83 리뷰 1): 규칙으로 닫는 기준(정상 복귀
      * 조건)이 13단계 전에는 없어, 관리자가 대응 완료하지 않으면 다음 근무까지 경고로 남고 새 후보도 막히기 때문이다.
      */
-    val CLOSED_AT_WORK_END = setOf(LOW_BATTERY, OFF_WRIST, WATCH_DISCONNECTED, VITAL_ANOMALY)
+    val CLOSED_AT_WORK_END = setOf(LOW_BATTERY, OFF_WRIST, WATCH_DISCONNECTED, VITAL_ANOMALY, MEASUREMENT_POOR)
 }
 
 /** 규칙 판단에 쓰는 지금 값. 워치에서 아직 받지 못한 값은 null이다. */

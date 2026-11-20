@@ -287,6 +287,32 @@ object StatusEngine {
         }
     }
 
+    /**
+     * 분석기가 정하는 사유(13단계 측정 불량)를 열거나 닫는다. 규칙 사유가 아니라서 규칙 판정은 건드리지 않고(applyRules), 근무 중일
+     * 때만 연다. 바뀌면 상태 보고를 보낸다. 결과(못 했으면 이유)를 [callback]으로 준다.
+     */
+    fun setAnalysisReason(context: Context, reason: String, open: Boolean, callback: (String?) -> Unit = {}) {
+        appContext = context.applicationContext
+        handler.post {
+            val error = try {
+                val userId = currentUserId() ?: throw IllegalStateException("작업자로 로그인되어 있지 않습니다")
+                loadPhase(userId)
+                val now = System.currentTimeMillis()
+                val current = StatusStore.reasons(appContext, userId)
+                val has = current.any { it.reason == reason }
+                when {
+                    open && !phase.onDuty -> "근무 중이 아닙니다"
+                    open && !has -> { commitIfChanged(userId, current, current + StatusStore.ActiveReason(reason, now, false), now); null }
+                    !open && has -> { commitIfChanged(userId, current, current.filter { it.reason != reason }, now); null }
+                    else -> null
+                }
+            } catch (e: Exception) {
+                e.message ?: e.javaClass.simpleName
+            }
+            callback(error)
+        }
+    }
+
     /** 화면에 보여 줄 지금 상태를 [callback]으로 알려 준다. 키는 lib/common/watch/watch_link.dart `WorkState`와 같다. */
     fun state(context: Context, callback: (Map<String, Any?>) -> Unit) {
         appContext = context.applicationContext

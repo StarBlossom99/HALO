@@ -10,9 +10,11 @@ import com.safeshift.app.analysis.AnalyzerConfig
 import com.safeshift.app.analysis.Column
 import com.safeshift.app.analysis.DbRow
 import com.safeshift.app.analysis.LiveMonitor
+import com.safeshift.app.analysis.MeasurementPoor
 import com.safeshift.app.analysis.MonitorEvent
 import com.safeshift.app.analysis.MinuteRow
 import com.safeshift.app.analysis.PersonalBaseline
+import com.safeshift.app.analysis.PoorEvent
 import com.safeshift.app.analysis.RecoveryEvent
 import com.safeshift.app.analysis.SavedDay
 import com.safeshift.app.analysis.Verdict
@@ -31,6 +33,8 @@ import com.safeshift.app.analysis.WorkerAnalyzer
  * - `window_features`: 1분 = 1행. 확정할 때 쓰고, 개인 기준선 학습 창 밖의 근무일은 지운다([WorkerAnalyzer.minuteDatesToKeep]).
  * - `monitor_events`: 상시 감시(최소 안전선·맥박 신호 소실) 사건 1건 = 1행. 근무 중 1분마다 찾은 것과 하루 전체로 다시 분석한
  *   것을 [LiveMonitor.merge] 규칙으로 합쳐, 사건 하나는 처음 찾은 (종류, 시작 시각) 행 하나로 남고 끝 시각만 고쳐진다.
+ * - `poor_events`: 측정 불량 사건(착용 안내 `GUIDE`·열림 `OPEN`·닫힘 `CLOSE`) 1건 = 1행(6단계). (근무, 시각, 동작)으로 한 번만 남기고,
+ *   새로 남긴 것만 처리한다(착용 안내 알림, `MEASUREMENT_POOR` 사유 열기·닫기).
  * - `baselines`: 개인 기준선을 학습할 때마다 1행. 요약 JSON 만 두고, 앱이 다시 뜨면 [load] 가 저장한 기록으로 다시 학습한다.
  *
  * 열 이름은 Python 출력과 같다([AnalysisRecords]). 행마다 계정 번호(`user_id`)를 둔다(`status.db`와 같은 이유).
@@ -48,6 +52,7 @@ object AnalysisStore {
     private const val MINUTES = "window_features"
     private const val MONITOR = "monitor_events"
     private const val BASELINES = "baselines"
+    private const val POOR = "poor_events"
 
     private var db: SQLiteDatabase? = null
 
@@ -108,6 +113,18 @@ object AnalysisStore {
               alert_result TEXT,
               created_at INTEGER NOT NULL,
               PRIMARY KEY(user_id, kind, start)
+            )
+            """.trimIndent(),
+        )
+        opened.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $POOR(
+              user_id INTEGER NOT NULL,
+              shift_start INTEGER NOT NULL,
+            ${defs(AnalysisRecords.POOR_COLUMNS)},
+              source TEXT NOT NULL,
+              created_at INTEGER NOT NULL,
+              PRIMARY KEY(user_id, shift_start, at, action)
             )
             """.trimIndent(),
         )
@@ -249,6 +266,7 @@ object AnalysisStore {
             val args = arrayOf(userId.toString(), shiftStart.toString())
             delete(EVENTS, "user_id = ? AND shift_start = ?", args)
             delete(MONITOR, "user_id = ? AND shift_start = ?", args)
+            delete(POOR, "user_id = ? AND shift_start = ?", args)
             delete(WORKDAYS, "user_id = ? AND shift_start = ?", args)
         }
     }
@@ -363,6 +381,27 @@ object AnalysisStore {
             arrayOf(userId.toString(), kind, start.toString()),
         )
     }
+
+    // ------------------------------------------------------------ 측정 불량
+
+    /** 측정 불량 사건을 남기고, 새로 남긴 것만 시각 순으로 돌려준다([source]: preview·commit·live). */
+    fun savePoor(context: Context, userId: Long, shiftStart: Long, events: List<PoorEvent>, source: String, now: Long): List<PoorEvent> {
+        if (events.isEmpty()) return emptyList()
+        return database(context).tx {
+            events.sortedBy { it.at }.filter { e ->
+                insertWithOnConflict(POOR, null,
+                    values(userId, AnalysisRecords.poorRow(e), mapOf("shift_start" to shiftStart, "source" to source, "created_at" to now)),
+                    SQLiteDatabase.CONFLICT_IGNORE) != -1L
+            }
+        }
+    }
+
+    /** 근무 [shiftStart]에서 측정 불량이 지금 열려 있으면 연 시각(마지막 열림·닫힘 사건이 열림), 아니면 null. */
+    fun poorOpenSince(context: Context, userId: Long, shiftStart: Long): Long? =
+        database(context).rawQuery(
+            "SELECT at, action FROM $POOR WHERE user_id = ? AND shift_start = ? AND action IN (?, ?) ORDER BY at DESC, action DESC LIMIT 1",
+            arrayOf(userId.toString(), shiftStart.toString(), MeasurementPoor.OPEN, MeasurementPoor.CLOSE),
+        ).use { c -> if (c.moveToFirst() && c.getString(1) == MeasurementPoor.OPEN) c.getLong(0) else null }
 
     // ------------------------------------------------------------ 읽기
 

@@ -38,6 +38,31 @@ object LiveMonitor {
         return Monitor.events(list, sig, birthYear, grades, intervals, cfg.accel, cfg.monitor)
     }
 
+    // ------------------------------------------------------------ 측정 불량(6단계)
+
+    /** 다시 착용 1분을 볼 때 최근 몇 분까지 보는지. 1분마다 보므로 몇 분이면 되고, 워치 값이 늦게 와도 놓치지 않게 넉넉히 둔다. */
+    const val REWEAR_LOOKBACK_MS = 5 * 60_000L
+
+    /** 박동 유효 판정(직전 박동 대비 ±20%)이 하루 분석과 같게 구간 앞에 더 읽는 시간. */
+    const val BEAT_MARGIN_MS = 2 * 60_000L
+
+    /** 측정 불량이 [openedAt]에 열려 있을 때 [now]에 읽을 구간의 시작(분석기 시각). */
+    fun rewearSliceStart(openedAt: Long, now: Long): Long = maxOf(openedAt, now - REWEAR_LOOKBACK_MS) - BEAT_MARGIN_MS
+
+    /**
+     * 측정 불량이 열린 뒤 '다시 차고 1분 동안 유효 IBI 70%'를 채운 시각([MeasurementPoor.rewearTime], 하루 분석과 같은 함수).
+     * [rows]는 [rewearSliceStart]부터 지금까지. 아직이면 null.
+     */
+    fun rewear(rows: List<RawRow>, openedAt: Long, cfg: AnalyzerConfig = AnalyzerConfig()): Long? =
+        MeasurementPoor.rewearTime(DaySignals.of(rows, cfg.ibi).beats, openedAt, null, cfg.poor)
+
+    /**
+     * 하루 분석의 측정 불량 사건 중 기록할 것. 근무 중에 다시 분석한 결과는 마지막 데이터 시각에 '근무 종료'로 닫는 사건을 붙이는데
+     * (근무가 끝난 것이 아님), 그대로 쓰면 휴식마다 측정 불량이 닫히므로 근무 중([ongoing])에는 뺀다.
+     */
+    fun poorToRecord(events: List<PoorEvent>, ongoing: Boolean): List<PoorEvent> =
+        if (ongoing) events.filterNot { it.action == MeasurementPoor.CLOSE && it.why == MeasurementPoor.CLOSE_DAY_END } else events
+
     /** [a]와 [b]가 같은 사건인지(맨 위 규칙). */
     fun sameIncident(a: MonitorEvent, b: MonitorEvent): Boolean {
         if (a.kind != b.kind) return false
