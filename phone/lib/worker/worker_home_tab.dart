@@ -587,13 +587,13 @@ class _BaselineCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final count = baselineRestCount();
-    final learning = count < baselineLearnRests;
+    final learning = baselineLearning();
     return SsCard(
       onTap: onTap,
       child: Row(
         children: [
           SsRing(
-            value: count / baselineLearnRests,
+            value: (count / baselineLearnRests).clamp(0.0, 1.0),
             size: 64,
             stroke: 8,
             color: AppColors.brand,

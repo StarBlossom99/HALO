@@ -12,8 +12,13 @@ import 'work_controller.dart';
 //   철회 버튼은 화면만 있고 실제 철회는 아직 하지 않는다(누르면 준비 중 안내).
 // - 기준선 학습(baseline): 13단계. 판정 가능한 휴식 수는 네이티브 분석기가 센 값이다(상태 엔진 상태의 `analysis`).
 
-/// 기준선 학습에 필요한 판정 가능한 휴식 수(임시 12번, 2026-11-16 팀 결정). 네이티브 `RecoverySettings.learningRests`와 같다.
-const int baselineLearnRests = 12;
+/// 기준선 학습에 필요한 판정 가능한 휴식 수. 네이티브 분석기가 보낸 값(`RecoverySettings.learningRests`)을 쓰고, 아직 모르면
+/// 임시 12번(2026-11-16 팀 결정)이다.
+int get baselineLearnRests => WorkController.instance.state.learningRests ?? 12;
+
+/// 기준선 학습 중인지. 판정 가능한 휴식이 다 쌓이고 개인 기준선까지 학습해야 끝난다(PR #132 리뷰: 휴식 수만 보면 기준선 학습이
+/// 실패해도 '완료'로 보였다).
+bool baselineLearning() => !WorkController.instance.state.baselineReady;
 
 /// 판정 가능한 휴식 수. 네이티브 분석기(13단계 `AnalysisRunner`)가 센 값을 상태 엔진 상태로 받는다. 아직 모르면 0이다.
 int baselineRestCount() => WorkController.instance.state.learnedRests ?? 0;
@@ -110,7 +115,7 @@ Future<void> showConsentManageSheet(BuildContext context, {required String conse
 /// 기준선 학습 시트(시안 baseline). 판정 가능한 휴식 수와 학습 단계.
 Future<void> showBaselineSheet(BuildContext context) {
   final count = baselineRestCount();
-  final learning = count < baselineLearnRests;
+  final learning = baselineLearning();
   return showSsSheet<void>(
     context,
     title: '쓸수록 나에게 맞춰져요',
@@ -142,7 +147,7 @@ Future<void> showBaselineSheet(BuildContext context) {
               ClipRRect(
                 borderRadius: BorderRadius.circular(6),
                 child: LinearProgressIndicator(
-                  value: count / baselineLearnRests,
+                  value: (count / baselineLearnRests).clamp(0.0, 1.0),
                   minHeight: 12,
                   color: AppColors.brand,
                   backgroundColor: AppColors.line,
@@ -150,7 +155,7 @@ Future<void> showBaselineSheet(BuildContext context) {
               ),
               const SizedBox(height: 6),
               SsSteps(
-                labels: const ['시작\n0번', '절반\n6번', '학습 끝\n$baselineLearnRests번'],
+                labels: ['시작\n0번', '절반\n${baselineLearnRests ~/ 2}번', '학습 끝\n$baselineLearnRests번'],
                 reached: count >= baselineLearnRests ? 2 : (count >= baselineLearnRests / 2 ? 1 : 0),
               ),
             ],
