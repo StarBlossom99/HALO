@@ -29,6 +29,21 @@ def test_judge_rules():
     assert np.isnan(judge(np.nan, ref, ("pct", 0.2)))
 
 
+def test_pct_rule_matches_product_judge():
+    # 제품 anomaly/recovery.judge 와 같은 경계: 정확히 20% 나쁜 값도 후보 (기준 0.7, 값 0.56 은 소수 오차로 −0.19999…)
+    from anomaly.recovery import CANDIDATE, NORMAL, RecoverySettings
+    from anomaly.recovery import judge as product_judge
+    st = RecoverySettings(rule_metrics=("frac_3min",))
+    ref = pd.Series([0.7, 0.7, 0.7])
+    for v in (0.56, 0.5599, 0.5601, 0.8):
+        expect = product_judge({"frac_3min": v}, {"frac_3min": 0.7}, st)[0]
+        assert judge(v, ref, ("pct", 0.2)) is (expect == CANDIDATE)
+        assert expect in (CANDIDATE, NORMAL)
+    neg = pd.Series([-1.0, -1.0, -1.0])                      # 평균이 음수여도 |평균| 로 나눠 '20% 나빠짐' 을 같은 뜻으로
+    assert judge(-1.2, neg, ("pct", 0.2)) is True and judge(-1.1, neg, ("pct", 0.2)) is False
+    assert np.isnan(judge(0.1, pd.Series([0.0, 0.0, 0.0]), ("pct", 0.2)))   # 제품처럼 평균 0 이면 판정 못 함
+
+
 def test_stability_between_and_within():
     s = _sets()
     usual = s[s["condition"] == USUAL]

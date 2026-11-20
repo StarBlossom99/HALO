@@ -8,6 +8,9 @@
     판정 지표 없음은 뺀다
   - 시험 세트(recovery.py test_set: 수집 데이터에서 현황판에도 쓰지 않는 시범·가벼운 부하 L1·L2)는 뺀다.
     표준 부하가 아닌 시험이라 기준선을 흔들면 안 된다 (11-19 결정). 학습 기간 셈에서도 빠진다
+  - 작업 뒤 휴식(recovery.py after_work: 긴 작업 세트·과부하 날의 작업 20분 + 오르기 뒤 회복, 11-20~)은 뺀다.
+    넣을지는 팀 결정 대기라 그동안 평소 세트 기준선과 섞지 않는다. 학습 기간 셈에서도 빠진다. 판정은 기록하되 시험 세트처럼
+    추세 규칙 순서·IF 주의에는 넣지 않는다 (PR #123 리뷰 1번, judge_personal)
   - 대체 기준선(근무 시작 기준선을 못 재 앞 근무일 값으로 계산, recovery.py baseline_source)으로 계산한 휴식은 뺀다.
     지표가 그날 실제 안정 상태가 아니라 다른 날 값에 기대기 때문이다. 학습 기간 셈(apply_learning)에서도 빠진다
   - 알림이 난 휴식(alerted '알림'), 작업자가 취소한 휴식('취소')은 뺀다 (2026-11-13). 후보(verdict '후보')도 알림이
@@ -83,7 +86,7 @@ import numpy as np
 import pandas as pd
 
 from .recovery import (ALERT_CANCELLED, ALERT_NONE, ALERT_SENT, CANDIDATE, DIRECTIONS, NO_REFERENCE_NOTE,
-                       RecoverySettings, judge)
+                       RecoverySettings, is_true, judge)
 from .schedule import AM, REST_LATE, WORK
 
 MAHAL_FEATURES = ["frac_1min", "ln_rmssd_ratio", "frac_3min"]
@@ -211,8 +214,10 @@ def training_rests(history: pd.DataFrame, work_days: list, alert_days=(),
     src = ev["baseline_source"].fillna("") if "baseline_source" in ev else pd.Series("근무 시작", index=ev.index)
     substitute = ~src.isin(["근무 시작", ""])
     test = ev["test_set"].fillna("").astype(str).ne("") if "test_set" in ev else pd.Series(False, index=ev.index)
+    after = ev["after_work"].map(is_true) if "after_work" in ev else pd.Series(False, index=ev.index)
     reasons = [("판정 못 함 (휴식 미확인·보류·부하 미달·기준선 없음)", ~judgeable),
                ("시험 세트 (시범·가벼운 부하 L1·L2)", test),
+               ("작업 뒤 휴식 (긴 작업 세트·과부하 날)", after),
                ("대체 기준선으로 계산한 휴식", substitute),
                ("상시 감시 알림이 난 날", alert),
                ("후보·알림·취소된 휴식", alerted),
@@ -533,7 +538,9 @@ def judge_personal(events: pd.DataFrame, bl: PersonalBaseline | None,
     학습 중·판정 못 하는 휴식은 그대로 둔다. 기준선이 없으면(근무 종료 뒤 학습 전) verdict 를 비우고 이유를 적는다.
     오프라인이라 취소를 모르므로 후보 = '알림'. mahal_d2·triggers 열은 늘 만든다 (CSV 열을 날마다 같게).
     시험 세트(test_set, 수집 데이터만)는 회복 규칙·마할라노비스로 판정해 기록하되, 추세 규칙의 판정 휴식 순서에 넣지 않고
-    IF 주의도 받지 않는다(다음 판정 휴식으로 넘김). 부하가 표준과 달라 기대 값 대비 비율이 달라지기 때문이다 (PR #106 리뷰)."""
+    IF 주의도 받지 않는다(다음 판정 휴식으로 넘김). 부하가 표준과 달라 기대 값 대비 비율이 달라지기 때문이다 (PR #106 리뷰).
+    작업 뒤 휴식(after_work, 긴 작업 세트의 작업 20분 + 오르기 뒤 회복, 수집 데이터만)도 같은 이유로 똑같이 다룬다
+    (PR #123 리뷰 1번: 표준 세트로 배운 기준선과 비교하면 원래 느린 회복이 추세 후보를 만들 수 있음)."""
     st = settings or RecoverySettings()
     bst = baseline_settings or BaselineSettings()
     ev = events.copy()
@@ -555,6 +562,8 @@ def judge_personal(events: pd.DataFrame, bl: PersonalBaseline | None,
                                           + [f"점심 전 IF 주의 {','.join(carry)} → 점심 뒤로 넘기지 않음"])
             carry = []
         test_i = "test_set" in ev and isinstance(ev.at[i, "test_set"], str) and ev.at[i, "test_set"] != ""
+        after_i = "after_work" in ev and is_true(ev.at[i, "after_work"])
+        odd_i = "시험 세트라" if test_i else ("작업 뒤 휴식이라" if after_i else "")   # 부하가 표준과 다른 휴식 (이유 문구)
         own = [c for c in str(ev.at[i, "if_caution"]).split(",") if c]
         tags = carry + [c for c in own if c not in carry]
         ref = None
@@ -569,11 +578,11 @@ def judge_personal(events: pd.DataFrame, bl: PersonalBaseline | None,
                                               + [f"IF 주의 {','.join(tags)} → 이 휴식은 판정 못 해 다음 휴식으로 넘김"])
             if not todo[i]:
                 continue
-        elif test_i and tags:   # 시험 세트는 주의를 받지 않고 다음 판정 휴식으로 넘긴다 (PR #106 리뷰)
+        elif odd_i and tags:   # 시험 세트·작업 뒤 휴식은 주의를 받지 않고 다음 판정 휴식으로 넘긴다 (PR #106·#123 리뷰)
             carry, carry_am = tags, slot_i == AM
             ev.at[i, "if_caution"] = ",".join(tags)
             ev.at[i, "notes"] = "; ".join([n for n in str(ev.at[i, "notes"] or "").split("; ") if n]
-                                          + [f"IF 주의 {','.join(tags)} → 시험 세트라 다음 휴식으로 넘김"])
+                                          + [f"IF 주의 {','.join(tags)} → {odd_i} 다음 휴식으로 넘김"])
             tags = []
         else:
             carry = []
@@ -606,8 +615,8 @@ def judge_personal(events: pd.DataFrame, bl: PersonalBaseline | None,
                 if verdict and not np.isnan(d2) and d2 > bl.mahal_threshold and mahalanobis_worse(bl, row):
                     hits.append(MAHAL)
                     why.append(f"마할라노비스 d² {d2:.1f} > {bl.mahal_threshold:.2f}")
-                if verdict and test_i:   # 시험 세트는 부하가 달라 추세 순서에 넣지 않는다 (PR #106 리뷰)
-                    why.append("시험 세트라 추세 규칙에 안 넣음")
+                if verdict and odd_i:   # 시험 세트·작업 뒤 휴식은 부하가 달라 추세 순서에 넣지 않는다 (PR #106·#123 리뷰)
+                    why.append(f"{odd_i} 추세 규칙에 안 넣음")
                 elif verdict:   # 판정 지표를 구한 휴식만 추세에 넣는다
                     judged.append((row, ref))
                     for k in st.rule_metrics:

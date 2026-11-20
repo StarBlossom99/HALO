@@ -119,12 +119,16 @@ DEFAULTS = {
         # 출발 심박(현황판 Q '부하 최고 HR'): 멈춘 시각 앞 peak_before_s ~ 뒤 peak_after_s 안 최고 (C안)
         "peak_before_s": 10,
         "peak_after_s": 30,
+        "peak_ibi_after_s": 38,  # IBI 보완만 멈춘 뒤 38초까지 봄 (11-19: IBI 묶음 시각을 바로잡자 첫 유효 IBI 가 묶음 하나만큼 늦어짐)
         "peak_use_ibi": True,  # 워치 HR 이 늦게 잡힌 세트는 출발 심박을 IBI 심박(5박 중앙값 최고)으로 (11-11)
         "peak_hr_late_s": 10,  # 멈춘 뒤 이 초 안에 유효 워치 HR 이 없으면 '늦게 잡힘'
         "peak_watch_low_bpm": 25,  # 워치 최고가 같은 창 IBI 심박 최고보다 이만큼 넘게 낮으면 IBI (11-16 P2_D3_2)
         "baseline_hr_min_ratio": 0.5,  # 기준선 유효 워치 HR 비율이 이보다 낮으면 IBI 심박 기준선 (11-16 P2 오후)
         "hr_3min_s": 180,  # 회복 3분 HR (1분 → 3분 심박 하강 = 최고점이 필요 없는 보조 지표, 11-11)
         "chain_max_gap_s": 900,  # 연속 세트: 앞 휴식 끝 ~ 다음 부하 시작이 이 안이면 앞 세트 기준선을 이어받음
+        # 부하 블록이 이 초 이상이면 그 세트의 휴식은 '작업 뒤'(휴식 요약 after_work, 11-20~ 긴 작업 세트 = 작업 20분 + 오르기).
+        # 학습 기간 셈·개인 기준선 학습에서 뺀다. 오르기 한 번(1분 40초~3분 20초)과 작업 20분 사이 값
+        "after_work_load_s": 600,
     },
     "ibi": {"min_ms": 300, "max_ms": 2000, "max_change": 0.20, "max_chunk_gap_s": 5, "min_pairs": 10},
     "quality": {
