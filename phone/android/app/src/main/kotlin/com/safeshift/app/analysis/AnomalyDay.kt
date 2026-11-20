@@ -62,11 +62,12 @@ object AnomalyDay {
         val rests = Recovery.restsFromSchedule(intervals)
         val sig = DaySignals.of(list, cfg.ibi)
         val fallback = Baseline.startBaselineFallback(priorDays, cfg.baseline)
+        val acc10 = accStdBins(list, cfg.accel.binS, cfg.accel.minSamples)   // 휴식 요약·상시 감시가 같이 씀
         var ev = Recovery.events(rows, rests, intervals, cfg.ibi, cfg.windows, birthYear, null, cfg.recovery, sig, cfg.accel,
-            fallback = fallback)
+            fallback = fallback, acc10 = acc10)
         val minutes = WindowFeatures.compute(list, cfg.ibi, cfg.accel, cfg.window, intervals, birthYear, shiftStart)
         val grades = minutes.associate { it.minute to it.grade }
-        val mon = Monitor.events(list, sig, birthYear, grades, intervals, cfg.accel, cfg.monitor)
+        val mon = Monitor.events(list, sig, birthYear, grades, intervals, cfg.accel, cfg.monitor, acc10)
         val alertDay = mon.isNotEmpty() || extraAlertDay
         val (learnedEv, learned) = Recovery.applyLearning(ev, learnedBefore, cfg.recovery, alertDay)
         ev = learnedEv

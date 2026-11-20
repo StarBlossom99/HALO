@@ -180,11 +180,15 @@ object Monitor {
         return null
     }
 
-    /** 하루 상시 감시 후보 (최소 안전선 + 맥박 신호 소실), 후보 시각 순. minuteGrades: 1분 요약의 활동 등급. */
+    /**
+     * 하루 상시 감시 후보 (최소 안전선 + 맥박 신호 소실), 후보 시각 순. minuteGrades: 1분 요약의 활동 등급.
+     * acc10: 이미 구한 10초 가속도 SD (Python monitor_events 의 sd10). 주지 않으면 여기서 구한다.
+     */
     fun events(rows: List<RawRow>, sig: DaySignals, birthYear: Int?, minuteGrades: Map<Long, Int>, intervals: List<Interval>,
-               accel: AccelSettings = AccelSettings(), st: MonitorSettings = MonitorSettings.from(accel)): List<MonitorEvent> {
+               accel: AccelSettings = AccelSettings(), st: MonitorSettings = MonitorSettings.from(accel),
+               acc10: Bins? = null): List<MonitorEvent> {
         if (rows.isEmpty()) return emptyList()
-        val sd10 = accStdBins(rows, accel.binS, accel.minSamples)
+        val sd10 = acc10 ?: accStdBins(rows, accel.binS, accel.minSamples)
         return (minSafetyLine(sig.hr, birthYear, minuteGrades, intervals, sd10, st) + pulseLoss(rows, sig, intervals, sd10, st))
             .sortedBy { it.firedAt }
     }

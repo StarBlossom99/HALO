@@ -208,6 +208,7 @@ object Recovery {
         accel: AccelSettings = AccelSettings(),
         baselineNote: String = "",
         fallback: Pair<Double, Double>? = null,
+        acc10: Bins? = null,   // 이미 구한 10초 가속도 SD (AnomalyDay 가 하루 한 번 구해 상시 감시와 같이 씀)
     ): List<RecoveryEvent> {
         val rows = rowsIn.list
         val sig = signals ?: DaySignals.of(rows, ibi)
@@ -218,7 +219,7 @@ object Recovery {
         val half = w.hr1minHalfwidthS
         val minScore = st.minScoreS ?: (w.hr1minS + half)
         val activeSd = accel.gradeEdges.second
-        val acc = accStdBins(rows, accel.binS, accel.minSamples)
+        val acc = acc10 ?: accStdBins(rows, accel.binS, accel.minSamples)
 
         val out = ArrayList<RecoveryEvent>()
         for ((idx, r) in rests.withIndex()) {
