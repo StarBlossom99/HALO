@@ -15,12 +15,36 @@ data class AnalyzerConfig(
     val window: WindowSettings = WindowSettings(),
     val recovery: RecoverySettings = RecoverySettings(),
     // 아래 둘은 앞 설정을 따라간다 (Python 드라이버: BaselineSettings(min_rests=max(learning_rests, 1)), MonitorSettings.from_config(accel)).
-    // copy() 는 기본값을 다시 계산하지 않으므로 recovery·accel 을 바꿀 때는 생성자로 새로 만든다 (PR #126 리뷰 2번)
+    // copy() 는 기본값을 다시 계산하지 않으므로 recovery·accel 을 바꿀 때는 of(…) 로 만든다 (PR #126 리뷰 2번·승인 리뷰 제안)
     val baseline: BaselineSettings = BaselineSettings(minRests = maxOf(recovery.learningRests, 1)),
     val monitor: MonitorSettings = MonitorSettings.from(accel),
     val poor: PoorSettings = PoorSettings(),
     val schedule: ScheduleSettings = ScheduleSettings(),
-)
+) {
+    companion object {
+        /**
+         * 설정을 바꿔 만들 때 쓰는 생성 함수. 넘긴 baseline·monitor 의 다른 값은 그대로 두고, 앞 설정을 따라가는 두 값
+         * (기준선 최소 휴식 수 = max(학습 기간, 1), 상시 감시 정지 기준 = 가속도 정지·가벼움 경계)은 늘 recovery·accel 로 다시 맞춘다.
+         * 예: `AnalyzerConfig.of(recovery = RecoverySettings(learningRests = 6))` → 기준선도 6번에서 생김.
+         */
+        fun of(
+            recovery: RecoverySettings = RecoverySettings(),
+            accel: AccelSettings = AccelSettings(),
+            baseline: BaselineSettings = BaselineSettings(),
+            monitor: MonitorSettings = MonitorSettings(),
+            ibi: IbiSettings = IbiSettings(),
+            windows: WindowsSettings = WindowsSettings(),
+            window: WindowSettings = WindowSettings(),
+            poor: PoorSettings = PoorSettings(),
+            schedule: ScheduleSettings = ScheduleSettings(),
+        ): AnalyzerConfig = AnalyzerConfig(
+            ibi, windows, accel, window, recovery,
+            baseline.copy(minRests = maxOf(recovery.learningRests, 1)),
+            monitor.copy(stillSd = MonitorSettings.from(accel).stillSd),
+            poor, schedule,
+        )
+    }
+}
 
 class DayResult(
     val date: String,

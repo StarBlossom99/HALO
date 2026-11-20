@@ -122,8 +122,7 @@ class AnalyzerRandomDaysTest {
         for (folder in list) {
             val fx = fixture(folder)
             val was = seeds.map { s ->
-                val base = AnalyzerConfig()
-                WorkerAnalyzer(fx.getInt("birth_year"), base.copy(baseline = base.baseline.copy(seed = s)))
+                WorkerAnalyzer(fx.getInt("birth_year"), AnalyzerConfig.of(baseline = BaselineSettings(seed = s)))
             }
             for (o in objs(fx.getJSONArray("chain"))) {
                 val rows = Fx.readCsv(File(folder, o.getString("file")))
