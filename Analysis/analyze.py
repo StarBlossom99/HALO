@@ -222,6 +222,8 @@ def main(argv=None) -> int:
                                    cfg.birth_years.get(pid) if pid else None, s.start.year)
             res = {"set_id": set_id, "participant": pid or who, "day": set_day if pid else (day or ""),
                    "set_no": int(set_no), "hrr60": hrr60, "rmssd_recovery_ratio": ratio, "load_hrr_pct": hrr_pct,
+                   # '작업 뒤' 세트(부하 블록 ≥ after_work_load_s, 긴 작업 세트·과부하 날): 현황판 D열 '작업 뒤', 같은 날 표준 부분 대비
+                   "after_work": bool(m["load_block_s"] >= float(cfg.windows.get("after_work_load_s", 600))),
                    "source": "; ".join(p.name for p in rec.paths),
                    # 현황판에 쓰는 세트: 참가자·일차가 정해졌거나, set_overrides 로 ID 를 직접 지정한 세트
                    "_mapped": bool(pid) and (day is not None or not set_id.startswith(f"{tag}_")), **m}
