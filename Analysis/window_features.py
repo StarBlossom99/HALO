@@ -25,17 +25,16 @@ import argparse
 import sys
 from collections import defaultdict
 from pathlib import Path
-from types import SimpleNamespace
 
 import pandas as pd
 
 from analyze import collect_csvs, split_by_day
 from anomaly.features import WindowSettings, window_features
 from anomaly.schedule import SEGMENTS, day_schedule, rest_times, segments_from_labels
-from resilience.config import DEFAULTS, SetOverride, apply_label_fixes, find_participant, load_config
+from resilience.config import SetOverride, apply_label_fixes, find_participant, load_config
 from resilience.loader import Recording, load_csv, merge_recordings
 from resilience.metrics import anchor_recovery
-from resilience.sets import find_blocks, find_sets
+from resilience.sets import SetWindow, find_blocks, find_sets, is_after_work
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -50,7 +49,14 @@ def excluded_overrides(overrides: list[SetOverride], pid: str | None, date: str)
     return [o for o in overrides if pid and o.pid == pid and o.date == date and o.exclude]
 
 
-def test_sets(cfg, rows: pd.DataFrame, pid: str | None, date: str) -> list[tuple[pd.Timestamp, pd.Timestamp, pd.Timestamp | None, str]]:
+def day_sets(cfg, rows: pd.DataFrame) -> list[SetWindow]:
+    """라벨 방식: 그날 계단 세트 목록 (세트 분석과 같은 find_blocks + find_sets). 하루에 한 번 구해 모드 구간·시험 세트·
+    작업 뒤 휴식에 같이 쓴다 (PR #123 리뷰 7번)."""
+    return find_sets(find_blocks(rows, cfg.quality.get("label_break_s", 60)), cfg.labels, cfg.windows)[0]
+
+
+def test_sets(cfg, rows: pd.DataFrame, pid: str | None, date: str,
+              sets: list[SetWindow] | None = None) -> list[tuple[pd.Timestamp, pd.Timestamp, pd.Timestamp | None, str]]:
     """라벨 방식: 그날 시험 세트 목록 (세트 시작, 세트 끝, 휴식 블록 시작 또는 None, 세트 ID 나 일차).
 
     시험 세트 = 현황판에도 쓰지 않는 일차(config excel.skip_days)의 세트다.
@@ -61,10 +67,8 @@ def test_sets(cfg, rows: pd.DataFrame, pid: str | None, date: str) -> list[tuple
     skip = set((cfg.excel or {}).get("skip_days") or [])
     if not skip:
         return []
-    win = {**DEFAULTS["windows"], **(cfg.windows or {})}
-    sets, _ = find_sets(find_blocks(rows, cfg.quality.get("label_break_s", 60)), cfg.labels, win)
-    shim = SimpleNamespace(windows=win)
-    anchored = [anchor_recovery(rows, sw, shim) for sw in sets]
+    sets = day_sets(cfg, rows) if sets is None else sets
+    anchored = [anchor_recovery(rows, sw, cfg) for sw in sets]
     day = cfg.day_for(pid, date)
     out = []
     for sw, an in zip(sets, anchored):
@@ -80,9 +84,18 @@ def test_sets(cfg, rows: pd.DataFrame, pid: str | None, date: str) -> list[tuple
     return out
 
 
-def test_set_rests(cfg, rows: pd.DataFrame, pid: str | None, date: str) -> dict[pd.Timestamp, str]:
+def test_set_rests(cfg, rows: pd.DataFrame, pid: str | None, date: str,
+                   sets: list[SetWindow] | None = None) -> dict[pd.Timestamp, str]:
     """시험 세트의 휴식 → 세트 ID 나 일차. 키는 휴식 블록 시작(= rests_from_labels 의 T). 규칙은 test_sets."""
-    return {rest: tag for _, _, rest, tag in test_sets(cfg, rows, pid, date) if rest is not None}
+    return {rest: tag for _, _, rest, tag in test_sets(cfg, rows, pid, date, sets) if rest is not None}
+
+
+def after_work_rests(cfg, rows: pd.DataFrame, sets: list[SetWindow] | None = None) -> set[pd.Timestamp]:
+    """라벨 방식: '작업 뒤' 휴식의 휴식 블록 시작(= rests_from_labels 의 T) 모음 (11-20~ 긴 작업 세트·과부하 날).
+    '작업 뒤' 기준은 resilience.sets.is_after_work 하나다(부하 ≥ windows.after_work_load_s, 이어진 부하 블록은 합친 길이).
+    세트 분석·현황판도 같은 함수를 쓴다. 1분 요약의 작업 분은 그대로 둔다 (작업 중 감시 학습에 쓰려고 모으는 데이터)."""
+    sets = day_sets(cfg, rows) if sets is None else sets
+    return {sw.rest.start for sw in sets if sw.rest is not None and is_after_work(sw, cfg.windows)}
 
 
 def mark_test_minutes(w: pd.DataFrame, spans, whole_day: bool) -> pd.Series:
@@ -140,13 +153,15 @@ def check_schedule_args(ap: argparse.ArgumentParser, args) -> None:
             ap.error(f"시간표 옵션: {e}")
 
 
-def day_intervals(cfg, args, date: str, rows: pd.DataFrame, pid: str | None = None):
+def day_intervals(cfg, args, date: str, rows: pd.DataFrame, pid: str | None = None,
+                  sets: list[SetWindow] | None = None):
     """하루 모드 구간. --shift-start 가 있으면 시간표, 없으면 라벨. (구간, 근무 끝까지 자른 줄, 1분 칸 기준 시각, 뺀 세트)
-    라벨 방식은 이 참가자·날짜의 set_overrides '제외' 세트를 뺀다 (PR #77 2·3차 리뷰). 시간표 방식의 뺀 세트는 빈 목록."""
+    라벨 방식은 이 참가자·날짜의 set_overrides '제외' 세트를 뺀다 (PR #77 2·3차 리뷰). 시간표 방식의 뺀 세트는 빈 목록.
+    sets: 라벨 방식에서 미리 구한 day_sets (주면 세트를 다시 찾지 않음)."""
     if not args.shift_start:
         excl = excluded_overrides(cfg.set_overrides, pid, date)
         intervals, gone = segments_from_labels(rows, cfg.labels, cfg.windows, cfg.quality.get("label_break_s", 60),
-                                               [o.at for o in excl])
+                                               [o.at for o in excl], sets=sets)
         print(f"  라벨로 모드 정함: 구간 {len(intervals)}개" + (f" (set_overrides 제외 세트 {len(gone)}개 뺌)" if gone else ""))
         for sw in gone:
             print(f"  [제외] {sw.start:%H:%M:%S}–{sw.end:%H:%M:%S} 세트 (config set_overrides) → 모드를 붙이지 않음")

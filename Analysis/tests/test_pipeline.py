@@ -331,6 +331,76 @@ def test_daily_set_after_main_days_gets_new_row_and_pilot_day_is_skipped(tmp_pat
     assert all(ws[f"E{r}"].value is None for r in range(5, 37))  # D0 세트는 어디에도 안 씀
 
 
+def _res(sid, after=False, base_from=""):
+    pid, day, _ = sid.split("_")
+    return {"set_id": sid, "participant": pid, "day": day, "date": "2026-11-20", "start_time": "15:30:00",
+            "load_peak_hr": 150, "recovery_1min_hr": 120, "baseline_rmssd": 40, "recovery_rmssd": 30,
+            "after_work": after, "baseline_from": base_from}
+
+
+def test_after_work_row_compares_with_same_day_standard_part(tmp_path):
+    # 11-20 긴 작업 세트: _2 = 15:30 표준 부분, _3 = 작업 20분 + 오르기 뒤('작업 뒤', 기준선은 _2 것)
+    from resilience.excel import write_sets
+    board = tmp_path / "board.xlsx"
+    shutil.copy(TEMPLATE, board)
+    res = [_res("P1_D6_1"), _res("P1_D6_2"), _res("P1_D6_3", True, "P1_D6_2")]
+    assert write_sets(board, res, "세트기록", 4, 5, tmp_path / "bk") == ["P1_D6_1", "P1_D6_2", "P1_D6_3"]
+    ws = load_workbook(board)["세트기록"]
+    assert [ws.cell(r, 4).value for r in (37, 38, 39)] == ["매일", "매일", "작업 뒤"]
+    assert ws["Z39"].value == '=IF(X38="","",X38)' and ws["AA39"].value == '=IF(Y38="","",Y38)'
+    assert ws["AF39"].value is None
+    assert ws["AB39"].value == '=IF(OR(X39="",Z39="",Z39=0),"",X39/Z39-1)'  # 변화율·유효·조치 수식은 그대로
+    assert ws["AE39"].value.startswith("=IF(E39") and ws["AG39"].value.startswith("=IF(E39")
+    assert ws["Z38"].value.startswith("=IFERROR(INDEX($X$5:$X$36,MATCH(B38")  # 표준 행은 D1_1 대비 그대로
+    d_rule = next(dv for dv in ws.data_validations.dataValidation if "D5" in str(dv.sqref))
+    assert "작업 뒤" in d_rule.formula1
+
+    # 다음 날 행은 '작업 뒤' 행이 아니라 표준 행 수식을 본뜬다
+    write_sets(board, [_res("P1_D7_1")], "세트기록", 4, 5, tmp_path / "bk")
+    ws = load_workbook(board)["세트기록"]
+    assert ws.cell(40, 4).value == "매일"
+    assert ws["Z40"].value.startswith("=IFERROR(INDEX($X$5:$X$36,MATCH(B40")
+    assert ws["AF40"].value.startswith("=IF(AE40")
+
+    # 다시 돌려 '작업 뒤'가 아니게 되면 원래 수식으로 돌아감, 표준 부분이 없으면 Z·AA 빈칸
+    write_sets(board, [_res("P1_D6_3"), _res("P1_D7_2", True, "")], "세트기록", 4, 5, tmp_path / "bk")
+    ws = load_workbook(board)["세트기록"]
+    assert ws.cell(39, 4).value == "매일" and ws["AF39"].value.startswith("=IF(AE39")
+    assert ws["Z39"].value.startswith("=IFERROR(INDEX($X$5:$X$36,MATCH(B39")
+    assert ws.cell(41, 4).value == "작업 뒤" and ws["Z41"].value is None and ws["AF41"].value is None
+
+
+def test_analyze_marks_long_load_set_as_after_work(tmp_path):
+    # 연속 세트(기준선 이어받음)의 부하가 after_work_load_s 이상이면 현황판 '작업 뒤' + 표준 부분 대비.
+    # 합성 CSV 는 두 세트 부하가 모두 150초라, 기준 100초(둘 다 '작업 뒤')와 200초(둘 다 아님)를 각각 본다
+    csv = make_csv(tmp_path / "d6.csv", day="2026-11-20", starts=("15:30:00", "15:42:00"), no_baseline=(1,))
+    cfg_path = write_config(tmp_path, days='  "2026-11-20": D6\n', extra="windows:\n  after_work_load_s: 100\n")
+    assert analyze.main([str(csv), "--config", str(cfg_path), "--no-plots"]) == 0
+    ws = load_workbook(tmp_path / "board.xlsx")["세트기록"]
+    assert [ws.cell(r, 1).value for r in (37, 38)] == ["P2_D6_1", "P2_D6_2"]
+    assert ws.cell(38, 4).value == "작업 뒤" and ws["Z38"].value == '=IF(X37="","",X37)'  # 이어받은 기준선의 세트
+    assert ws.cell(37, 4).value == "작업 뒤" and ws["Z37"].value is None  # 자기 기준선 → 비교할 표준 부분 없음
+
+    cfg_path = write_config(tmp_path, days='  "2026-11-20": D6\n', extra="windows:\n  after_work_load_s: 200\n")
+    assert analyze.main([str(csv), "--config", str(cfg_path), "--no-plots"]) == 0
+    ws = load_workbook(tmp_path / "board.xlsx")["세트기록"]
+    assert [ws.cell(r, 4).value for r in (37, 38)] == ["매일", "매일"]
+
+
+def test_long_work_set_split_load_is_merged_into_one_after_work_set(tmp_path, capsys):
+    # 15:30 긴 작업 세트(표준 부분 → 22분 부하), 작업 중 라벨이 90초 끊김 → 세트 2개, 둘째가 '작업 뒤' (PR #123 리뷰 3번)
+    csv = make_csv(tmp_path / "d6.csv", day="2026-11-20", starts=("15:30:00", "15:42:00"), no_baseline=(1,),
+                   load_s={1: 1320}, label_gap={1: 90})
+    cfg_path = write_config(tmp_path, days='  "2026-11-20": D6\n')
+    assert analyze.main([str(csv), "--config", str(cfg_path), "--no-plots"]) == 0
+    assert "이어 붙임" in capsys.readouterr().out
+    ws = load_workbook(tmp_path / "board.xlsx")["세트기록"]
+    assert ws.max_row == 38 and [ws.cell(r, 1).value for r in (37, 38)] == ["P2_D6_1", "P2_D6_2"]
+    assert [ws.cell(r, 4).value for r in (37, 38)] == ["매일", "작업 뒤"]
+    assert ws["Z38"].value == '=IF(X37="","",X37)' and ws["AF38"].value is None
+    assert ws["P38"].value == ws["P37"].value   # 기준선은 표준 부분 것을 이어받음
+
+
 # ---------- 11-06 사전 테스트 CSV (data/ 는 git 제외라 없으면 건너뜀) ----------
 
 @pytest.mark.skipif(not TEST_CSV.exists(), reason="data/test CSV 없음")

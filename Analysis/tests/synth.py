@@ -9,6 +9,8 @@
 연속 세트(no_baseline 에 넣은 세트 번호, 0부터)는 기준선 없이 t0 에 바로 부하를 시작한다.
 ppg=True 면 25Hz 원시 PPG(status 0)를 같은 심박으로 넣는다 (박동마다 한 번 내려가는 파형, 신호 품질 지도 시험용).
 memos 로 세트별 메모 문구를 바꿀 수 있다 (철자 오류 확인용).
+load_s 로 세트별 부하 길이(초)를 바꾼다 (긴 작업 세트의 작업 20분 + 오르기 시험용). label_gap 은 세트별로 부하 한가운데
+라벨을 그 초만큼 비운다 (버튼을 껐다 다시 켜 부하 블록이 둘로 나뉘는 경우, PR #123 리뷰 3번).
 """
 from __future__ import annotations
 
@@ -37,7 +39,8 @@ def hr_at(phase: str, t: float) -> float:
 
 def make_csv(path: Path, day: str = "2026-11-10", starts: tuple[str, ...] = ("09:00:00", "16:00:00"),
              device: str = "Galaxy Watch8 (TEST) (abcd1234)", no_baseline: tuple[int, ...] = (),
-             memos: dict[int, str] | None = None, load_label: str = "기타", ppg: bool = False) -> Path:
+             memos: dict[int, str] | None = None, load_label: str = "기타", ppg: bool = False,
+             load_s: dict[int, int] | None = None, label_gap: dict[int, float] | None = None) -> Path:
     rows: list[dict] = []
 
     def add(t: datetime, **vals):
@@ -49,7 +52,12 @@ def make_csv(path: Path, day: str = "2026-11-10", starts: tuple[str, ...] = ("09
 
     for k, st in enumerate(starts):
         t0 = datetime.fromisoformat(f"{day}T{st}")
-        phases = [("base", "안정 앉음", BASE_S, 20.0), ("load", load_label, LOAD_S, 15.0), ("rest", "휴식", REST_S, 10.0)]
+        ld = (load_s or {}).get(k, LOAD_S)
+        phases = [("base", "안정 앉음", BASE_S, 20.0), ("load", load_label, ld, 15.0), ("rest", "휴식", REST_S, 10.0)]
+        gap = (label_gap or {}).get(k, 0.0)
+
+        def lab(phase: str, label: str, sec: float) -> str:   # 부하 한가운데 label_gap 초는 라벨을 비움
+            return "" if phase == "load" and gap and ld / 2 <= sec < ld / 2 + gap else label
         if k in no_baseline:
             phases = phases[1:]
         add(t0, **{"battery[%]": str(90 - 10 * k), "label_block": phases[0][1], "label_posture": "sitting"})
@@ -61,7 +69,8 @@ def make_csv(path: Path, day: str = "2026-11-10", starts: tuple[str, ...] = ("09
             for i in range(int(dur * 5)):
                 tt = p0 + timedelta(seconds=i / 5)
                 z = 4000 + amp * math.sin(i * 1.3)
-                vals = {"acc_x[raw]": "10", "acc_y[raw]": "20", "acc_z[raw]": f"{z:.0f}", "label_block": label, "label_posture": "sitting"}
+                vals = {"acc_x[raw]": "10", "acc_y[raw]": "20", "acc_z[raw]": f"{z:.0f}", "label_block": lab(phase, label, i / 5),
+                        "label_posture": "sitting"}
                 if phase == "load" and i == 0 and (memos or {}).get(k, "중량계단"):
                     vals["memo"] = (memos or {}).get(k, "중량계단")
                 add(tt, **vals)
@@ -72,11 +81,11 @@ def make_csv(path: Path, day: str = "2026-11-10", starts: tuple[str, ...] = ("09
                     phi += 2 * math.pi * hr_at(phase, s) / 60 / 25
                     x = 50000 - 3000 * math.sin(phi) - 1000 * math.sin(2 * phi + 0.8)
                     add(p0 + timedelta(seconds=s, milliseconds=7),
-                        **{"ppg_green[raw]": f"{x:.0f}", "ppg_green_status[code]": "0", "label_block": label})
+                        **{"ppg_green[raw]": f"{x:.0f}", "ppg_green_status[code]": "0", "label_block": lab(phase, label, s)})
             # HR 1Hz
             for s in range(dur):
                 add(p0 + timedelta(seconds=s, milliseconds=500),
-                    **{"hr_device[bpm]": f"{hr_at(phase, s):.0f}", "hr_device_status[code]": "1", "label_block": label})
+                    **{"hr_device[bpm]": f"{hr_at(phase, s):.0f}", "hr_device_status[code]": "1", "label_block": lab(phase, label, s)})
             # IBI: 박동을 이어 붙이고 8초마다 한 줄. 줄 시각 = 묶음 시작(삼성 SDK 는 묶음을 첫 데이터 포인트에 담음,
             # resilience/ibi.extract_beats 가 줄 시각부터 앞으로 놓는다. 11-19 까지는 묶음 끝 시각에 썼음)
             bt, sign, chunk, n, chunk_start = 0.0, 1, [], 0, 0.0
@@ -92,7 +101,8 @@ def make_csv(path: Path, day: str = "2026-11-10", starts: tuple[str, ...] = ("09
                 if sum(x for x, _ in chunk) >= 8000 or bt >= dur:
                     tt = p0 + timedelta(seconds=chunk_start)
                     add(tt, **{"ibi_list[ms]": ";".join(f"{x:.0f}" for x, _ in chunk),
-                               "ibi_status_list[code]": ";".join(str(s) for _, s in chunk), "label_block": label})
+                               "ibi_status_list[code]": ";".join(str(s) for _, s in chunk),
+                               "label_block": lab(phase, label, chunk_start)})
                     chunk = []
             off += dur
         # 회복 5분 안(휴식 시작 +270초)에 배터리 값이 한 번 바뀜 → 배터리 종료 값
