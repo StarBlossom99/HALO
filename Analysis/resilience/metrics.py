@@ -23,6 +23,20 @@ def _between(df: pd.DataFrame, a, b, col: str = "t") -> pd.DataFrame:
     return df[(df[col] >= a) & (df[col] < b)]
 
 
+def beats_in(beats: pd.DataFrame, a, b, label: str) -> pd.DataFrame:
+    """블록 창 [a, b) 의 박동: 창 안에 놓였고, 그 블록 라벨이거나 창 시작 전에 시작한 묶음에서 넘어온 박동.
+
+    IBI 묶음은 줄 시각부터 앞으로 놓여(ibi.extract_beats) 블록 마지막 줄의 묶음이 다음 블록 시간대로 최대 약 8초 넘어간다.
+    라벨만 보면 그 박동은 어느 블록에도 안 들어가고(PR #121 추가 리뷰 2번), 시각만 보면 블록 창 끝(다음 블록 시작)까지의
+    라벨을 끈 시간 박동까지 들어온다. 그래서 넘어온 박동(chunk_t < a)은 실제로 뛴 시간대의 블록에 넣고, 창 안에서 시작한
+    다른 라벨(라벨을 끈 빈칸 등) 묶음은 뺀다. 블록을 넘어 RMSSD 쌍이 생기지는 않는다: apply_filters 가 라벨이 바뀐 묶음에서
+    연속 구간(seg)을 끊고 rmssd 는 같은 seg 안 이웃만 쓴다."""
+    w = _between(beats, a, b)
+    if "chunk_t" not in w:
+        return w[w["label"] == label]
+    return w[(w["label"] == label) | (w["chunk_t"] < a)]
+
+
 def hr_series(rows: pd.DataFrame) -> pd.DataFrame:
     hr = rows[rows["hr_device"].notna()][["t", "hr_device", "hr_device_status", "label_block"]].copy()
     hr["usable"] = (hr["hr_device_status"] == 1) & (hr["hr_device"] > 0)
@@ -72,8 +86,7 @@ def segment_summary(rows: pd.DataFrame, beats: pd.DataFrame, blocks: list[Block]
     out = []
 
     def summarize(label, part, a, b):
-        bb = _between(beats, a, b)
-        bb = bb[bb["label"] == label]
+        bb = beats_in(beats, a, b, label)   # 앞 블록에서 넘어온 박동은 넣고, 라벨을 끈 시간 박동은 뺌 (PR #121 추가 리뷰 2번)
         r = ratios(bb)
         rm, npairs = rmssd(bb, cfg.ibi["min_pairs"])
         accw = acc[(acc.index >= a) & (acc.index < b)]
@@ -376,8 +389,9 @@ def set_metrics(rows: pd.DataFrame, beats: pd.DataFrame, s: SetWindow, cfg) -> d
     if s.baseline_win:
         a, b = s.baseline_win
         hw = _between(hr, a, b)
-        bb = _between(beats, a, b)
-        bb = bb[bb["label"] == s.baseline.label]
+        # 기준선 박동도 구간 요약과 같은 규칙 (beats_in, PR #121 추가 리뷰 2번): 창 앞쪽에 앞 블록 마지막 묶음에서 넘어온
+        # 박동(기준선 버튼 뒤에 뛴 박동)은 넣고, 창 끝(부하 시작) 뒤 박동은 시각으로 빠진다
+        bb = beats_in(beats, a, b, s.baseline.label)
         m["baseline_rmssd"], m["baseline_rmssd_pairs"] = rmssd(bb, cfg.ibi["min_pairs"])
         m["baseline_ibi_ratio_valid"] = ratios(bb)["ratio_valid"]
         # IBI 심박 기준선 (11-12): RMSSD 와 같은 유효 박동(±20% 통과)으로 구한 평균 심박 = 60000 / 평균 IBI.

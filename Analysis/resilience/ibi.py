@@ -35,9 +35,15 @@ def extract_beats(rows: pd.DataFrame) -> pd.DataFrame:
         if len(vals) != len(sts):
             print(f"  [경고] {t}: ibi_list({len(vals)})와 ibi_status_list({len(sts)}) 개수 다름 → 앞 {n}개만 사용")
         vals, sts = vals[:n], sts[:n]
-        span = np.nansum(vals)
-        # 줄 시각 = 묶음 시작. 박동 i 는 그때부터 IBI 0~i 를 더한 시각 (값이 없는 IBI 는 0 으로 셈)
-        upto = np.cumsum(np.nan_to_num(vals)) if n else np.array([])
+        # 줄 시각 = 묶음 시작. 박동 i 는 그때부터 IBI 0~i 를 더한 시각.
+        # 값이 없는 IBI(숫자가 아님)는 시각을 셀 때만 그 묶음 나머지 IBI 의 중앙값으로 채운다. 0 으로 세면 뒤 박동이
+        # 그 박동 길이만큼 앞당겨지고 묶음 길이도 짧아져 다음 묶음과의 공백이 커진다 (PR #121 추가 리뷰 1번).
+        # 값(ibi)은 NaN 그대로라 필터에서 무효다. 11-12~11-20 계단 데이터 124,183박에는 값 없는 IBI 가 0개였다
+        pos = vals.copy()
+        if n and np.isnan(pos).any():
+            pos[np.isnan(pos)] = np.nanmedian(pos) if (~np.isnan(pos)).any() else 0.0
+        span = float(np.sum(pos)) if n else 0.0
+        upto = np.cumsum(pos) if n else np.array([])
         for i in range(n):
             recs.append(
                 {
