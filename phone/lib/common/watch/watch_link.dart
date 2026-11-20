@@ -462,6 +462,11 @@ class WatchLink {
     );
   }
 
+  /// [userId] 작업자 계정의 출생연도를 네이티브 분석기에 남긴다(13단계). 서버에 값이 없으면 [birthYear]가 null이다.
+  Future<void> setBirthYear({required int userId, required int? birthYear}) async {
+    await _channel.invokeMethod<void>('setBirthYear', {'userId': userId, 'birthYear': birthYear});
+  }
+
   /// 블루투스로 직접 연결된 워치. 없으면 null이다.
   Future<ConnectedWatch?> connectedWatch() async {
     final result = await _channel.invokeMapMethod<String, Object?>('connectedWatch');

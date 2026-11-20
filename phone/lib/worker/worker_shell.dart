@@ -37,6 +37,8 @@ class _WorkerShellState extends State<WorkerShell> {
     // 근무 단계와 열린 사유를 주기적으로 읽는다. 판정은 네이티브 상태 엔진이 화면과 상관없이 한다(6단계).
     WorkController.instance.start();
     WorkController.instance.addListener(_onWorkState);
+    // 13단계 분석기의 최소 안전선(180 − 나이)용 출생연도를 네이티브에 남긴다. 실패해도 화면은 그대로 뜬다.
+    AccountSetup.instance.syncBirthYear();
   }
 
   /// SOS 위치 권한을 한 번 묻는다. 네이티브가 없는 위젯 테스트에서는 건너뛴다.

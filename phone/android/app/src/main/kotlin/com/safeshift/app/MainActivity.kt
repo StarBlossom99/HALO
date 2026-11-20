@@ -125,6 +125,15 @@ class MainActivity : FlutterActivity() {
                             runOnUiThread { result.success(null) }
                         }
                     }
+                    // 13단계: 작업자 계정의 출생연도를 분석기용으로 네이티브에 남긴다(/api/me를 받았을 때). 없으면 birthYear가 null.
+                    "setBirthYear" -> {
+                        val userId = call.argument<Number>("userId")?.toLong()
+                        val birthYear = call.argument<Number>("birthYear")?.toInt()
+                        background.execute {
+                            if (userId != null) WorkerSession.setBirthYear(applicationContext, userId, birthYear)
+                            runOnUiThread { result.success(null) }
+                        }
+                    }
                     // 직접 연결된 워치. {nodeId, name} 또는 null을 돌려준다.
                     "connectedWatch" -> WatchLink.connectedWatch(applicationContext) { result.success(it) }
                     // 배터리 최적화 제외 요청.
