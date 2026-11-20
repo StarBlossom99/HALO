@@ -141,6 +141,10 @@ class WorkerAnalyzer(val birthYear: Int?, val cfg: AnalyzerConfig = AnalyzerConf
     var baselineDay: Int? = null
         private set
 
+    /** [restore] 에서 저장한 기준선을 다시 학습하지 못했는지(기록이 빠짐). 다음 근무 종료 때 다시 학습한다. */
+    var baselineLost: Boolean = false
+        private set
+
     fun runDay(rows: List<RawRow>, shiftStart: Long, shiftEnd: Long?, workMin: Int, restMin: Int, extraAlertDay: Boolean = false): DayResult =
         preview(rows, shiftStart, shiftEnd, workMin, restMin, extraAlertDay).also { commit(it) }
 
@@ -191,15 +195,21 @@ class WorkerAnalyzer(val birthYear: Int?, val cfg: AnalyzerConfig = AnalyzerConf
          * 내부 DB 에 남긴 확정 근무일 [days](근무 시작 순, 휴식은 휴식 번호 순, 1분 요약은 시각 순)로 분석기를 되살린다.
          * [commit] 을 날마다 다시 하는 것과 같은 순서로 쌓되, 기준선은 [baselineDayIndex] 번째 날에서 한 번만 학습한다.
          * 학습은 같은 입력이면 같은 결과(IF 시드 고정)라 트리를 저장하지 않아도 같은 기준선이 나온다.
+         * 저장한 기록이 빠져 다시 학습하지 못하면 기준선 없이 되살린다(예외로 멈추면 상시 감시까지 멈추므로, PR #132 리뷰 1).
+         * 그때는 [baselineLost] 가 참이다.
          */
         fun restore(birthYear: Int?, cfg: AnalyzerConfig, days: List<SavedDay>, baselineDayIndex: Int?): WorkerAnalyzer {
             val wa = WorkerAnalyzer(birthYear, cfg)
             for ((i, d) in days.withIndex()) {
                 wa.add(d.record.date, d.record.info, d.events, d.minutes, d.record.alertDay, d.record.learnedAfter)
                 if (i == baselineDayIndex) {
-                    wa.baseline = Baseline.learn(wa.history, wa.workDays, wa.minutes, wa.alertDays, cfg.baseline)
-                        ?: error("${d.record.date} 기준선을 다시 학습하지 못함 (저장한 기록이 빠짐)")
-                    wa.baselineDay = i
+                    val bl = Baseline.learn(wa.history, wa.workDays, wa.minutes, wa.alertDays, cfg.baseline)
+                    if (bl == null) {
+                        wa.baselineLost = true
+                    } else {
+                        wa.baseline = bl
+                        wa.baselineDay = i
+                    }
                 }
             }
             return wa

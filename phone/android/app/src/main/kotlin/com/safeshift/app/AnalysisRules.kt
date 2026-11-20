@@ -117,6 +117,22 @@ object AnalysisRules {
         return AlertPlan(stale, fresh.firstOrNull())
     }
 
+    /**
+     * 상태 엔진이 [item]을 [reason]으로 막았을 때 버리지 않고 다음 주기에 다시 올릴지(PR #132 리뷰 3). 상시 감시 사건(최소 안전선·맥박
+     * 신호 소실)은 잠깐 막힌 경우(다른 알림이 취소를 기다림, 취소 직후 3분)에 다시 올린다. 작업자가 오알림을 취소한 직후 생긴 실제 사건이
+     * 관리자에게 끝내 가지 않는 일을 막으려는 것이다. 생긴 지 [STALE_MS]가 지나면 '지남'이 된다. 회복 판정 후보는 휴식마다 다시 나오므로 버린다.
+     */
+    fun retriesAfterBlock(item: AlertItem, reason: String): Boolean = item is AlertItem.Watch && CancelRules.isTemporaryBlock(reason)
+
+    /**
+     * 착용 안내(측정 불량 2번째 보류)가 생긴 시각: 그 휴식의 휴식 창 끝(T + 7분, [restTimes]: 휴식 번호 → T)과 판정 시각 중 늦은 쪽.
+     * 회복 판정 후보와 같은 기준이다. 휴식을 모르면 판정 시각(PR #132 리뷰 2).
+     */
+    fun poorGuideAt(e: com.safeshift.app.analysis.PoorEvent, restTimes: Map<Int, Long>): Long {
+        val t = e.restNo?.let { restTimes[it] } ?: return e.at
+        return maxOf(e.at, t + DayPlan.WINDOW_AFTER_MIN * 60_000L)
+    }
+
     /** 휴식 요약 `alerted`: 올린 알림을 작업자가 취소했으면 '취소', 아니면 '알림'. 올리지 못했으면(막힘·지남) '없음'. */
     fun alertedOf(result: String?, state: CancelRules.State?): String = when {
         result != RESULT_RAISED -> Verdict.ALERT_NONE

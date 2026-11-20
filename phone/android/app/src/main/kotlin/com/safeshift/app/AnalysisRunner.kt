@@ -7,6 +7,7 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
 import com.safeshift.app.analysis.AnalysisRecords
+import com.safeshift.app.analysis.AnalyzerConfig
 import com.safeshift.app.analysis.DayResult
 import com.safeshift.app.analysis.LiveMonitor
 import com.safeshift.app.analysis.MeasurementPoor
@@ -65,6 +66,13 @@ object AnalysisRunner {
 
     // 상태 엔진에 올린 알림의 결과를 기다리는 중인지. 결과가 오기 전에는 다음 것을 올리지 않는다.
     private var raising = false
+
+    // 지난 근무(시작 epoch ms)마다 확정에 실패한 횟수. [MAX_COMMIT_FAILURES]번이면 FAILED로 두고 넘어간다(PR #132 리뷰 1).
+    private val commitFailures = HashMap<Long, Int>()
+    private const val MAX_COMMIT_FAILURES = 3
+
+    // 점심 설정이 분석기와 다르다고 이미 남긴 근무(시작 epoch ms). 매분 남기지 않는다.
+    private val lunchWarned = HashSet<Long>()
 
     // 배터리 비교(7단계): 이 스레드가 판단에 쓴 CPU 시간 합계와, 마지막으로 기록에 적은 때(15분마다).
     private const val POWER_LOG_MS = 15 * 60_000L
@@ -173,7 +181,8 @@ object AnalysisRunner {
             return
         }
         val birthYear = WorkerSession.birthYearOf(appContext, userId)
-        val analyzer = loaded?.takeIf { it.userId == userId && it.birthYear == birthYear }?.analyzer ?: load(userId, birthYear)
+        // 되살리기가 실패해도 진행 중인 근무의 상시 감시·알림은 돌아야 하므로 분석기 없이 이어 간다(PR #132 리뷰 1).
+        val analyzer = loaded?.takeIf { it.userId == userId && it.birthYear == birthYear }?.analyzer ?: guardedPart("load") { load(userId, birthYear) }
         val now = System.currentTimeMillis()
 
         // 지금 진행 중인 이 계정의 근무. 시간표는 계정을 가리지 않으므로 마지막 근무 시작과 맞는지 본다.
@@ -183,40 +192,92 @@ object AnalysisRunner {
         if (active != null) {
             val p = active.params
             val record = WorkdayRecord.started(WallClock.fromEpoch(active.startMs), p.workMinutes, p.breakMinutes,
-                analyzer.learned, AnalysisRecords.baselineVersion(analyzer.baseline))
-            if (p.lunchStartMinutes != LUNCH_START_MIN || p.lunchMinutes != LUNCH_MIN) {
+                analyzer?.learned ?: 0, AnalysisRecords.baselineVersion(analyzer?.baseline))
+            if ((p.lunchStartMinutes != LUNCH_START_MIN || p.lunchMinutes != LUNCH_MIN) && lunchWarned.add(active.startMs)) {
                 Log.w(TAG, "lunch ${p.lunchStartMinutes}+${p.lunchMinutes} differs from analyzer $LUNCH_START_MIN+$LUNCH_MIN")
+                VitalsLog.write(appContext, "analysis lunch ${p.lunchStartMinutes}+${p.lunchMinutes} differs from analyzer $LUNCH_START_MIN+$LUNCH_MIN")
             }
             AnalysisStore.startDay(appContext, userId, record, active.startMs, now)
         }
 
         val events = StatusStore.recentWorkEvents(appContext, userId, WORK_EVENT_LOOKBACK)
-        // 분석기 이력은 근무 순서대로 쌓아야 하므로 앞 근무가 확정을 기다리면 뒤 근무는 다음 주기로 미룬다.
-        for (open in AnalysisStore.openDays(appContext, userId)) {
+        val openDays = AnalysisStore.openDays(appContext, userId)
+        var activeDay: AnalysisStore.OpenDay? = null
+        // 지난 근무 확정. 분석기 이력은 근무 순서대로 쌓아야 하므로 앞 근무가 확정을 기다리거나 실패하면 뒤 근무는 다음 주기로 미룬다.
+        // 진행 중인 근무는 여기서 다루지 않고 아래에서 따로 처리한다(지난 근무가 실패해도 지금 근무의 감시는 돈다).
+        for (open in openDays) {
             val isActive = active?.startMs == open.startEpoch
-            when (val ending = AnalysisRules.ending(open.startEpoch, events, isActive, now)) {
-                AnalysisRules.Ending.Ongoing -> if (isActive) {
-                    previewIfDue(userId, analyzer, open, now)
-                    monitorNow(userId, analyzer, open, now)
-                    rewearNow(userId, analyzer, open, now)
-                    alertIfDue(userId, open, now)
-                }
-                AnalysisRules.Ending.Rejected -> {
+            val ending = AnalysisRules.ending(open.startEpoch, events, isActive, now)
+            if (ending == AnalysisRules.Ending.Ongoing) {
+                if (isActive) activeDay = open
+                continue
+            }
+            if (analyzer == null) break
+            if (!finishPastDay(userId, analyzer, open, ending, now)) break
+        }
+        val today = activeDay ?: return
+        guardedPart("active shift") { workOnActive(userId, analyzer, today, birthYear, now) }
+    }
+
+    /**
+     * 지난 근무 [open]을 [ending]에 따라 버리거나 확정한다. 다음 근무로 넘어가도 되면 true, 이 근무가 아직 기다리거나 실패했으면 false.
+     * 확정에 [MAX_COMMIT_FAILURES]번 실패하면 `FAILED`로 두고 넘어간다(그 근무는 학습에 들어가지 않음).
+     */
+    private fun finishPastDay(userId: Long, analyzer: WorkerAnalyzer, open: AnalysisStore.OpenDay, ending: AnalysisRules.Ending, now: Long): Boolean {
+        when (ending) {
+            AnalysisRules.Ending.Ongoing -> return false
+            AnalysisRules.Ending.Rejected -> {
+                AnalysisStore.discardDay(appContext, userId, open.record.shiftStart)
+                previewed.remove(open.startEpoch)
+                VitalsLog.write(appContext, "analysis discarded rejected shift ${WallClock.iso(open.record.shiftStart)}")
+                return true
+            }
+            is AnalysisRules.Ending.Ended -> {
+                if (ending.endEpoch <= open.startEpoch) {
                     AnalysisStore.discardDay(appContext, userId, open.record.shiftStart)
                     previewed.remove(open.startEpoch)
-                    VitalsLog.write(appContext, "analysis discarded rejected shift ${WallClock.iso(open.record.shiftStart)}")
+                    return true
                 }
-                is AnalysisRules.Ending.Ended -> {
-                    if (ending.endEpoch <= open.startEpoch) {
-                        AnalysisStore.discardDay(appContext, userId, open.record.shiftStart)
-                        previewed.remove(open.startEpoch)
-                        continue
-                    }
-                    if (now < ending.endEpoch + AnalysisRules.DATA_DELAY_MS) break
-                    commit(userId, analyzer, open, ending.endEpoch, now)
+                if (now < ending.endEpoch + AnalysisRules.DATA_DELAY_MS) return false
+                val ok = guardedPart("commit") { commit(userId, analyzer, open, ending.endEpoch, now); true } == true
+                if (ok) {
+                    commitFailures.remove(open.startEpoch)
+                    return true
                 }
+                val n = (commitFailures[open.startEpoch] ?: 0) + 1
+                commitFailures[open.startEpoch] = n
+                if (n < MAX_COMMIT_FAILURES) return false
+                AnalysisStore.markFailed(appContext, userId, open.record.shiftStart, now)
+                commitFailures.remove(open.startEpoch)
+                previewed.remove(open.startEpoch)
+                VitalsLog.write(appContext, "analysis gave up committing ${WallClock.iso(open.record.shiftStart)} after $n failures (FAILED)")
+                return true
             }
         }
+    }
+
+    /** 진행 중인 근무: 휴식 뒤 다시 분석(분석기가 있을 때), 1분 상시 감시·다시 착용 확인, SOS 표시, 알림. */
+    private fun workOnActive(userId: Long, analyzer: WorkerAnalyzer?, open: AnalysisStore.OpenDay, birthYear: Int?, now: Long) {
+        if (sosDuring(userId, open.startEpoch, now)) AnalysisStore.markSosDay(appContext, userId, open.record.shiftStart, now)
+        if (analyzer != null) guardedPart("preview") { previewIfDue(userId, analyzer, open, now) }
+        val cfg = analyzer?.cfg ?: AnalyzerConfig()
+        val rows = guardedPart("monitor") { monitorNow(userId, open, birthYear, cfg, now) }
+        if (rows != null) guardedPart("rewear") { rewearNow(userId, open, rows, cfg, now) }
+        alertIfDue(userId, open, now)
+    }
+
+    /** 실패해도 다른 일을 막지 않게 [block]을 감싼다. 실패하면 기록하고 null. 메모리 부족이면 메모리의 분석기를 버린다. */
+    private inline fun <T> guardedPart(name: String, block: () -> T): T? = try {
+        block()
+    } catch (e: OutOfMemoryError) {
+        loaded = null
+        Log.e(TAG, "analysis $name out of memory", e)
+        VitalsLog.write(appContext, "analysis $name skipped: out of memory")
+        null
+    } catch (e: Exception) {
+        Log.w(TAG, "analysis $name failed", e)
+        VitalsLog.write(appContext, "analysis $name failed: ${e.javaClass.simpleName}: ${e.message}")
+        null
     }
 
     private fun load(userId: Long, birthYear: Int?): WorkerAnalyzer {
@@ -240,29 +301,34 @@ object AnalysisRunner {
         if (!forcePreview && (due == 0 || previewed[open.startEpoch] == due)) return
         forcePreview = false
         val end = minOf(now, open.startEpoch + AnalysisRules.MAX_SHIFT_MS)
-        val sos = sosDuring(userId, open.startEpoch, end)
+        val sos = rec.extraAlertDay || sosDuring(userId, open.startEpoch, end)
         val r = analyze("preview", analyzer, open, end, sos)
         val record = WorkdayRecord.of(r, rec.shiftStart, null, rec.workMin, rec.restMin, sos,
             analyzer.learned, AnalysisRecords.baselineVersion(analyzer.baseline))
         AnalysisStore.saveOpenDay(appContext, userId, record, open.startEpoch, r.events, now)
         setProgress(userId, analyzer, r.learnedAfter)
         recordMonitor(userId, rec.shiftStart, r.monitor, "preview", now)
-        recordPoor(userId, rec.shiftStart, LiveMonitor.poorToRecord(r.poor, ongoing = true), "preview", active = true, now = now)
+        recordPoor(userId, rec.shiftStart, LiveMonitor.poorToRecord(r.poor, ongoing = true), "preview", active = true, now = now,
+            rests = r.events.associate { it.restNo to it.restTime })
         previewed[open.startEpoch] = due
     }
 
-    /** 근무 중 1분마다: 최근 15분(근무 시작 기준 1분 경계부터)으로 상시 감시 사건을 찾아 기록에 합친다. */
-    private fun monitorNow(userId: Long, analyzer: WorkerAnalyzer, open: AnalysisStore.OpenDay, now: Long) {
+    /**
+     * 근무 중 1분마다: 최근 15분(근무 시작 기준 1분 경계부터)으로 상시 감시 사건을 찾아 기록에 합친다. 읽은 원시 줄을 돌려준다
+     * (다시 착용 확인이 같은 구간을 쓴다). 근무 시작 직후라 볼 구간이 없으면 null.
+     */
+    private fun monitorNow(userId: Long, open: AnalysisStore.OpenDay, birthYear: Int?, cfg: AnalyzerConfig, now: Long): List<RawRow>? {
         val rec = open.record
         val endEpoch = minOf(now, open.startEpoch + AnalysisRules.MAX_SHIFT_MS)
         val endWall = WallClock.fromEpoch(endEpoch)
-        if (endWall <= rec.shiftStart) return
+        if (endWall <= rec.shiftStart) return null
         val sliceEpoch = open.startEpoch + (LiveMonitor.sliceStart(rec.shiftStart, endWall) - rec.shiftStart)
         val t0 = System.nanoTime()
         val rows = VitalsStore.analysisRows(appContext, sliceEpoch, endEpoch)
-        val found = LiveMonitor.detect(rows, rec.shiftStart, endWall, rec.workMin, rec.restMin, analyzer.birthYear)
+        val found = LiveMonitor.detect(rows, rec.shiftStart, endWall, rec.workMin, rec.restMin, birthYear, cfg)
         lastLive = "live monitor rows ${rows.size} ${(System.nanoTime() - t0) / 1_000_000}ms"
         recordMonitor(userId, rec.shiftStart, found, "live", now)
+        return rows
     }
 
     /** 찾은 상시 감시 사건 [found]를 근무 [shiftStart]의 기록에 합친다. 새 사건은 종류·규칙·시각만 기록에 적는다(생체 값은 적지 않음). */
@@ -282,7 +348,7 @@ object AnalysisRunner {
      */
     private fun commit(userId: Long, analyzer: WorkerAnalyzer, open: AnalysisStore.OpenDay, endEpoch: Long, now: Long) {
         val rec = open.record
-        val sos = sosDuring(userId, open.startEpoch, endEpoch)
+        val sos = rec.extraAlertDay || sosDuring(userId, open.startEpoch, endEpoch)
         val r = analyze("commit", analyzer, open, endEpoch, sos)
         val learnedBefore = analyzer.learned
         val version = AnalysisRecords.baselineVersion(analyzer.baseline)
@@ -325,15 +391,18 @@ object AnalysisRunner {
     /**
      * 측정 불량 사건 [found]를 기록하고 새로 생긴 것만 처리한다. 진행 중인 근무([active])일 때만: 착용 안내는 생긴 지 10분 안이면
      * 폰 알림, 열림·닫힘은 `MEASUREMENT_POOR` 사유를 열고 닫는다(상태 엔진 스레드에서 넣은 순서대로).
+     * 착용 안내가 생긴 때는 그 휴식의 휴식 창 끝(T + 7분, [rests]: 휴식 번호 → T)으로 본다. 판정 시각은 회복 시작을 못 찾으면 T라
+     * 그대로 쓰면 휴식 뒤 다시 분석(T + 9~10분) 때 이미 10분이 지나 안내가 빠지기 때문이다(PR #132 리뷰 2).
      */
-    private fun recordPoor(userId: Long, shiftStart: Long, found: List<PoorEvent>, source: String, active: Boolean, now: Long) {
+    private fun recordPoor(userId: Long, shiftStart: Long, found: List<PoorEvent>, source: String, active: Boolean, now: Long,
+                           rests: Map<Int, Long> = emptyMap()) {
         val added = AnalysisStore.savePoor(appContext, userId, shiftStart, found, source, now)
         val nowWall = WallClock.fromEpoch(now)
         for (e in added) {
             VitalsLog.write(appContext, "analysis poor ${e.action} at ${WallClock.iso(e.at)} rest ${e.restNo ?: "-"} streak ${e.streak} ($source)")
             if (!active) continue
             when (e.action) {
-                MeasurementPoor.GUIDE -> if (nowWall - e.at <= AnalysisRules.STALE_MS) {
+                MeasurementPoor.GUIDE -> if (nowWall - AnalysisRules.poorGuideAt(e, rests) <= AnalysisRules.STALE_MS) {
                     val shown = PoorNotice.show(appContext)
                     VitalsLog.write(appContext, "analysis poor guide notice shown=$shown")
                 }
@@ -348,15 +417,16 @@ object AnalysisRunner {
         }
     }
 
-    /** 근무 중 1분마다: 측정 불량이 열려 있으면 최근 몇 분으로 '다시 착용 1분'을 보고, 채웠으면 닫는다. */
-    private fun rewearNow(userId: Long, analyzer: WorkerAnalyzer, open: AnalysisStore.OpenDay, now: Long) {
+    /**
+     * 근무 중 1분마다: 측정 불량이 열려 있으면 최근 몇 분으로 '다시 착용 1분'을 보고, 채웠으면 닫는다. [rows]는 1분 상시 감시가 읽은
+     * 최근 15분이고, 그중 다시 착용 구간만 쓴다(같은 원시값을 두 번 읽지 않음).
+     */
+    private fun rewearNow(userId: Long, open: AnalysisStore.OpenDay, rows: List<RawRow>, cfg: AnalyzerConfig, now: Long) {
         val rec = open.record
         val opened = AnalysisStore.poorOpenSince(appContext, userId, rec.shiftStart) ?: return
-        val endEpoch = minOf(now, open.startEpoch + AnalysisRules.MAX_SHIFT_MS)
-        val endWall = WallClock.fromEpoch(endEpoch)
-        val sliceEpoch = open.startEpoch + (maxOf(rec.shiftStart, LiveMonitor.rewearSliceStart(opened, endWall)) - rec.shiftStart)
-        val rows = VitalsStore.analysisRows(appContext, sliceEpoch, endEpoch)
-        val t = LiveMonitor.rewear(rows, opened, analyzer.cfg) ?: return
+        val endWall = WallClock.fromEpoch(minOf(now, open.startEpoch + AnalysisRules.MAX_SHIFT_MS))
+        val from = maxOf(rec.shiftStart, LiveMonitor.rewearSliceStart(opened, endWall))
+        val t = LiveMonitor.rewear(rows.filter { it.t >= from }, opened, cfg) ?: return
         recordPoor(userId, rec.shiftStart, listOf(PoorEvent(t, MeasurementPoor.CLOSE, null, 0, MeasurementPoor.CLOSE_REWEAR)), "live",
             active = true, now = now)
     }
@@ -384,7 +454,14 @@ object AnalysisRunner {
             callback = { error ->
                 handler.post {
                     guardedPost("alert result") {
-                        if (error != null) markAlert(userId, rec.shiftStart, next, null, AnalysisRules.blocked(error), System.currentTimeMillis())
+                        if (error != null) {
+                            if (AnalysisRules.retriesAfterBlock(next, error)) {
+                                // 상시 감시 사건이 잠깐 막혔다(쿨다운 등): 남겨 두고 다음 주기에 다시 올린다. 10분이 지나면 '지남'.
+                                VitalsLog.write(appContext, "analysis alert ${next.source} retry later: $error")
+                            } else {
+                                markAlert(userId, rec.shiftStart, next, null, AnalysisRules.blocked(error), System.currentTimeMillis())
+                            }
+                        }
                     }
                     raising = false
                 }

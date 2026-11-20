@@ -47,6 +47,9 @@ object AnalysisStore {
     const val STATE_OPEN = "OPEN"
     const val STATE_COMMITTED = "COMMITTED"
 
+    /** 확정을 여러 번 시도해도 실패한 근무. 확정하지 않고 되살리기에도 넣지 않는다(PR #132 리뷰 1). */
+    const val STATE_FAILED = "FAILED"
+
     private const val WORKDAYS = "analysis_workdays"
     private const val EVENTS = "recovery_events"
     private const val MINUTES = "window_features"
@@ -259,6 +262,22 @@ object AnalysisStore {
             putEvents(this, userId, record.shiftStart, events, now)
         }
 
+    /** 확정을 여러 번 실패한 근무를 `FAILED`로 표시한다. 다시 확정하지 않는다. */
+    fun markFailed(context: Context, userId: Long, shiftStart: Long, now: Long) {
+        database(context).update(WORKDAYS, ContentValues().apply { put("state", STATE_FAILED); put("updated_at", now) },
+            "user_id = ? AND shift_start = ? AND state = ?", arrayOf(userId.toString(), shiftStart.toString(), STATE_OPEN))
+    }
+
+    /**
+     * 근무 중 SOS를 눌렀다고 근무 행에 남긴다(`extra_alert_day`, 학습에서 뺌). 계정마다 마지막 SOS 하나만 남으므로(`sos_state`)
+     * 근무 중에 바로 적어 두어, 확정 전에 다른 근무에서 SOS를 또 눌러도 잃지 않게 한다(PR #132 리뷰).
+     */
+    fun markSosDay(context: Context, userId: Long, shiftStart: Long, now: Long) {
+        database(context).update(WORKDAYS, ContentValues().apply { put("extra_alert_day", 1L); put("updated_at", now) },
+            "user_id = ? AND shift_start = ? AND state = ? AND extra_alert_day = 0",
+            arrayOf(userId.toString(), shiftStart.toString(), STATE_OPEN))
+    }
+
     /** 서버가 근무 시작을 거절해(`WORK_START_REJECTED`) 근무가 아니었던 [shiftStart]의 미리보기를 지운다. 확정한 근무는 두지 않는다. */
     fun discardDay(context: Context, userId: Long, shiftStart: Long) {
         database(context).tx {
@@ -288,7 +307,7 @@ object AnalysisStore {
     ) {
         database(context).tx {
             putWorkday(this, userId, record, startEpoch, STATE_COMMITTED, now, now)
-            putEvents(this, userId, record.shiftStart, events, now)
+            putEvents(this, userId, record.shiftStart, events, now, final = true)
             delete(MINUTES, "user_id = ? AND shift_start = ?", arrayOf(userId.toString(), record.shiftStart.toString()))
             for (m in minutes) {
                 insertOrThrow(MINUTES, null, values(userId, AnalysisRecords.minuteRow(m), mapOf("shift_start" to record.shiftStart)))
@@ -324,13 +343,19 @@ object AnalysisStore {
         )
     }
 
-    /** 휴식 요약을 쓴다. 상태 엔진이 적은 알림 여부·번호는 남기고, 다시 분석해 사라진 휴식 행은 (알림이 없으면) 지운다. */
-    private fun putEvents(d: SQLiteDatabase, userId: Long, shiftStart: Long, events: List<RecoveryEvent>, now: Long): List<RecoveryEvent> {
+    /**
+     * 휴식 요약을 쓴다. 폰이 후보를 알린 결과(알림 여부·번호·처리 결과)는 남기고, 다시 분석해 사라진 휴식 행은 알림 표시가 없으면
+     * 지운다. 확정할 때([final])는 알림 표시가 있어도 지운다. 되살리기는 남은 행을 모두 읽으므로, 최종 결과에 없는 휴식이 섞이면
+     * 기준선이 메모리 값과 달라지기 때문이다(PR #132 리뷰).
+     */
+    private fun putEvents(d: SQLiteDatabase, userId: Long, shiftStart: Long, events: List<RecoveryEvent>, now: Long,
+                          final: Boolean = false): List<RecoveryEvent> {
         val marks = marks(d, userId, shiftStart)
         val out = AnalysisRecords.applyMarks(events, marks)
         val keep = out.map { it.restNo.toString() }
         val notIn = if (keep.isEmpty()) "" else " AND rest_no NOT IN (${keep.joinToString(",") { "?" }})"
-        d.delete(EVENTS, "user_id = ? AND shift_start = ? AND alert_key IS NULL AND alert_result IS NULL$notIn",
+        val unmarked = if (final) "" else " AND alert_key IS NULL AND alert_result IS NULL"
+        d.delete(EVENTS, "user_id = ? AND shift_start = ?$unmarked$notIn",
             (listOf(userId.toString(), shiftStart.toString()) + keep).toTypedArray())
         for (e in out) {
             val m = marks[e.restNo]

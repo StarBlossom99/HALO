@@ -116,6 +116,31 @@ class AnalysisRulesTest {
         assertEquals(Verdict.ALERT_NONE, AnalysisRules.alertedOf(AnalysisRules.RESULT_STALE, null))
     }
 
+    /** 상시 감시 사건은 잠깐 막힌 경우(다른 알림 대기·취소 직후 3분)에만 다시 올리고, 회복 판정 후보는 버린다(PR #132 리뷰 3). */
+    @Test
+    fun onlyMonitorEventsRetryAfterTemporaryBlocks() {
+        val now = 10_000_000L
+        val cooldown = CancelRules.raiseBlock(onDuty = true, pending = false, reasonOpen = false, lastCancelledAt = now - 60_000, now = now)!!
+        val pending = CancelRules.raiseBlock(onDuty = true, pending = true, reasonOpen = false, lastCancelledAt = null, now = now)!!
+        val open = CancelRules.raiseBlock(onDuty = true, pending = false, reasonOpen = true, lastCancelledAt = null, now = now)!!
+        val offDuty = CancelRules.raiseBlock(onDuty = false, pending = false, reasonOpen = false, lastCancelledAt = null, now = now)!!
+        val pulse = AnalysisRules.AlertItem.Watch(watch(Monitor.PULSE_LOSS, start, start + min))
+        val recovery = AnalysisRules.AlertItem.Recovery(rest(1, start))
+        assertEquals(listOf(true, true, false, false), listOf(cooldown, pending, open, offDuty).map { AnalysisRules.retriesAfterBlock(pulse, it) })
+        assertEquals(false, AnalysisRules.retriesAfterBlock(recovery, cooldown))
+    }
+
+    /** 착용 안내는 휴식 창 끝(T + 7분)에 생긴 것으로 본다. 회복 시작을 못 찾아 판정 시각이 T여도 휴식 뒤 분석 때 빠지지 않는다(리뷰 2). */
+    @Test
+    fun poorGuideCountsFromTheRestWindowEnd() {
+        val t = start
+        val guide = com.safeshift.app.analysis.PoorEvent(t, com.safeshift.app.analysis.MeasurementPoor.GUIDE, 2, 2, Verdict.HOLD_CONTACT)
+        assertEquals(t + 7 * min, AnalysisRules.poorGuideAt(guide, mapOf(2 to t)))
+        // 휴식 뒤 다시 분석(T + 10분)에도 10분 안이라 안내를 띄운다.
+        assertTrue(t + 10 * min - AnalysisRules.poorGuideAt(guide, mapOf(2 to t)) <= AnalysisRules.STALE_MS)
+        assertEquals(t, AnalysisRules.poorGuideAt(guide, emptyMap()))
+    }
+
     @Test
     fun sosInsideTheShiftOnly() {
         assertEquals(true, AnalysisRules.sosInShift(s + 5, s, s + 10))

@@ -226,6 +226,28 @@ class AnalyzerRestoreTest {
         d.assertNone()
     }
 
+    /**
+     * 저장한 기록이 빠져 기준선을 다시 학습하지 못해도 되살리기가 예외로 멈추지 않는다(기준선 없이, [WorkerAnalyzer.baselineLost]).
+     * 멈추면 실행기의 상시 감시까지 멈추기 때문이다(PR #132 리뷰 1).
+     */
+    @Test
+    fun restoreWithoutBaselineWhenRecordsAreMissing() {
+        val wa = WorkerAnalyzer(fx.getInt("birth_year"))
+        val days = chainDays()
+        val saved = ArrayList<SavedDay>()
+        for (d in days) {
+            val r = wa.preview(d.rows, d.shiftStart, d.shiftEnd, d.workMin, d.restMin)
+            wa.commit(r)
+            // 휴식 요약을 빼고 남긴다(기록이 빠진 경우)
+            saved.add(SavedDay(WorkdayRecord.of(r, d.shiftStart, d.shiftEnd, d.workMin, d.restMin, false, 0, null), emptyList(), r.minutes))
+        }
+        assertTrue("원래는 기준선이 생김", wa.baseline != null)
+        val restored = WorkerAnalyzer.restore(fx.getInt("birth_year"), AnalyzerConfig(), saved, wa.baselineDay)
+        assertEquals(null, restored.baseline)
+        assertTrue(restored.baselineLost)
+        assertEquals(wa.learned, restored.learned)
+    }
+
     /** 상태 엔진이 적은 알림 여부만 덮고, 다른 휴식·값은 그대로다. */
     @Test
     fun alertMarksOverrideOnlyMarkedRests() {
