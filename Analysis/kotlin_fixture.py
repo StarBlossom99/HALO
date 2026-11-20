@@ -264,7 +264,9 @@ VERDICT_NAMES = ["정상", "후보", "보류", "부하 미달", "휴식 미확�
 
 
 def gzip_to(src: Path, dst: Path) -> None:
-    with open(src, "rb") as a, gzip.open(dst, "wb", compresslevel=9) as b:
+    """머리에 시각·파일 이름을 넣지 않아 같은 CSV 면 같은 바이트가 나온다 (다시 만들어도 git 에 바뀜이 생기지 않게)."""
+    with open(src, "rb") as a, open(dst, "wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=9,
+                                                                       mtime=0) as b:
         shutil.copyfileobj(a, b)
 
 
