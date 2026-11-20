@@ -208,6 +208,8 @@ fun extractBeats(rows: List<RawRow>): List<Beat> {
         var upto = 0.0
         for (i in 0 until n) {
             upto += pos[i]
+            // 분석기 시각은 밀리초 Long 이라 박동 시각을 밀리초로 반올림한다. Python 은 소수 밀리초를 그대로 두므로 IBI 에 소수가
+            // 있으면 창 경계 박동이 달라질 수 있다. 삼성 SDK IBI 는 정수 ms 라 지금은 같다 (PR #126 리뷰 4번, README "같지 않은 것")
             out.add(Beat(r.t + Math.round(upto), r.t, chunkNo, span, vals[i], sts[i], r.label))
         }
         chunkNo++
