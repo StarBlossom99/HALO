@@ -64,6 +64,8 @@
             <intent-filter>
                 <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED"/>
                 <data android:host="*" android:path="/psafety/alert/cancel" android:scheme="wear"/>
+                <!-- SOS 2차: 작업자 워치의 SOS 요청(폰 앱이 죽어 있어도 받음) -->
+                <data android:host="*" android:path="/psafety/sos/request" android:scheme="wear"/>
             </intent-filter>
         </service>
         <!-- 11단계 생체 이상 10초 취소: 폰 전체 화면 취소 화면과 알림의 '오알림 취소' 버튼(CancelAlertActivity.kt, CancelNotice.kt).

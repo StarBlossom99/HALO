@@ -276,14 +276,25 @@ class HaloScreens(val kit: HaloKit) {
         HaloColors.BLACK, HaloColors.BLUE_BTN, HaloColors.CHIP_FG, "연동 시작", HaloColors.BLUE_BTN, HaloColors.WHITE, onStart,
     )
 
-    /** W12b SOS 전송 실패: 워치와 폰 연결이 끊겨 SOS가 폰까지 가지 못했을 때. 워치 SOS를 켤 때 쓴다([HaloFeatures.WATCH_SOS]). */
-    fun sosFailed(onRetry: () -> Unit): View = prompt(
-        R.drawable.halo_ic_alert, "SOS를 보내지 못했어요", 28f, "워치와 폰 연결이 끊겼어요\n폰에서 SOS를 눌러 주세요",
+    /**
+     * W12b SOS 전송 실패: SOS가 폰까지 가지 못했거나 폰이 열 수 없었을 때([WatchSos]). [sub]는 까닭 문구다
+     * (기본은 시안의 "워치와 폰 연결이 끊겼어요").
+     */
+    fun sosFailed(sub: String = "워치와 폰 연결이 끊겼어요\n폰에서 SOS를 눌러 주세요", onRetry: () -> Unit): View = prompt(
+        R.drawable.halo_ic_alert, "SOS를 보내지 못했어요", 28f, sub,
         HaloColors.SOS_BG, HaloColors.SOS_RED, HaloColors.SOS_SUB, "다시 보내기", HaloColors.WHITE, HaloColors.SOS_BTN_INK, onRetry,
     )
 
-    /** W12 SOS 전달됨(acked=false) / W13 관리자 확인(acked=true): 배지, 문구, 3단계 막대, 위치 표시. */
-    fun sosStatus(acked: Boolean, withLocation: Boolean): View = with(kit) {
+    /** SOS 진행 단계. 3단계 막대에서 켜지는 칸 수와 같다. */
+    enum class SosStep { SENDING, DELIVERED, ACKNOWLEDGED }
+
+    /**
+     * W12 SOS 요청 중 / W13 관리자 확인: 배지, 문구, 3단계 막대, 위치 표시. [step]이 SENDING이면 첫 칸만 켜고
+     * "관리자에게 보내고 있어요"를 보인다(SOS 2차에서 더함, 시안에는 전달됨·관리자 확인만 있음).
+     */
+    fun sosStatus(step: SosStep, withLocation: Boolean): View = with(kit) {
+        val acked = step == SosStep.ACKNOWLEDGED
+        val sending = step == SosStep.SENDING
         fun step(label: String, on: Boolean): View = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -292,7 +303,7 @@ class HaloScreens(val kit: HaloKit) {
         }
         val steps = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            listOf("보내는 중" to true, "전달됨" to true, "관리자 확인" to acked).forEachIndexed { i, (label, on) ->
+            listOf("보내는 중" to true, "전달됨" to !sending, "관리자 확인" to acked).forEachIndexed { i, (label, on) ->
                 addView(step(label, on), LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > 0) marginStart = s.px(6) })
             }
             layoutParams = LinearLayout.LayoutParams(s.px(286), -2)
@@ -301,7 +312,13 @@ class HaloScreens(val kit: HaloKit) {
             if (acked) badge(R.drawable.halo_ic_check, 52f, 28f, HaloColors.OK_DOT, HaloColors.OK_INK)
             else badge(R.drawable.halo_ic_alert, 52f, 28f, HaloColors.SOS_RED, HaloColors.WHITE),
             text(if (acked) "관리자가 확인했어요" else "SOS 요청 중", 29f, if (acked) 800 else 900, HaloColors.WHITE).mt(8f),
-            text(if (acked) "곧 도착하거나 연락할 거예요" else "관리자에게 전달됐어요\n안전한 곳에서 기다려 주세요", 18f, 500,
+            text(
+                when (step) {
+                    SosStep.ACKNOWLEDGED -> "곧 도착하거나 연락할 거예요"
+                    SosStep.DELIVERED -> "관리자에게 전달됐어요\n안전한 곳에서 기다려 주세요"
+                    SosStep.SENDING -> "관리자에게 보내고 있어요\n안전한 곳에서 기다려 주세요"
+                },
+                18f, 500,
                 if (acked) HaloColors.MUTED else HaloColors.SOS_SUB, lineHeight = 1.3f).mt(6f),
             steps.mt(14f),
         )

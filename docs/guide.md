@@ -154,6 +154,22 @@ flowchart LR
 | `/psafety/samsung/watch_info` | 워치 → 폰 | 0.1.14부터 `"dayPlan": 1`을 더한다 |
 | `/psafety/samsung/spo2` | 워치 → 폰(청크) | 하루 시간표의 SpO2 구간 표본 `[{"t","spo2","hr","accuracyFlag","status"}]`. 폰은 `raw_samples`(`type` = `spo2`)에 저장하고 상태 2(측정 완료)이고 값이 있는 것을 성공으로 본다 |
 
+SOS 2차에서 더한 메시지는 다음과 같다(2026-11-23, 워치 앱 0.1.19). 경로는 폰 `WatchSos.kt`와 워치 `WatchDataRelay.kt`·`WatchSos.kt`에 따로 있으므로 함께 바꾼다. 폰은 SOS 요청을 실행 중 리스너(`WatchLink`)와 매니페스트 등록 `AlertReplyListenerService` 둘 다로 받고(앱이 죽어 있어도 받게), 요청 번호로 한 번만 처리한다. 워치는 상태를 매니페스트 등록 `PhoneMessageListenerService`로 받는다.
+
+| 경로 | 방향 | 내용 |
+| --- | --- | --- |
+| `/psafety/sos/request` | 워치 → 폰 | `{"requestId"}`. 작업자가 워치 SOS 원을 1.5초 누르거나 3번 탭했다. 폰은 폰 SOS 버튼과 같은 `StatusEngine.sosAction`으로 SOS를 연다(이미 열려 있으면 그대로). 워치는 상태가 올 때까지 2초마다 다시 보내고, 8초 안에 오지 않거나 가까운 폰이 없으면 W12b '보내지 못했어요'를 띄운다 |
+| `/psafety/sos/state` | 폰 → 워치 | `{"eventId","stage","location"}`. SOS를 열거나 단계·위치가 바뀔 때마다 보낸다(폰에서 누른 SOS도). `stage`는 `SENDING`·`RECEIVED`·`ACKNOWLEDGED`·`RESOLVED`·`CANCELLED`, `location`은 `LOCATING`·`QUEUED`·`UNAVAILABLE`이다. 열 수 없으면(작업자로 로그인 안 됨 등) `{"stage":"FAILED","requestId","error"}`를 보낸다. 작업자 워치는 새 SOS면 진행 화면을 열고 알람을 울린다. 관리자 워치는 무시한다 |
+
+SOS 알람 소리(SOS 2차, 2026-11-20 앱 파트 결정): 작업자·관리자의 폰·워치가 알람 용도(`USAGE_ALARM`) 소리를 반복하고, 울리는 동안 알람 음량을 최대로 올렸다가 멈추면 되돌린다. 알람 용도라 무음·진동 모드에서도 울린다. 방해 금지 모드에서 '알람 허용'을 꺼 두었으면 앱이 넘을 수 없다.
+
+| 기기 | 언제 울리나 | 언제 멈추나 |
+| --- | --- | --- |
+| 작업자 폰 | SOS를 열 때(폰·워치 어느 쪽에서 눌렀든) | 관리자 확인, 작업자 취소, 대응 완료, 최대 60초. 알림 창을 열어도 멈춘다(반복 알림 규칙) |
+| 작업자 워치 | 폰이 새 SOS 상태를 보낼 때 | 관리자 확인, 작업자 취소, 대응 완료, 최대 60초 |
+| 관리자 폰 | SOS 푸시(긴급 채널 `alerts_urgent_v2`, 재알림 포함) | 관리자 확인·대응 완료(앱이나 워치), 작업자 취소. 알림을 누르거나 알림 창을 열어도 멈춘다 |
+| 관리자 워치 | SOS 알림(`/psafety/alert/show`의 `reason` = `SOS`) | '확인' 뒤 폰의 닫기, 작업자 취소, 폰에서 확인 |
+
 하루 시간표 구간(근무 시작 S 기준): 기준선 S ~ S+2분(연속 측정·원시 PPG) → 작업(측정 105초 / 쉼 15초, 원시 PPG 끔) → 휴식 창 T−2 ~ T+7분(연속 측정·원시 PPG) → SpO2 T+7분부터 45초(정지 상태일 때만, 끝나면 바로 끔) → 휴식 후반 → 다음 작업(T+m). 점심은 S+4시간부터 1시간이고, 휴식 창 끝(T+7)이 점심 시작을 넘는 휴식은 건너뛴다. 계획은 12시간치이고 끝 구간은 센서 없음이다.
 
 ## 알림 흐름

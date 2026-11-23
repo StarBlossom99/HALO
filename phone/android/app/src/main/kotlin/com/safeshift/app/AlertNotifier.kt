@@ -29,7 +29,9 @@ object AlertNotifier {
 
     // 알림 채널. 진동 패턴은 채널을 처음 만들 때 정해지고 그 뒤에는 바꿀 수 없으므로, 패턴을 바꾸면 채널 id도 바꾼다.
     const val CHANNEL_NORMAL = "alerts_normal_v1"
-    const val CHANNEL_URGENT = "alerts_urgent_v1"
+    // SOS 2차(2026-11-23): 긴급 채널을 알람 용도 소리로 바꿔 v2로 새로 만든다(무음·진동 모드에서도 울림). v1은 지운다.
+    const val CHANNEL_URGENT = "alerts_urgent_v2"
+    private const val CHANNEL_URGENT_OLD = "alerts_urgent_v1"
 
     // 알림을 눌러 앱을 열 때 넘기는 알림 번호 키. MainActivity가 읽어 Flutter 알림 상세로 보낸다.
     const val EXTRA_ALERT_ID = "safeshift.alertId"
@@ -127,6 +129,8 @@ object AlertNotifier {
             Log.i(TAG, "cancel ${push.alertId} already shown")
             return
         }
+        // SOS 2차: 울리던 SOS 알람을 먼저 지우고(반복 소리 멈춤) 음량을 되돌린 뒤 취소 알림을 일반 채널로 띄운다.
+        stopAlarm(context, push.alertId, dismissWatch = false)
         val shown = show(context, push)
         Log.i(TAG, "sos ${push.alertId} cancelled by the worker, shown=$shown serverSent=${push.sentAt}")
         // 10단계: 관리자 워치에 그 SOS가 떠 있으면 닫는다.
@@ -134,9 +138,22 @@ object AlertNotifier {
         main.post { flutterListener?.invoke("alertPushed", mapOf("alertId" to push.alertId)) }
     }
 
+    /**
+     * 관리자가 알림 [alertId]를 확인·대응 완료했거나 작업자가 SOS를 취소했다(SOS 2차). 울리던 SOS 알람 알림을 지워 반복 소리를
+     * 멈추고 알람 음량을 되돌린다. [dismissWatch]면 관리자 워치에 떠 있는 같은 알림도 닫는다(폰에서 확인했을 때).
+     */
+    fun stopAlarm(context: Context, alertId: Long, dismissWatch: Boolean) {
+        val id = PushRules.notificationId(alertId)
+        context.getSystemService(NotificationManager::class.java)?.cancel(id)
+        AlarmVolume.restoreIfQuiet(context, ignoreId = id)
+        if (dismissWatch) ManagerWatchRelay.dismiss(context, alertId)
+        Log.i(TAG, "alarm $alertId stopped dismissWatch=$dismissWatch")
+    }
+
     /** 알림 채널 두 개를 만든다. 이미 있으면 그대로 둔다. 앱을 켤 때도 불러 설정 화면에 채널이 미리 보이게 한다. */
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.deleteNotificationChannel(CHANNEL_URGENT_OLD)
         val sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
         val audio = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT).build()
         manager.createNotificationChannel(
@@ -149,10 +166,15 @@ object AlertNotifier {
         )
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_URGENT, "긴급 알림(SOS)", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "SOS 요청. 일반 알림보다 길고 많이 진동한다"
+                description = "SOS 요청. 확인할 때까지 알람 소리와 진동을 되풀이한다(무음·진동 모드에서도)"
                 enableVibration(true)
                 vibrationPattern = PushRules.VIBRATE_URGENT
-                setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) ?: sound, audio)
+                setSound(
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) ?: sound,
+                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build(),
+                )
+                // 방해 금지 무시는 사용자가 허용해야만 적용된다(없으면 '알람 허용' 설정을 따름).
+                setBypassDnd(true)
             },
         )
     }
@@ -194,6 +216,11 @@ object AlertNotifier {
             .setAutoCancel(true)
             .setShowWhen(true)
             .build()
+        if (push.urgent) {
+            // SOS 2차: 확인할 때까지(알림을 지우거나 알림 창을 열 때까지) 소리·진동을 되풀이하고, 그동안 알람 음량을 최대로 둔다.
+            notification.flags = notification.flags or Notification.FLAG_INSISTENT
+            AlarmVolume.raise(context)
+        }
         manager.notify(id, notification)
         return true
     }

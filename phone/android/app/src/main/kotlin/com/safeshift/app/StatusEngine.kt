@@ -668,6 +668,11 @@ object StatusEngine {
             eventId = eventId, sos = record,
         )
         VitalsLog.write(appContext, "sos opened")
+        // SOS 2차: 작업자 폰 알람(최대 60초)과 워치 진행 상태.
+        SosNotice.showAlarm(appContext)
+        handler.removeCallbacks(sosAlarmTimeout)
+        handler.postDelayed(sosAlarmTimeout, SosNotice.ALARM_MAX_MS)
+        syncSosToWatch(userId)
         SosLocator.locate(appContext) { location ->
             handler.post { guarded("sos location") { onSosLocation(userId, eventId, location?.latitude, location?.longitude) } }
         }
@@ -688,7 +693,24 @@ object StatusEngine {
             sos = record?.copy(stage = SosStage.CANCELLED, changedAt = now),
         )
         VitalsLog.write(appContext, "sos cancelled by worker")
+        SosNotice.stopAlarm(appContext)
+        syncSosToWatch(userId)
         return null
+    }
+
+    // SOS 2차: 작업자 알람을 최대 시간 뒤 멈춘다(알림은 시스템이 지우고, 여기서는 음량을 되돌림).
+    private val sosAlarmTimeout = Runnable { guarded("sos alarm timeout") { SosNotice.stopAlarm(appContext) } }
+
+    /** 이 계정의 마지막 SOS를 워치에 보낸다(SOS 2차). 이 객체의 스레드에서 부른다. */
+    private fun syncSosToWatch(userId: Long) {
+        val record = StatusStore.sos(appContext, userId) ?: return
+        WatchSos.sendState(appContext, record)
+    }
+
+    /** 지금 SOS 상태를 워치에 다시 보낸다(워치가 요청을 다시 보냈을 때, [WatchSos]). SOS가 없으면 아무 일도 없다. */
+    fun pushSosToWatch(context: Context) {
+        appContext = context.applicationContext
+        handler.post { guarded("sos to watch") { currentUserId()?.let { syncSosToWatch(it) } } }
     }
 
     /**
@@ -701,11 +723,13 @@ object StatusEngine {
         if (latitude == null || longitude == null || !SosRules.validLocation(latitude, longitude)) {
             StatusStore.saveSos(appContext, userId, record.copy(location = SosLocation.UNAVAILABLE))
             VitalsLog.write(appContext, "sos location unavailable")
+            syncSosToWatch(userId)
             return
         }
         val report = StatusStore.OutboxItem("PUT", PATH_SOS_LOCATION, SosRules.locationBody(eventId, latitude, longitude))
         StatusStore.saveSosLocation(appContext, userId, record.copy(location = SosLocation.QUEUED), report, now)
         VitalsLog.write(appContext, "sos location queued")
+        syncSosToWatch(userId)
         flushOutbox()
     }
 
@@ -743,6 +767,7 @@ object StatusEngine {
         if (!SosRules.opensRecord(body, record)) return
         StatusStore.saveSos(appContext, userId, record.copy(stage = SosStage.RECEIVED, changedAt = System.currentTimeMillis()))
         VitalsLog.write(appContext, "sos received by server")
+        syncSosToWatch(userId)
     }
 
     /**
@@ -791,6 +816,7 @@ object StatusEngine {
             }
         }
         VitalsLog.write(appContext, "sos server $status ($source)")
+        syncSosToWatch(userId)
     }
 
     // ---------------------------------------------------------------- 11단계: 생체 이상 10초 취소

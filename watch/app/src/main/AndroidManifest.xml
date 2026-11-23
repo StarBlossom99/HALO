@@ -89,6 +89,8 @@
                 <data android:host="*" android:path="/psafety/alert/dismiss" android:scheme="wear" />
                 <!-- 10-3: 로그인 역할 -->
                 <data android:host="*" android:path="/psafety/role" android:scheme="wear" />
+                <!-- SOS 2차: 폰 → 워치 SOS 진행 상태 -->
+                <data android:host="*" android:path="/psafety/sos/state" android:scheme="wear" />
             </intent-filter>
         </service>
 
@@ -100,6 +102,14 @@
             android:launchMode="singleTop"
             android:showWhenLocked="true"
             android:taskAffinity=""
+            android:turnScreenOn="true" />
+
+        <!-- SOS 2차: 작업자 워치 SOS 진행 화면(SosActivity.kt). 화면이 꺼져 있어도 켜고 잠금 위에 보인다. -->
+        <activity
+            android:name=".SosActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
             android:turnScreenOn="true" />
 
         <!-- HALO 시안: 설정(예전 첫 화면, 홈을 길게 눌러 엶), 기기 안내(배터리 부족·폰 연결 끊김), 디버그용 화면 미리보기. -->

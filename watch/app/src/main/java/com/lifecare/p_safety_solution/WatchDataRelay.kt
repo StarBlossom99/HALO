@@ -333,6 +333,10 @@ class WatchDataRelay(private val context: Context) {
         // 10-3: 폰 → 워치 로그인 역할 {"role":"WORKER"|"MANAGER"|"NONE"}. 폰 ManagerWatchRelay.kt와 같아야 한다.
         const val PATH_ROLE = "/psafety/role"
 
+        // SOS 2차(2026-11-23): 워치 → 폰 SOS 요청, 폰 → 워치 SOS 진행 상태. 폰 WatchSos.kt와 같아야 한다. 내용은 WatchSos 주석.
+        const val PATH_SOS_REQUEST = "/psafety/sos/request"
+        const val PATH_SOS_STATE = "/psafety/sos/state"
+
         // Watch -> phone: {"version": "0.1.6", "schedule": 1}, see sendWatchInfo.
         const val PATH_WATCH_INFO = "/psafety/samsung/watch_info"
 

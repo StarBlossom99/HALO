@@ -48,6 +48,8 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         visible = true
+        // SOS 2차: 알림을 눌러 열었거나 알림 창을 열어 반복 소리가 멈췄으면 올려 둔 알람 음량을 되돌린다.
+        AlarmVolume.restoreIfQuiet(applicationContext)
     }
 
     override fun onPause() {
@@ -317,6 +319,12 @@ class MainActivity : FlutterActivity() {
                 "takeLaunchAlert" -> {
                     result.success(launchAlertId)
                     launchAlertId = null
+                }
+                // SOS 2차: 관리자가 앱에서 알림을 확인·대응 완료했다. 울리던 알람과 관리자 워치 화면을 닫는다.
+                "alertHandled" -> {
+                    val alertId = call.argument<Number>("alertId")?.toLong()
+                    if (alertId != null) AlertNotifier.stopAlarm(applicationContext, alertId, dismissWatch = true)
+                    result.success(null)
                 }
                 else -> result.notImplemented()
             }

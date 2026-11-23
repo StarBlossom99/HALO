@@ -35,6 +35,17 @@ class ManagerPush {
     }
   }
 
+  /// 관리자가 알림 [alertId]를 확인하거나 대응 완료했다(SOS 2차). 네이티브가 울리던 SOS 알람을 멈추고 관리자 워치 화면을 닫는다.
+  Future<void> alertHandled(int alertId) async {
+    try {
+      await _channel.invokeMethod<void>('alertHandled', {'alertId': alertId});
+    } on MissingPluginException {
+      // 네이티브가 없는 위젯 테스트.
+    } on PlatformException catch (e) {
+      debugPrint('알람을 멈추지 못했습니다: ${e.message}');
+    }
+  }
+
   /// 관리자 화면이 사라질 때(로그아웃) 부른다. 다음 계정 화면에 앞 계정의 이동이 남지 않게 뺀다.
   void stop() {
     _onOpenAlert = null;

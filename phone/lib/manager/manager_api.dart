@@ -1,4 +1,5 @@
 import '../common/api/api_client.dart';
+import 'manager_push.dart';
 
 // 관리자 화면(7단계)이 부르는 서버 API와 응답 모델. 형식은 docs/guide.md "서버 API"와 같다.
 // 서버 시각은 ISO-8601(UTC)로 오므로 화면에 쓰기 전에 폰 시간대로 바꾼다.
@@ -514,16 +515,20 @@ class ManagerApi {
       _client.get('/api/manager/alerts/$alertId', (data) => AlertItem.fromJson(data as Map<String, dynamic>));
 
   /// 알림을 확인하거나([state] = acknowledged) 대응 완료한다([state] = resolved, [resolution] 필수).
-  Future<AlertItem> updateAlert(int alertId, AlertState state, {Resolution? resolution, String? note}) =>
-      _client.patch(
-        '/api/manager/alerts/$alertId',
-        {
-          'alertStatus': state.code,
-          'resolutionResult': ?resolution?.code,
-          'resolutionNote': ?note,
-        },
-        (data) => AlertItem.fromJson(data as Map<String, dynamic>),
-      );
+  /// 서버에 반영되면 이 폰에서 울리던 SOS 알람과 관리자 워치 화면을 닫는다(SOS 2차).
+  Future<AlertItem> updateAlert(int alertId, AlertState state, {Resolution? resolution, String? note}) async {
+    final item = await _client.patch(
+      '/api/manager/alerts/$alertId',
+      {
+        'alertStatus': state.code,
+        'resolutionResult': ?resolution?.code,
+        'resolutionNote': ?note,
+      },
+      (data) => AlertItem.fromJson(data as Map<String, dynamic>),
+    );
+    await ManagerPush.instance.alertHandled(alertId);
+    return item;
+  }
 
   /// 근무 기록(최신 시작순). [page]는 0부터다. 기간은 근무 시작 시각 기준이다.
   Future<ShiftPage> shifts({int? userId, int? zoneId, DateTime? from, DateTime? to, int page = 0, int? size}) =>
