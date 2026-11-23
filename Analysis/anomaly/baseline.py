@@ -548,7 +548,14 @@ def judge_personal(events: pd.DataFrame, bl: PersonalBaseline | None,
     st = settings or RecoverySettings()
     bst = baseline_settings or BaselineSettings()
     ev = events.copy()
-    n_after = int(ev["after_work"].map(is_true).sum()) if "after_work" in ev else 0
+    # 시험 세트 휴식은 추세에 넣지 않으므로 과부하 날을 셀 때도 뺀다. 안 빼면 평일 긴 작업 세트(작업 뒤 1번) + 부하 긴
+    # 시험 세트 휴식 1번으로 과부하 날이 된다 (PR #134 리뷰 2번)
+    if "after_work" in ev:
+        test_col = ev["test_set"] if "test_set" in ev else pd.Series("", index=ev.index)
+        plain = ~test_col.map(lambda v: isinstance(v, str) and v != "")
+        n_after = int((ev["after_work"].map(is_true) & plain).sum())
+    else:
+        n_after = 0
     overload = bst.trend_overload_after_work > 0 and n_after >= bst.trend_overload_after_work
     if "mahal_d2" not in ev:
         ev["mahal_d2"] = np.nan

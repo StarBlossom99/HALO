@@ -718,6 +718,16 @@ def test_overload_day_after_work_rests_enter_trend():
     assert list(off["verdict"]) == [NORMAL, NORMAL, NORMAL]   # 끄면 예전처럼 작업 뒤 휴식은 추세에 안 넣음
 
 
+def test_test_set_after_work_rest_does_not_make_overload_day():
+    # PR #134 리뷰 2번: 평일 긴 작업 세트(작업 뒤 1번) + 부하 긴 시험 세트 휴식(작업 뒤) → 과부하 날이 아니다
+    bl = _flat()
+    rows = [rest("2026-11-24", AM, frac_1min=0.60), rest("2026-11-24", AM, frac_1min=0.56, after_work=True),
+            rest("2026-11-24", AM, frac_1min=0.50, after_work=True, test_set="L2")]
+    out = judge_personal(pd.DataFrame(rows), bl, RecoverySettings())
+    assert list(out["verdict"]) == [NORMAL, NORMAL, NORMAL]
+    assert "작업 뒤 휴식이라 추세 규칙에 안 넣음" in out["notes"][1]
+
+
 def test_caution_skips_after_work_rest_to_next_standard_rest():
     bl = _flat()
     ev = pd.DataFrame([rest("2026-11-02", AM, frac_1min=0.51, after_work="True", if_caution="09:05"),   # CSV 문자열 값
