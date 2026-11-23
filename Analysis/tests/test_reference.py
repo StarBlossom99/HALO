@@ -153,3 +153,56 @@ def test_collect_sets_marks_after_work(tmp_path):
                        f"days:\n  \"2026-11-10\": D5\n{extra}", encoding="utf-8")
         sets = collect_sets(load_config(str(cfg)), files, RecoverySettings())
         assert list(sets["condition"]) == [cond, cond] and list(sets["after_work"]) == [aw, aw]
+
+
+def test_eligible_per_rule_metrics():
+    # PR #141 리뷰: 11-19 규칙의 판정 대상은 frac_3min·rmssd_ratio 로 고른다 (judgeable 은 두 규칙 지표를 합쳐 채점)
+    from anomaly.reference import METRICS_3MIN_FIRST, eligible, judge_all, rule_metrics_of
+    from anomaly.recovery import judge
+    st = RecoverySettings()
+    df = pd.DataFrame({"participant": ["A"] * 3, "condition": [USUAL] * 3, "verdict": [""] * 3, "judgeable": True,
+                       "rmssd_ratio": [np.nan, np.nan, 0.8], "frac_1min": [0.5, np.nan, np.nan],
+                       "frac_3min": [np.nan, 0.9, np.nan]})
+    assert rule_metrics_of(judge_3min_first, st) == METRICS_3MIN_FIRST
+    assert rule_metrics_of(judge, st) == tuple(st.rule_metrics)
+    assert list(eligible(df, st.rule_metrics)) == [True, False, True]       # 3분만 있는 휴식은 지금 규칙 대상 아님
+    assert list(eligible(df, METRICS_3MIN_FIRST)) == [False, True, True]    # 1분만 있는 휴식은 11-19 규칙 대상 아님
+    assert list(eligible(df)) == [True, True, True]
+    ref = {"rmssd_ratio": 0.8, "frac_1min": 0.5, "frac_3min": 0.9}
+    v3 = judge_all(df, ref, st, judge_3min_first)
+    assert list(v3) == ["", "정상", "정상"]                                  # 대상이 아니면 원래 verdict 그대로
+
+
+def test_reference_uses_rule_eligibility():
+    # 3분 회복분율만 있는 평소 휴식도 11-19 규칙 기준값에는 들어가고, 지금 규칙 기준값에는 안 들어감
+    from anomaly.reference import METRICS_3MIN_FIRST
+    df = pd.DataFrame({"participant": ["A", "A"], "condition": [USUAL] * 2, "verdict": [""] * 2, "judgeable": True,
+                       "rmssd_ratio": [0.8, np.nan], "frac_1min": [np.nan, np.nan], "frac_3min": [0.6, 0.9],
+                       "hrr60": np.nan, "drop_1_3": np.nan, "half_recovery_s": np.nan})
+    assert build_reference(df, rule_metrics=METRICS_3MIN_FIRST)[0]["frac_3min"] == pytest.approx(0.75)
+    assert build_reference(df, rule_metrics=("rmssd_ratio", "frac_1min"))[0]["frac_3min"] == pytest.approx(0.6)
+
+
+def test_alarms_per_day_common_people():
+    from anomaly.reference import COMMON_MEAN
+    df = pd.DataFrame({"participant": ["A", "A", "B"], "condition": [USUAL] * 3, "v": ["후보", "정상", "정상"]})
+    d = alarms_per_day(df, "v", 4, common=["B"]).set_index("participant")
+    assert d.loc["사람 평균", "비율"] == pytest.approx(0.25)                 # (1/2 + 0) / 2
+    assert d.loc[COMMON_MEAN, "비율"] == 0 and d.loc[COMMON_MEAN, "판정"] == 1   # B 만
+    assert COMMON_MEAN not in alarms_per_day(df, "v", 4)["participant"].tolist()
+
+
+def test_collect_sets_keeps_fatigue_condition(tmp_path, capsys):
+    # PR #141 리뷰: 본 수집 피로 세트는 부하가 길어도 '작업 뒤'로 바꾸지 않는다
+    from occupational_baseline import collect_sets
+    from resilience.config import load_config
+    from tests.synth import make_csv
+    (tmp_path / "in").mkdir()
+    make_csv(tmp_path / "in" / "d0.csv", day="2026-11-10", starts=("09:00:00", "10:30:00"))
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"reports_dir: {tmp_path / 'r'}\nparticipants:\n  P9: [\"abcd1234\"]\n"
+                   f"days:\n  \"2026-11-10\": D1\nexcel:\n  main_days: [D1, D2, D3]\n"
+                   f"windows:\n  after_work_load_s: 100\n", encoding="utf-8")
+    sets = collect_sets(load_config(str(cfg)), sorted((tmp_path / "in").glob("*.csv")), RecoverySettings())
+    assert list(sets["condition"]) == [AFTER_WORK, DAY_FATIGUE] and list(sets["after_work"]) == [True, True]
+    assert "피로 세트(하루 피로)라 조건을 그대로 둠" in capsys.readouterr().out

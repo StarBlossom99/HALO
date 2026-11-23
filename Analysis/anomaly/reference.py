@@ -36,6 +36,10 @@
   - judge (recovery.judge): 지금 코드의 RecoverySettings.rule_metrics (RMSSD 회복률·1분 회복분율, 하나라도 20% 나쁨)
   - judge_3min_first: 11-19 팀 결정(분석설계_결정사항 8-6). 3분 회복분율을 쓰고, 그 값이나 기준값이 없을 때만
     RMSSD 회복률. recovery.py 의 rule_metrics 를 바꾸기 전까지 여기 검증에서만 쓴다
+  - 판정 대상(기준값 세트·판정할 휴식)은 규칙마다 그 규칙의 지표(rule_metrics_of)로 고른다 (PR #141 리뷰). 휴식 요약의
+    judgeable 은 recovery_events 의 rule_metrics 로 정해지므로, 두 규칙을 같이 볼 때는 두 규칙 지표를 합친
+    rule_metrics 로 채점한 뒤(occupational_baseline.collect_sets) 규칙마다 다시 거른다. 그러지 않으면 3분 회복분율만
+    있는 휴식이 11-19 규칙에서 빠지고, 1분 회복분율만 있는 휴식이 대상에 들어가 판정 없이 조용히 빠진다
 
 하루 알림 환산 (alarms_per_day)
   - '평소' 판정 휴식 중 후보 비율 p × 하루 휴식 수 n = 하루 평균 알림, 1 − (1 − p)^n = 하루 한 번이라도 울릴 확률.
@@ -54,6 +58,7 @@ from .recovery import CANDIDATE, DIRECTIONS, HOLD, LOW_LOAD, NO_REST, NORMAL, Re
 
 USUAL, DAY_FATIGUE, SHORT_FATIGUE, AFTER_WORK = "평소", "하루 피로", "단기 피로", "작업 뒤"
 FATIGUE = (DAY_FATIGUE, SHORT_FATIGUE)
+METRICS_3MIN_FIRST = ("frac_3min", "rmssd_ratio")        # judge_3min_first 가 쓰는 지표 (앞 것 우선)
 METRICS = list(DIRECTIONS)                               # rmssd_ratio, frac_1min, frac_3min, hrr60, drop_1_3, half_recovery_s
 MAHAL_FEATURES = ["frac_1min", "ln_rmssd_ratio", "frac_3min"]
 
@@ -71,21 +76,30 @@ def condition_of(day: str, set_no: int, main_days: list[str]) -> str:
     return DAY_FATIGUE
 
 
-def eligible(events: pd.DataFrame) -> pd.Series:
+def eligible(events: pd.DataFrame, rule_metrics: tuple[str, ...] | list[str] | None = None) -> pd.Series:
     """회복 규칙으로 판정할 수 있는 휴식 = 휴식 요약의 judgeable (휴식 미확인·보류·부하 미달·근무 시작 기준선 없음·
-    판정 지표 없음이 아님). 학습 기간 셈과 같은 기준이다 (PR #81 검토)."""
+    판정 지표 없음이 아님). 학습 기간 셈과 같은 기준이다 (PR #81 검토).
+
+    rule_metrics 를 주면 그 지표 중 하나라도 값이 있는 휴식만 남긴다 (규칙마다 판정 대상, 맨 위). judgeable 을
+    이 지표들을 모두 포함한 rule_metrics 로 채점했어야 빠지는 휴식이 없다."""
     if "judgeable" in events:
-        return events["judgeable"].fillna(False).astype(bool)
-    return ~events["verdict"].isin([NO_REST, HOLD, LOW_LOAD])
+        ok = events["judgeable"].fillna(False).astype(bool)
+    else:
+        ok = ~events["verdict"].isin([NO_REST, HOLD, LOW_LOAD])
+    if rule_metrics:
+        ok &= events.reindex(columns=list(rule_metrics)).notna().any(axis=1)
+    return ok
 
 
-def build_reference(sets: pd.DataFrame, metrics: list[str] | None = None) -> tuple[dict, pd.DataFrame, pd.DataFrame | None]:
+def build_reference(sets: pd.DataFrame, metrics: list[str] | None = None,
+                    rule_metrics: tuple[str, ...] | None = None) -> tuple[dict, pd.DataFrame, pd.DataFrame | None]:
     """'평소' 판정 가능 세트 → (기준값 {지표: 값}, 지표별 통계 표, 마할라노비스 특징 공분산 표).
 
-    sets 열: participant, condition, 지표들. 기준값 = 사람별 평균의 평균.
+    sets 열: participant, condition, 지표들. 기준값 = 사람별 평균의 평균. rule_metrics: 판정 대상을 고르는 규칙 지표
+    (eligible, 없으면 judgeable 그대로).
     """
     metrics = metrics or METRICS
-    usual = sets[(sets["condition"] == USUAL) & eligible(sets)].copy()
+    usual = sets[(sets["condition"] == USUAL) & eligible(sets, rule_metrics)].copy()
     usual["ln_rmssd_ratio"] = np.log(usual["rmssd_ratio"].where(usual["rmssd_ratio"] > 0))
     ref, rows = {}, []
     for k in metrics:
@@ -122,10 +136,15 @@ def judge_3min_first(row: dict, reference: dict, st: RecoverySettings) -> tuple[
     return judge(row, reference, replace(st, rule_metrics=("frac_3min",) if has else ("rmssd_ratio",)))
 
 
+def rule_metrics_of(judge_fn: JudgeFn, st: RecoverySettings) -> tuple[str, ...]:
+    """회복 규칙이 쓰는 지표 = 판정 대상을 고르는 기준 (맨 위)."""
+    return METRICS_3MIN_FIRST if judge_fn is judge_3min_first else tuple(st.rule_metrics)
+
+
 def judge_all(sets: pd.DataFrame, reference: dict, st: RecoverySettings, judge_fn: JudgeFn = judge) -> pd.Series:
-    """판정 가능 세트를 기준값으로 회복 규칙 판정. 판정 못 하는 세트는 원래 verdict 그대로."""
+    """그 규칙의 판정 대상 세트를 기준값으로 회복 규칙 판정. 대상이 아닌 세트는 원래 verdict 그대로."""
     out = sets["verdict"].copy()
-    ok = eligible(sets)
+    ok = eligible(sets, rule_metrics_of(judge_fn, st))
     for i in sets.index[ok]:
         out[i] = judge_fn(sets.loc[i].to_dict(), reference, st)[0]
     return out
@@ -141,7 +160,7 @@ def leave_one_person_out(sets: pd.DataFrame, st: RecoverySettings, metrics: list
     ref_metrics = list(ref_metrics or st.rule_metrics)
     for p in sets["participant"].unique():
         others = sets[sets["participant"] != p]
-        ref, stats, _ = build_reference(others, metrics)
+        ref, stats, _ = build_reference(others, metrics, rule_metrics_of(judge_fn, st))
         mine = sets["participant"] == p
         out.loc[mine, col] = judge_all(sets[mine], ref, st, judge_fn)
         used = stats.set_index("metric").reindex(ref_metrics)["n_people"]
@@ -156,7 +175,7 @@ def leave_one_rest_out(sets: pd.DataFrame, st: RecoverySettings, judge_fn: Judge
     3분 회복분율이 모자라면 judge_3min_first 가 RMSSD 회복률로 넘어감). 판정 못 하는 휴식은 원래 verdict 그대로."""
     out = sets.copy()
     out[col] = ""
-    ok = eligible(sets)
+    ok = eligible(sets, rule_metrics_of(judge_fn, st))
     usual = sets[ok & (sets["condition"] == USUAL)]
     for i in sets.index:
         if not ok[i]:
@@ -170,10 +189,15 @@ def leave_one_rest_out(sets: pd.DataFrame, st: RecoverySettings, judge_fn: Judge
     return out
 
 
-def alarms_per_day(sets: pd.DataFrame, col: str, rests_per_day: int) -> pd.DataFrame:
+COMMON_MEAN = "공통 사람 평균"
+
+
+def alarms_per_day(sets: pd.DataFrame, col: str, rests_per_day: int,
+                   common: list[str] | None = None) -> pd.DataFrame:
     """'평소' 판정 휴식의 후보 비율 → 하루 알림 환산 (맨 위). 사람마다 한 줄(판정이 없어도 판정 0 으로 남김) +
     '사람 평균'(판정이 있는 사람 비율의 평균, build_reference 처럼 휴식이 많은 사람이 끌고 가지 않게) +
-    '모두 합침'(휴식을 모두 합친 비율)."""
+    '모두 합침'(휴식을 모두 합친 비율). common 을 주면 그 사람들만의 사람 평균 줄(COMMON_MEAN)을 더한다: 기준값
+    방식끼리 비교할 때 두 방식 모두 판정이 있는 사람만 모아야 사람 집합이 같다 (PR #141 리뷰, 개인 기준선은 P4 가 빠짐)."""
     if rests_per_day < 1:
         raise ValueError(f"하루 휴식 수는 1 이상이어야 함: {rests_per_day}")
     v = sets.loc[sets["condition"] == USUAL, ["participant", col]]
@@ -192,6 +216,10 @@ def alarms_per_day(sets: pd.DataFrame, col: str, rests_per_day: int) -> pd.DataF
     judged = people[people["판정"] > 0]
     out.append(line("사람 평균", int(judged["판정"].sum()), int(judged["후보"].sum()),
                     float(judged["비율"].mean()) if len(judged) else np.nan))
+    if common is not None:
+        cm = judged[judged["participant"].isin(common)]
+        out.append(line(COMMON_MEAN, int(cm["판정"].sum()), int(cm["후보"].sum()),
+                        float(cm["비율"].mean()) if len(cm) else np.nan))
     n, c = len(v), int((v[col] == CANDIDATE).sum())
     out.append(line("모두 합침", n, c, c / n if n else np.nan))
     return pd.DataFrame(out)

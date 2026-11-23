@@ -15,6 +15,11 @@ D4_1 · D6_2 등, 칸 POST_LUNCH)은 오알림이 많게 나온다. 그래서 '�
 
 '작업 뒤' 휴식(긴 작업 세트·과부하 날, 11-20~)은 analyze.py 와 같은 기준(window_features.after_work_rests)으로 표시하고
 조건을 '작업 뒤'로 둬 기준값에서 뺀다 (11-23 고침. 그 전에는 D6~ 를 넣으면 작업 20분 뒤 휴식이 '평소' 기준값에 섞였다).
+'평소' 휴식만 '작업 뒤'로 바꾸고, 피로 세트(D1~D3 오후·연속)는 부하가 길어도 피로 조건을 그대로 둔다(놓침 계산이 비지
+않게, PR #141 리뷰). 겹치면 경고를 찍는다.
+
+휴식은 두 규칙 지표를 합친 rule_metrics 로 한 번 채점하고, 규칙마다 그 규칙 지표로 판정 대상을 다시 고른다
+(reference.rule_metrics_of, PR #141 리뷰: 그 전에는 11-19 규칙의 대상도 지금 규칙 지표로 골랐다).
 
 판정은 회복 규칙 두 가지(지금 코드 / 11-19 결정 3분 회복분율 우선)로 한 사람 빼기와 개인 기준선(자기 빼기)을 모두 내고,
 '평소' 휴식 후보 비율을 하루 휴식 수(--rests-per-day, 현장 시간표 4번)로 곱해 하루 알림을 어림한다
@@ -32,11 +37,13 @@ D4_1 · D6_2 등, 칸 POST_LUNCH)은 오알림이 많게 나온다. 그래서 '�
   공분산.csv      마할라노비스 특징 3개의 사람 안 잔차 공분산
   세트별.csv      세트마다 조건·회복 지표·판정(전체 기준값 / 한 사람 빼기 / 개인 기준선, 규칙 두 가지)
   하루알림.csv    규칙 × 기준값 방식 × 사람마다 '평소' 판정 수·후보 수·하루 평균 알림·하루 한 번이라도 울릴 확률
+                  (+ 사람 평균 · 공통 사람 평균(두 방식 모두 판정이 있는 사람만) · 모두 합침)
 """
 from __future__ import annotations
 
 import argparse
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pandas as pd
@@ -46,8 +53,9 @@ from analyze import assign_ids, collect_csvs
 from anomaly.recovery import COLUMNS as EVENT_COLUMNS
 from anomaly.recovery import RecoverySettings, recovery_events, rests_from_labels
 from anomaly.recovery import judge
-from anomaly.reference import (AFTER_WORK, FATIGUE, USUAL, alarms_per_day, build_reference, condition_of, confusion,
-                               eligible, judge_3min_first, judge_all, leave_one_person_out, leave_one_rest_out)
+from anomaly.reference import (AFTER_WORK, COMMON_MEAN, FATIGUE, METRICS_3MIN_FIRST, USUAL, alarms_per_day,
+                               build_reference, condition_of, confusion, eligible, judge_3min_first, judge_all,
+                               leave_one_person_out, leave_one_rest_out, rule_metrics_of)
 from anomaly.schedule import SLOTS, segments_from_labels
 from resilience.config import load_config
 from resilience.sets import find_blocks, find_sets
@@ -87,8 +95,10 @@ def collect_sets(cfg, files, st: RecoverySettings) -> pd.DataFrame:
             day_of_set, set_no = set_id.split("_")[1], int(set_id.split("_")[2])
             cond = condition_of(day_of_set, set_no, main_days)
             aw = r["rest_time"] in after
+            if aw and cond in FATIGUE:
+                print(f"  [경고] {set_id}: '작업 뒤' 부하지만 피로 세트({cond})라 조건을 그대로 둠")
             out.append({"participant": pid, "date": date, "day": day_of_set, "set_id": set_id, "set_no": set_no,
-                        "condition": AFTER_WORK if aw and cond else cond, **r, "after_work": aw})
+                        "condition": AFTER_WORK if aw and cond == USUAL else cond, **r, "after_work": aw})
             n += 1
         print(f"  {pid} · {date} ({day}): 세트 {n}개")
     df = pd.DataFrame(out, columns=SET_COLUMNS + EVENT_COLUMNS)
@@ -123,18 +133,25 @@ def main(argv: list[str] | None = None) -> int:
     st = RecoverySettings()
 
     print("세트 모으기:")
-    sets = collect_sets(cfg, files, st)
+    # 두 규칙 지표를 합쳐 채점해야 judgeable 이 어느 규칙의 대상도 놓치지 않는다 (맨 위)
+    union = tuple(dict.fromkeys((*st.rule_metrics, *METRICS_3MIN_FIRST)))
+    sets = collect_sets(cfg, files, replace(st, rule_metrics=union))
     if sets.empty:
         print("세트 없음")
         return 1
-    ok = eligible(sets)
+    ok, ok3 = eligible(sets, st.rule_metrics), eligible(sets, METRICS_3MIN_FIRST)
     print(f"\n세트 {len(sets)}개 (평소 {int((sets['condition'] == USUAL).sum())} · 피로 {int(sets['condition'].isin(FATIGUE).sum())}"
           f" · 작업 뒤 {int((sets['condition'] == AFTER_WORK).sum())})"
-          f" · 판정 가능 {int(ok.sum())}")
-    for v, n in sets.loc[~ok, "verdict"].value_counts().items():
-        print(f"  판정 못 함: {v} {n}개 ({', '.join(sets.loc[~ok & (sets['verdict'] == v), 'set_id'])})")
+          f" · 판정 가능 {int(ok.sum())} (지금 규칙) / {int(ok3.sum())} (11-19 규칙)")
+    either = ok | ok3
+    for v, n in sets.loc[~either, "verdict"].value_counts().items():
+        print(f"  판정 못 함: {v or '판정 지표 없음'} {n}개 ({', '.join(sets.loc[~either & (sets['verdict'] == v), 'set_id'])})")
+    for mine, other, name in ((ok, ok3, "지금 규칙"), (ok3, ok, "11-19 규칙")):
+        only = sets.loc[mine & ~other, "set_id"]
+        if len(only):
+            print(f"  {name}에서만 판정 대상: {', '.join(only)}")
 
-    ref, stats, cov = build_reference(sets)
+    ref, stats, cov = build_reference(sets, rule_metrics=st.rule_metrics)
     print(f"\n[기준값] 평소 판정 가능 세트, 사람별 평균의 평균 (판정 지표: {', '.join(st.rule_metrics)})")
     show = stats[["metric", "reference", "n_sets", "n_people", "between_people_sd", "within_person_sd"]]
     print(show.round(3).to_string(index=False).replace("\n", "\n  ").join(["  ", ""]))
@@ -144,7 +161,8 @@ def main(argv: list[str] | None = None) -> int:
     rules = (("", judge, f"지금 코드 규칙 ({' · '.join(st.rule_metrics)} 중 하나라도 {st.rule_drop:.0%} 나쁨)"),
              ("_3min", judge_3min_first, f"11-19 결정 규칙 (frac_3min, 없으면 rmssd_ratio, {st.rule_drop:.0%} 나쁨)"))
     for sfx, fn, _ in rules:
-        sets[f"verdict_all{sfx}"] = judge_all(sets, ref, st, fn)
+        ref_rule = build_reference(sets, rule_metrics=rule_metrics_of(fn, st))[0]
+        sets[f"verdict_all{sfx}"] = judge_all(sets, ref_rule, st, fn)
         sets = leave_one_person_out(sets, st, judge_fn=fn, col=f"verdict_lopo{sfx}", ref_col=f"ref_people{sfx}",
                                     ref_metrics=("frac_3min", "rmssd_ratio") if sfx else None)
         sets = leave_one_rest_out(sets, st, judge_fn=fn, col=f"verdict_own{sfx}")
@@ -157,14 +175,23 @@ def main(argv: list[str] | None = None) -> int:
             t = confusion(sets, col)
             print(f"\n[{title}]")
             print(t.to_string().replace("\n", "\n  ").join(["  ", ""]))
-        for col, how in ((f"verdict_lopo{sfx}", "직업군 기준값(한 사람 빼기)"), (f"verdict_own{sfx}", "개인 기준선(자기 빼기)")):
-            d = alarms_per_day(sets, col, args.rests_per_day)
+        methods = ((f"verdict_lopo{sfx}", "직업군 기준값(한 사람 빼기)", False),
+                   (f"verdict_own{sfx}", "개인 기준선(자기 빼기)", True))
+        # 방식끼리 비교하는 사람 평균은 두 방식 모두 판정이 있는 사람만 (PR #141 리뷰: 개인 기준선은 P4 가 빠짐)
+        people = set(sets["participant"])
+        judged_by = [set(alarms_per_day(sets, col, args.rests_per_day).query("판정 > 0")["participant"]) & people
+                     for col, _, _ in methods]
+        common = sorted(set.intersection(*judged_by))
+        for col, how, own in methods:
+            d = alarms_per_day(sets, col, args.rests_per_day, common=common)
             daily.append(d.assign(rule=rule_title, how=how))
             print(f"\n[하루 알림 어림: {how}, 하루 휴식 {args.rests_per_day}번] 평소 휴식 후보 비율 × {args.rests_per_day}")
             for r in d.to_dict("records"):
-                print(f"  {r['participant']:<6} 후보 {r['후보']}/{r['판정']} → 하루 평균 {r['하루 평균']:.1f}번"
+                name = r["participant"] + (f" ({'·'.join(common)})" if r["participant"] == COMMON_MEAN else "")
+                why = " (다른 평소 휴식 3개 미만)" if own and r["participant"] in people else ""
+                print(f"  {name:<6} 후보 {r['후보']}/{r['판정']} → 하루 평균 {r['하루 평균']:.1f}번"
                       f" · 한 번이라도 {_pct(r['하루 한 번이라도'])}" if r["판정"]
-                      else f"  {r['participant']:<6} 판정 없음 (개인 기준선은 다른 평소 휴식 3개 미만)")
+                      else f"  {name:<6} 판정 없음{why}")
             u = sets[(sets["condition"] == USUAL) & sets[col].isin(["정상", "후보"])]
             print("  칸별 평소 후보: " + " · ".join(f"{k} {int((g[col] == '후보').sum())}/{len(g)}"
                                               for k, g in u.groupby("slot", sort=False)))
@@ -181,8 +208,8 @@ def main(argv: list[str] | None = None) -> int:
     by_slot = {}
     for slot in SLOTS:
         part = sets[sets["slot"] == slot]
-        if ((part["condition"] == USUAL) & eligible(part)).any():
-            by_slot[slot] = build_reference(part)[0]
+        if ((part["condition"] == USUAL) & eligible(part, st.rule_metrics)).any():
+            by_slot[slot] = build_reference(part, rule_metrics=st.rule_metrics)[0]
     print(f"\n[칸별 기준값] {', '.join(f'{k} {len(v)}개 지표' for k, v in by_slot.items()) or '없음'}"
           + ("" if set(by_slot) == set(SLOTS) else f" · 평소 세트가 없는 칸: {', '.join(k for k in SLOTS if k not in by_slot)}"))
     (out / "기준값.yaml").write_text(
