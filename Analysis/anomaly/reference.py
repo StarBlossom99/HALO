@@ -14,6 +14,8 @@
   평소        본 수집 오전 세트(D1_1 · D2_1 · D3_1)와 매일 한 세트(D4~)
   하루 피로   본 수집 오후 세트(D1_2 · D2_2)
   단기 피로   3일차 연속 세트(D3_2 ~ D3_4)
+  작업 뒤     긴 작업 세트·과부하 날의 작업 20분 + 오르기 뒤 휴식(resilience.sets.is_after_work, 11-20~).
+              부하가 달라 기준값에 넣지 않고 오알림·놓침에도 세지 않는다 (11-23, 그 전에는 '평소'로 섞였음)
 
 기준값
   - 판정에 쓸 수 있는 휴식(휴식 요약 judgeable) 중 '평소' 조건만 쓴다
@@ -25,15 +27,31 @@
   - 한 사람을 빼고 나머지 사람들로 기준값을 만들어 그 사람의 휴식을 회복 규칙으로 판정한다. 처음 오는 작업자에게
     직업군 기준선을 쓰는 상황과 같다
   - 오알림 = '평소' 휴식이 후보, 놓침 = '피로' 휴식이 정상
+
+개인 기준선 비교 (자기 빼기, leave_one_rest_out)
+  - 같은 사람의 다른 평소 휴식(판정 가능) 평균을 기준값으로 그 휴식을 판정한다. 다른 평소 휴식이 min_rests(3)개
+    미만이면 비운다. 앱의 개인 기준선(baseline.py, 부하 보정·학습 12번)과 같지 않은 임시 비교다
+
+회복 규칙 두 가지
+  - judge (recovery.judge): 지금 코드의 RecoverySettings.rule_metrics (RMSSD 회복률·1분 회복분율, 하나라도 20% 나쁨)
+  - judge_3min_first: 11-19 팀 결정(분석설계_결정사항 8-6). 3분 회복분율을 쓰고, 그 값이나 기준값이 없을 때만
+    RMSSD 회복률. recovery.py 의 rule_metrics 를 바꾸기 전까지 여기 검증에서만 쓴다
+
+하루 알림 환산 (alarms_per_day)
+  - '평소' 판정 휴식 중 후보 비율 p × 하루 휴식 수 n = 하루 평균 알림, 1 − (1 − p)^n = 하루 한 번이라도 울릴 확률.
+    휴식마다 따로 일어난다고 본 어림이다. 현장 시간표 1시간 40분 / 20분이면 n = 4 (1:40 · 3:40 · 6:40 · 8:40)
 """
 from __future__ import annotations
+
+from dataclasses import replace
+from typing import Callable
 
 import numpy as np
 import pandas as pd
 
-from .recovery import DIRECTIONS, HOLD, LOW_LOAD, NO_REST, RecoverySettings, judge
+from .recovery import CANDIDATE, DIRECTIONS, HOLD, LOW_LOAD, NO_REST, NORMAL, RecoverySettings, judge
 
-USUAL, DAY_FATIGUE, SHORT_FATIGUE = "평소", "하루 피로", "단기 피로"
+USUAL, DAY_FATIGUE, SHORT_FATIGUE, AFTER_WORK = "평소", "하루 피로", "단기 피로", "작업 뒤"
 FATIGUE = (DAY_FATIGUE, SHORT_FATIGUE)
 METRICS = list(DIRECTIONS)                               # rmssd_ratio, frac_1min, frac_3min, hrr60, drop_1_3, half_recovery_s
 MAHAL_FEATURES = ["frac_1min", "ln_rmssd_ratio", "frac_3min"]
@@ -93,32 +111,77 @@ def build_reference(sets: pd.DataFrame, metrics: list[str] | None = None) -> tup
     return ref, stats, cov
 
 
-def judge_all(sets: pd.DataFrame, reference: dict, st: RecoverySettings) -> pd.Series:
+JudgeFn = Callable[[dict, dict, RecoverySettings], tuple[str, str]]
+
+
+def judge_3min_first(row: dict, reference: dict, st: RecoverySettings) -> tuple[str, str]:
+    """11-19 팀 결정 회복 규칙: 3분 회복분율, 그 값이나 기준값이 없을 때만 RMSSD 회복률. 기준 st.rule_drop (맨 위)."""
+    has = pd.notna(row.get("frac_3min")) and pd.notna((reference or {}).get("frac_3min", np.nan))
+    return judge(row, reference, replace(st, rule_metrics=("frac_3min",) if has else ("rmssd_ratio",)))
+
+
+def judge_all(sets: pd.DataFrame, reference: dict, st: RecoverySettings, judge_fn: JudgeFn = judge) -> pd.Series:
     """판정 가능 세트를 기준값으로 회복 규칙 판정. 판정 못 하는 세트는 원래 verdict 그대로."""
     out = sets["verdict"].copy()
     ok = eligible(sets)
     for i in sets.index[ok]:
-        out[i] = judge(sets.loc[i].to_dict(), reference, st)[0]
+        out[i] = judge_fn(sets.loc[i].to_dict(), reference, st)[0]
     return out
 
 
-def leave_one_person_out(sets: pd.DataFrame, st: RecoverySettings, metrics: list[str] | None = None) -> pd.DataFrame:
-    """사람마다 그 사람을 뺀 기준값으로 그 사람 세트를 판정. 열 verdict_lopo, ref_people(기준값에 쓴 사람 수)."""
+def leave_one_person_out(sets: pd.DataFrame, st: RecoverySettings, metrics: list[str] | None = None,
+                         judge_fn: JudgeFn = judge, col: str = "verdict_lopo") -> pd.DataFrame:
+    """사람마다 그 사람을 뺀 기준값으로 그 사람 세트를 판정. 열 col(기본 verdict_lopo), ref_people(기준값에 쓴 사람 수)."""
     out = sets.copy()
-    out["verdict_lopo"], out["ref_people"] = "", 0
+    out[col], out["ref_people"] = "", 0
     for p in sets["participant"].unique():
         others = sets[sets["participant"] != p]
         ref, stats, _ = build_reference(others, metrics)
         mine = sets["participant"] == p
-        out.loc[mine, "verdict_lopo"] = judge_all(sets[mine], ref, st)
+        out.loc[mine, col] = judge_all(sets[mine], ref, st, judge_fn)
         used = stats.set_index("metric").reindex(list(st.rule_metrics))["n_people"]
         out.loc[mine, "ref_people"] = int(used.min()) if used.notna().all() else 0
     return out
 
 
+def leave_one_rest_out(sets: pd.DataFrame, st: RecoverySettings, judge_fn: JudgeFn = judge, col: str = "verdict_own",
+                       min_rests: int = 3) -> pd.DataFrame:
+    """개인 기준선 비교: 같은 사람의 다른 평소 판정 가능 휴식 평균으로 판정 (맨 위). 다른 평소 휴식이 min_rests 개
+    미만이면 빈 문자열. 판정 못 하는 휴식은 원래 verdict 그대로."""
+    out = sets.copy()
+    out[col] = ""
+    ok = eligible(sets)
+    usual = sets[ok & (sets["condition"] == USUAL)]
+    for i in sets.index:
+        if not ok[i]:
+            out.at[i, col] = sets.at[i, "verdict"]
+            continue
+        own = usual[(usual["participant"] == sets.at[i, "participant"]) & (usual.index != i)]
+        if len(own) < min_rests:
+            continue
+        ref = {k: float(own[k].mean()) for k in DIRECTIONS if k in own and own[k].notna().any()}
+        out.at[i, col] = judge_fn(sets.loc[i].to_dict(), ref, st)[0]
+    return out
+
+
+def alarms_per_day(sets: pd.DataFrame, col: str, rests_per_day: int) -> pd.DataFrame:
+    """'평소' 판정 휴식의 후보 비율 → 하루 알림 환산 (맨 위). 사람마다 한 줄 + 맨 아래 '전체'(휴식을 모두 합친 비율)."""
+    v = sets.loc[sets["condition"] == USUAL, ["participant", col]]
+    v = v[v[col].isin([NORMAL, CANDIDATE])]
+    rows = [(p, g) for p, g in v.groupby("participant")] + [("전체", v)]
+    out = []
+    for p, g in rows:
+        n, c = len(g), int((g[col] == CANDIDATE).sum())
+        rate = c / n if n else np.nan
+        out.append({"participant": p, "판정": n, "후보": c, "비율": rate, "하루 평균": rate * rests_per_day,
+                    "하루 한 번이라도": 1 - (1 - rate) ** rests_per_day if n else np.nan})
+    return pd.DataFrame(out)
+
+
 def confusion(sets: pd.DataFrame, col: str) -> pd.DataFrame:
-    """조건 × 판정 개수와 오알림·놓침 비율."""
-    t = pd.crosstab(sets["condition"], sets[col].replace("", "(비움)")).reindex([USUAL, *FATIGUE]).fillna(0).astype(int)
+    """조건 × 판정 개수와 오알림·놓침 비율. '작업 뒤'는 있을 때만 줄을 두고 오알림·놓침은 비운다."""
+    order = [USUAL, *([AFTER_WORK] if (sets["condition"] == AFTER_WORK).any() else []), *FATIGUE]
+    t = pd.crosstab(sets["condition"], sets[col].replace("", "(비움)")).reindex(order).fillna(0).astype(int)
     for c in ["정상", "후보"]:
         if c not in t.columns:
             t[c] = 0

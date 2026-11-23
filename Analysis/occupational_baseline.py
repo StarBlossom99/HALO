@@ -12,17 +12,25 @@
 (근무 시작 기준선과 비교하면 오후 회복 비율이 낮게 나와, 피로를 잡기 쉬운 쪽 = 놓침이 적게 나온다).
 매일 한 세트(13:30 세션)가 쌓이면 칸별로 검증한다 (PR #81 검토)
 
+'작업 뒤' 휴식(긴 작업 세트·과부하 날, 11-20~)은 analyze.py 와 같은 기준(window_features.after_work_rests)으로 표시하고
+조건을 '작업 뒤'로 둬 기준값에서 뺀다 (11-23 고침. 그 전에는 D6~ 를 넣으면 작업 20분 뒤 휴식이 '평소' 기준값에 섞였다).
+
+판정은 회복 규칙 두 가지(지금 코드 / 11-19 결정 3분 회복분율 우선)로 한 사람 빼기와 개인 기준선(자기 빼기)을 모두 내고,
+'평소' 휴식 후보 비율을 하루 휴식 수(--rests-per-day, 현장 시간표 4번)로 곱해 하루 알림을 어림한다
+(학습 기간에도 직업군 기준값으로 울리면 몇 번 울리나, 11-23 멘토링 후속). 정의는 anomaly/reference.py 맨 위.
+
 세트 ID 는 analyze.py 와 같은 방법(find_sets · assign_ids · config set_overrides · skip_memos)으로 붙인다.
 그래서 analyze.py 가 뺀 세트(재측정 전 세트, P1 아침 자전거)는 여기서도 빠진다. 일차는 config days 를 쓰고,
 시범 일차(D0 · T1 · T2 · R1)는 조건이 없어 뺀다.
 
-실행 (Analysis 폴더에서, 본 수집 날짜 CSV 를 모두 넣는다):
-  .\\.venv\\Scripts\\python occupational_baseline.py data/2026-11-12 data/2026-11-13 data/2026-11-16
+실행 (Analysis 폴더에서, 계단 세트 날짜 CSV 를 모두 넣는다. 주말·자전거 폴더는 넣지 않는다):
+  .\\.venv\\Scripts\\python occupational_baseline.py data/2026-11-12 data/2026-11-13 data/2026-11-16 data/2026-11-18 data/2026-11-19 data/2026-11-20 data/2026-11-21
 출력 (reports/occupational/):
   기준값.yaml     recovery_events.py --reference 로 바로 쓰는 칸별 {칸: {지표: 값}} (평소 세트가 있는 칸만)
   기준값_통계.csv  지표별 기준값·세트 수·사람 수·사람 간 / 사람 안 SD·사람별 평균
   공분산.csv      마할라노비스 특징 3개의 사람 안 잔차 공분산
-  세트별.csv      세트마다 조건·회복 지표·판정(전체 기준값 / 한 사람 빼기)
+  세트별.csv      세트마다 조건·회복 지표·판정(전체 기준값 / 한 사람 빼기 / 개인 기준선, 규칙 두 가지)
+  하루알림.csv    규칙 × 기준값 방식 × 사람마다 '평소' 판정 수·후보 수·하루 평균 알림·하루 한 번이라도 울릴 확률
 """
 from __future__ import annotations
 
@@ -36,12 +44,13 @@ import yaml
 from analyze import assign_ids, collect_csvs
 from anomaly.recovery import COLUMNS as EVENT_COLUMNS
 from anomaly.recovery import RecoverySettings, recovery_events, rests_from_labels
-from anomaly.reference import (FATIGUE, USUAL, build_reference, condition_of, confusion, eligible, judge_all,
-                               leave_one_person_out)
+from anomaly.recovery import judge
+from anomaly.reference import (AFTER_WORK, FATIGUE, USUAL, alarms_per_day, build_reference, condition_of, confusion,
+                               eligible, judge_3min_first, judge_all, leave_one_person_out, leave_one_rest_out)
 from anomaly.schedule import SLOTS, segments_from_labels
 from resilience.config import load_config
 from resilience.sets import find_blocks, find_sets
-from window_features import excluded_overrides, iter_days
+from window_features import after_work_rests, excluded_overrides, iter_days
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -63,6 +72,7 @@ def collect_sets(cfg, files, st: RecoverySettings) -> pd.DataFrame:
         ovr = [o for o in cfg.set_overrides if o.pid == pid and o.date == date]
         ids = assign_ids(sets, pid, day, f"{pid}_{day}", ovr, used)
         by_rest = {s.rest.start: ids[s.number] for s in sets if s.rest is not None and ids[s.number]}
+        after = after_work_rests(cfg, rows, sets)          # analyze.py 와 같은 '작업 뒤' 기준 (11-23)
         # '제외' 세트는 모드 구간에서도 뺀다. 빼지 않으면 그 세트의 불량 기준선이 그날 근무 시작 기준선이 된다 (PR #81 검토)
         excl = [o.at for o in excluded_overrides(cfg.set_overrides, pid, date)]
         intervals, _ = segments_from_labels(rows, cfg.labels, cfg.windows, cfg.quality["label_break_s"], excl)
@@ -74,8 +84,10 @@ def collect_sets(cfg, files, st: RecoverySettings) -> pd.DataFrame:
             if not set_id:
                 continue          # 세트가 아닌 휴식 (자전거·제외한 세트·부하 없는 휴식)
             day_of_set, set_no = set_id.split("_")[1], int(set_id.split("_")[2])
+            cond = condition_of(day_of_set, set_no, main_days)
+            aw = r["rest_time"] in after
             out.append({"participant": pid, "date": date, "day": day_of_set, "set_id": set_id, "set_no": set_no,
-                        "condition": condition_of(day_of_set, set_no, main_days), **r})
+                        "condition": AFTER_WORK if aw and cond else cond, **r, "after_work": aw})
             n += 1
         print(f"  {pid} · {date} ({day}): 세트 {n}개")
     df = pd.DataFrame(out, columns=SET_COLUMNS + EVENT_COLUMNS)
@@ -94,6 +106,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("inputs", nargs="+", help="본 수집 CSV 파일 또는 폴더 (하위 폴더 포함)")
     ap.add_argument("--config", default=str(Path(__file__).with_name("config.yaml")))
     ap.add_argument("--out", help="출력 폴더 (기본 <reports_dir>/occupational)")
+    ap.add_argument("--rests-per-day", type=int, default=4,
+                    help="하루 알림 어림의 하루 휴식 수 (기본 4 = 현장 시간표 1시간 40분 / 20분)")
     args = ap.parse_args(argv)
 
     cfg = load_config(args.config)
@@ -111,7 +125,8 @@ def main(argv: list[str] | None = None) -> int:
         print("세트 없음")
         return 1
     ok = eligible(sets)
-    print(f"\n세트 {len(sets)}개 (평소 {int((sets['condition'] == USUAL).sum())} · 피로 {int(sets['condition'].isin(FATIGUE).sum())})"
+    print(f"\n세트 {len(sets)}개 (평소 {int((sets['condition'] == USUAL).sum())} · 피로 {int(sets['condition'].isin(FATIGUE).sum())}"
+          f" · 작업 뒤 {int((sets['condition'] == AFTER_WORK).sum())})"
           f" · 판정 가능 {int(ok.sum())}")
     for v, n in sets.loc[~ok, "verdict"].value_counts().items():
         print(f"  판정 못 함: {v} {n}개 ({', '.join(sets.loc[~ok & (sets['verdict'] == v), 'set_id'])})")
@@ -123,19 +138,35 @@ def main(argv: list[str] | None = None) -> int:
     if cov is None:
         print("  [참고] 평소 세트가 적어 공분산을 못 구함")
 
-    sets["verdict_all"] = judge_all(sets, ref, st)
-    sets = leave_one_person_out(sets, st)
-    for col, title in (("verdict_all", "전체 기준값으로 판정 (자기 세트가 기준값에 들어감)"),
-                       ("verdict_lopo", "한 사람 빼기 판정 (처음 온 작업자와 같은 상황)")):
-        t = confusion(sets, col)
-        print(f"\n[{title}]")
-        print(t.to_string().replace("\n", "\n  ").join(["  ", ""]))
-    print("\n[세트별]")
+    rules = (("", judge, f"지금 코드 규칙 ({' · '.join(st.rule_metrics)} 중 하나라도 {st.rule_drop:.0%} 나쁨)"),
+             ("_3min", judge_3min_first, f"11-19 결정 규칙 (frac_3min, 없으면 rmssd_ratio, {st.rule_drop:.0%} 나쁨)"))
+    for sfx, fn, _ in rules:
+        sets[f"verdict_all{sfx}"] = judge_all(sets, ref, st, fn)
+        sets = leave_one_person_out(sets, st, judge_fn=fn, col=f"verdict_lopo{sfx}")
+        sets = leave_one_rest_out(sets, st, judge_fn=fn, col=f"verdict_own{sfx}")
+    daily = []
+    for sfx, _, rule_title in rules:
+        print(f"\n===== {rule_title} =====")
+        for col, title in ((f"verdict_all{sfx}", "전체 기준값으로 판정 (자기 세트가 기준값에 들어감)"),
+                           (f"verdict_lopo{sfx}", "한 사람 빼기 판정 (처음 온 작업자와 같은 상황)"),
+                           (f"verdict_own{sfx}", "개인 기준선 비교 (본인의 다른 평소 휴식 평균, 3개 미만이면 비움)")):
+            t = confusion(sets, col)
+            print(f"\n[{title}]")
+            print(t.to_string().replace("\n", "\n  ").join(["  ", ""]))
+        for col, how in ((f"verdict_lopo{sfx}", "직업군 기준값(한 사람 빼기)"), (f"verdict_own{sfx}", "개인 기준선(자기 빼기)")):
+            d = alarms_per_day(sets, col, args.rests_per_day)
+            daily.append(d.assign(rule=rule_title, how=how))
+            print(f"\n[하루 알림 어림: {how}, 하루 휴식 {args.rests_per_day}번] 평소 휴식 후보 비율 × {args.rests_per_day}")
+            for r in d.to_dict("records"):
+                print(f"  {r['participant']:<4} 후보 {r['후보']}/{r['판정']} → 하루 평균 {r['하루 평균']:.1f}번"
+                      f" · 한 번이라도 {_pct(r['하루 한 번이라도'])}" if r["판정"] else f"  {r['participant']:<4} 판정 없음")
+    print("\n[세트별] 판정 = 한 사람 빼기 / 개인 기준선, 지금 규칙 | 11-19 규칙")
     for r in sets.itertuples(index=False):
         print(f"  {r.set_id:<9} {r.condition:<5} RMSSD 회복률 {r.rmssd_ratio if pd.notna(r.rmssd_ratio) else float('nan'):.2f}"
               f" · 1분 회복분율 {r.frac_1min if pd.notna(r.frac_1min) else float('nan'):.2f}"
+              f" · 3분 회복분율 {r.frac_3min if pd.notna(r.frac_3min) else float('nan'):.2f}"
               f" · 출발 %HRR {r.departure_hrr_pct if pd.notna(r.departure_hrr_pct) else float('nan'):.0f}"
-              f" → 전체 {r.verdict_all or '(비움)'} / 빼기 {r.verdict_lopo or '(비움)'}"
+              f" → {r.verdict_lopo or '–'}/{r.verdict_own or '–'} | {r.verdict_lopo_3min or '–'}/{r.verdict_own_3min or '–'}"
               f"{' (' + r.hold_reason + ')' if r.hold_reason else ''}")
 
     # 기준값 파일은 recovery_events.py --reference 와 같은 칸별 형식 (PR #79). 평소 세트가 있는 칸만 쓴다
@@ -154,7 +185,9 @@ def main(argv: list[str] | None = None) -> int:
     if cov is not None:
         cov.to_csv(out / "공분산.csv", encoding="utf-8-sig")
     sets.to_csv(out / "세트별.csv", index=False, encoding="utf-8-sig")
-    print(f"\n저장: {out}/ (기준값.yaml, 기준값_통계.csv, {'공분산.csv, ' if cov is not None else ''}세트별.csv)")
+    cols = ["rule", "how", "participant", "판정", "후보", "비율", "하루 평균", "하루 한 번이라도"]
+    pd.concat(daily)[cols].to_csv(out / "하루알림.csv", index=False, encoding="utf-8-sig")
+    print(f"\n저장: {out}/ (기준값.yaml, 기준값_통계.csv, {'공분산.csv, ' if cov is not None else ''}세트별.csv, 하루알림.csv)")
     return 0
 
 

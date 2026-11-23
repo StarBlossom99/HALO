@@ -6,8 +6,8 @@ import pandas as pd
 import pytest
 
 from anomaly.recovery import HOLD, RecoverySettings
-from anomaly.reference import (DAY_FATIGUE, SHORT_FATIGUE, USUAL, build_reference, condition_of, confusion,
-                               leave_one_person_out)
+from anomaly.reference import (AFTER_WORK, DAY_FATIGUE, SHORT_FATIGUE, USUAL, alarms_per_day, build_reference,
+                               condition_of, confusion, judge_3min_first, leave_one_person_out, leave_one_rest_out)
 
 MAIN = ["D1", "D2", "D3"]
 
@@ -61,3 +61,53 @@ def test_confusion_rates():
     t = confusion(df, "v")
     assert t.loc[USUAL, "판정"] == 2 and t.loc[USUAL, "오알림"] == pytest.approx(0.5)
     assert t.loc[DAY_FATIGUE, "놓침"] == pytest.approx(1.0) and t.loc[SHORT_FATIGUE, "놓침"] == pytest.approx(0.0)
+
+
+def test_confusion_after_work_row_only_when_present():
+    df = pd.DataFrame({"condition": [USUAL, AFTER_WORK], "v": ["후보", "후보"]})
+    t = confusion(df, "v")
+    assert list(t.index) == [USUAL, AFTER_WORK, DAY_FATIGUE, SHORT_FATIGUE]
+    assert t.loc[USUAL, "오알림"] == pytest.approx(1.0)
+    assert np.isnan(t.loc[AFTER_WORK, "오알림"]) and np.isnan(t.loc[AFTER_WORK, "놓침"])   # 작업 뒤는 세지 않음
+    assert AFTER_WORK not in confusion(_sets(), "verdict").index
+
+
+def test_after_work_rests_stay_out_of_reference():
+    df = _sets()
+    df.loc[len(df)] = {"participant": "A", "condition": AFTER_WORK, "rmssd_ratio": 0.1, "frac_1min": 0.1,
+                       "frac_3min": 0.1, "verdict": ""}
+    assert build_reference(df)[0]["rmssd_ratio"] == pytest.approx(0.5)
+
+
+def test_judge_3min_first_falls_back_to_rmssd():
+    st = RecoverySettings()
+    ref = {"frac_3min": 0.8, "rmssd_ratio": 0.8, "frac_1min": 0.5}
+    # 3분 회복분율이 있으면 그것만 본다: RMSSD 가 −50% 여도 3분 −10% 면 정상
+    assert judge_3min_first({"frac_3min": 0.72, "rmssd_ratio": 0.4, "frac_1min": 0.1}, ref, st)[0] == "정상"
+    assert judge_3min_first({"frac_3min": 0.64, "rmssd_ratio": 0.8}, ref, st)[0] == "후보"           # 정확히 −20%
+    # 3분 값이 없거나 기준값에 3분이 없으면 RMSSD 회복률
+    assert judge_3min_first({"frac_3min": np.nan, "rmssd_ratio": 0.6}, ref, st)[0] == "후보"
+    assert judge_3min_first({"frac_3min": 0.1, "rmssd_ratio": 0.7}, {"rmssd_ratio": 0.8}, st)[0] == "정상"
+
+
+def test_leave_one_rest_out_uses_own_other_usual_rests():
+    st = RecoverySettings(rule_metrics=("rmssd_ratio",))
+    out = leave_one_rest_out(_sets(), st, min_rests=2)
+    a = out[out["participant"] == "A"]["verdict_own"].tolist()
+    # A 평소 0.6 → 다른 평소 (0.7, 0.8) 평균 0.75 대비 −20% 후보, 0.7 → 0.7 대비 0% 정상, 0.8 → 0.65 정상
+    # A 하루 피로 0.4 → 평소 3개 평균 0.7 대비 −43% 후보
+    assert a == ["후보", "정상", "정상", "후보"]
+    b = out[out["participant"] == "B"]["verdict_own"].tolist()
+    assert b == ["", HOLD, ""]                                         # B 는 다른 평소 휴식이 모자라 비움, 보류는 그대로
+
+
+def test_alarms_per_day():
+    df = pd.DataFrame({"participant": ["A", "A", "A", "A", "B", "B", "B"],
+                       "condition": [USUAL, USUAL, USUAL, DAY_FATIGUE, USUAL, USUAL, USUAL],
+                       "v": ["후보", "정상", "정상", "후보", "정상", HOLD, ""]})
+    d = alarms_per_day(df, "v", 4).set_index("participant")
+    assert d.loc["A", "판정"] == 3 and d.loc["A", "후보"] == 1                # 피로 휴식은 세지 않음
+    assert d.loc["A", "하루 평균"] == pytest.approx(4 / 3)
+    assert d.loc["A", "하루 한 번이라도"] == pytest.approx(1 - (2 / 3) ** 4)
+    assert d.loc["B", "판정"] == 1 and d.loc["B", "하루 평균"] == 0            # 보류·비움은 판정에 안 셈
+    assert d.loc["전체", "판정"] == 4 and d.loc["전체", "비율"] == pytest.approx(0.25)
