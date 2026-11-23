@@ -155,6 +155,22 @@ object AlertNotifier {
     }
 
     /**
+     * 서버가 'SOS [alertId]를 누가 확인·대응 완료함'(`SOS_HANDLED`)을 보냈다(SOS 2차, PR #139 리뷰). 다른 관리자가 처리했어도
+     * 이 폰의 SOS 알람과 관리자 워치를 바로 멈추고, 앱이 열려 있으면 관리자 화면을 새로 읽게 한다. 이 관리자가 처리한 것이면
+     * 이미 멈춘 뒤라 아무 일도 없다. 관리자로 로그인해 있지 않으면 무시한다. FCM 수신 스레드에서 부른다.
+     */
+    fun handleHandled(context: Context, alertId: Long) {
+        val session = AuthSession.get(context).current()
+        if (session == null || session.role != "MANAGER") {
+            Log.i(TAG, "handled $alertId ignored: not a manager session")
+            return
+        }
+        Log.i(TAG, "sos $alertId handled by a manager")
+        stopAlarm(context, alertId, dismissWatch = true)
+        refreshFlutter(alertId)
+    }
+
+    /**
      * 이 폰에서 울린 SOS([KEY_RINGING])를 하나씩 서버에 물어, 더는 '확인 필요'(OPEN)가 아니면 알람을 멈춘다(PR #139 리뷰).
      * 다른 관리자가 먼저 확인·대응 완료했거나 작업자가 취소해 이 폰에 남은 알람을 정리하고, 관리자 워치에 떠 있는 같은 알림도
      * 닫는다. 관리자 화면이 알림을 새로 읽을 때(앱을 열 때·1분마다) Flutter가 부른다. 서버 호출을 기다리므로 별도 스레드에서 한다.

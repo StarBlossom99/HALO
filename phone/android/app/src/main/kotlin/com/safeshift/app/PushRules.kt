@@ -40,6 +40,9 @@ object PushRules {
     const val TYPE_SOS_RESOLVED = "SOS_RESOLVED"
     const val TYPE_SOS_CANCELLED = "SOS_CANCELLED"
 
+    /** 관리자 폰으로 오는 'SOS를 누가 확인·대응 완료함' 푸시(SOS 2차). 서버 `SosPushService.TYPE_HANDLED`와 같다. */
+    const val TYPE_SOS_HANDLED = "SOS_HANDLED"
+
     /** 생체 이상 대응 완료 푸시의 종류 값(11단계). 서버 `SosPushService.TYPE_VITAL_RESOLVED`와 같다. */
     const val TYPE_VITAL_RESOLVED = "VITAL_RESOLVED"
 
@@ -64,6 +67,15 @@ object PushRules {
     fun parseCancelled(data: Map<String, String>): AlertPush? {
         if (data["type"] != TYPE_SOS_CANCELLED) return null
         return alertFields(data)?.copy(urgent = false)
+    }
+
+    /**
+     * 관리자 폰으로 오는 'SOS를 누가 확인·대응 완료함' 푸시(SOS 2차)를 읽어 알림 번호를 돌려준다. 이 관리자든 다른 관리자든
+     * 처리됐으니 이 폰의 SOS 알람과 관리자 워치를 멈춘다. 종류가 다르거나 알림 번호가 없으면 null이다.
+     */
+    fun parseHandled(data: Map<String, String>): Long? {
+        if (data["type"] != TYPE_SOS_HANDLED) return null
+        return data["alertId"]?.toLongOrNull()
     }
 
     /** 작업자 폰으로 오는 SOS 확인·해제 푸시를 읽는다. 종류가 다르거나 알림 번호·보고 번호가 없으면 null이다. */
@@ -128,9 +140,4 @@ object PushRules {
         if (push.workerName.isBlank()) push.message else "${push.workerName} · ${push.message}"
 
     /** 알림 번호로 Android 알림 id를 정한다. 같은 알림은 같은 id라 다시 와도 한 줄만 남는다. 다른 알림(2001 등)과 겹치지 않게 띄운다. */
-    fun notificationId(alertId: Long): Int = (100_000 + (alertId % 1_000_000_000L)).toInt()
-
-    /** [notificationId]의 반대. 관리자 알림 줄의 id면 알림 번호, 아니면(다른 알림 id) null이다(PR #139 리뷰). */
-    fun alertIdOfNotification(notificationId: Int): Long? =
-        if (notificationId > 100_000) (notificationId - 100_000).toLong() else null
-}
+    fun notificationId(alertId: Long): Int = (100_000 + (alertId % 1_000_000_000L)).toInt()}

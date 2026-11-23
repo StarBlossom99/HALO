@@ -71,14 +71,15 @@ class PushRulesTest {
         assertTrue(PushRules.VIBRATE_URGENT.sum() > PushRules.VIBRATE_NORMAL.sum())
     }
 
-    // PR #139 리뷰: 떠 있는 알림 id로 알림 번호를 되찾아, 서버에서 더 열려 있지 않은 SOS 알람을 멈춘다.
+    // SOS 2차(PR #139 리뷰): 다른 관리자가 SOS를 확인·대응 완료하면 서버가 모든 관리자 폰에 SOS_HANDLED를 보낸다.
     @Test
-    fun alertIdOfNotificationReversesNotificationId() {
-        assertEquals(138L, PushRules.alertIdOfNotification(PushRules.notificationId(138L)))
-        assertEquals(1L, PushRules.alertIdOfNotification(PushRules.notificationId(1L)))
-        // 관리자 알림이 아닌 다른 알림(다시 동의 2001, 작업자 SOS 3001)은 알림 번호가 없다.
-        assertEquals(null, PushRules.alertIdOfNotification(2001))
-        assertEquals(null, PushRules.alertIdOfNotification(3001))
+    fun handledPushGivesAlertId() {
+        assertEquals(144L, PushRules.parseHandled(mapOf("type" to "SOS_HANDLED", "alertId" to "144", "alertStatus" to "RESOLVED")))
+        // 알림 번호가 없거나 다른 종류면 읽지 않는다(SOS_HANDLED는 다른 parse에 걸리지 않는다).
+        assertEquals(null, PushRules.parseHandled(mapOf("type" to "SOS_HANDLED")))
+        assertEquals(null, PushRules.parseHandled(mapOf("type" to "SOS_RESOLVED", "alertId" to "144")))
+        assertEquals(null, PushRules.parse(mapOf("type" to "SOS_HANDLED", "alertId" to "144", "reasonCode" to "SOS")))
+        assertEquals(null, PushRules.parseSos(mapOf("type" to "SOS_HANDLED", "alertId" to "144", "clientEventId" to "e")))
     }
 
     @Test
