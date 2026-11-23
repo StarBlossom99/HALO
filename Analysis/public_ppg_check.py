@@ -20,10 +20,16 @@ RMSSD 는 resilience.ibi.rmssd(같은 구간 안 이웃한 유효 박동 쌍, 10
 [3] HRV 입력 — 같은 칸에서 PPG RMSSD ÷ Polar, 삼성 ÷ Polar. 박동 단위로는 출처 박동을 Polar 박동에 시각으로 짝지어
     (사람마다 RR 그래프 상관이 가장 큰 지연을 빼고 ±0.25초 안 가장 가까운 Polar 박동) 간격 차이를 상태별로 낸다.
     상관이 0.8 미만인 사람은 시각이 안 맞아 박동 짝짓기에서 뺀다(120초 칸·회복 지표는 몇 초 어긋나도 영향이 작아 그대로 씀)
+[4] 멈춘 직후 — [1]의 휴식마다 첫 유효 워치 HR·IBI 까지 걸린 시간, 출발 심박(제품 departure_peak 그대로) − Polar 출발 심박,
+    워치 HR 만 썼을 때(watch_peak) − Polar, 멈춘 뒤 칸(0·10·20·30·60·120초)별 삼성 HR − 같은 시각 Polar 박동 심박
+[5] 움직일 때 — 세션(서기·트레드밀 걷기·조깅·달리기·타이핑, 비교용 앉은 세션)마다 삼성 HR 유효 초 비율과 Polar 대비 차이,
+    최소 안전선(180 − 나이) 위에 Polar 가 있던 비율과 그때 유효 워치 HR 이 선을 넘었는지
+    [4][5] 의 '같은 시각'은 시각을 옮기지 않는다 — 워치 알고리즘 지연도 제품이 그 순간 보는 오차에 넣는다
 
 실행 (Analysis 폴더에서, 0단계처럼 data/public/galaxyppg/ 에 푼 뒤):
   .\\.venv\\Scripts\\python public_ppg_check.py data/public/galaxyppg/Dataset
-출력 (reports/public_ppg/): 회복지표.csv [1] · 창별.csv [2][3] · 박동짝.csv [3] · 지연.csv
+출력 (reports/public_ppg/): 회복지표.csv [1] · 창별.csv [2][3] · 박동짝.csv [3] · 지연.csv · 멈춘직후.csv·멈춘직후_칸별.csv [4]
+  · 세션별_HR.csv [5]
 """
 from __future__ import annotations
 
@@ -38,7 +44,7 @@ import pandas as pd
 from galaxyppg_inspect import POLAR_OFFSET_MS, sessions
 from resilience.config import load_config
 from resilience.ibi import apply_filters, extract_beats, rmssd
-from resilience.metrics import departure_peak, hr_at, recovery_fraction
+from resilience.metrics import departure_peak, departure_window, hr_at, recovery_fraction
 from resilience.ppg import detect_beats
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -50,6 +56,11 @@ TILE_S, BASE_S, REST_S, MIN_RISE = 120, 90, 120, 10.0
 MATCH_TOL_S = 0.25
 MIN_LAG_CORR = 0.8     # 박동 짝짓기는 RR 그래프 상관이 이 값 이상인 사람만 (시각이 안 맞으면 짝이 엉뚱해짐)
 VALID_BINS = [0, 0.5, 0.7, 0.85, 1.01]
+AFTER_STOP_BINS = [0, 10, 20, 30, 60, 120]   # [4] 멈춘 뒤 칸(초). 데이터 휴식이 2분이라 120초까지
+W_LATE = 10.0          # [4] '늦게 잡힘' = 멈춘 뒤 이 초 안에 유효 워치 HR 없음 (config windows.peak_hr_late_s 와 같은 값)
+POLAR_TOL_S = 2.0      # 삼성 HR 시각에서 이 초 안 Polar 박동 심박만 짝지음
+MOVING = ["standing", "walking", "jogging", "running", "keyboard-typing", "mobile-typing"]
+SEATED_REF = ["baseline", "meditation-1", "rest-1", "rest-2", "rest-3"]   # [5] 비교용 앉은 세션
 
 
 def ts(ms) -> pd.Series:
@@ -59,9 +70,9 @@ def ts(ms) -> pd.Series:
 def samsung(hr_csv: Path, ibi_cfg: dict, placement: str = "start") -> tuple[pd.DataFrame, pd.DataFrame]:
     """(HR 표 t·hr_device·usable·status, 박동 표 extract_beats + apply_filters).
 
-    placement: IBI 묶음을 줄 시각에 어떻게 놓나. 'start' = 줄 시각부터 앞으로(묶음이 첫 데이터 포인트에 담김, README),
-    'end' = 줄 시각에서 거꾸로(지금 extract_beats). P02·03·05·09 에서 Polar RR 과의 상관이 start 0.69~0.92,
-    end 0.21~0.50 이라 start 를 쓴다 (troubleshooting/2026-11-19_IBI_묶음_시각_앞당겨짐.md)."""
+    placement: IBI 묶음을 줄 시각에 어떻게 놓나. 'start' = 줄 시각부터 앞으로(묶음이 첫 데이터 포인트에 담김, README,
+    PR #121 뒤 extract_beats 가 이렇게 놓는다), 'end' = 줄 시각에서 거꾸로(PR #121 전 방식, 비교용). P02·03·05·09 에서
+    Polar RR 과의 상관이 start 0.69~0.92, end 0.21~0.50 이라 start 를 쓴다 (troubleshooting/2026-11-19_IBI_묶음_시각_앞당겨짐.md)."""
     h = pd.read_csv(hr_csv)
     hr = pd.DataFrame({"t": ts(h["timestamp"]), "hr_device": h["hr"].astype(float), "hr_device_status": h["hrStatus"]})
     hr["usable"] = (hr["hr_device_status"] == 1) & (hr["hr_device"] > 0)
@@ -69,8 +80,8 @@ def samsung(hr_csv: Path, ibi_cfg: dict, placement: str = "start") -> tuple[pd.D
     stats = h["ibiStatus"].fillna("[]").map(json.loads)
     keep = lists.map(len) > 0
     t = ts(h.loc[keep, "timestamp"])
-    if placement == "start":       # extract_beats 는 줄 시각을 묶음 끝으로 보므로 묶음 길이만큼 뒤로 옮겨 넘긴다
-        t = t + pd.to_timedelta(lists[keep].map(sum).to_numpy(), unit="ms")
+    if placement == "end":         # extract_beats 는 줄 시각을 묶음 시작으로 보므로, 옛 방식은 묶음 길이만큼 앞으로 당겨 넘긴다
+        t = t - pd.to_timedelta(lists[keep].map(sum).to_numpy(), unit="ms")
     rows = pd.DataFrame({"t": t.to_numpy(),
                          "ibi_list": lists[keep].map(lambda v: ";".join(str(x) for x in v)).to_numpy(),
                          "ibi_status_list": stats[keep].map(lambda v: ";".join(str(x) for x in v)).to_numpy(),
@@ -190,8 +201,8 @@ def recovery_rows(uid, ses, end_ms, sources: dict, W: dict) -> list[dict]:
             if beats is None:
                 continue
             base_hr = hr_at(hr, b_start + (b_end - b_start) / 2, BASE_S / 2)
-            dep = departure_peak(hr, beats, stop - pd.Timedelta(seconds=W["peak_before_s"]),
-                                 stop + pd.Timedelta(seconds=W["peak_after_s"]), stop, W)
+            la, lb, ibi_lb = departure_window(stop, W)
+            dep = departure_peak(hr, beats, la, lb, stop, W, ibi_lb)
             hr1 = hr_at(hr, stop + pd.Timedelta(seconds=W["hr_1min_s"]), W["hr_1min_halfwidth_s"])
             rest_end = stop + pd.Timedelta(seconds=min(REST_S, avail))
             base_rm, rest_rm = win_rmssd(beats, b_start, b_end), win_rmssd(beats, stop, rest_end)
@@ -221,6 +232,140 @@ def tile_rows(uid, ses, sources: dict) -> list[dict]:
                 r[f"{src}_valid_ratio"] = valid_ratio(beats, a, z)
             out.append(r)
     return out
+
+
+def polar_hr_at(polar_hr: pd.DataFrame, t: pd.Series, tol_s: float = POLAR_TOL_S) -> np.ndarray:
+    """시각 t 마다 Polar 박동 심박(유효 박동 60000/RR 의 5박 가운데 중앙값) 가운데 가장 가까운 값. tol_s 안에 없으면 NaN."""
+    p = polar_hr[polar_hr["usable"]].sort_values("t")
+    if p.empty or len(t) == 0:
+        return np.full(len(t), np.nan)
+    sm = p["hr_device"].rolling(5, center=True, min_periods=3).median()
+    ref = pd.DataFrame({"t": p["t"].to_numpy(), "ref": sm.to_numpy()}).dropna()
+    q = pd.DataFrame({"t": pd.Series(t).to_numpy(), "i": np.arange(len(t))}).sort_values("t")
+    m = pd.merge_asof(q, ref, on="t", direction="nearest", tolerance=pd.Timedelta(seconds=tol_s))
+    return m.sort_values("i")["ref"].to_numpy()
+
+
+def samsung_hr_error(shr: pd.DataFrame, phr: pd.DataFrame, a, z) -> pd.DataFrame:
+    """[a, z) 안 삼성 HR 줄마다 (t, usable, 삼성 HR, 같은 시각 Polar HR, 차이 = 삼성 − Polar). 시각은 옮기지 않는다
+    (제품이 그 순간 보는 값의 오차라 워치 알고리즘 지연도 오차에 넣는다)."""
+    w = shr[(shr["t"] >= a) & (shr["t"] < z)].copy()
+    w["polar"] = polar_hr_at(phr, w["t"])
+    w["diff"] = np.where(w["usable"], w["hr_device"] - w["polar"], np.nan)
+    return w
+
+
+def after_stop_rows(uid, ses, end_ms, sources: dict, W: dict) -> tuple[list[dict], list[dict]]:
+    """[4] 운동을 멈춘 직후: 첫 유효 워치 HR·IBI 까지 걸린 시간, 출발 심박 오차, 멈춘 뒤 칸별 워치 HR 오차.
+    (휴식 행, 칸 행). 출발 심박은 제품 함수 departure_peak 그대로(삼성 HR + 삼성 IBI 보완), Polar 는 박동 심박으로 같은 함수."""
+    shr, sb = sources["samsung"][1], sources["samsung"][0]
+    pb, phr = sources["polar"]
+    if shr is None:
+        return [], []
+    rows, bins = [], []
+    for key, name in RECOVERY:
+        if key == "after-running":
+            if "running" not in ses:
+                continue
+            stop_ms, avail = ses["running"][1], (end_ms - ses["running"][1]) / 1000
+        else:
+            if key not in ses:
+                continue
+            stop_ms, avail = ses[key][0], (ses[key][1] - ses[key][0]) / 1000
+        stop = pd.to_datetime(stop_ms, unit="ms")
+        la, lb, ibi_lb = departure_window(stop, W)
+        d_s = departure_peak(shr, sb, la, lb, stop, W, ibi_lb)
+        d_p = departure_peak(phr, pb, la, lb, stop, W, ibi_lb)
+        after_ibi = sb[(sb["t"] >= stop) & sb["valid"]]
+        r = {"uid": uid, "rest": name, "available_s": avail,
+             "hr_first_after_stop_s": d_s["hr_first_after_stop_s"],
+             "ibi_first_after_stop_s": (after_ibi["t"].iloc[0] - stop).total_seconds() if len(after_ibi) else np.nan,
+             "samsung_departure": d_s["peak"], "samsung_departure_source": d_s["source"], "samsung_departure_why": d_s["why"],
+             "samsung_watch_peak": d_s["watch_peak"], "samsung_ibi_peak": d_s["ibi_peak"],
+             "polar_departure": d_p["peak"],
+             "polar_hr_at_stop": polar_hr_at(phr, pd.Series([stop]))[0]}
+        r["departure_diff_bpm"] = r["samsung_departure"] - r["polar_departure"]
+        r["watch_peak_diff_bpm"] = r["samsung_watch_peak"] - r["polar_departure"]
+        rows.append(r)
+        e = samsung_hr_error(shr, phr, stop, stop + pd.Timedelta(seconds=min(AFTER_STOP_BINS[-1], avail)))
+        e["after_s"] = (e["t"] - stop).dt.total_seconds()
+        for a, z in zip(AFTER_STOP_BINS[:-1], AFTER_STOP_BINS[1:]):
+            if avail < z:
+                continue
+            g = e[(e["after_s"] >= a) & (e["after_s"] < z)]
+            sec = g.assign(s=g["after_s"].astype(int)).groupby("s")
+            bins.append({"uid": uid, "rest": name, "bin": f"{a}~{z}초",
+                         "valid_sec_ratio": sec["usable"].any().reindex(range(a, z), fill_value=False).mean(),
+                         "diff_median_bpm": g["diff"].median(), "abs_diff_median_bpm": g["diff"].abs().median(),
+                         "n_valid": int(g["diff"].notna().sum())})
+    return rows, bins
+
+
+def moving_rows(uid, ses, sources: dict, line: float = np.nan) -> list[dict]:
+    """[5] 세션별 삼성 HR: 유효 초 비율(1초 칸 중 상태 1 이 하나라도 있는 칸), Polar 대비 차이(삼성 − Polar).
+    line = 최소 안전선(180 − 나이, Meta.csv AGE). polar_over_line = Polar 박동 심박(5박 중앙값)이 선을 넘은 박동 비율,
+    watch_over_line = 유효 삼성 HR 중 선을 넘은 줄 수 (계속 시간 조건은 보지 않는다: 세션이 2~3분이라)"""
+    shr, phr = sources["samsung"][1], sources["polar"][1]
+    if shr is None:
+        return []
+    out = []
+    for s in MOVING + SEATED_REF:
+        if s not in ses:
+            continue
+        a, z = (pd.to_datetime(x, unit="ms") for x in ses[s])
+        e = samsung_hr_error(shr, phr, a, z)
+        n_sec = max(int((z - a).total_seconds()), 1)
+        sec = ((e["t"] - a).dt.total_seconds()).astype(int)
+        valid_sec = sec[e["usable"].to_numpy()].nunique()
+        d = e["diff"].dropna()
+        out.append({"uid": uid, "session": s, "seconds": n_sec, "valid_sec_ratio": min(valid_sec / n_sec, 1.0),
+                    "polar_hr_median": float(np.nanmedian(e["polar"])) if e["polar"].notna().any() else np.nan,
+                    "diff_median_bpm": d.median(), "abs_diff_median_bpm": d.abs().median(),
+                    "within5": (d.abs() <= 5).mean() if len(d) else np.nan,
+                    "within10": (d.abs() <= 10).mean() if len(d) else np.nan, "n_valid": len(d),
+                    "line_bpm": line, "polar_over_line": _over(phr, a, z, line),
+                    "watch_over_line": int((e.loc[e["usable"], "hr_device"] > line).sum())})
+    return out
+
+
+def _over(phr: pd.DataFrame, a, z, line: float) -> float:
+    p = phr[(phr["t"] >= a) & (phr["t"] < z) & phr["usable"]]
+    if p.empty or np.isnan(line):
+        return np.nan
+    return float((p["hr_device"].rolling(5, center=True, min_periods=3).median() > line).mean())
+
+
+def summarize_hr(stop: pd.DataFrame, stop_bins: pd.DataFrame, moving: pd.DataFrame) -> None:
+    if len(stop):
+        print("\n[4] 운동을 멈춘 직후 (삼성 워치, Polar 기준)")
+        for name in [n for _k, n in RECOVERY]:
+            g = stop[stop["rest"] == name]
+            if g.empty:
+                continue
+            hf, fi = g["hr_first_after_stop_s"], g["ibi_first_after_stop_s"]
+            late = (hf.isna() | (hf > W_LATE)).mean()
+            dd = g["departure_diff_bpm"].dropna()
+            wd = g["watch_peak_diff_bpm"].dropna()
+            src = g["samsung_departure_source"].value_counts().to_dict()
+            print(f"  {name} ({len(g)}명): 첫 유효 HR 중앙 {hf.median():.0f}초 [{hf.quantile(.25):.0f}~{hf.quantile(.75):.0f}] · "
+                  f"{W_LATE:.0f}초 넘게 늦음 {late:.0%} | 첫 유효 IBI 중앙 {fi.median():.0f}초 | 출발 심박 차이(삼성 − Polar) 중앙 "
+                  f"{dd.median():+.1f}bpm · |차이| 중앙 {dd.abs().median():.1f} · 5bpm 안 {(dd.abs() <= 5).mean():.0%} "
+                  f"(출처 {src}) | 워치 HR 만 썼다면 |차이| 중앙 {wd.abs().median():.1f}bpm")
+        print("  멈춘 뒤 칸별 삼성 HR − Polar (중앙 부호 있는 차이 · |차이| 중앙 · 유효 초 비율)")
+        for (name, b), g in stop_bins.groupby(["rest", "bin"], sort=False):
+            print(f"    {name} {b}: {g['diff_median_bpm'].median():+.1f} · {g['abs_diff_median_bpm'].median():.1f}bpm · "
+                  f"유효 {g['valid_sec_ratio'].median():.0%} ({len(g)}명)")
+    if len(moving):
+        print("\n[5] 세션별 삼성 HR (사람별 값의 중앙): 유효 초 비율 · 삼성 − Polar 중앙 · |차이| 중앙 · 5bpm 안 · 10bpm 안 · Polar 심박")
+        for s, g in moving.groupby("session", sort=False):
+            print(f"  {s:16s}: 유효 {g['valid_sec_ratio'].median():.0%} · {g['diff_median_bpm'].median():+.1f} · "
+                  f"{g['abs_diff_median_bpm'].median():.1f}bpm · {g['within5'].median():.0%} · {g['within10'].median():.0%} · "
+                  f"{g['polar_hr_median'].median():.0f}bpm ({len(g)}명)")
+        print("  최소 안전선(180 − 나이): Polar 가 세션 절반 넘게 선 위인 사람 중, 유효 워치 HR 이 선을 넘은 적 있는 사람 · 유효 HR 0개인 사람")
+        for s, g in moving[moving["session"].isin(["jogging", "running"])].groupby("session", sort=False):
+            hi = g[g["polar_over_line"] > 0.5]
+            print(f"  {s:16s}: 선 위 {len(hi)}/{len(g)}명 → 워치가 넘은 적 있음 {(hi['watch_over_line'] > 0).sum()}명 · "
+                  f"유효 HR 0개 {(hi['n_valid'] == 0).sum()}명")
 
 
 def summarize(rec: pd.DataFrame, tiles: pd.DataFrame, beats: pd.DataFrame) -> None:
@@ -271,7 +416,9 @@ def main(argv: list[str] | None = None) -> int:
     ibi_cfg, W = dict(cfg.ibi), dict(cfg.windows)
     root, out = Path(args.dataset), Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    rec, tiles, beats, lags = [], [], [], []
+    rec, tiles, beats, lags, stop, stop_bins, moving = [], [], [], [], [], [], []
+    meta = root / "Meta.csv"
+    ages = pd.read_csv(meta).set_index("UID")["AGE"].astype(float).to_dict() if meta.exists() else {}
     for p in sorted(root.glob("P*")):
         if args.only and p.name not in args.only:
             continue
@@ -292,6 +439,10 @@ def main(argv: list[str] | None = None) -> int:
         spans = [(pd.to_datetime(ses[s][0], unit="ms"), pd.to_datetime(ses[s][1], unit="ms")) for s in SEATED if s in ses]
         rec += recovery_rows(p.name, ses, end_ms, sources, W)
         tiles += tile_rows(p.name, ses, sources)
+        s_rows, s_bins = after_stop_rows(p.name, ses, end_ms, sources, W)
+        stop += s_rows
+        stop_bins += s_bins
+        moving += moving_rows(p.name, ses, sources, 180.0 - ages.get(p.name, np.nan))
         for src in ("samsung", "ppg"):
             b = sources[src][0]
             if b is None:
@@ -318,7 +469,12 @@ def main(argv: list[str] | None = None) -> int:
             beats=("matched", "size"), matched=("matched", "mean"),
             err_abs_median_ms=("err_ms", lambda e: e.abs().median())).reset_index().to_csv(
             out / "박동짝.csv", index=False, encoding="utf-8-sig")
+    stop, stop_bins, moving = pd.DataFrame(stop), pd.DataFrame(stop_bins), pd.DataFrame(moving)
+    stop.to_csv(out / "멈춘직후.csv", index=False, encoding="utf-8-sig")
+    stop_bins.to_csv(out / "멈춘직후_칸별.csv", index=False, encoding="utf-8-sig")
+    moving.to_csv(out / "세션별_HR.csv", index=False, encoding="utf-8-sig")
     summarize(rec, tiles, beats)
+    summarize_hr(stop, stop_bins, moving)
     print(f"\n결과: {out}")
     return 0
 

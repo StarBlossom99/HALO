@@ -5,7 +5,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from public_ppg_check import best_lag, match_beats, rr_beats, samsung, valid_ratio, win_rmssd
+from public_ppg_check import (best_lag, match_beats, polar_hr_at, rr_beats, samsung, samsung_hr_error, valid_ratio,
+                              win_rmssd)
 
 IBI = {"min_ms": 300, "max_ms": 2000, "max_change": 0.20, "max_chunk_gap_s": 5}
 T0 = pd.Timestamp("2024-03-19 01:00:00")
@@ -57,3 +58,22 @@ def test_lag_and_match_recover_shift():
     assert lag == pytest.approx(3.0, abs=0.06) and corr > 0.99
     m = match_beats(src, ref, lag, spans)
     assert m["matched"].mean() > 0.99 and m["err_ms"].abs().max() < 1e-6
+
+
+def test_polar_hr_at_nearest_within_tolerance():
+    t, ibi = _rr([1000] * 10)                                # 60bpm, 1초마다
+    b = rr_beats(pd.Series(t), ibi, IBI)
+    phr = pd.DataFrame({"t": b["t"], "hr_device": 60000.0 / b["ibi"], "usable": b["valid"]})
+    q = pd.Series([T0 + pd.Timedelta(seconds=5.4), T0 + pd.Timedelta(seconds=30)])
+    v = polar_hr_at(phr, q)
+    assert v[0] == pytest.approx(60.0) and np.isnan(v[1])   # 30초는 마지막 박동(10초)에서 2초 넘게 멂
+
+
+def test_samsung_hr_error_only_usable_rows():
+    t, ibi = _rr([1000] * 20)
+    b = rr_beats(pd.Series(t), ibi, IBI)
+    phr = pd.DataFrame({"t": b["t"], "hr_device": 60000.0 / b["ibi"], "usable": b["valid"]})
+    shr = pd.DataFrame({"t": [T0 + pd.Timedelta(seconds=s) for s in (3, 4, 5)], "hr_device": [65.0, 0.0, 58.0],
+                        "usable": [True, False, True]})
+    e = samsung_hr_error(shr, phr, T0, T0 + pd.Timedelta(seconds=10))
+    assert e["diff"].iloc[0] == pytest.approx(5.0) and np.isnan(e["diff"].iloc[1]) and e["diff"].iloc[2] == pytest.approx(-2.0)
