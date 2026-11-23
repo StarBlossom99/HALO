@@ -118,6 +118,8 @@ class BaselineSettings:
     trend_min_rests: int = 3       # 추세 규칙: 그날 판정 휴식이 이만큼 있어야 봄
     trend_drops: int = 2           # 연속 하락 횟수
     trend_drop: float = 0.15       # 그날 첫 판정 휴식 대비 이만큼 나쁨 (임시값)
+    trend_overload_after_work: int = 2  # 과부하 날: 그날 작업 뒤 휴식이 이만큼 이상이면 작업 뒤 휴식도 추세 순서에 넣음
+                                        # (11-23 팀 회의. 평일 긴 작업 세트는 1번이라 해당 없음). 0 이면 끔
 
 
 RULE, MAHAL, TREND = "회복 규칙", "마할라노비스", "추세"
@@ -540,10 +542,14 @@ def judge_personal(events: pd.DataFrame, bl: PersonalBaseline | None,
     시험 세트(test_set, 수집 데이터만)는 회복 규칙·마할라노비스로 판정해 기록하되, 추세 규칙의 판정 휴식 순서에 넣지 않고
     IF 주의도 받지 않는다(다음 판정 휴식으로 넘김). 부하가 표준과 달라 기대 값 대비 비율이 달라지기 때문이다 (PR #106 리뷰).
     작업 뒤 휴식(after_work, 긴 작업 세트의 작업 20분 + 오르기 뒤 회복, 수집 데이터만)도 같은 이유로 똑같이 다룬다
-    (PR #123 리뷰 1번: 표준 세트로 배운 기준선과 비교하면 원래 느린 회복이 추세 후보를 만들 수 있음)."""
+    (PR #123 리뷰 1번: 표준 세트로 배운 기준선과 비교하면 원래 느린 회복이 추세 후보를 만들 수 있음).
+    예외로 과부하 날(그날 작업 뒤 휴식이 trend_overload_after_work 번 이상)은 작업 뒤 휴식도 추세 순서에 넣는다
+    (11-23 팀 회의: 과부하 날로 추세 규칙을 시험한다). 학습·IF 주의에서 빼는 것은 그대로다."""
     st = settings or RecoverySettings()
     bst = baseline_settings or BaselineSettings()
     ev = events.copy()
+    n_after = int(ev["after_work"].map(is_true).sum()) if "after_work" in ev else 0
+    overload = bst.trend_overload_after_work > 0 and n_after >= bst.trend_overload_after_work
     if "mahal_d2" not in ev:
         ev["mahal_d2"] = np.nan
     for col in ("triggers", "if_caution"):
@@ -615,9 +621,12 @@ def judge_personal(events: pd.DataFrame, bl: PersonalBaseline | None,
                 if verdict and not np.isnan(d2) and d2 > bl.mahal_threshold and mahalanobis_worse(bl, row):
                     hits.append(MAHAL)
                     why.append(f"마할라노비스 d² {d2:.1f} > {bl.mahal_threshold:.2f}")
-                if verdict and odd_i:   # 시험 세트·작업 뒤 휴식은 부하가 달라 추세 순서에 넣지 않는다 (PR #106·#123 리뷰)
+                trend_odd = odd_i and not (after_i and not test_i and overload)   # 과부하 날의 작업 뒤 휴식은 넣음
+                if verdict and trend_odd:   # 시험 세트·작업 뒤 휴식은 부하가 달라 추세 순서에 넣지 않는다 (PR #106·#123 리뷰)
                     why.append(f"{odd_i} 추세 규칙에 안 넣음")
                 elif verdict:   # 판정 지표를 구한 휴식만 추세에 넣는다
+                    if odd_i:
+                        why.append(f"과부하 날(작업 뒤 휴식 {n_after}번)이라 작업 뒤 휴식도 추세 규칙에 넣음")
                     judged.append((row, ref))
                     for k in st.rule_metrics:
                         t = _trend_hit([(r.get(k), e.get(k)) for r, e in judged], k, bst)
