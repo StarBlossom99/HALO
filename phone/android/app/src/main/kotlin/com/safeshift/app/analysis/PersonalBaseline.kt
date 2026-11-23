@@ -350,7 +350,9 @@ object Baseline {
         val ev = events.map { it.copy() }
         val todo = ev.map { it.judgeable && it.verdict == "" }
         // 과부하 날(작업 뒤 휴식 trendOverloadAfterWork 번 이상)은 작업 뒤 휴식도 추세 순서에 넣음 (11-23 팀 회의, 학습·IF 주의는 그대로)
-        val nAfter = ev.count { it.afterWork }
+        // 시험 세트 휴식은 추세에 넣지 않으므로 과부하 날을 셀 때도 뺀다 (PR #134 리뷰 2번). 앱에서는 afterWork 가 늘 거짓이라
+        // preview 도중 과부하 여부가 바뀌는 일(리뷰 nit)은 수집 데이터 분석에서만 생긴다
+        val nAfter = ev.count { it.afterWork && it.testSet == "" }
         val overload = bst.trendOverloadAfterWork > 0 && nAfter >= bst.trendOverloadAfterWork
         val judged = ArrayList<Pair<RecoveryEvent, Map<String, Double>>>()
         var carry = listOf<String>()
