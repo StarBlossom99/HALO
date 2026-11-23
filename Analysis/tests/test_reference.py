@@ -102,12 +102,54 @@ def test_leave_one_rest_out_uses_own_other_usual_rests():
 
 
 def test_alarms_per_day():
-    df = pd.DataFrame({"participant": ["A", "A", "A", "A", "B", "B", "B"],
-                       "condition": [USUAL, USUAL, USUAL, DAY_FATIGUE, USUAL, USUAL, USUAL],
-                       "v": ["후보", "정상", "정상", "후보", "정상", HOLD, ""]})
+    df = pd.DataFrame({"participant": ["A", "A", "A", "A", "B", "B", "B", "C"],
+                       "condition": [USUAL, USUAL, USUAL, DAY_FATIGUE, USUAL, USUAL, USUAL, USUAL],
+                       "v": ["후보", "정상", "정상", "후보", "정상", HOLD, "", ""]})
     d = alarms_per_day(df, "v", 4).set_index("participant")
     assert d.loc["A", "판정"] == 3 and d.loc["A", "후보"] == 1                # 피로 휴식은 세지 않음
     assert d.loc["A", "하루 평균"] == pytest.approx(4 / 3)
     assert d.loc["A", "하루 한 번이라도"] == pytest.approx(1 - (2 / 3) ** 4)
     assert d.loc["B", "판정"] == 1 and d.loc["B", "하루 평균"] == 0            # 보류·비움은 판정에 안 셈
-    assert d.loc["전체", "판정"] == 4 and d.loc["전체", "비율"] == pytest.approx(0.25)
+    assert d.loc["C", "판정"] == 0 and np.isnan(d.loc["C", "하루 평균"])        # 판정이 없어도 줄은 남김
+    # 사람 평균 = (1/3 + 0) / 2, 모두 합침 = 1/4 (휴식이 많은 A 가 끌고 감)
+    assert d.loc["사람 평균", "비율"] == pytest.approx(1 / 6) and d.loc["사람 평균", "판정"] == 4
+    assert d.loc["모두 합침", "비율"] == pytest.approx(0.25)
+    with pytest.raises(ValueError):
+        alarms_per_day(df, "v", 0)
+
+
+def test_judge_3min_first_zero_reference_falls_back():
+    # judge 는 기준값 0 인 지표를 건너뛰므로, 3분 기준값이 0 이면 RMSSD 로 넘어가야 비지 않는다
+    st = RecoverySettings()
+    assert judge_3min_first({"frac_3min": 0.5, "rmssd_ratio": 0.5}, {"frac_3min": 0.0, "rmssd_ratio": 0.8}, st)[0] == "후보"
+
+
+def test_leave_one_rest_out_needs_min_rests_per_metric():
+    # 다른 평소 휴식 3개 중 3분 회복분율이 1개뿐이면 3분 기준값을 만들지 않고 RMSSD 회복률로 판정
+    df = pd.DataFrame({"participant": ["A"] * 4, "condition": [USUAL] * 4, "verdict": [""] * 4,
+                       "rmssd_ratio": [0.8, 0.8, 0.8, 0.5], "frac_3min": [0.9, np.nan, np.nan, 0.9],
+                       "frac_1min": np.nan, "hrr60": np.nan, "drop_1_3": np.nan, "half_recovery_s": np.nan})
+    out = leave_one_rest_out(df, RecoverySettings(), judge_fn=judge_3min_first)
+    assert out["verdict_own"].iloc[3] == "후보"                         # RMSSD −37%, 3분(1개뿐)은 안 씀
+
+
+def test_leave_one_person_out_ref_col():
+    out = leave_one_person_out(_sets(), RecoverySettings(), judge_fn=judge_3min_first, col="v3", ref_col="r3",
+                               ref_metrics=("frac_3min",))
+    assert "v3" in out and "r3" in out and "ref_people" not in out and (out["r3"] == 1).all()
+
+
+def test_collect_sets_marks_after_work(tmp_path):
+    # 실제 collect_sets: 합성 부하는 150초. 기준을 100초로 낮추면 두 세트 모두 '작업 뒤', 기본(600초)이면 '평소'
+    from occupational_baseline import collect_sets
+    from resilience.config import load_config
+    from tests.synth import make_csv
+    (tmp_path / "in").mkdir()
+    make_csv(tmp_path / "in" / "d0.csv", day="2026-11-10", starts=("09:00:00", "10:30:00"))
+    files = sorted((tmp_path / "in").glob("*.csv"))
+    for extra, cond, aw in (("windows:\n  after_work_load_s: 100\n", AFTER_WORK, True), ("", USUAL, False)):
+        cfg = tmp_path / "config.yaml"
+        cfg.write_text(f"reports_dir: {tmp_path / 'r'}\nparticipants:\n  P9: [\"abcd1234\"]\n"
+                       f"days:\n  \"2026-11-10\": D5\n{extra}", encoding="utf-8")
+        sets = collect_sets(load_config(str(cfg)), files, RecoverySettings())
+        assert list(sets["condition"]) == [cond, cond] and list(sets["after_work"]) == [aw, aw]

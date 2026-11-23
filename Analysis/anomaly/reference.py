@@ -39,7 +39,8 @@
 
 하루 알림 환산 (alarms_per_day)
   - '평소' 판정 휴식 중 후보 비율 p × 하루 휴식 수 n = 하루 평균 알림, 1 − (1 − p)^n = 하루 한 번이라도 울릴 확률.
-    휴식마다 따로 일어난다고 본 어림이다. 현장 시간표 1시간 40분 / 20분이면 n = 4 (1:40 · 3:40 · 6:40 · 8:40)
+    휴식마다 따로 일어난다고 본 어림이다. 현장 시간표 1시간 40분 / 20분이면 n = 4 (1:40 · 3:40 · 6:40 · 8:40).
+    여럿을 묶은 값은 '사람 평균'(사람별 비율의 평균)을 대표로 쓰고, '모두 합침'(휴식을 모두 합친 비율)도 같이 둔다
 """
 from __future__ import annotations
 
@@ -116,7 +117,8 @@ JudgeFn = Callable[[dict, dict, RecoverySettings], tuple[str, str]]
 
 def judge_3min_first(row: dict, reference: dict, st: RecoverySettings) -> tuple[str, str]:
     """11-19 팀 결정 회복 규칙: 3분 회복분율, 그 값이나 기준값이 없을 때만 RMSSD 회복률. 기준 st.rule_drop (맨 위)."""
-    has = pd.notna(row.get("frac_3min")) and pd.notna((reference or {}).get("frac_3min", np.nan))
+    ref3 = (reference or {}).get("frac_3min", np.nan)
+    has = pd.notna(row.get("frac_3min")) and pd.notna(ref3) and ref3 != 0     # judge 는 기준값 0 을 건너뜀
     return judge(row, reference, replace(st, rule_metrics=("frac_3min",) if has else ("rmssd_ratio",)))
 
 
@@ -130,24 +132,28 @@ def judge_all(sets: pd.DataFrame, reference: dict, st: RecoverySettings, judge_f
 
 
 def leave_one_person_out(sets: pd.DataFrame, st: RecoverySettings, metrics: list[str] | None = None,
-                         judge_fn: JudgeFn = judge, col: str = "verdict_lopo") -> pd.DataFrame:
-    """사람마다 그 사람을 뺀 기준값으로 그 사람 세트를 판정. 열 col(기본 verdict_lopo), ref_people(기준값에 쓴 사람 수)."""
+                         judge_fn: JudgeFn = judge, col: str = "verdict_lopo", ref_col: str = "ref_people",
+                         ref_metrics: tuple[str, ...] | None = None) -> pd.DataFrame:
+    """사람마다 그 사람을 뺀 기준값으로 그 사람 세트를 판정. 열 col(기본 verdict_lopo)과
+    ref_col(기준값에 쓴 사람 수: ref_metrics(기본 st.rule_metrics) 중 가장 적은 사람 수)."""
     out = sets.copy()
-    out[col], out["ref_people"] = "", 0
+    out[col], out[ref_col] = "", 0
+    ref_metrics = list(ref_metrics or st.rule_metrics)
     for p in sets["participant"].unique():
         others = sets[sets["participant"] != p]
         ref, stats, _ = build_reference(others, metrics)
         mine = sets["participant"] == p
         out.loc[mine, col] = judge_all(sets[mine], ref, st, judge_fn)
-        used = stats.set_index("metric").reindex(list(st.rule_metrics))["n_people"]
-        out.loc[mine, "ref_people"] = int(used.min()) if used.notna().all() else 0
+        used = stats.set_index("metric").reindex(ref_metrics)["n_people"]
+        out.loc[mine, ref_col] = int(used.min()) if used.notna().all() else 0
     return out
 
 
 def leave_one_rest_out(sets: pd.DataFrame, st: RecoverySettings, judge_fn: JudgeFn = judge, col: str = "verdict_own",
                        min_rests: int = 3) -> pd.DataFrame:
     """개인 기준선 비교: 같은 사람의 다른 평소 판정 가능 휴식 평균으로 판정 (맨 위). 다른 평소 휴식이 min_rests 개
-    미만이면 빈 문자열. 판정 못 하는 휴식은 원래 verdict 그대로."""
+    미만이면 빈 문자열. 지표마다 값이 min_rests 개 이상일 때만 기준값에 넣는다(metric_compare.MIN_REF 와 같은 경계:
+    3분 회복분율이 모자라면 judge_3min_first 가 RMSSD 회복률로 넘어감). 판정 못 하는 휴식은 원래 verdict 그대로."""
     out = sets.copy()
     out[col] = ""
     ok = eligible(sets)
@@ -159,22 +165,35 @@ def leave_one_rest_out(sets: pd.DataFrame, st: RecoverySettings, judge_fn: Judge
         own = usual[(usual["participant"] == sets.at[i, "participant"]) & (usual.index != i)]
         if len(own) < min_rests:
             continue
-        ref = {k: float(own[k].mean()) for k in DIRECTIONS if k in own and own[k].notna().any()}
+        ref = {k: float(own[k].mean()) for k in DIRECTIONS if k in own and own[k].notna().sum() >= min_rests}
         out.at[i, col] = judge_fn(sets.loc[i].to_dict(), ref, st)[0]
     return out
 
 
 def alarms_per_day(sets: pd.DataFrame, col: str, rests_per_day: int) -> pd.DataFrame:
-    """'평소' 판정 휴식의 후보 비율 → 하루 알림 환산 (맨 위). 사람마다 한 줄 + 맨 아래 '전체'(휴식을 모두 합친 비율)."""
+    """'평소' 판정 휴식의 후보 비율 → 하루 알림 환산 (맨 위). 사람마다 한 줄(판정이 없어도 판정 0 으로 남김) +
+    '사람 평균'(판정이 있는 사람 비율의 평균, build_reference 처럼 휴식이 많은 사람이 끌고 가지 않게) +
+    '모두 합침'(휴식을 모두 합친 비율)."""
+    if rests_per_day < 1:
+        raise ValueError(f"하루 휴식 수는 1 이상이어야 함: {rests_per_day}")
     v = sets.loc[sets["condition"] == USUAL, ["participant", col]]
     v = v[v[col].isin([NORMAL, CANDIDATE])]
-    rows = [(p, g) for p, g in v.groupby("participant")] + [("전체", v)]
+
+    def line(p, n, c, rate):
+        return {"participant": p, "판정": n, "후보": c, "비율": rate,
+                "하루 평균": rate * rests_per_day, "하루 한 번이라도": 1 - (1 - rate) ** rests_per_day}
+
     out = []
-    for p, g in rows:
+    for p in sorted(sets["participant"].unique()):
+        g = v[v["participant"] == p]
         n, c = len(g), int((g[col] == CANDIDATE).sum())
-        rate = c / n if n else np.nan
-        out.append({"participant": p, "판정": n, "후보": c, "비율": rate, "하루 평균": rate * rests_per_day,
-                    "하루 한 번이라도": 1 - (1 - rate) ** rests_per_day if n else np.nan})
+        out.append(line(p, n, c, c / n if n else np.nan))
+    people = pd.DataFrame(out)
+    judged = people[people["판정"] > 0]
+    out.append(line("사람 평균", int(judged["판정"].sum()), int(judged["후보"].sum()),
+                    float(judged["비율"].mean()) if len(judged) else np.nan))
+    n, c = len(v), int((v[col] == CANDIDATE).sum())
+    out.append(line("모두 합침", n, c, c / n if n else np.nan))
     return pd.DataFrame(out)
 
 

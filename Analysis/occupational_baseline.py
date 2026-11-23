@@ -7,10 +7,11 @@
 '평소' 세트로 기준값을 만든다. 한 사람 빼기 검증으로 오알림(평소 → 후보)·놓침(피로 → 정상)을 센다.
 정의는 anomaly/reference.py. 계단 세트 분석·현황판과 별개이고 결과는 reports/occupational/ 에만 쓴다.
 
-검증(한 사람 빼기)은 칸을 가리지 않고 '평소' 세트 전체 기준값 하나와 비교한다. 지금 평소 세트(D1_1 · D2_1 · D3_1)는
-모두 오전이라 오후 칸 값이 없기 때문이다. 그래서 오후에 한 '하루 피로' 세트의 놓침에는 시간대 차이가 섞인다
-(근무 시작 기준선과 비교하면 오후 회복 비율이 낮게 나와, 피로를 잡기 쉬운 쪽 = 놓침이 적게 나온다).
-매일 한 세트(13:30 세션)가 쌓이면 칸별로 검증한다 (PR #81 검토)
+검증(한 사람 빼기)은 칸을 가리지 않고 '평소' 세트 전체 기준값 하나와 비교한다. 처음(D1~D3)에는 평소 세트가 모두
+오전이라 오후 칸 값이 없었기 때문이다 (PR #81 검토). 그래서 오후 휴식에는 시간대 차이가 섞인다(근무 시작 기준선과
+비교하면 오후 회복 비율이 낮게 나온다): 오후 '하루 피로' 세트는 놓침이 적게, 11-18~ 의 오후 '평소' 휴식(15:30 세트
+D4_1 · D6_2 등, 칸 POST_LUNCH)은 오알림이 많게 나온다. 그래서 '평소' 후보를 칸별로도 찍는다. 그날 첫 세트가 오후면
+(P1_D7_1) 기준선도 오후라 이 치우침이 없다. 칸마다 사람이 더 모이면 칸별로 검증한다
 
 '작업 뒤' 휴식(긴 작업 세트·과부하 날, 11-20~)은 analyze.py 와 같은 기준(window_features.after_work_rests)으로 표시하고
 조건을 '작업 뒤'로 둬 기준값에서 뺀다 (11-23 고침. 그 전에는 D6~ 를 넣으면 작업 20분 뒤 휴식이 '평소' 기준값에 섞였다).
@@ -109,6 +110,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rests-per-day", type=int, default=4,
                     help="하루 알림 어림의 하루 휴식 수 (기본 4 = 현장 시간표 1시간 40분 / 20분)")
     args = ap.parse_args(argv)
+    if args.rests_per_day < 1:
+        ap.error("--rests-per-day 는 1 이상")
 
     cfg = load_config(args.config)
     files = collect_csvs(args.inputs)
@@ -142,7 +145,8 @@ def main(argv: list[str] | None = None) -> int:
              ("_3min", judge_3min_first, f"11-19 결정 규칙 (frac_3min, 없으면 rmssd_ratio, {st.rule_drop:.0%} 나쁨)"))
     for sfx, fn, _ in rules:
         sets[f"verdict_all{sfx}"] = judge_all(sets, ref, st, fn)
-        sets = leave_one_person_out(sets, st, judge_fn=fn, col=f"verdict_lopo{sfx}")
+        sets = leave_one_person_out(sets, st, judge_fn=fn, col=f"verdict_lopo{sfx}", ref_col=f"ref_people{sfx}",
+                                    ref_metrics=("frac_3min", "rmssd_ratio") if sfx else None)
         sets = leave_one_rest_out(sets, st, judge_fn=fn, col=f"verdict_own{sfx}")
     daily = []
     for sfx, _, rule_title in rules:
@@ -158,8 +162,12 @@ def main(argv: list[str] | None = None) -> int:
             daily.append(d.assign(rule=rule_title, how=how))
             print(f"\n[하루 알림 어림: {how}, 하루 휴식 {args.rests_per_day}번] 평소 휴식 후보 비율 × {args.rests_per_day}")
             for r in d.to_dict("records"):
-                print(f"  {r['participant']:<4} 후보 {r['후보']}/{r['판정']} → 하루 평균 {r['하루 평균']:.1f}번"
-                      f" · 한 번이라도 {_pct(r['하루 한 번이라도'])}" if r["판정"] else f"  {r['participant']:<4} 판정 없음")
+                print(f"  {r['participant']:<6} 후보 {r['후보']}/{r['판정']} → 하루 평균 {r['하루 평균']:.1f}번"
+                      f" · 한 번이라도 {_pct(r['하루 한 번이라도'])}" if r["판정"]
+                      else f"  {r['participant']:<6} 판정 없음 (개인 기준선은 다른 평소 휴식 3개 미만)")
+            u = sets[(sets["condition"] == USUAL) & sets[col].isin(["정상", "후보"])]
+            print("  칸별 평소 후보: " + " · ".join(f"{k} {int((g[col] == '후보').sum())}/{len(g)}"
+                                              for k, g in u.groupby("slot", sort=False)))
     print("\n[세트별] 판정 = 한 사람 빼기 / 개인 기준선, 지금 규칙 | 11-19 규칙")
     for r in sets.itertuples(index=False):
         print(f"  {r.set_id:<9} {r.condition:<5} RMSSD 회복률 {r.rmssd_ratio if pd.notna(r.rmssd_ratio) else float('nan'):.2f}"
