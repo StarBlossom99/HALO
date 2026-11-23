@@ -85,10 +85,10 @@ import pandas as pd
 
 from resilience.ibi import apply_filters, extract_beats, ratios, rmssd
 from resilience.metrics import (ACC_GRADE_EDGES, OFF_BODY_STATUS, _between, acc_std_bins, baseline_hr_or_ibi,
-                                departure_peak, departure_window, hr_at, hr_series, load_hrr_pct, recovery_fraction, time_to_target,
-                                walk_stop)
+                                NO_ACC, REFIND, departure_peak, departure_window, hr_at, hr_series, load_hrr_pct, recovery_fraction,
+                                recovery_start, refind_note, time_to_target)
 
-from .schedule import AM, BASELINE, LUNCH, PM, POST_LUNCH, REST_LATE, REST_WINDOW, SLOTS, SPO2, Interval
+from .schedule import AM, BASELINE, LUNCH, PM, POST_LUNCH, REST_LATE, REST_WINDOW, SLOTS, SPO2, WORK, Interval
 
 NORMAL, CANDIDATE, HOLD, LOW_LOAD, NO_REST = "정상", "후보", "보류", "부하 미달", "휴식 미확인"
 LEARNING = "학습 중"
@@ -121,6 +121,9 @@ class Rest:
     end: pd.Timestamp      # 휴식 끝 (T + m / 휴식 블록 끝). 휴식 끝 심박·SpO2 를 여기까지 본다
     slot: str = ""
     search_hi: pd.Timestamp | None = None   # 회복 시작을 찾는 창 끝. 없으면 hi (시간표 휴식)
+    refind_lo: pd.Timestamp | None = None   # 라벨 휴식만: 창에 걷기가 없을 때 다시 찾는 시작 = 바로 앞 부하 블록 시작
+                                            # (metrics.recovery_start, 세트 분석 anchor_recovery 와 같은 규칙, PR #135 리뷰).
+                                            # 시간표 휴식은 None (T − 2분 창 그대로)
 
 
 @dataclass
@@ -175,6 +178,7 @@ def rests_from_labels(intervals: list[Interval], st: RecoverySettings | None = N
     st = st or RecoverySettings()
     out = []
     after_lunch = 0
+    works = sorted((iv for iv in intervals if iv.segment == WORK), key=lambda iv: iv.start)
     for iv in sorted((iv for iv in intervals if iv.segment == REST_WINDOW), key=lambda iv: iv.start):
         t = iv.start
         if t < pd.Timestamp(f"{t.date()} {st.label_lunch_at}"):
@@ -184,7 +188,10 @@ def rests_from_labels(intervals: list[Interval], st: RecoverySettings | None = N
             after_lunch += 1
         hi = min(t + pd.Timedelta(seconds=st.window_after_s), iv.end)
         search_hi = min(t + pd.Timedelta(seconds=st.label_search_after_s), iv.end)
-        out.append(Rest(t, t - pd.Timedelta(seconds=st.window_before_s), hi, iv.end, slot, search_hi))
+        # 다시 찾기 시작 = 이 휴식 바로 앞 부하 블록 시작 (세트 분석의 s.load_win[0] 과 같은 블록, segments_from_labels)
+        load = [w for w in works if w.start < t]
+        out.append(Rest(t, t - pd.Timedelta(seconds=st.window_before_s), hi, iv.end, slot, search_hi,
+                        load[-1].start if load else None))
     return out
 
 
@@ -355,10 +362,14 @@ def recovery_events(rows: pd.DataFrame, rests: list[Rest], intervals: list[Inter
             continue
 
         # 2. 회복 시작
-        stop = walk_stop(rows, r.lo, r.search_hi or r.hi, W["walk_std"], W.get("walk_min_bins", 2), W.get("walk_still_s"))
+        # 라벨 휴식은 창에 걷기가 없으면 부하 블록 마지막 걷기로 다시 찾는다 (세트 분석과 같은 함수, PR #135 리뷰)
+        stop, how = recovery_start(rows, r.lo, r.search_hi or r.hi, W, r.refind_lo)
         if stop is None:
-            finish(NO_REST, "휴식 창 안에서 걷기가 끝난 시각을 못 찾음")
+            finish(NO_REST, "휴식 창 안에 가속도 없음 (회복 시작을 찾지 않음)" if how == NO_ACC
+                   else "휴식 창 안에서 걷기가 끝난 시각을 못 찾음")
             continue
+        if how == REFIND:
+            notes.append(refind_note((r.t - stop).total_seconds()))
         row["recovery_start"] = stop
         row["start_offset_s"] = (stop - r.t).total_seconds()
         score_end = min(stop + pd.Timedelta(seconds=st.score_s), r.hi)
