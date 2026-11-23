@@ -319,6 +319,7 @@ step-plan 13단계 "SQI는 ①·③ 구간에서 계산·기록만"의 Python �
 - 정확도(1~3번): `.\.venv\Scripts\python public_ppg_check.py data/public/galaxyppg/Dataset` → `reports/public_ppg/회복지표.csv`(운동 뒤 휴식마다 출처별 RMSSD 회복률·1분 회복분율·HRR60)·`창별.csv`(앉은 세션 120초 칸 RMSSD·유효 비율)·`박동짝.csv`·`지연.csv`. 기준은 Polar RR, 비교는 제품 코드(IBI 필터·`detect_beats`·`departure_peak`·`hr_at`·`rmssd`)를 설정 그대로 돌린 값. 삼성 IBI 묶음은 줄 시각부터 앞으로 놓는다([기록](troubleshooting/2026-11-19_IBI_묶음_시각_앞당겨짐.md)). 박동 짝짓기는 RR 그래프 상관 0.8 이상인 사람만
 - 11-19 결과(계획서 7절): 유효 IBI 70% 아래에서 RMSSD 오차 중앙 41~68%, 위에서 20~22% → 품질 기준 70%와 맞음. 120초 칸 RMSSD ÷ Polar는 삼성 1.27(상관 0.89), PPG 1.35(0.72) → HRV는 삼성 IBI. 운동 뒤 2분 rest에서 회복 지표 측정 오차가 20%를 넘는 휴식이 걷기 뒤 약 30%, 조깅 뒤 43~67%(삼성, 11-23 PR #121 뒤 코드로 다시 돌린 값)
 - 멈춘 직후·움직일 때(4·5번, 11-23, 계획서 8절): 같은 스크립트가 `멈춘직후.csv`(첫 유효 워치 HR·IBI 시각, 출발 심박 − Polar)·`멈춘직후_칸별.csv`(멈춘 뒤 0~120초 칸별 삼성 HR − Polar)·`세션별_HR.csv`(세션별 유효 초 비율·차이, 최소 안전선 180 − 나이 위 비율)도 낸다. 삼성 HR과 Polar는 시각을 옮기지 않고 비교한다(워치 지연도 오차에 넣음). 결과: 서기·걷기·타이핑은 앉아 쉼처럼 차이 2~3bpm, 조깅 유효 22%·달리기 0%. 멈춘 직후 첫 유효 HR은 걷기 뒤 1초·달리기 뒤 22초, 출발 심박은 낮게(−2~−6bpm). 달리기 뒤 IBI 보완이 팔 흔들림을 박동으로 잡은 휴식 2개([기록](troubleshooting/2026-11-23_GalaxyPPG_IBI_보완_팔흔들림_절반심박.md))
+- 계단 세트 출발 심박 IBI 점검(11-23): `.\.venv\Scripts\python ibi_departure_check.py data/<날짜> …` → `reports/ibi_departure/IBI출발점검.csv`. 출발 심박을 IBI로 고른 휴식마다 창 안 유효 박동 수·멈추기 전 박동·IBI 최고 − 1분 심박·− 워치 최고(판정 코드는 그대로 돌림). 가드 후보와 다시 볼 기준은 [기록](troubleshooting/2026-11-23_GalaxyPPG_IBI_보완_팔흔들림_절반심박.md)
 - 남은 것: PPG 박동 RR이 Polar와 안 맞은 17명의 원인
 
 ## P1 아침 실내 자전거 (11-10~11-17, 보조 자료, 수집 끝)
