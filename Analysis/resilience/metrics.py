@@ -205,7 +205,13 @@ def anchor_recovery(rows: pd.DataFrame, s: SetWindow, cfg) -> SetWindow:
         return s
     button = s.recovery_win[0]
     # 탐색 상한은 휴식 블록 끝을 넘지 않는다. 넘으면 멈춘 시각이 휴식 끝 뒤가 되어 회복 창이 거꾸로 됨 (PR #47 리뷰 2)
+    # 탐색 하한은 버튼 − anchor_before_s(휴식 요약 라벨 휴식 창 window_before_s 와 같은 2분)와 부하 시작 중 늦은 쪽.
+    # 부하 시작부터 찾으면 긴 작업 중 1분 넘게 가만히 선 손 작업이 walk_still_s 를 채워 회복 시작이 작업 블록 안에
+    # 잡힌다 (11-21 과부하 날 P2·P3 _2·_3: 작업 시작 18초 뒤, 회복 IBI 1~3%)
     lo = s.load_win[0]
+    before = W.get("anchor_before_s")
+    if before is not None:
+        lo = max(lo, button - pd.Timedelta(seconds=before))
     hi = min(button + pd.Timedelta(seconds=W["anchor_after_s"]), s.rest.end)
     stop = walk_stop(rows, lo, hi, W["walk_std"], W.get("walk_min_bins", 2), W.get("walk_still_s"))
     if stop is None:

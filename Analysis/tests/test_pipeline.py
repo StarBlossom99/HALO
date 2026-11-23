@@ -264,6 +264,18 @@ def test_walking_again_after_button_moves_recovery_start(synth, tmp_path):
     assert (s.recovery_win[0] - REST0).total_seconds() == pytest.approx(20, abs=2)
 
 
+def test_still_hand_work_inside_load_is_not_recovery_start(synth, tmp_path):
+    # 11-21 과부하 날 P2·P3: 긴 작업 중 1분 넘게 가만히 선 손 작업이 walk_still_s(60초)를 채워 회복 시작이 작업 블록
+    # 안에 잡힘. 부하(150초) 중 버튼 130~50초 전 80초를 가만히 둠 → 버튼 − anchor_before_s(120초)부터 찾아 멈춘 시각 = 버튼
+    rows = load_csv(synth).rows
+    hit = rows["acc_x"].notna() & (rows["t"] >= REST0 - pd.Timedelta(seconds=130)) & (rows["t"] < REST0 - pd.Timedelta(seconds=50))
+    rows.loc[hit, ["acc_x", "acc_y", "acc_z"]] = [10.0, 20.0, 4000.0]
+    s, _ = _metrics(rows, load_config(write_config(tmp_path)))
+    assert abs((s.recovery_win[0] - REST0).total_seconds()) < 1
+    s, _ = _metrics(rows, load_config(write_config(tmp_path, "windows:\n  anchor_before_s: null\n")))  # 예전: 부하 시작부터
+    assert (REST0 - s.recovery_win[0]).total_seconds() == pytest.approx(130, abs=2)
+
+
 def test_button_mode_keeps_old_recovery_start(synth, tmp_path):
     cfg = load_config(write_config(tmp_path, "windows:\n  rest_anchor: button\n"))
     s, m = _metrics(_late_button_rows(synth), cfg)
