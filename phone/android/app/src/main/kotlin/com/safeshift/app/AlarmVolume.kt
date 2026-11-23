@@ -56,6 +56,9 @@ object AlarmVolume {
         val ringing = try {
             manager.activeNotifications.any {
                 it.id != ignoreId &&
+                    // 알림이 여러 개면 Android가 자동 묶음 알림(요약)을 만들고 그 채널이 긴급 채널로 잡힐 수 있다. 요약은 소리를
+                    // 내지 않으므로 뺀다(PR #139 리뷰 시험: 요약 때문에 음량이 최대로 남음).
+                    it.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY == 0 &&
                     (it.notification.channelId == AlertNotifier.CHANNEL_URGENT || it.notification.channelId == SosNotice.ALARM_CHANNEL)
             }
         } catch (e: Exception) {

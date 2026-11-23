@@ -515,19 +515,22 @@ class ManagerApi {
       _client.get('/api/manager/alerts/$alertId', (data) => AlertItem.fromJson(data as Map<String, dynamic>));
 
   /// 알림을 확인하거나([state] = acknowledged) 대응 완료한다([state] = resolved, [resolution] 필수).
-  /// 서버에 반영되면 이 폰에서 울리던 SOS 알람과 관리자 워치 화면을 닫는다(SOS 2차).
+  /// 서버 반영 결과와 상관없이 이 폰에서 울리던 SOS 알람과 관리자 워치 화면을 닫는다(SOS 2차). 관리자가 이미 알림을 보고
+  /// 눌렀으므로, 다른 관리자가 먼저 처리해 409가 나거나 네트워크가 끊겨도 알람이 계속 울리지 않게 한다(PR #139 리뷰).
   Future<AlertItem> updateAlert(int alertId, AlertState state, {Resolution? resolution, String? note}) async {
-    final item = await _client.patch(
-      '/api/manager/alerts/$alertId',
-      {
-        'alertStatus': state.code,
-        'resolutionResult': ?resolution?.code,
-        'resolutionNote': ?note,
-      },
-      (data) => AlertItem.fromJson(data as Map<String, dynamic>),
-    );
-    await ManagerPush.instance.alertHandled(alertId);
-    return item;
+    try {
+      return await _client.patch(
+        '/api/manager/alerts/$alertId',
+        {
+          'alertStatus': state.code,
+          'resolutionResult': ?resolution?.code,
+          'resolutionNote': ?note,
+        },
+        (data) => AlertItem.fromJson(data as Map<String, dynamic>),
+      );
+    } finally {
+      await ManagerPush.instance.alertHandled(alertId);
+    }
   }
 
   /// 근무 기록(최신 시작순). [page]는 0부터다. 기간은 근무 시작 시각 기준이다.

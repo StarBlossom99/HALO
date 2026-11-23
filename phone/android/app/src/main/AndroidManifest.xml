@@ -56,8 +56,9 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT"/>
             </intent-filter>
         </service>
-        <!-- 10단계 관리자 워치 '확인' 수신(AlertReplyListenerService.kt). 관리자 폰은 상시 서비스가 없어 이 경로 하나만
-             매니페스트로 받는다. 센서 데이터는 지금처럼 실행 중 리스너(WatchLink)로 받는다. -->
+        <!-- 10단계 관리자 워치 '확인' 수신(AlertReplyListenerService.kt). 관리자 폰은 상시 서비스가 없어 매니페스트로 받는다.
+             SOS 2차부터 작업자 워치 SOS 요청(/psafety/sos/request)도 받는다(앱이 죽어 있어도 받게, 실행 중 리스너와 겹치면
+             요청 번호로 한 번만 처리). 센서 데이터는 지금처럼 실행 중 리스너(WatchLink)로 받는다. -->
         <service
             android:name=".AlertReplyListenerService"
             android:exported="true">
@@ -81,6 +82,10 @@
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar"/>
         <receiver
             android:name=".CancelActionReceiver"
+            android:exported="false"/>
+        <!-- PR #139 리뷰: 관리자 SOS 알람 알림을 쓸어 지우면 올려 둔 알람 음량을 되돌린다(AlarmDismissReceiver.kt). -->
+        <receiver
+            android:name=".AlarmDismissReceiver"
             android:exported="false"/>
         <receiver
             android:name=".BootReceiver"

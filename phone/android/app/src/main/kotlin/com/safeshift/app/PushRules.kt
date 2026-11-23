@@ -129,4 +129,8 @@ object PushRules {
 
     /** 알림 번호로 Android 알림 id를 정한다. 같은 알림은 같은 id라 다시 와도 한 줄만 남는다. 다른 알림(2001 등)과 겹치지 않게 띄운다. */
     fun notificationId(alertId: Long): Int = (100_000 + (alertId % 1_000_000_000L)).toInt()
+
+    /** [notificationId]의 반대. 관리자 알림 줄의 id면 알림 번호, 아니면(다른 알림 id) null이다(PR #139 리뷰). */
+    fun alertIdOfNotification(notificationId: Int): Long? =
+        if (notificationId > 100_000) (notificationId - 100_000).toLong() else null
 }

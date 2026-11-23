@@ -51,8 +51,17 @@ object WatchSos {
     private var pendingRequestId: String? = null
     private var appContext: Context? = null
 
-    // 알람을 울린 SOS 번호. 같은 SOS의 상태가 다시 와도 두 번 울리지 않는다.
-    private var alarmedEventId: String? = null
+    // 알람을 울린 SOS 번호를 두는 파일. 같은 SOS의 상태가 다시 와도 두 번 울리지 않게 하고, SOS가 열린 동안 워치 앱
+    // 프로세스가 다시 시작돼도 새 SOS로 보지 않게 파일에 둔다(PR #139 리뷰).
+    private const val PREFS = "watch_sos"
+    private const val KEY_ALARMED = "alarmed_event_id"
+
+    private fun alarmedEventId(app: Context): String? =
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ALARMED, null)
+
+    private fun setAlarmedEventId(app: Context, eventId: String) {
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_ALARMED, eventId).apply()
+    }
 
     private val resend = object : Runnable {
         override fun run() {
@@ -108,7 +117,8 @@ object WatchSos {
             // 내가 보낸 요청의 실패만 보인다(폰 문구 그대로, 예: 작업자로 로그인되어 있지 않습니다).
             val requestId = json.optString("requestId")
             if (pendingRequestId != null && (requestId.isEmpty() || requestId == pendingRequestId)) {
-                fail(json.optString("error").ifEmpty { TEXT_DISCONNECTED } + "\n폰에서 SOS를 눌러 주세요")
+                // 폰 문구 뒤에 안내를 붙인다. 문구가 없으면 안내가 이미 들어 있는 기본 문구를 그대로 쓴다(PR #139 리뷰).
+                fail(json.optString("error").takeIf { it.isNotEmpty() }?.let { it + "\n폰에서 SOS를 눌러 주세요" } ?: TEXT_DISCONNECTED)
             }
             return
         }
@@ -123,18 +133,28 @@ object WatchSos {
         // 폰이 답했으니 다시 보내기를 멈춘다.
         stopWaiting()
         val open = stage == Stage.SENDING || stage == Stage.DELIVERED
-        if (open && eventId.isNotEmpty() && eventId != alarmedEventId) {
+        // 이미 알람을 울린(이 워치가 아는) SOS인지.
+        val known = eventId.isNotEmpty() && eventId == alarmedEventId(app)
+        if (open && eventId.isNotEmpty() && !known) {
             // 새 SOS(워치나 폰에서 누름): 알람을 울리고 SOS 화면을 연다.
-            alarmedEventId = eventId
+            setAlarmedEventId(app, eventId)
             WatchAlarm.start(app, WORKER_ALARM_MS, "worker sos")
             setState(State(stage, withLocation, null))
             openScreen(app)
             return
         }
+        // 모르는 SOS의 확인·해제·취소는 무시한다(PR #139 리뷰: 실패 화면이 끝난 지난 SOS 상태로 바뀌지 않게).
+        if (!known) return
         if (!open) WatchAlarm.stop(app, "sos ${stage.name.lowercase()}")
-        // 화면에 SOS가 없을 때(이미 닫힘) 온 닫힘 상태는 따로 띄우지 않는다.
-        if (state == null && !open) return
+        if (state == null) {
+            // 화면 상태가 없다: 이미 끝난 SOS를 닫았거나, SOS가 열린 동안 워치 앱이 다시 시작됐다. 진행 중(보내는 중·전달됨·
+            // 확인함)이면 이어서 보이고, 끝난 상태(해제·취소)는 따로 띄우지 않는다.
+            if (stage == Stage.RESOLVED || stage == Stage.CANCELLED) return
+        }
+        val changed = state?.stage != stage
         setState(State(stage, withLocation, null))
+        // 화면을 쓸어 닫았어도 단계가 바뀌면 다시 연다(PR #139 리뷰: 확인함·대응 완료를 보이게).
+        if (changed && listener == null) openScreen(app)
     }
 
     /** 실패 화면으로 바꾼다. */

@@ -19,9 +19,18 @@ object WatchSos {
     const val PATH_REQUEST = "/psafety/sos/request"
     const val PATH_STATE = "/psafety/sos/state"
 
-    // 처리한 요청 번호(최근 것만). 두 리스너가 같은 요청을 받거나 워치가 다시 보내도 한 번만 연다.
+    // 처리한 요청 번호(최근 것만)와 그 결과. 두 리스너가 같은 요청을 받거나 워치가 다시 보내도 한 번만 열고,
+    // 다시 온 요청에는 그 요청의 결과를 보낸다(PR #139 리뷰: 실패한 요청에 끝난 지난 SOS 상태를 보내지 않게).
     private const val MAX_REMEMBERED = 20
     private val handled = ArrayDeque<String>()
+    private val results = HashMap<String, RequestResult>()
+
+    /** 요청 하나의 결과. 처리 중(null 결과), 연 SOS 번호, 또는 실패 문구다. */
+    private sealed class RequestResult {
+        object Pending : RequestResult()
+        data class Opened(val eventId: String?) : RequestResult()
+        data class Failed(val error: String) : RequestResult()
+    }
 
     /** 워치의 SOS 요청 [data]를 처리한다. 어느 스레드에서 불러도 된다. */
     fun onRequest(context: Context, data: ByteArray) {
@@ -33,29 +42,40 @@ object WatchSos {
             return
         }
         if (requestId.isEmpty()) return
-        val first = synchronized(handled) {
-            if (requestId in handled) {
-                false
-            } else {
+        val previous = synchronized(handled) {
+            results[requestId] ?: run {
                 handled.addLast(requestId)
-                while (handled.size > MAX_REMEMBERED) handled.removeFirst()
-                true
+                results[requestId] = RequestResult.Pending
+                while (handled.size > MAX_REMEMBERED) results.remove(handled.removeFirst())
+                null
             }
         }
-        Log.i(TAG, "SOS_REQUEST id=$requestId first=$first wall=${System.currentTimeMillis()}")
-        if (!first) {
-            // 워치가 답을 못 받아 다시 보냈다. 지금 상태를 다시 보낸다.
-            StatusEngine.pushSosToWatch(app)
+        Log.i(TAG, "SOS_REQUEST id=$requestId first=${previous == null} wall=${System.currentTimeMillis()}")
+        if (previous != null) {
+            // 워치가 답을 못 받아 다시 보냈다. 이 요청의 결과를 다시 보낸다. 처리 중이면 결과가 나올 때 보내므로 기다린다.
+            when (previous) {
+                is RequestResult.Pending -> Unit
+                is RequestResult.Failed -> sendFailed(app, requestId, previous.error)
+                is RequestResult.Opened -> StatusEngine.pushSosToWatch(app, previous.eventId)
+            }
             return
         }
         StatusEngine.sosAction(app, true) { error ->
             if (error != null) {
+                remember(requestId, RequestResult.Failed(error))
                 sendFailed(app, requestId, error)
             } else {
+                // 이 요청으로 열었거나 이미 열려 있던 SOS 번호를 기억해, 다시 온 요청에 다른(지난) SOS를 보내지 않는다.
+                remember(requestId, RequestResult.Opened(StatusEngine.currentSosEventId(app)))
                 // 이미 열려 있던 SOS면 열 때 보낸 상태가 없으므로 지금 상태를 보낸다(새로 열었으면 같은 상태를 한 번 더 보냄).
                 StatusEngine.pushSosToWatch(app)
             }
         }
+    }
+
+    /** 요청 [requestId]의 결과를 기억한다(이미 목록에서 밀려났으면 아무 일도 없다). */
+    private fun remember(requestId: String, result: RequestResult) {
+        synchronized(handled) { if (requestId in results) results[requestId] = result }
     }
 
     /** SOS 기록 [record]를 워치에 보낸다. 워치가 연결돼 있지 않으면 아무 일도 없다. */

@@ -71,6 +71,16 @@ class PushRulesTest {
         assertTrue(PushRules.VIBRATE_URGENT.sum() > PushRules.VIBRATE_NORMAL.sum())
     }
 
+    // PR #139 리뷰: 떠 있는 알림 id로 알림 번호를 되찾아, 서버에서 더 열려 있지 않은 SOS 알람을 멈춘다.
+    @Test
+    fun alertIdOfNotificationReversesNotificationId() {
+        assertEquals(138L, PushRules.alertIdOfNotification(PushRules.notificationId(138L)))
+        assertEquals(1L, PushRules.alertIdOfNotification(PushRules.notificationId(1L)))
+        // 관리자 알림이 아닌 다른 알림(다시 동의 2001, 작업자 SOS 3001)은 알림 번호가 없다.
+        assertEquals(null, PushRules.alertIdOfNotification(2001))
+        assertEquals(null, PushRules.alertIdOfNotification(3001))
+    }
+
     @Test
     fun vitalResolvedPushGivesClientEventId() {
         // 11단계: 서버 SosPushService.workerPayload의 VITAL_RESOLVED와 키가 같아야 한다.

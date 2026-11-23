@@ -707,10 +707,26 @@ object StatusEngine {
         WatchSos.sendState(appContext, record)
     }
 
-    /** 지금 SOS 상태를 워치에 다시 보낸다(워치가 요청을 다시 보냈을 때, [WatchSos]). SOS가 없으면 아무 일도 없다. */
-    fun pushSosToWatch(context: Context) {
+    /**
+     * 지금 SOS 상태를 워치에 다시 보낸다(워치가 요청을 다시 보냈을 때, [WatchSos]). SOS가 없으면 아무 일도 없다.
+     * [eventId]를 주면 마지막 SOS가 그 SOS일 때만 보낸다(PR #139 리뷰: 다시 온 요청에 끝난 다른 SOS를 보내지 않게).
+     */
+    fun pushSosToWatch(context: Context, eventId: String? = null) {
         appContext = context.applicationContext
-        handler.post { guarded("sos to watch") { currentUserId()?.let { syncSosToWatch(it) } } }
+        handler.post {
+            guarded("sos to watch") {
+                val userId = currentUserId() ?: return@guarded
+                val record = StatusStore.sos(appContext, userId) ?: return@guarded
+                if (eventId == null || record.clientEventId == eventId) WatchSos.sendState(appContext, record)
+            }
+        }
+    }
+
+    /** 이 계정의 마지막 SOS 번호. 없거나 작업자로 로그인해 있지 않으면 null이다. [sosAction] 결과를 받은 뒤 [WatchSos]가 부른다. */
+    fun currentSosEventId(context: Context): String? {
+        appContext = context.applicationContext
+        val userId = currentUserId() ?: return null
+        return StatusStore.sos(appContext, userId)?.clientEventId
     }
 
     /**
