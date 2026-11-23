@@ -114,6 +114,7 @@ DEFAULTS = {
         "rest_anchor": "accel",  # accel = 걷기 멈춘 시각, button = 휴식 버튼 시각 (예전 방식)
         "walk_std": 300,  # 2초 가속도 SD 가 이보다 크면 걷기 (정지 12~30, 걷기 500~1800, 11-09·11-10)
         "anchor_after_s": 60,  # 버튼 뒤 이 초까지의 걷기도 봄 (버튼을 먼저 누르고 마저 걸어온 경우)
+        "anchor_before_s": 120,  # 버튼 앞 이 초부터 찾음 (휴식 요약 window_before_s 와 같음, 11-21 긴 작업 중 가만히 선 손 작업)
         "walk_min_bins": 2,  # 2초 칸이 이만큼 연달아 walk_std 를 넘어야 걷기 (한 칸만 튀는 자세 고치기는 뺌, 11-11)
         "walk_still_s": 60,  # 회복 시작 = 걷기가 끝나고 이 초 동안 다시 걷지 않은 첫 지점 (PR #79 리뷰, 휴식 중 잠깐 걷기)
         # 출발 심박(현황판 Q '부하 최고 HR'): 멈춘 시각 앞 peak_before_s ~ 뒤 peak_after_s 안 최고 (C안)
