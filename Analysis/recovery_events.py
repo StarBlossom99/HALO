@@ -213,12 +213,17 @@ def main(argv: list[str] | None = None) -> int:
             if tests:
                 print(f"  시험 세트 {sorted(set(tests.values()))} → 판정은 하되 학습 기간 셈·기준선 학습에 안 넣음")
             # 긴 작업 세트의 작업 뒤 휴식(11-20~): 판정은 기록하되 학습·추세 규칙·IF 주의에는 넣지 않는다(시험 세트와 같음,
-            # PR #123 리뷰 1번). 학습에 넣을지는 팀 결정 대기
+            # PR #123 리뷰 1번). 학습에 넣을지는 팀 결정 대기. 과부하 날(작업 뒤 휴식 2번 이상)은 추세 규칙에는 넣는다(11-23)
             ev["after_work"] = ev["rest_time"].isin(after_work_rests(cfg, rows, sets))
             if ev["after_work"].any():
                 lim = float(cfg.windows["after_work_load_s"])
-                print(f"  작업 뒤 휴식 {int(ev['after_work'].sum())}개 (부하 {lim:.0f}초 이상, windows.after_work_load_s)"
-                      " → 판정은 기록하되 학습 기간 셈·기준선 학습·추세 규칙·IF 주의에 안 넣음")
+                n_aw = int(ev["after_work"].sum())
+                n_plain = int((ev["after_work"] & ev["test_set"].eq("")).sum())   # 과부하 날은 시험 세트를 빼고 셈 (judge_personal 과 같음)
+                # 추세 규칙은 개인 기준선으로 판정하는 날에만 쓰므로, 그때만 "추세 규칙에 넣음"을 찍는다 (PR #134 리뷰 nit)
+                over = 0 < bst.trend_overload_after_work <= n_plain and reference is None and baselines.get(key) is not None
+                print(f"  작업 뒤 휴식 {n_aw}개 (부하 {lim:.0f}초 이상, windows.after_work_load_s)"
+                      + (" → 과부하 날: 판정·추세 규칙에는 넣고 학습 기간 셈·기준선 학습·IF 주의에는 안 넣음" if over else
+                         " → 판정은 기록하되 학습 기간 셈·기준선 학습·추세 규칙·IF 주의에 안 넣음"))
         if len(ev) and ev["baseline_source"].isin(["대체", "RMSSD 대체"]).any():
             print("  근무 시작 기준선을 못 재 대체 기준선(앞 근무일 중앙값)으로 계산 → 그 휴식은 학습에 안 셈")
         # 1분 요약(w): 오늘 IF 주의(전날까지의 기준선)와 오늘 밤 IF 학습에만 쓴다. --reference 면 개인 기준선을 안 쓰므로

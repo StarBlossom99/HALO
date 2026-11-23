@@ -31,6 +31,7 @@ data class BaselineSettings(
     val trendMinRests: Int = 3,
     val trendDrops: Int = 2,
     val trendDrop: Double = 0.15,
+    val trendOverloadAfterWork: Int = 2,   // 과부하 날: 그날 작업 뒤 휴식이 이만큼 이상이면 작업 뒤 휴식도 추세 순서에 넣음 (11-23), 0 이면 끔
 )
 
 data class PersonalBaseline(
@@ -348,6 +349,11 @@ object Baseline {
                       bst: BaselineSettings = BaselineSettings()): List<RecoveryEvent> {
         val ev = events.map { it.copy() }
         val todo = ev.map { it.judgeable && it.verdict == "" }
+        // 과부하 날(작업 뒤 휴식 trendOverloadAfterWork 번 이상)은 작업 뒤 휴식도 추세 순서에 넣음 (11-23 팀 회의, 학습·IF 주의는 그대로)
+        // 시험 세트 휴식은 추세에 넣지 않으므로 과부하 날을 셀 때도 뺀다 (PR #134 리뷰 2번). 앱에서는 afterWork 가 늘 거짓이라
+        // preview 도중 과부하 여부가 바뀌는 일(리뷰 nit)은 수집 데이터 분석에서만 생긴다
+        val nAfter = ev.count { it.afterWork && it.testSet == "" }
+        val overload = bst.trendOverloadAfterWork > 0 && nAfter >= bst.trendOverloadAfterWork
         val judged = ArrayList<Pair<RecoveryEvent, Map<String, Double>>>()
         var carry = listOf<String>()
         var carryAm = false
@@ -407,9 +413,11 @@ object Baseline {
                     hits.add(MAHAL)
                     why.add("마할라노비스 d² ${PyFmt.f(d2, 1)} > ${PyFmt.f(bl.mahalThreshold, 2)}")
                 }
-                if (verdict != "" && oddI != "") {
+                val trendOdd = oddI != "" && !(e.afterWork && e.testSet == "" && overload)
+                if (verdict != "" && trendOdd) {
                     why.add("$oddI 추세 규칙에 안 넣음")
                 } else if (verdict != "") {
+                    if (oddI != "") why.add("과부하 날(작업 뒤 휴식 ${nAfter}번)이라 작업 뒤 휴식도 추세 규칙에 넣음")
                     judged.add(e to ref)
                     for (k in st.ruleMetrics) {
                         val t = trendHit(judged.map { (r, x) -> r.metric(k) to (x[k] ?: Double.NaN) }, k, bst)
