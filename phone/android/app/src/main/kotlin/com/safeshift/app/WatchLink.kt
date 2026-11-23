@@ -106,6 +106,8 @@ object WatchLink {
         when (event.path) {
             PATH_PONG -> finishCheck(Reachability.REACHABLE)
             PATH_TEST_REPLY -> onTestReply(String(event.data, Charsets.UTF_8))
+            // SOS 2차: 워치 SOS 요청. 매니페스트 리스너도 받으므로 WatchSos가 한 번만 처리한다.
+            WatchSos.PATH_REQUEST -> appContext?.let { WatchSos.onRequest(it, event.data) }
             else -> {
                 // 10단계 알림 회신(ack·cancel)은 WatchAlerts가, 나머지는 생체 신호로 넘긴다.
                 val context = appContext

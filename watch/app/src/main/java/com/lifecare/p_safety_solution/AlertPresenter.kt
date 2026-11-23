@@ -59,6 +59,9 @@ object AlertPresenter {
     const val RESULT_CANCELLED = "CANCELLED"
     const val RESULT_SENT = "SENT"
 
+    // 작업자 SOS 알림의 사유 코드(서버 ReasonCode). 관리자 워치에서 알람 소리를 낸다.
+    private const val REASON_SOS = "SOS"
+
     // 진동 무늬(ms): 0.6초 울림, 0.3초 쉼을 4번. 약 3.6초.
     private val VIBRATION_PATTERN = longArrayOf(0, 600, 300, 600, 300, 600, 300, 600)
 
@@ -105,7 +108,8 @@ object AlertPresenter {
         // 2026-11-16 실기기(SM-R935N, Wear OS 16): 화면이 꺼져 있을 때 전체 화면 알림이 화면을 켜지도
         // 화면을 띄우지도 않았다(진동만 옴). 그래서 화면을 직접 깨우고 직접 연다. 알림을 먼저 올리면
         // 화면 열기가 약 0.7초 늦어져 순서를 바꿨다.
-        vibrate(app)
+        // SOS 2차: 작업자 SOS(관리자 워치)는 알람 소리를 '확인'할 때까지 반복한다(진동도 WatchAlarm이 반복). 다른 알림은 진동만.
+        if (reason == REASON_SOS) WatchAlarm.start(app, null, "manager sos $alertId") else vibrate(app)
         wakeScreen(app)
         val started = try {
             app.startActivity(intent)
@@ -169,6 +173,8 @@ object AlertPresenter {
         currentAlertId = null
         app.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
         vibrator(app)?.cancel()
+        // SOS 알람이 울리고 있으면 멈추고 음량을 되돌린다(관리자 확인·작업자 취소로 닫힘).
+        WatchAlarm.stop(app, "alert closed")
         app.sendBroadcast(Intent(ACTION_DISMISS).setPackage(app.packageName).putExtra(EXTRA_RESULT, result))
     }
 

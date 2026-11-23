@@ -55,6 +55,8 @@ object ManagerWatchRelay {
         val done = reply.result == SendResult.SENT || reply.status == 409
         if (done) {
             WatchAlerts.sendDismiss(app, alertIdText)
+            // SOS 2차: 폰에서 울리던 SOS 알람도 멈춘다(워치는 위 닫기로 멈춤).
+            AlertNotifier.stopAlarm(app, alertId, dismissWatch = false)
             // 앱이 열려 있으면 관리자 화면을 새로 읽게 한다.
             AlertNotifier.refreshFlutter(alertId)
         }

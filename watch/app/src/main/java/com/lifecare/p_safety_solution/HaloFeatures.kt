@@ -26,8 +26,8 @@ object HaloFeatures {
      */
     const val SIGNALS_PAGE = true
 
-    /** 작업자 워치 SOS 쪽. 워치 → 폰 SOS 요청과 폰 → 워치 진행 단계 경로가 필요하다. */
-    const val WATCH_SOS = false
+    /** 작업자 워치 SOS 쪽. 워치 → 폰 SOS 요청과 폰 → 워치 진행 단계 경로(SOS 2차, [WatchSos])를 붙여 2026-11-23 켰다. */
+    const val WATCH_SOS = true
 
     /** 10초 화면의 '도움이 필요해요'(누르면 기다리지 않고 바로 관리자에게). 워치 → 폰 '바로 보내기' 경로가 필요하다. */
     const val HELP_BUTTON = false

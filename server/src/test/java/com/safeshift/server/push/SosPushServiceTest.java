@@ -57,17 +57,24 @@ class SosPushServiceTest {
     }
 
     @Test
-    void acknowledgeAndResolveGoOnlyToTheWorkerWithEventId() {
+    void acknowledgeAndResolveGoToTheWorkerWithEventIdAndHandledToEveryManager() {
         service.push(new SosEvent(40L, SosEvent.Kind.ACKNOWLEDGED));
-        assertThat(gateway.lastData).containsEntry("type", "SOS_ACKNOWLEDGED");
+        assertThat(gateway.datas.get(0)).containsEntry("type", "SOS_ACKNOWLEDGED");
 
         int sent = service.push(new SosEvent(40L, SosEvent.Kind.RESOLVED));
 
-        assertThat(sent).isEqualTo(1);
-        assertThat(gateway.calls).containsExactly(List.of("tok-worker"), List.of("tok-worker"));
+        // 작업자 1 + 관리자 2.
+        assertThat(sent).isEqualTo(3);
+        assertThat(gateway.calls).containsExactly(
+                List.of("tok-worker"), List.of("tok-a", "tok-b"), List.of("tok-worker"), List.of("tok-a", "tok-b"));
         // 폰은 clientEventId로 자기가 연 SOS인지 맞춰 보고 닫는다.
-        assertThat(gateway.lastData).containsEntry("type", "SOS_RESOLVED").containsEntry("alertId", "40")
+        assertThat(gateway.datas.get(2)).containsEntry("type", "SOS_RESOLVED").containsEntry("alertId", "40")
                 .containsEntry("clientEventId", EVENT_ID).containsEntry("sentAt", NOW.toString());
+        // SOS 2차: 관리자 폰은 이 SOS의 알람과 관리자 워치를 멈춘다(다른 관리자가 처리한 경우).
+        assertThat(gateway.datas.get(1)).containsEntry("type", "SOS_HANDLED").containsEntry("alertId", "40")
+                .containsEntry("alertStatus", "ACKNOWLEDGED");
+        assertThat(gateway.datas.get(3)).containsEntry("type", "SOS_HANDLED").containsEntry("alertStatus", "RESOLVED")
+                .containsEntry("sentAt", NOW.toString());
     }
 
     @Test
@@ -85,9 +92,13 @@ class SosPushServiceTest {
     }
 
     @Test
-    void workerWithoutTokenOrNonSosAlertSendsNothing() {
+    void workerWithoutTokenStillTellsManagersAndNonSosAlertSendsNothing() {
         worker.updateFcmToken(null);
-        assertThat(service.push(new SosEvent(40L, SosEvent.Kind.RESOLVED))).isZero();
+        // 작업자 폰에는 못 보내도 관리자 폰의 알람은 멈추게 한다.
+        assertThat(service.push(new SosEvent(40L, SosEvent.Kind.RESOLVED))).isEqualTo(2);
+        assertThat(gateway.calls).containsExactly(List.of("tok-a", "tok-b"));
+        assertThat(gateway.lastData).containsEntry("type", "SOS_HANDLED");
+        gateway.calls.clear();
 
         Alert battery = new Alert(7L, EVENT_ID, ReasonCode.LOW_BATTERY, NOW, NOW);
         ReflectionTestUtils.setField(battery, "id", 41L);
@@ -98,6 +109,8 @@ class SosPushServiceTest {
 
     @Test
     void unregisteredWorkerTokenIsCleared() {
+        // 관리자가 없으면 작업자 푸시만 나간다.
+        given(users.findByRoleAndFcmTokenIsNotNull(Role.MANAGER)).willReturn(List.of());
         gateway.results = List.of(new PushGateway.SendResult(false, true, "UNREGISTERED"));
 
         int sent = service.push(new SosEvent(40L, SosEvent.Kind.RESOLVED));
