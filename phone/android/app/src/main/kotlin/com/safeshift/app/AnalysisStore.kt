@@ -3,7 +3,7 @@ package com.safeshift.app
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
-import android.database.sqlite.SQLiteDatabase
+import net.zetetic.database.sqlcipher.SQLiteDatabase
 import com.safeshift.app.analysis.AnalysisRecords
 import com.safeshift.app.analysis.AnalysisRecords.AlertMark
 import com.safeshift.app.analysis.AnalyzerConfig
@@ -65,10 +65,7 @@ object AnalysisStore {
     @Synchronized
     private fun database(context: Context): SQLiteDatabase {
         db?.let { return it }
-        val file = context.applicationContext.getDatabasePath(DB_NAME)
-        file.parentFile?.mkdirs()
-        val opened = SQLiteDatabase.openOrCreateDatabase(file, null)
-        opened.enableWriteAheadLogging()
+        val opened = PhoneDb.open(context, DB_NAME, wal = true)
         opened.execSQL(
             """
             CREATE TABLE IF NOT EXISTS $WORKDAYS(
@@ -153,7 +150,7 @@ object AnalysisStore {
     }
 
     private fun addColumnIfMissing(d: SQLiteDatabase, table: String, column: String, type: String) {
-        val has = d.rawQuery("PRAGMA table_info($table)", null).use { c ->
+        val has = d.rawQuery("PRAGMA table_info($table)", null as Array<String>?).use { c ->
             val name = c.getColumnIndexOrThrow("name")
             generateSequence { if (c.moveToNext()) c.getString(name) else null }.any { it == column }
         }
@@ -201,7 +198,7 @@ object AnalysisStore {
         val args = arrayOf(userId.toString())
         d.tx { listOf(WORKDAYS, EVENTS, MINUTES, MONITOR, POOR, BASELINES).forEach { delete(it, "user_id = ?", args) } }
         // 지운 내용이 DB 파일에 남지 않게 정리한다.
-        DbCompact.afterWipe(d, "AnalysisStore")
+        DbCompact.afterWipe(d, "AnalysisStore", listOf(WORKDAYS, EVENTS, MINUTES, MONITOR, POOR, BASELINES))
     }
 
     private fun <T> SQLiteDatabase.tx(block: SQLiteDatabase.() -> T): T {

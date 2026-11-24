@@ -2,7 +2,7 @@ package com.safeshift.app
 
 import android.content.ContentValues
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
+import net.zetetic.database.sqlcipher.SQLiteDatabase
 
 /**
  * 디버그 메뉴 '수집 기록' 화면의 라벨을 폰에 저장하는 네이티브 담당 객체(4단계).
@@ -38,16 +38,14 @@ object CollectLabelStore {
         val database = database(context)
         database.delete(TABLE, null, null)
         // 지운 내용이 DB 파일에 남지 않게 정리한다.
-        DbCompact.afterWipe(database, "CollectLabelStore")
+        DbCompact.afterWipe(database, "CollectLabelStore", listOf(TABLE))
     }
 
     /** DB 연결을 연다. 처음 열 때 테이블을 만든다. */
     @Synchronized
     private fun database(context: Context): SQLiteDatabase {
         db?.let { return it }
-        val file = context.applicationContext.getDatabasePath(DB_NAME)
-        file.parentFile?.mkdirs()
-        val opened = SQLiteDatabase.openOrCreateDatabase(file, null)
+        val opened = PhoneDb.open(context, DB_NAME, wal = false)
         opened.execSQL(
             """
             CREATE TABLE IF NOT EXISTS $TABLE(

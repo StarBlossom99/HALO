@@ -42,6 +42,8 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // 기기 계측 테스트(src/androidTest). 14단계 폰 DB 암호화를 에뮬레이터·실기기에서 확인한다(PhoneDbInstrumentedTest).
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // The phone and watch apps must be signed with the same key for the Wear Data Layer, and
@@ -80,8 +82,16 @@ dependencies {
     implementation(platform("com.google.firebase:firebase-bom:35.1.0"))
     implementation("com.google.firebase:firebase-messaging")
 
+    // 14단계 폰 DB 보호: 폰 내부 DB를 SQLCipher로 암호화한다(2026-11-10 팀 확정, PhoneDb.kt). 4.20.0은 androidx.sqlite 2.7.0을 함께 가져온다.
+    implementation("net.zetetic:sqlcipher-android:4.20.0@aar")
+    implementation("androidx.sqlite:sqlite:2.7.0")
+
     // JVM 단위 테스트(src/test). 로그인 세션의 판정 로직(AuthCore, HttpAuthServer)을 기기 없이 검사한다.
     // org.json은 Android에 들어 있지만 JVM 테스트에서는 빈 껍데기라 실제 구현을 따로 넣는다.
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+
+    // 기기 계측 테스트(src/androidTest). connectedDebugAndroidTest로 돌린다.
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }

@@ -2,7 +2,7 @@ package com.safeshift.app
 
 import android.content.ContentValues
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
+import net.zetetic.database.sqlcipher.SQLiteDatabase
 
 /**
  * 상태 엔진의 폰 내부 DB(`status.db`, 6단계). 측정값(`vitals.db`)과 따로 두어 보관 기간 삭제와 상관없이 남는다.
@@ -65,9 +65,7 @@ object StatusStore {
     @Synchronized
     private fun database(context: Context): SQLiteDatabase {
         db?.let { return it }
-        val file = context.applicationContext.getDatabasePath(DB_NAME)
-        file.parentFile?.mkdirs()
-        val opened = SQLiteDatabase.openOrCreateDatabase(file, null)
+        val opened = PhoneDb.open(context, DB_NAME, wal = false)
         opened.execSQL(
             """
             CREATE TABLE IF NOT EXISTS active_reasons(
@@ -551,7 +549,7 @@ object StatusStore {
             database.endTransaction()
         }
         // 지운 내용이 DB 파일에 남지 않게 정리한다.
-        DbCompact.afterWipe(database, "StatusStore")
+        DbCompact.afterWipe(database, "StatusStore", listOf("local_alerts", "work_events", "daily_surveys", "pvt_results"))
     }
 
     /** [userId] 계정의 outbox에 남은 행 수. */
