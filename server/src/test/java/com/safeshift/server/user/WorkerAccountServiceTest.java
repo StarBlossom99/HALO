@@ -2,8 +2,11 @@ package com.safeshift.server.user;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 import com.safeshift.server.common.ApiException;
 import com.safeshift.server.status.WorkPhase;
@@ -70,11 +73,22 @@ class WorkerAccountServiceTest {
 
     @Test
     void withdrawWithoutStatusRowIsAllowed() {
-        // 한 번도 상태를 보고하지 않은 작업자(근무 전)도 철회할 수 있다.
+        // 한 번도 상태를 보고하지 않은 작업자(근무 전)도 철회할 수 있다. 첫 근무 시작과 겹쳐도 한쪽만 이기게 행을 만들어 잠근다.
         given(statuses.findForUpdate(7L)).willReturn(Optional.empty());
+        given(statuses.saveAndFlush(any(WorkerStatus.class))).willAnswer(call -> call.getArgument(0));
 
         service.withdrawConsent(7L);
 
         assertThat(worker.isConsentAgreed()).isFalse();
+        verify(statuses).saveAndFlush(any(WorkerStatus.class));
+    }
+
+    @Test
+    void withdrawWithStatusRowDoesNotCreateAnother() {
+        phase(WorkPhase.OFF_WORK);
+
+        service.withdrawConsent(7L);
+
+        verify(statuses, never()).saveAndFlush(any(WorkerStatus.class));
     }
 }
