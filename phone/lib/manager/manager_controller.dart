@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import '../common/api/api_client.dart';
 import '../common/auth/me.dart';
 import 'manager_api.dart';
+import 'manager_push.dart';
 
 /// 관리자 화면(7단계)이 함께 보는 상태. 지금 보는 구역, 현황 숫자, 작업자 목록, 우선 확인할 알림을 든다.
 /// 8단계부터 새 알림 푸시를 받으면 바로 다시 읽고(manager_push.dart), 주기 조회는 60초로 늘려 푸시가 없는 변화
@@ -158,6 +159,9 @@ class ManagerController extends ChangeNotifier {
       _workers = results[2] as List<WorkerSummary>;
       _priorityAlerts = (results[3] as AlertPage).items;
       _error = null;
+      // PR #139 리뷰: 다른 관리자가 먼저 확인·대응 완료한 SOS가 이 폰·관리자 워치에서 계속 울리거나 알람 음량이 최대로 남지
+      // 않게, 울린 SOS를 서버에 다시 물어 정리한다(네이티브가 별도 스레드에서 함).
+      unawaited(ManagerPush.instance.checkRingingAlerts());
     } on ApiException catch (e) {
       if (generation == _generation) _error = e.message;
     } finally {

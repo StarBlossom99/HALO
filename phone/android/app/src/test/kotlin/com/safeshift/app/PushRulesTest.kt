@@ -71,6 +71,17 @@ class PushRulesTest {
         assertTrue(PushRules.VIBRATE_URGENT.sum() > PushRules.VIBRATE_NORMAL.sum())
     }
 
+    // SOS 2차(PR #139 리뷰): 다른 관리자가 SOS를 확인·대응 완료하면 서버가 모든 관리자 폰에 SOS_HANDLED를 보낸다.
+    @Test
+    fun handledPushGivesAlertId() {
+        assertEquals(144L, PushRules.parseHandled(mapOf("type" to "SOS_HANDLED", "alertId" to "144", "alertStatus" to "RESOLVED")))
+        // 알림 번호가 없거나 다른 종류면 읽지 않는다(SOS_HANDLED는 다른 parse에 걸리지 않는다).
+        assertEquals(null, PushRules.parseHandled(mapOf("type" to "SOS_HANDLED")))
+        assertEquals(null, PushRules.parseHandled(mapOf("type" to "SOS_RESOLVED", "alertId" to "144")))
+        assertEquals(null, PushRules.parse(mapOf("type" to "SOS_HANDLED", "alertId" to "144", "reasonCode" to "SOS")))
+        assertEquals(null, PushRules.parseSos(mapOf("type" to "SOS_HANDLED", "alertId" to "144", "clientEventId" to "e")))
+    }
+
     @Test
     fun vitalResolvedPushGivesClientEventId() {
         // 11단계: 서버 SosPushService.workerPayload의 VITAL_RESOLVED와 키가 같아야 한다.

@@ -95,6 +95,8 @@ class MainActivity : Activity() {
         pager = HaloPager(this) { index -> updateDots(index) }
         setContentView(pager)
         application.registerActivityLifecycleCallbacks(screenCounter)
+        // SOS 2차: 알람이 울리던 중 앱이 죽어 최대로 올린 알람 음량이 남아 있으면 되돌린다.
+        WatchAlarm.restoreIfQuiet(this)
         // 10-4: 사용자가 측정을 켜 둔 채 서비스가 죽어 있으면(프로세스 종료 등) 앱을 여는 것만으로 되살린다.
         SamsungTrackingService.startIfEnabled(this, "activity open")
     }
@@ -163,8 +165,8 @@ class MainActivity : Activity() {
             // 연동 전: 연동 화면(홈이 그림) 한 쪽만. 신호·SOS 쪽은 연동 뒤에 붙는다.
         } else if (!manager) {
             // 작업자: SOS를 맨 앞(첫 화면)에 두고, 그 뒤로 홈 · 내 몸의 신호.
-            // 워치 → 폰 SOS 경로를 붙일 때 여기서 보낸다. 그 전까지는 눌린 것만 워치 로그에 남긴다(실기기 시험용).
-            if (HaloFeatures.WATCH_SOS) pages.add(0, SosHoldView(kit) { WatchLifecycleLog.log(this, "SOS_TRIGGERED (no phone path yet)") })
+            // 누르면 폰에 SOS 요청을 보내고 SOS 진행 화면을 연다(SOS 2차, WatchSos).
+            if (HaloFeatures.WATCH_SOS) pages.add(0, SosHoldView(kit) { WatchSos.request(this) })
             if (HaloFeatures.SIGNALS_PAGE) pages += FrameLayout(this).also { signalsPage = it }
         } else if (HaloFeatures.MANAGER_LIST) {
             pages += screens.managerList(0, emptyList())

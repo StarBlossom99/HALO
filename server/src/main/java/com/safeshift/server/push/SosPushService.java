@@ -31,6 +31,8 @@ import org.springframework.transaction.event.TransactionalEventListener;
  * - 관리자가 대응 완료함(RESOLVED) → 그 작업자 폰에 `SOS_RESOLVED`. 폰이 SOS 사유를 닫아 서버에 보고한다
  * - 작업자가 취소함(CANCELLED) → 모든 관리자 폰에 `SOS_CANCELLED`. 관리자 폰이 '작업자가 취소함'을 띄운다
  * - (11단계) 관리자가 생체 이상을 대응 완료함 → 그 작업자 폰에 `VITAL_RESOLVED`. 폰이 VITAL_ANOMALY 사유를 닫는다
+ * - (SOS 2차, PR #139 리뷰) 관리자가 SOS를 확인·대응 완료함 → 위 작업자 푸시와 함께 모든 관리자 폰에 `SOS_HANDLED`.
+ *   관리자 폰이 그 SOS의 알람과 관리자 워치를 멈춘다(다른 관리자가 처리했는데 이 관리자가 앱을 열지 않아도). 화면에 띄우지 않는다
  *
  * [AlertPushService]처럼 바꾼 트랜잭션이 커밋된 뒤 별도 스레드에서 보낸다. 작업자 폰이 FCM을 놓쳐도 하트비트 응답의 SOS
  * 상태로 1분 안에 따라잡으므로 다시 보내지 않는다. 등록이 풀린 토큰은 지운다.
@@ -45,6 +47,7 @@ public class SosPushService {
     public static final String TYPE_RESOLVED = "SOS_RESOLVED";
     public static final String TYPE_CANCELLED = "SOS_CANCELLED";
     public static final String TYPE_VITAL_RESOLVED = "VITAL_RESOLVED";
+    public static final String TYPE_HANDLED = "SOS_HANDLED";
 
     // 관리자 폰에 띄울 취소 문구.
     static final String CANCELLED_MESSAGE = "작업자가 SOS를 취소함";
@@ -80,7 +83,7 @@ public class SosPushService {
         }
     }
 
-    /** [event]를 보낼 폰에 보낸다. 보낸 토큰 수를 돌려준다(테스트·로그용). */
+    /** [event]를 보낼 폰에 보낸다. 보낸 토큰 수(작업자·관리자 합계)를 돌려준다(테스트·로그용). */
     int push(SosEvent event) {
         Alert alert = event.alertId() == null ? null : alerts.findById(event.alertId()).orElse(null);
         if (alert == null || !sends(alert.getReasonCode(), event.kind())) {
@@ -91,20 +94,29 @@ public class SosPushService {
             return 0;
         }
         User worker = users.findById(alert.getUserId()).orElse(null);
-        List<String> tokens;
-        Map<String, String> data;
         Instant sentAt = clock.instant();
         if (event.kind() == SosEvent.Kind.CANCELLED) {
-            // 한 폰에서 계정을 바꿔도 토큰은 한 계정에만 남지만, 혹시 겹치면 한 번만 보낸다.
-            tokens = users.findByRoleAndFcmTokenIsNotNull(Role.MANAGER).stream()
-                    .map(User::getFcmToken).distinct().toList();
-            data = cancelledPayload(alert, worker == null ? "" : worker.getName(), sentAt);
-        } else {
-            tokens = worker == null || worker.getFcmToken() == null ? List.of() : List.of(worker.getFcmToken());
-            data = workerPayload(alert, event.kind(), sentAt);
+            String workerName = worker == null ? "" : worker.getName();
+            return send(alert, event.kind(), managerTokens(), cancelledPayload(alert, workerName, sentAt));
         }
+        List<String> workerTokens = worker == null || worker.getFcmToken() == null ? List.of() : List.of(worker.getFcmToken());
+        int sent = send(alert, event.kind(), workerTokens, workerPayload(alert, event.kind(), sentAt));
+        if (alert.getReasonCode() == ReasonCode.SOS) {
+            // SOS 2차: 다른 관리자 폰에서 울리던 SOS 알람과 관리자 워치를 멈추게 모든 관리자 폰에도 알린다.
+            sent += send(alert, event.kind(), managerTokens(), handledPayload(alert, event.kind(), sentAt));
+        }
+        return sent;
+    }
+
+    /** FCM 토큰이 있는 관리자 폰. 한 폰에서 계정을 바꿔도 토큰은 한 계정에만 남지만, 혹시 겹치면 한 번만 보낸다. */
+    private List<String> managerTokens() {
+        return users.findByRoleAndFcmTokenIsNotNull(Role.MANAGER).stream().map(User::getFcmToken).distinct().toList();
+    }
+
+    /** [data]를 [tokens]에 보내고 보낸 수를 돌려준다. 등록이 풀린 토큰은 지운다. */
+    private int send(Alert alert, SosEvent.Kind kind, List<String> tokens, Map<String, String> data) {
         if (tokens.isEmpty()) {
-            log.info("보낼 FCM 토큰이 없어 SOS {} {}을 보내지 않습니다", alert.getId(), event.kind());
+            log.info("보낼 FCM 토큰이 없어 SOS {} {} {}을 보내지 않습니다", alert.getId(), kind, data.get("type"));
             return 0;
         }
         List<PushGateway.SendResult> results = gateway.get().send(tokens, data);
@@ -115,7 +127,7 @@ public class SosPushService {
             if (result.success()) {
                 sent++;
             } else {
-                log.warn("SOS {} {} 토큰 {}번 발송 실패: {}", alert.getId(), event.kind(), i, result.error());
+                log.warn("SOS {} {} 토큰 {}번 발송 실패: {}", alert.getId(), kind, i, result.error());
                 if (result.tokenInvalid()) {
                     invalid.add(tokens.get(i));
                 }
@@ -124,8 +136,21 @@ public class SosPushService {
         if (!invalid.isEmpty()) {
             users.clearFcmTokens(invalid);
         }
-        log.info("SOS {} {} 푸시: 토큰 {}개 중 {}개 보냄", alert.getId(), event.kind(), tokens.size(), sent);
+        log.info("SOS {} {} {} 푸시: 토큰 {}개 중 {}개 보냄", alert.getId(), kind, data.get("type"), tokens.size(), sent);
         return sent;
+    }
+
+    /**
+     * 관리자 폰으로 가는 'SOS를 누가 확인·대응 완료함' 메시지(SOS 2차). 관리자 폰은 알림 번호로 울리던 SOS 알람과 관리자 워치를
+     * 멈춘다. 화면에 새 알림을 띄우지 않으므로 알림 번호·종류·시각만 담는다.
+     */
+    static Map<String, String> handledPayload(Alert alert, SosEvent.Kind kind, Instant sentAt) {
+        Map<String, String> data = new LinkedHashMap<>();
+        data.put("type", TYPE_HANDLED);
+        data.put("alertId", String.valueOf(alert.getId()));
+        data.put("alertStatus", kind.name());
+        data.put("sentAt", sentAt.toString());
+        return data;
     }
 
     /** 보낼 사유·종류인지. SOS는 모두, 생체 이상은 대응 완료만 보낸다(11단계). */
