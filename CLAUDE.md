@@ -115,6 +115,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### 지켜야 할 운영 규칙 (단계 기록에서 나온 것)
 
 - 공용 서버는 최신 `main`에서 `bootRunShared`로만 켠다. 공용 DB에 새 V 파일이 적용되면 모두 `main`을 받는다.
+- 공용 서버는 한성화 PC 한 대에서만 켜고, 학원 강의실 공유기 Wi-Fi에서 `http://192.168.219.51:8081`로 붙는다(2026-11-24). 주소가 바뀌면 [docs/setup.md](docs/setup.md) "같은 Wi-Fi로 공용 서버에 붙기"의 표를 고친다.
 - DB 시각은 UTC다(SQL `NOW()` 대신 `UTC_TIMESTAMP()`, [guide.md](docs/guide.md) "DB 시각은 UTC다").
 - SOS는 관리자·작업자 폰과 워치에서 알람 소리로 울려 무음·진동 모드에서도 들린다(SOS 2차, 2026-11-23). 방해 금지 모드를 쓰면 '알람 허용'을 켜 둔다(꺼 두면 앱이 넘을 수 없음). SOS가 아닌 알림은 무음이면 진동하지 않으므로 관리자 폰은 소리나 진동 모드로 둔다. 갤럭시 워치가 연결된 삼성 관리자 폰은 워치 설정의 '두 기기 함께 알림 받기'를 켠다.
 - 삼성 폰은 앱 업데이트 방송을 건너뛸 수 있어(SM-S926N, 2026-11-24 SM-S931N도), 업데이트 뒤 앱을 한 번 열어야 한다.
