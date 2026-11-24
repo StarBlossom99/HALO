@@ -39,7 +39,13 @@ class AuthStore(context: Context) : SessionStore {
             Log.w(TAG, "stored session unreadable, clearing: ${e.javaClass.simpleName}")
             prefs.edit().remove(KEY_SESSION).commit()
             // 세션 키 자체가 무효화됐으면 같은 별칭으로는 새 세션도 암호화할 수 없으므로 지운다. 다음 저장 때 [key]가 새로 만든다.
-            deleteKey()
+            // 세션은 이미 지웠으니 키 삭제가 실패해도 잃는 것이 없다. load()가 null·SessionUnavailableException 밖의 예외를
+            // 내지 않도록 삼키고 로그만 남긴다(PR #147 리뷰).
+            try {
+                deleteKey()
+            } catch (e: Exception) {
+                Log.w(TAG, "session key not deleted: ${e.javaClass.simpleName}")
+            }
             null
         }
     }
