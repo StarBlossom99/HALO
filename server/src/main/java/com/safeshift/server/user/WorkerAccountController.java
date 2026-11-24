@@ -38,6 +38,15 @@ public class WorkerAccountController {
         return ApiResponse.ok(null);
     }
 
+    /**
+     * 수집 동의를 철회한다(14단계). 근무 중이면 409에 data.code = ON_DUTY를 싣는다. 폰은 성공하면 이 폰의 생체 데이터를 지운다.
+     */
+    @PostMapping("/consent/withdraw")
+    public ApiResponse<Void> withdrawConsent(@AuthenticationPrincipal Jwt jwt) {
+        service.withdrawConsent(Long.parseLong(jwt.getSubject()));
+        return ApiResponse.ok(null);
+    }
+
     /** 계정에 워치를 등록한다. 이미 있으면 바꾼다('워치 다시 등록'). */
     @PostMapping("/devices")
     public ApiResponse<WatchResponse> registerWatch(@AuthenticationPrincipal Jwt jwt,

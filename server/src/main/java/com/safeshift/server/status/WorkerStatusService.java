@@ -239,9 +239,10 @@ public class WorkerStatusService {
         if (workEvent != null && workEvent.resultPhase() != phase) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "근무 버튼과 근무 단계가 맞지 않습니다");
         }
-        // 계정은 한 번만 읽어 행 만들기와 동의 확인에 함께 쓴다(PR #46 리뷰 9).
+        // 행을 먼저 잠근 뒤 계정을 읽는다(14단계 동의 철회). 철회도 같은 행을 잠그고 동의를 바꾸므로, 잠금을 기다리는 동안
+        // 철회가 커밋되면 여기서 바뀐 동의 값을 읽어 근무 시작을 막는다. 계정을 잠금 전에 읽으면 옛 동의 값으로 근무가 열린다.
+        WorkerStatus row = lockOrCreate(userId, null);
         User user = meService.find(userId);
-        WorkerStatus row = lockOrCreate(userId, user);
         if (!row.acceptsPhase(changedAt, clientEventId)) {
             return false;
         }

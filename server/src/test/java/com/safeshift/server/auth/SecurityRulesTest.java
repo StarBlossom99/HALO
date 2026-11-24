@@ -104,6 +104,11 @@ class SecurityRulesTest {
                 .andExpect(status().isForbidden());
         mockMvc.perform(post("/api/worker/consent").header("Authorization", bearer(Role.WORKER)))
                 .andExpect(status().isOk());
+        // 14단계 동의 철회도 작업자만 부른다.
+        mockMvc.perform(post("/api/worker/consent/withdraw").header("Authorization", bearer(Role.MANAGER)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/worker/consent/withdraw").header("Authorization", bearer(Role.WORKER)))
+                .andExpect(status().isOk());
         given(workerAccountService.registerWatch(1L, "node-1")).willReturn("node-1");
         mockMvc.perform(post("/api/worker/devices").header("Authorization", bearer(Role.WORKER))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"nodeId\":\"node-1\"}"))
