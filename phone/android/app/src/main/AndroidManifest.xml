@@ -18,10 +18,15 @@
     <uses-permission android:name="android.permission.VIBRATE"/>
     <!-- 11단계: 워치가 생체 이상 알림을 띄우지 못하면 폰 화면이 꺼져 있어도 취소 화면을 띄운다(CancelNotice.kt). -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
+    <!-- 14단계 폰 DB 보호: 백업·기기 이전에서 앱 데이터를 뺀다. 감싼 DB 키는 새 기기의 Keystore로 풀 수 없고,
+         flutter_secure_storage 값도 복원하면 깨지기 때문이다. Android 12 이상은 dataExtractionRules, 그 아래는 allowBackup을 본다. -->
     <application
         android:label="HALO"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules">
         <activity
             android:name=".MainActivity"
             android:exported="true"

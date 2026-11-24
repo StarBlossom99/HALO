@@ -2,8 +2,8 @@ package com.safeshift.app
 
 import android.content.ContentValues
 import android.content.Context
-import android.database.DatabaseUtils
-import android.database.sqlite.SQLiteDatabase
+import net.zetetic.database.DatabaseUtils
+import net.zetetic.database.sqlcipher.SQLiteDatabase
 import android.util.Log
 import com.safeshift.app.analysis.RawRow
 import com.safeshift.app.analysis.RawRowBuilder
@@ -17,7 +17,7 @@ import java.util.TimeZone
  * - 쓰기: [WatchVitals]의 전용 스레드에서 청크마다 트랜잭션 하나로, 청크 번호와 함께 쓴다([insertChunk]). 저장에 성공한
  *   청크만 ACK하므로 ACK한 청크는 저장돼 있고, 같은 청크는 두 번 저장되지 않는다.
  * - 읽기: [CsvExport], '내 기록' 그래프([bucketAverages]), 13단계 분석기([analysisRows])가 다른 스레드에서 같은 연결을 쓴다. WAL을 켜서 쓰는 중에도 읽을 수 있다.
- * - 암호화(SQLCipher 등)는 팀 결정 뒤 [database]만 바꿔 붙인다. 지금 데이터는 시험용이라 바꿀 때 지워도 된다.
+ * - 암호화: SQLCipher로 연다([PhoneDb], 14단계). 암호화 전 빌드가 남긴 평문 파일은 처음 열 때 암호화 파일로 옮긴다.
  */
 object VitalsStore {
     // logcat에서 이 클래스의 로그를 찾을 때 쓰는 태그.
@@ -85,10 +85,7 @@ object VitalsStore {
     @Synchronized
     fun database(context: Context): SQLiteDatabase {
         db?.let { return it }
-        val file = context.applicationContext.getDatabasePath(DB_NAME)
-        file.parentFile?.mkdirs()
-        val opened = SQLiteDatabase.openOrCreateDatabase(file, null)
-        opened.enableWriteAheadLogging()
+        val opened = PhoneDb.open(context, DB_NAME, wal = true)
         opened.execSQL(
             """
             CREATE TABLE IF NOT EXISTS $TABLE(
