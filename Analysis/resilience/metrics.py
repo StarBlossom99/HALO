@@ -175,30 +175,44 @@ def walk_stop(rows: pd.DataFrame, lo, hi, walk_std: float, min_bins: int = 2,
 
 
 REFIND, NO_ACC = "refind", "no_acc"
+REFIND_MIN_ACC_COVER = 0.8   # 다시 찾기 전 [lo, hi) 를 덮어야 하는 2초 가속도 칸 비율 (PR #138 리뷰)
 
 
 def recovery_start(rows: pd.DataFrame, lo, hi, W: dict, refind_lo=None) -> tuple[pd.Timestamp | None, str]:
     """회복 시작(걷기가 멈춘 시각). 계단 세트(anchor_recovery)와 휴식 요약(anomaly/recovery.py, 라벨 휴식)이 같이 쓴다
     (PR #135 리뷰 2번: 두 쪽이 따로 찾아 같은 휴식의 회복 시작이 갈렸음). 반환 (시각 또는 None, how).
 
-    1. [lo, hi] 안에서 walk_stop(walk_still_s 규칙) → how ''
-    2. 못 찾았고 refind_lo(부하 블록 시작)가 lo 보다 앞이면, [refind_lo, lo) 안 **마지막 걷기 구간의 끝** → how REFIND.
+    1. [max(lo, refind_lo), hi] 안에서 walk_stop(walk_still_s 규칙) → how ''. 부하 블록 시작보다 앞은 찾지 않는다
+       (세트 분석 lo = max(부하 시작, 버튼 − 2분)과 같게. 부하가 2분보다 짧은 라벨 휴식이 그 앞의 걷기를 잡아 세트 분석과
+       갈렸음, PR #138 리뷰 3번)
+    2. 못 찾았고 refind_lo(부하 블록 시작)가 lo 보다 앞이면, [refind_lo, hi) 안 **마지막 걷기 구간의 끝** → how REFIND.
        [lo, hi] 에 걷기가 하나도 없었으니 그 끝부터는 계속 가만히 있었다는 뜻이다. walk_still_s 규칙(앞에서부터 첫 정지)으로
-       다시 찾으면 작업 중 1분 넘게 가만히 선 손 작업이 먼저 잡혀 11-21 문제가 되살아난다 (PR #135 리뷰 1번)
-    3. [lo, hi] 안에 가속도가 아예 없으면(끊김·벗음) 다시 찾지 않는다 → (None, NO_ACC). 걷기가 없었는지 알 수 없어서,
-       부하 블록 앞쪽 걷기가 회복 시작이 되면 작업 중 심박으로 회복을 재게 된다 (PR #135 리뷰 3번)
+       다시 찾으면 작업 중 1분 넘게 가만히 선 손 작업이 먼저 잡혀 11-21 문제가 되살아난다 (PR #135 리뷰 1번).
+       끝을 lo 가 아니라 hi 로 두는 것은 lo 에 걸친 짧은 걷기를 통째로 보려는 것이다. lo 에서 자르면 양쪽 조각이 모두
+       walk_min_bins 보다 짧아 어느 쪽에서도 걷기가 아니게 되고, 더 앞의 걷기가 회복 시작이 된다 (PR #138 리뷰 2번)
+    3. [lo, hi) 를 2초 가속도 칸이 REFIND_MIN_ACC_COVER(80%) 미만으로 덮으면(끊김·벗음) 다시 찾지 않는다 → (None, NO_ACC).
+       빈 곳에 걷기가 있었는지 알 수 없어서, 부하 블록 앞쪽 걷기가 회복 시작이 되면 작업 중 심박으로 회복을 재게 된다
+       (PR #135 리뷰 3번: 가속도가 아예 없을 때, PR #138 리뷰 1번: 창 앞 10초에만 남았을 때도)
     """
     find = lambda a, z, still: walk_stop(rows, a, z, W["walk_std"], W.get("walk_min_bins", 2), still)
-    stop = find(lo, hi, W.get("walk_still_s"))
+    stop = find(lo if refind_lo is None else max(lo, refind_lo), hi, W.get("walk_still_s"))
     if stop is not None:
         return stop, ""
     if refind_lo is None or refind_lo >= lo:
         return None, ""
-    win = _between(rows, lo, hi)
-    if "acc_x" not in win or not win["acc_x"].notna().any():
+    if acc_cover(rows, lo, hi) < REFIND_MIN_ACC_COVER:
         return None, NO_ACC
-    stop = find(refind_lo, lo, None)
+    stop = find(refind_lo, hi, None)
     return (stop, REFIND) if stop is not None else (None, "")
+
+
+def acc_cover(rows: pd.DataFrame, lo, hi) -> float:
+    """[lo, hi) 를 덮은 2초 가속도 칸(walk_stop 과 같은 칸: 표본 5개 이상) 비율. 창이 비면 0."""
+    span = (hi - lo).total_seconds()
+    if span <= 0:
+        return 0.0
+    bins = acc_std_bins(_between(rows, lo, hi), 2, 5)
+    return min(1.0, len(bins) * 2 / span)
 
 
 def hr_at(hw: pd.DataFrame, c: pd.Timestamp, half_s: float) -> float:

@@ -525,3 +525,57 @@ def test_schedule_day_without_any_rows_marks_rests_unconfirmed(synth):
     empty = rows[rows["t"] >= pd.Timestamp("2026-11-10 23:00")]
     ev = recovery_events(empty, rests_from_schedule(ivs), ivs, DEFAULTS["ibi"], DEFAULTS["windows"])
     assert len(ev) == 2 and (ev["verdict"] == NO_REST).all()
+
+
+def _acc(rows, a, z, walk):
+    """[a, z) 가속도를 걷기(진폭 800, 2초 SD 약 565) 또는 가만히(일정한 값)로 바꾼다."""
+    hit = rows["acc_x"].notna() & (rows["t"] >= a) & (rows["t"] < z)
+    if walk:
+        rows.loc[hit, "acc_z"] = 4000 + 800 * np.sin(np.arange(int(hit.sum())) * 1.3)
+    else:
+        rows.loc[hit, ["acc_x", "acc_y", "acc_z"]] = [10.0, 20.0, 4000.0]
+    return rows
+
+
+def test_partial_acc_in_window_does_not_refind(tmp_path):
+    # PR #138 리뷰 1번: 버튼 150초 늦음 + 창(버튼 − 120초 ~ + 60초) 앞 10초에만 가속도 → 창을 80% 넘게 못 덮으니 다시 찾지 않음.
+    # 고치기 전에는 가속도가 조금이라도 있으면 다시 찾아 부하 블록 앞쪽 걷기(T_REST)를 회복 시작으로 썼다
+    rows, iv = _late_button(tmp_path, no_acc=(150 - 120 + 10, 150 + 65))
+    r = run(rows, iv).iloc[0]
+    assert r["verdict"] == NO_REST and "가속도 없음" in r["notes"]
+    assert any("가속도 없음" in w for w in _set_warnings(rows))
+
+
+def test_short_walk_across_window_start_is_found(tmp_path):
+    # PR #138 리뷰 2번: 버튼 150초 늦음, 창 시작(T_REST + 30초)에 걸친 4초 걷기(+28 ~ +32초). lo 에서 자르면 양쪽 조각이
+    # 2초 칸 하나씩이라 걷기가 아니게 되어, 다시 찾기가 더 앞의 부하 걷기 끝(T_REST)을 골랐다. 걸친 걷기의 끝이어야 한다
+    rows, iv = _late_button(tmp_path)
+    rows = _acc(rows, T_REST + pd.Timedelta(seconds=28), T_REST + pd.Timedelta(seconds=32), walk=True)
+    r = run(rows, iv).iloc[0]
+    assert abs((r["recovery_start"] - (T_REST + pd.Timedelta(seconds=32))).total_seconds()) < 1
+    assert r["recovery_start"] == _set_start(rows)
+
+
+def test_short_load_search_starts_at_load_block(tmp_path):
+    # PR #138 리뷰 3번: 부하 90초(가만히 선 손 작업 70초 → 걷기 20초), 기준선 끝에 계단으로 가며 걸음(T − 120 ~ − 100초).
+    # 라벨 휴식이 T − 2분(부하 시작 30초 전)부터 찾으면 그 걷기 뒤 80초 정지가 walk_still_s 를 채워 T − 100초가 회복 시작이 됐다.
+    # 세트 분석처럼 부하 시작부터 찾아 T(부하 걷기 끝)여야 한다
+    rows = load_csv(make_csv(tmp_path / "s.csv", starts=("09:00:00",), load_s={0: 90})).rows
+    t = pd.Timestamp("2026-11-10 09:04:30")
+    sec = lambda x: t + pd.Timedelta(seconds=x)
+    rows = _acc(_acc(rows, sec(-120), sec(-100), walk=True), sec(-90), sec(-20), walk=False)
+    iv, _ = segments_from_labels(rows, DEFAULTS["labels"])
+    (rest,) = rests_from_labels(iv)
+    assert rest.refind_lo == sec(-90) and rest.lo == sec(-120)          # 창(SpO2·가속도 기록)은 T − 2분 그대로
+    r = run(rows, iv).iloc[0]
+    assert abs((r["recovery_start"] - t).total_seconds()) < 1
+    assert r["recovery_start"] == _set_start(rows)
+
+
+def _set_warnings(rows):
+    from types import SimpleNamespace
+
+    from resilience.metrics import anchor_recovery
+    from resilience.sets import find_blocks, find_sets
+    sets, _ = find_sets(find_blocks(rows), DEFAULTS["labels"], DEFAULTS["windows"])
+    return anchor_recovery(rows, sets[0], SimpleNamespace(windows=DEFAULTS["windows"])).warnings
