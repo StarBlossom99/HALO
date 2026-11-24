@@ -40,7 +40,8 @@ export function RecordsTab({ zones, refreshKey }: { zones: Zone[]; refreshKey: n
   const { data, error } = usePolling(
     () => api<ShiftPage>('GET', `/api/manager/shifts${query({ ...params, page, size: PAGE_SIZE })}`),
     REFRESH_MS,
-    [from, to, zoneId, page, refreshKey],
+    [from, to, zoneId, page],
+    refreshKey,
   );
 
   /** 필터를 바꾸면 첫 쪽으로 돌아간다. */

@@ -29,7 +29,8 @@ export function WorkersTab({
   const { data, error } = usePolling(
     () => api<Worker[]>('GET', `/api/manager/workers${query({ zoneId })}`),
     REFRESH_MS,
-    [zoneId, refreshKey],
+    [zoneId],
+    refreshKey,
   );
 
   const keyword = search.trim();

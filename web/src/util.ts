@@ -76,10 +76,14 @@ export function kstDayStartIso(date: string): string {
   return new Date(`${date}T00:00:00+09:00`).toISOString();
 }
 
-/** CSV 칸 하나. 쉼표·따옴표·줄바꿈이 있으면 따옴표로 감싼다. 엑셀 수식으로 읽히는 첫 글자는 막는다. */
+/**
+ * CSV 칸 하나. 쉼표·따옴표·줄바꿈이 있으면 따옴표로 감싼다. 문자열이 엑셀 수식으로 읽히는 글자(= + - @, 탭, CR,
+ * OWASP CSV Injection 권고)로 시작하면 앞에 작은따옴표를 붙인다. 숫자(경도 -122.4 등)는 숫자로 남게 그대로 둔다.
+ */
 function csvCell(value: unknown): string {
-  let text = value === null || value === undefined ? '' : String(value);
-  if (/^[=+\-@]/.test(text)) text = `'${text}`;
+  if (value === null || value === undefined) return '';
+  let text = String(value);
+  if (typeof value === 'string' && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
@@ -114,9 +118,15 @@ export interface Polled<T> {
 
 /**
  * [load]를 처음 한 번, 그 뒤 [intervalMs]마다 다시 부른다. 브라우저 탭이 안 보이면 쉬고, 다시 보이면 바로 부른다.
- * [deps]가 바뀌면(구역 필터 등) 처음부터 다시 부른다. 늦게 온 옛 응답은 버린다.
+ * [deps]가 바뀌면(구역 필터 등) 옛 값을 지우고 처음부터 다시 부른다. [refreshKey]가 바뀌면(알림 처리 등) 옛 값을 둔 채
+ * 바로 다시 부른다. 그래서 처리할 때마다 목록·배지가 '불러오는 중…'으로 깜박이지 않는다. 늦게 온 옛 응답은 버린다.
  */
-export function usePolling<T>(load: () => Promise<T>, intervalMs: number, deps: unknown[]): Polled<T> {
+export function usePolling<T>(
+  load: () => Promise<T>,
+  intervalMs: number,
+  deps: unknown[],
+  refreshKey: unknown = null,
+): Polled<T> {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -125,6 +135,8 @@ export function usePolling<T>(load: () => Promise<T>, intervalMs: number, deps: 
   // 최신 load 함수(렌더마다 새로 만들어져도 타이머는 그대로 두려고 ref에 둔다).
   const loadRef = useRef(load);
   loadRef.current = load;
+  // 마지막으로 반영한 refreshKey. deps와 refreshKey가 한 번에 바뀌면 아래 첫 effect가 이미 불렀으므로 다시 부르지 않는다.
+  const lastRefreshKey = useRef(refreshKey);
 
   const run = useCallback(() => {
     const mine = ++sequence.current;
@@ -146,6 +158,7 @@ export function usePolling<T>(load: () => Promise<T>, intervalMs: number, deps: 
 
   useEffect(() => {
     // 필터가 바뀌면 옛 값을 지우고 새로 부른다.
+    lastRefreshKey.current = refreshKey;
     setData(null);
     setLoading(true);
     run();
@@ -163,6 +176,13 @@ export function usePolling<T>(load: () => Promise<T>, intervalMs: number, deps: 
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [intervalMs, run, ...deps]);
+
+  // refreshKey만 바뀌면 옛 값을 둔 채 다시 부른다(위 effect 뒤에 두어야 같은 렌더의 중복 호출을 거른다).
+  useEffect(() => {
+    if (lastRefreshKey.current === refreshKey) return;
+    lastRefreshKey.current = refreshKey;
+    run();
+  }, [refreshKey, run]);
 
   return { data, error, loading, reload: run };
 }

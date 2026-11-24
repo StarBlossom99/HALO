@@ -127,6 +127,12 @@ a {
   align-items: center;
   gap: 10px;
 }
+/* 브라우저가 알림음을 막고 있을 때의 '소리 켜기' 버튼 */
+.sound-off {
+  border-color: var(--warning);
+  background: var(--warning-bg);
+  color: var(--warning);
+}
 
 /* 새 알림 띠 */
 .fresh-bar {

@@ -47,7 +47,8 @@ export function DashboardTab({
       return { summary, warningWorkers: workers.filter((w) => w.status === 'WARNING'), pending };
     },
     REFRESH_MS,
-    [zoneId, refreshKey],
+    [zoneId],
+    refreshKey,
   );
 
   const summary = data?.summary;

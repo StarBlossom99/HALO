@@ -1,8 +1,10 @@
 // '위험 알림' 탭. 최신순 알림 목록(커서 페이지)과 처리 단계·기간 필터, 알림 처리 기록 CSV 저장.
-// - 첫 쪽은 15초마다 다시 불러오고, '더 보기'로 받은 뒤쪽은 필터를 바꿀 때까지 붙여 둔다.
+// - 15초마다, 그리고 알림을 처리할 때마다 '더 보기'로 펼친 쪽까지 모두 다시 불러온다. 뒤쪽만 옛 상태로 남으면
+//   이미 처리된 알림이 '확인 필요'로 보여 다른 관리자가 다시 처리하려다 409를 받기 때문이다(PR #142 리뷰).
+//   필터를 바꾸면 첫 쪽으로 돌아간다.
 // - 기간은 서버 수신 시각 기준 from 이상 to 미만이다(서버 규칙). 화면에서는 한국 날짜로 고른다.
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { api, query } from '../api';
 import { Empty, ErrorBox } from '../components';
 import type { Alert, AlertPage, AlertStatus } from '../types';
@@ -32,49 +34,59 @@ function filterParams(filter: Filter) {
   };
 }
 
+/** 펼친 쪽까지 이어 받은 알림 목록. [pages]는 실제로 받은 쪽 수다. */
+interface LoadedAlerts {
+  items: Alert[];
+  nextCursor: number | null;
+  pages: number;
+}
+
 export function AlertsTab({ onOpenAlert, refreshKey }: { onOpenAlert: (alertId: number) => void; refreshKey: number }) {
-  const [filter, setFilter] = useState<Filter>({ status: '', from: '', to: '' });
-  // '더 보기'로 받은 뒤쪽 알림과 다음 커서.
-  const [more, setMore] = useState<Alert[]>([]);
-  const [moreCursor, setMoreCursor] = useState<number | null | undefined>(undefined);
+  const [filter, setFilterState] = useState<Filter>({ status: '', from: '', to: '' });
+  // 펼쳐 보는 쪽 수('더 보기'를 누를 때마다 1씩 는다).
+  const [pages, setPages] = useState(1);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
+  /** 필터를 바꾸면 첫 쪽으로 돌아간다. */
+  const setFilter = (next: Filter) => {
+    setFilterState(next);
+    setPages(1);
+  };
+
+  // 첫 쪽부터 [pages]쪽까지 커서를 따라 받는다. 받는 사이 새 알림이 와서 쪽 경계가 밀려도 같은 알림이 두 번 보이지
+  // 않게 번호로 거른다. pages는 refreshKey 쪽에 넣어, 펼칠 때 이미 보이는 목록을 비우지 않는다.
   const { data, error } = usePolling(
-    () => api<AlertPage>('GET', `/api/manager/alerts${query({ ...filterParams(filter), size: PAGE_SIZE })}`),
+    async (): Promise<LoadedAlerts> => {
+      const items: Alert[] = [];
+      const ids = new Set<number>();
+      let cursor: number | null = null;
+      let loaded = 0;
+      do {
+        const page: AlertPage = await api<AlertPage>(
+          'GET',
+          `/api/manager/alerts${query({ ...filterParams(filter), size: PAGE_SIZE, cursor })}`,
+        );
+        for (const alert of page.items) {
+          if (!ids.has(alert.alertId)) {
+            ids.add(alert.alertId);
+            items.push(alert);
+          }
+        }
+        cursor = page.nextCursor;
+        loaded++;
+      } while (cursor !== null && loaded < pages);
+      return { items, nextCursor: cursor, pages: loaded };
+    },
     REFRESH_MS,
-    [filter.status, filter.from, filter.to, refreshKey],
+    [filter.status, filter.from, filter.to],
+    `${refreshKey}:${pages}`,
   );
 
-  // 필터가 바뀌면 붙여 둔 뒤쪽을 버린다.
-  useEffect(() => {
-    setMore([]);
-    setMoreCursor(undefined);
-  }, [filter.status, filter.from, filter.to]);
-
-  // 첫 쪽 + 뒤쪽. 새 알림이 와서 첫 쪽이 밀려도 같은 알림이 두 번 보이지 않게 번호로 거른다.
-  const firstIds = new Set((data?.items ?? []).map((a) => a.alertId));
-  const items = [...(data?.items ?? []), ...more.filter((a) => !firstIds.has(a.alertId))];
-  // 다음에 받을 커서: 뒤쪽을 받았으면 그 커서, 아니면 첫 쪽 커서.
-  const nextCursor = moreCursor === undefined ? data?.nextCursor ?? null : moreCursor;
-
-  /** 다음 쪽을 받아 붙인다. */
-  const loadMore = async () => {
-    if (nextCursor === null) return;
-    setBusy(true);
-    try {
-      const page = await api<AlertPage>(
-        'GET',
-        `/api/manager/alerts${query({ ...filterParams(filter), size: PAGE_SIZE, cursor: nextCursor })}`,
-      );
-      setMore((prev) => [...prev, ...page.items]);
-      setMoreCursor(page.nextCursor);
-    } catch (e) {
-      setNotice(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const items = data?.items ?? [];
+  const nextCursor = data?.nextCursor ?? null;
+  // '더 보기'를 눌렀는데 아직 그 쪽을 받기 전이면 버튼을 잠근다.
+  const loadingMore = data !== null && data.pages < pages && data.nextCursor !== null;
 
   /** 지금 필터의 알림을 모두 받아 CSV로 저장한다(폰 manager_csv.dart와 같은 열). */
   const exportCsv = async () => {
@@ -188,7 +200,7 @@ export function AlertsTab({ onOpenAlert, refreshKey }: { onOpenAlert: (alertId: 
             </table>
           </div>
           {nextCursor !== null && (
-            <button className="button more-button" disabled={busy} onClick={loadMore}>
+            <button className="button more-button" disabled={busy || loadingMore} onClick={() => setPages(pages + 1)}>
               더 보기
             </button>
           )}

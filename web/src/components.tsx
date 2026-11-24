@@ -1,19 +1,33 @@
 // 여러 탭이 같이 쓰는 화면 부품: 모달, 상태·사유 표시, 구역 선택, 빈 화면·오류 표시.
 
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import type { Zone } from './types';
 import { reasonLabel } from './types';
 
-/** 화면 가운데 뜨는 창. Esc나 바깥을 누르면 닫는다. */
+// 열려 있는 모달을 연 순서대로 둔다. Esc는 맨 위(마지막에 연) 모달 하나만 닫는다(작업자 상세 위에 알림 상세가 열린 경우 등).
+const openModals: symbol[] = [];
+
+/** 화면 가운데 뜨는 창. Esc나 바깥을 누르면 닫는다. 창이 겹치면 Esc는 맨 위 창만 닫는다. */
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  // Esc로 닫기.
+  // onClose는 렌더마다 새로 만들어질 수 있다. effect를 다시 돌리면 쌓인 순서가 바뀌므로 ref로 최신 값만 읽는다.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  // Esc로 닫기. 열릴 때 쌓고 닫힐 때 뺀다.
   useEffect(() => {
+    const id = Symbol('modal');
+    openModals.push(id);
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key !== 'Escape' || openModals[openModals.length - 1] !== id) return;
+      event.stopImmediatePropagation();
+      onCloseRef.current();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      openModals.splice(openModals.indexOf(id), 1);
+    };
+  }, []);
 
   return (
     <div className="modal-backdrop" onMouseDown={onClose}>

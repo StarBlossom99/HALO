@@ -37,10 +37,27 @@ function tabFromHash(): TabKey {
   return (TABS.find((t) => t.key === key)?.key ?? 'dashboard') as TabKey;
 }
 
-/** 짧은 알림음. 브라우저가 소리를 막으면(사용자 동작 전) 조용히 넘어간다. */
+// 알림음용 AudioContext 하나를 만들어 다시 쓴다. 알림마다 새로 만들면, 사용자 동작 전(새로고침으로 로그인을 되살린
+// 경우 등)에는 멈춘(suspended) 채 만들어져 소리가 나지 않고 닫히지도 않아 쌓인다(PR #142 리뷰).
+let audio: AudioContext | null = null;
+
+/** 공용 AudioContext. 소리를 낼 수 없는 환경이면 null. */
+function audioContext(): AudioContext | null {
+  if (!audio) {
+    try {
+      audio = new AudioContext();
+    } catch {
+      return null;
+    }
+  }
+  return audio;
+}
+
+/** 짧은 알림음. 브라우저가 소리를 막고 있으면 내지 않는다(위쪽 '소리 켜기' 안내가 보인다). */
 function beep(urgent: boolean): void {
+  const context = audio;
+  if (!context || context.state !== 'running') return;
   try {
-    const context = new AudioContext();
     const oscillator = context.createOscillator();
     const gain = context.createGain();
     oscillator.frequency.value = urgent ? 880 : 660;
@@ -48,10 +65,39 @@ function beep(urgent: boolean): void {
     oscillator.connect(gain).connect(context.destination);
     oscillator.start();
     oscillator.stop(context.currentTime + (urgent ? 0.6 : 0.25));
-    oscillator.onended = () => context.close();
+    oscillator.onended = () => {
+      oscillator.disconnect();
+      gain.disconnect();
+    };
   } catch {
     // 소리를 낼 수 없는 환경: 띠와 제목으로만 알린다.
   }
+}
+
+/**
+ * 알림음 상태. 브라우저는 사용자가 페이지를 한 번 누르기 전에는 소리를 막아 두므로, 페이지를 누르거나 키를 누르면
+ * 다시 켠다. 'off'면 화면에 '소리 켜기' 안내를 보이고, 'none'(소리를 낼 수 없는 환경)이면 띠와 제목으로만 알린다.
+ */
+function useAlertSound(): 'on' | 'off' | 'none' {
+  const [state, setState] = useState<'on' | 'off' | 'none'>(() => (audioContext() ? 'off' : 'none'));
+  useEffect(() => {
+    const context = audioContext();
+    if (!context) return;
+    const update = () => setState(context.state === 'running' ? 'on' : 'off');
+    const unlock = () => {
+      if (context.state !== 'running') context.resume().catch(() => undefined);
+    };
+    context.addEventListener('statechange', update);
+    for (const type of ['pointerdown', 'keydown', 'touchend']) window.addEventListener(type, unlock);
+    // 로그인 버튼을 누른 직후라면 바로 켜진다.
+    unlock();
+    update();
+    return () => {
+      context.removeEventListener('statechange', update);
+      for (const type of ['pointerdown', 'keydown', 'touchend']) window.removeEventListener(type, unlock);
+    };
+  }, []);
+  return state;
 }
 
 export function App() {
@@ -94,6 +140,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
   const bumpRefresh = useCallback(() => setRefreshKey((k) => k + 1), []);
   // 새로 생긴 '확인 필요' 알림(위쪽 띠).
   const [fresh, setFresh] = useState<Alert[]>([]);
+  const sound = useAlertSound();
 
   // 주소 #과 탭을 맞춘다(뒤로 가기 포함).
   useEffect(() => {
@@ -133,7 +180,8 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
   const { data: openAlerts } = usePolling(
     () => api<AlertPage>('GET', `/api/manager/alerts${query({ status: 'OPEN', size: 50 })}`),
     ALERT_WATCH_MS,
-    [refreshKey],
+    [],
+    refreshKey,
   );
   useEffect(() => {
     if (!openAlerts) return;
@@ -175,6 +223,12 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
           ))}
         </nav>
         <div className="user">
+          {sound === 'off' && (
+            // 누르는 것 자체가 사용자 동작이라 useAlertSound의 pointerdown이 소리를 켠다.
+            <button className="button sound-off" title="브라우저가 알림음을 막고 있어요. 누르면 새 알림 때 소리가 납니다">
+              🔇 소리 켜기
+            </button>
+          )}
           <span className="muted">{name}</span>
           <button className="button" onClick={onLogout}>
             로그아웃
