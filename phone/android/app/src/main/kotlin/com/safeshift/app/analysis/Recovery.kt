@@ -34,8 +34,9 @@ val DIRECTIONS: Map<String, Int> = linkedMapOf(
     "rmssd_ratio" to 1, "frac_1min" to 1, "frac_3min" to 1, "hrr60" to 1, "drop_1_3" to 1, "half_recovery_s" to -1,
 )
 
-/** 채점할 휴식 하나. */
-data class Rest(val t: Long, val lo: Long, val hi: Long, val end: Long, val slot: String = "", val searchHi: Long? = null)
+/** 채점할 휴식 하나. refindLo: 라벨 휴식만, 창에 걷기가 없을 때 다시 찾는 시작(바로 앞 부하 블록 시작). 시간표 휴식은 null (PR #135 리뷰) */
+data class Rest(val t: Long, val lo: Long, val hi: Long, val end: Long, val slot: String = "", val searchHi: Long? = null,
+                val refindLo: Long? = null)
 
 data class RecoverySettings(
     val scoreS: Double = 310.0,
@@ -248,11 +249,14 @@ object Recovery {
             }
 
             // 2. 회복 시작
-            val stop = walkStop(rowsIn, r.lo, r.searchHi ?: r.hi, w.walkStd, w.walkMinBins, w.walkStillS)
+            // 라벨 휴식은 창에 걷기가 없으면 부하 블록 마지막 걷기로 다시 찾는다 (Python metrics.recovery_start, PR #135 리뷰)
+            val (stop, how) = recoveryStart(rowsIn, r.lo, r.searchHi ?: r.hi, w.walkStd, w.walkMinBins, w.walkStillS, r.refindLo)
             if (stop == null) {
-                finish(Verdict.NO_REST, "휴식 창 안에서 걷기가 끝난 시각을 못 찾음")
+                finish(Verdict.NO_REST, if (how == RecoveryStartHow.NO_ACC) "휴식 창 안에 가속도 없음 (회복 시작을 찾지 않음)"
+                                        else "휴식 창 안에서 걷기가 끝난 시각을 못 찾음")
                 continue
             }
+            if (how == RecoveryStartHow.REFIND) notes.add(refindNote((r.t - stop) / 1000.0))
             row.recoveryStart = stop
             row.startOffsetS = (stop - r.t) / 1000.0
             val scoreEnd = min(stop + secMs(st.scoreS), r.hi)

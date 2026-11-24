@@ -111,6 +111,68 @@ def test_no_walk_is_rest_unconfirmed(synth):
     assert ev["verdict"].iloc[0] == NO_REST and pd.isna(ev["recovery_start"].iloc[0])
 
 
+def _late_button(tmp_path, late_s=150, still=None, no_acc=None):
+    """걷기는 T_REST 에 멈췄는데 버튼을 late_s 초 늦게 누른 라벨 (test_pipeline._late_button_rows 와 같음).
+    still = (a, z): T_REST 기준 a~z 초 가속도를 가만히. no_acc = (a, z): 그 구간 가속도를 없앰"""
+    rows = load_csv(make_csv(tmp_path / "s.csv", starts=("09:00:00",))).rows
+    late = (rows["t"] >= T_REST) & (rows["t"] < T_REST + pd.Timedelta(seconds=late_s)) & (rows["label_block"] == "휴식")
+    rows.loc[late, "label_block"] = "기타"
+    sec = lambda x: T_REST + pd.Timedelta(seconds=x)
+    if still:
+        hit = rows["acc_x"].notna() & (rows["t"] >= sec(still[0])) & (rows["t"] < sec(still[1]))
+        rows.loc[hit, ["acc_x", "acc_y", "acc_z"]] = [10.0, 20.0, 4000.0]
+    if no_acc:
+        rows.loc[(rows["t"] >= sec(no_acc[0])) & (rows["t"] < sec(no_acc[1])), ["acc_x", "acc_y", "acc_z"]] = np.nan
+    iv, _ = segments_from_labels(rows, DEFAULTS["labels"])
+    return rows, iv
+
+
+def _set_start(rows):
+    """같은 rows 의 세트 분석(analyze.py) 회복 시작."""
+    from types import SimpleNamespace
+
+    from resilience.metrics import anchor_recovery
+    from resilience.sets import find_blocks, find_sets
+    sets, _ = find_sets(find_blocks(rows), DEFAULTS["labels"], DEFAULTS["windows"])
+    return anchor_recovery(rows, sets[0], SimpleNamespace(windows=DEFAULTS["windows"])).recovery_win[0]
+
+
+def test_label_rest_refind_lo_is_load_block_start(tmp_path):
+    rows, iv = _late_button(tmp_path)
+    (r,) = rests_from_labels(iv)
+    assert r.refind_lo == T_REST - pd.Timedelta(seconds=150)   # 합성 부하 150초
+    d = pd.Timestamp("2026-11-17 08:00")
+    assert all(x.refind_lo is None for x in rests_from_schedule(day_schedule(d, 105, 15, pd.Timestamp("2026-11-17 18:00"))))
+
+
+@pytest.mark.parametrize("still", [None, (-130, -50)])
+def test_late_button_rest_summary_matches_set_analysis(tmp_path, still):
+    # PR #135 리뷰 2번: 버튼이 150초 늦으면 세트 분석은 다시 찾아 T_REST, 휴식 요약은 NO_REST 로 버려 갈렸다.
+    # 리뷰 1번: 부하 중 가만히 선 손 작업(−130 ~ −50초)이 있어도 회복 시작은 부하 블록 마지막 걷기 끝(T_REST)
+    rows, iv = _late_button(tmp_path, still=still)
+    ev = run(rows, iv, birth_year=1996)
+    r = ev.iloc[0]
+    assert r["verdict"] != NO_REST
+    assert abs((r["recovery_start"] - T_REST).total_seconds()) < 1
+    assert r["recovery_start"] == _set_start(rows)
+    assert "다시 찾음" in r["notes"]
+
+
+def test_no_acc_in_window_does_not_refind(tmp_path):
+    # PR #135 리뷰 3번: 휴식 창(버튼 − 2분 ~ + 60초)에 가속도가 없으면 다시 찾지 않는다 (세트 분석은 버튼 기준 + 경고)
+    rows, iv = _late_button(tmp_path, no_acc=(150 - 125, 150 + 65))
+    r = run(rows, iv).iloc[0]
+    assert r["verdict"] == NO_REST and "가속도 없음" in r["notes"]
+
+
+def test_schedule_rest_does_not_refind(synth):
+    # 시간표 휴식(제품)은 T − 2분 창 그대로: 창에 걷기가 없으면 휴식 미확인
+    rows, iv = synth
+    t = T_REST + pd.Timedelta(seconds=150)
+    ev = run(rows, iv, rests=[Rest(t, t - pd.Timedelta(minutes=2), t + pd.Timedelta(minutes=3), t + pd.Timedelta(minutes=3))])
+    assert ev["verdict"].iloc[0] == NO_REST
+
+
 def test_partial_scoring_when_window_short(synth):
     rows, iv = synth
     hi = T_REST + pd.Timedelta(seconds=120)
@@ -463,3 +525,57 @@ def test_schedule_day_without_any_rows_marks_rests_unconfirmed(synth):
     empty = rows[rows["t"] >= pd.Timestamp("2026-11-10 23:00")]
     ev = recovery_events(empty, rests_from_schedule(ivs), ivs, DEFAULTS["ibi"], DEFAULTS["windows"])
     assert len(ev) == 2 and (ev["verdict"] == NO_REST).all()
+
+
+def _acc(rows, a, z, walk):
+    """[a, z) 가속도를 걷기(진폭 800, 2초 SD 약 565) 또는 가만히(일정한 값)로 바꾼다."""
+    hit = rows["acc_x"].notna() & (rows["t"] >= a) & (rows["t"] < z)
+    if walk:
+        rows.loc[hit, "acc_z"] = 4000 + 800 * np.sin(np.arange(int(hit.sum())) * 1.3)
+    else:
+        rows.loc[hit, ["acc_x", "acc_y", "acc_z"]] = [10.0, 20.0, 4000.0]
+    return rows
+
+
+def test_partial_acc_in_window_does_not_refind(tmp_path):
+    # PR #138 리뷰 1번: 버튼 150초 늦음 + 창(버튼 − 120초 ~ + 60초) 앞 10초에만 가속도 → 창을 80% 넘게 못 덮으니 다시 찾지 않음.
+    # 고치기 전에는 가속도가 조금이라도 있으면 다시 찾아 부하 블록 앞쪽 걷기(T_REST)를 회복 시작으로 썼다
+    rows, iv = _late_button(tmp_path, no_acc=(150 - 120 + 10, 150 + 65))
+    r = run(rows, iv).iloc[0]
+    assert r["verdict"] == NO_REST and "가속도 없음" in r["notes"]
+    assert any("가속도 없음" in w for w in _set_warnings(rows))
+
+
+def test_short_walk_across_window_start_is_found(tmp_path):
+    # PR #138 리뷰 2번: 버튼 150초 늦음, 창 시작(T_REST + 30초)에 걸친 4초 걷기(+28 ~ +32초). lo 에서 자르면 양쪽 조각이
+    # 2초 칸 하나씩이라 걷기가 아니게 되어, 다시 찾기가 더 앞의 부하 걷기 끝(T_REST)을 골랐다. 걸친 걷기의 끝이어야 한다
+    rows, iv = _late_button(tmp_path)
+    rows = _acc(rows, T_REST + pd.Timedelta(seconds=28), T_REST + pd.Timedelta(seconds=32), walk=True)
+    r = run(rows, iv).iloc[0]
+    assert abs((r["recovery_start"] - (T_REST + pd.Timedelta(seconds=32))).total_seconds()) < 1
+    assert r["recovery_start"] == _set_start(rows)
+
+
+def test_short_load_search_starts_at_load_block(tmp_path):
+    # PR #138 리뷰 3번: 부하 90초(가만히 선 손 작업 70초 → 걷기 20초), 기준선 끝에 계단으로 가며 걸음(T − 120 ~ − 100초).
+    # 라벨 휴식이 T − 2분(부하 시작 30초 전)부터 찾으면 그 걷기 뒤 80초 정지가 walk_still_s 를 채워 T − 100초가 회복 시작이 됐다.
+    # 세트 분석처럼 부하 시작부터 찾아 T(부하 걷기 끝)여야 한다
+    rows = load_csv(make_csv(tmp_path / "s.csv", starts=("09:00:00",), load_s={0: 90})).rows
+    t = pd.Timestamp("2026-11-10 09:04:30")
+    sec = lambda x: t + pd.Timedelta(seconds=x)
+    rows = _acc(_acc(rows, sec(-120), sec(-100), walk=True), sec(-90), sec(-20), walk=False)
+    iv, _ = segments_from_labels(rows, DEFAULTS["labels"])
+    (rest,) = rests_from_labels(iv)
+    assert rest.refind_lo == sec(-90) and rest.lo == sec(-120)          # 창(SpO2·가속도 기록)은 T − 2분 그대로
+    r = run(rows, iv).iloc[0]
+    assert abs((r["recovery_start"] - t).total_seconds()) < 1
+    assert r["recovery_start"] == _set_start(rows)
+
+
+def _set_warnings(rows):
+    from types import SimpleNamespace
+
+    from resilience.metrics import anchor_recovery
+    from resilience.sets import find_blocks, find_sets
+    sets, _ = find_sets(find_blocks(rows), DEFAULTS["labels"], DEFAULTS["windows"])
+    return anchor_recovery(rows, sets[0], SimpleNamespace(windows=DEFAULTS["windows"])).warnings

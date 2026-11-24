@@ -371,6 +371,38 @@ fun accStdBins(rows: List<RawRow>, binS: Int, minSamples: Int, origin: Long? = n
     return Bins(kept.keys.toLongArray(), kept.values.map { Stats.std(it.toDoubleArray(), 1) }.toDoubleArray())
 }
 
+enum class RecoveryStartHow { WINDOW, REFIND, NO_ACC, NONE }
+
+/** 다시 찾기 전 [lo, hi) 를 덮어야 하는 2초 가속도 칸 비율 (Python metrics.REFIND_MIN_ACC_COVER, PR #138 리뷰). */
+const val REFIND_MIN_ACC_COVER = 0.8
+
+/**
+ * 회복 시작 (Python resilience.metrics.recovery_start). [max(lo, refindLo), hi] 안 walkStop(stillS) → WINDOW
+ * (부하 블록 시작보다 앞은 찾지 않음, PR #138 리뷰 3번).
+ * 못 찾았고 refindLo < lo 이면: [lo, hi) 를 2초 가속도 칸이 80% 미만으로 덮으면 다시 찾지 않음(NO_ACC), 아니면
+ * [refindLo, hi) 안 마지막 걷기 구간의 끝(stillS 없이) → REFIND. stillS 규칙으로 다시 찾으면 작업 중 가만히 선 손 작업이
+ * 잡힌다 (PR #135 리뷰). 끝을 lo 가 아니라 hi 로 두어 lo 에 걸친 짧은 걷기를 통째로 본다 (PR #138 리뷰 2번)
+ */
+fun recoveryStart(rows: Rows, lo: Long, hi: Long, walkStd: Double, minBins: Int, stillS: Double?,
+                  refindLo: Long?): Pair<Long?, RecoveryStartHow> {
+    walkStop(rows, if (refindLo == null) lo else max(lo, refindLo), hi, walkStd, minBins, stillS)
+        ?.let { return it to RecoveryStartHow.WINDOW }
+    if (refindLo == null || refindLo >= lo) return null to RecoveryStartHow.NONE
+    if (accCover(rows, lo, hi) < REFIND_MIN_ACC_COVER) return null to RecoveryStartHow.NO_ACC
+    val stop = walkStop(rows, refindLo, hi, walkStd, minBins, null) ?: return null to RecoveryStartHow.NONE
+    return stop to RecoveryStartHow.REFIND
+}
+
+/** [lo, hi) 를 덮은 2초 가속도 칸(walkStop 과 같은 칸: 표본 5개 이상) 비율 (Python metrics.acc_cover). 창이 비면 0. */
+fun accCover(rows: Rows, lo: Long, hi: Long): Double {
+    if (hi <= lo) return 0.0
+    val bins = accStdBins(rows.between(lo, hi), 2, 5)
+    return min(1.0, bins.size * 2000.0 / (hi - lo))
+}
+
+/** 다시 찾기로 회복 시작을 정했을 때의 notes (Python metrics.refind_note). */
+fun refindNote(beforeS: Double): String = "휴식 버튼 ${PyFmt.f(beforeS, 0)}초 전 걷기 끝 → 부하 블록 마지막 걷기로 다시 찾음"
+
 /**
  * [lo, hi) 안에서 걷기가 멈춘 시각 (resilience.metrics.walk_stop). 걷기 = 2초 가속도 SD 가 walkStd 를 넘은 칸이
  * minBins 개 이상 연달아 있는 구간. stillS 가 있으면 끝난 뒤 stillS 초 동안 다시 걷지 않은 첫 구간의 끝, 없으면 마지막 걷기 끝.

@@ -58,7 +58,8 @@ object Fx {
     }
 
     fun rests(a: JSONArray): List<Rest> = objs(a).map {
-        Rest(it.getLong("t"), it.getLong("lo"), it.getLong("hi"), it.getLong("end"), it.getString("slot"), lng(it, "search_hi"))
+        Rest(it.getLong("t"), it.getLong("lo"), it.getLong("hi"), it.getLong("end"), it.getString("slot"), lng(it, "search_hi"),
+            lng(it, "refind_lo"))
     }
 
     fun events(a: JSONArray): List<RecoveryEvent> = objs(a).map { p ->

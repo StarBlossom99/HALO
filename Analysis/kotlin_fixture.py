@@ -511,7 +511,8 @@ def label_day(cfg, rows: pd.DataFrame, date: str, by: int) -> tuple[dict, dict]:
     poor = measurement_poor(ev, sig.beats, rows["t"].max() if len(rows) else None)
     d = {"mode": "label", "date": date, "birth_year": by, "lunch_at": ms(lunch), "learned_after": learned,
          "intervals": intervals_json(ivs),
-         "rests": [{"t": ms(r.t), "lo": ms(r.lo), "hi": ms(r.hi), "end": ms(r.end), "slot": r.slot, "search_hi": ms(r.search_hi)}
+         "rests": [{"t": ms(r.t), "lo": ms(r.lo), "hi": ms(r.hi), "end": ms(r.end), "slot": r.slot, "search_hi": ms(r.search_hi),
+                    "refind_lo": ms(r.refind_lo)}
                    for r in rests],
          "n_rows": len(rows), "n_beats": len(sig.beats), "n_valid_beats": int(sig.beats["valid"].sum()) if len(sig.beats) else 0,
          "minutes": minutes_json(w), "events_raw": events_json(raw), "events": events_json(ev), "monitor": monitor_json(mon),
