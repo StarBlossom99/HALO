@@ -26,6 +26,14 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long
     @Query("delete from RefreshToken t where t.userId = :userId")
     void deleteAllOfUser(@Param("userId") Long userId);
 
+    /**
+     * 같은 계열(로그인 한 번에서 회전으로 이어진 토큰)을 모두 지운다. 웹 세션 로그아웃에 쓴다. 다른 계정의 행은
+     * 건드리지 않도록 [userId]도 함께 본다.
+     */
+    @Modifying
+    @Query("delete from RefreshToken t where t.userId = :userId and t.familyId = :familyId")
+    void deleteFamily(@Param("userId") Long userId, @Param("familyId") String familyId);
+
     /** 계정의 만료된 토큰을 지운다. 쓰이지 않은 행이 쌓이지 않게 한다. */
     @Modifying
     @Query("delete from RefreshToken t where t.userId = :userId and t.expiresAt <= :now")
