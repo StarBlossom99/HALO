@@ -845,7 +845,7 @@ Project_3/
 - 네 DB(`vitals`·`analysis`·`status`·`collect_label`)를 SQLCipher로 연다(`PhoneDb.kt`). 키·평문 옮기기·키 분실·백업 제외는 [guide.md](guide.md) "결정이 필요한 점".
 - 에뮬레이터(Android 16): 옛 빌드 → 새 빌드 덮어 설치로 평문 `vitals.db`가 암호화로 바뀜(행 800개, 1.65초), 계측 테스트 5개(행·`user_version` 보존, WAL에만 있던 행, 끊긴 내보내기·이름 바꾸기, 키 분실) 통과, 백업 거부.
 - 실기기 SM-S931N(Android 17, 공용 서버, 근무 중): 덮어 설치 뒤 `vitals`(약 1.4MB) 119ms·`status` 61ms·`analysis` 66ms에 옮김, 근무 중 1분 65청크·화면 꺼짐 2분 104청크 저장, 근무 종료 기록, 재부팅 뒤 잠금 해제하자 앱을 열지 않고 서비스가 켜져 DB를 엶(새로 만들지 않음), 계측 테스트 4개 통과(키 분실은 에뮬레이터만), 백업 거부.
-- 남은 것: 큰 `vitals.db`(수백 MB) 옮기는 시간과 그동안의 워치 ACK 지연(이 폰은 DB가 작아 못 잼. 약 0.1초/MB로 300MB면 약 30초 추정), `collect_label.db`는 '수집 기록' 화면을 열 때 옮겨짐, CSV 내보내기 정책, 동의 철회 때 DB·키 삭제.
+- 남은 것: 큰 `vitals.db`(수백 MB) 옮기는 시간과 그동안의 워치 ACK 지연(이 폰은 DB가 작아 못 잼. 약 0.1초/MB로 300MB면 약 30초 추정), `collect_label.db`는 '수집 기록' 화면을 열 때 옮겨짐, CSV 내보내기 정책. 동의 철회 때 DB 파일·키는 지우지 않고 행을 지운 뒤 파일을 정리하기로 했다(PR #145, 이유는 [guide.md](guide.md) "동의 철회" 4).
 - 계측 테스트: `cd phone/android; ./gradlew :app:connectedDebugAndroidTest`. 안 되면 [troubleshooting.md](troubleshooting.md) "14단계"의 `adb shell am instrument` 방법.
 
 **완료 기준**
