@@ -3,7 +3,7 @@ package com.safeshift.app
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
-import android.database.sqlite.SQLiteDatabase
+import net.zetetic.database.sqlcipher.SQLiteDatabase
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
