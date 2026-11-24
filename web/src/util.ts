@@ -1,0 +1,168 @@
+// 화면 공통 도구: 시각 표시(한국 시간), 날짜 계산, CSV 저장, 주기적 새로고침 훅.
+// 서버 시각은 모두 UTC ISO-8601이므로 화면에 쓸 때 한국 시간(Asia/Seoul)으로 바꾼다(docs/guide.md "DB 시각은 UTC다").
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+/** 화면 시간대. 현장이 한국이라 브라우저 시간대와 상관없이 한국 시간으로 보여 준다. */
+const TIME_ZONE = 'Asia/Seoul';
+
+// 날짜+시각(예: 11. 23. 14:05)과 시각만(14:05:09) 형식.
+const dateTimeFormat = new Intl.DateTimeFormat('ko-KR', {
+  timeZone: TIME_ZONE,
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+const timeFormat = new Intl.DateTimeFormat('ko-KR', {
+  timeZone: TIME_ZONE,
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+// CSV용 전체 형식(연도 포함, 엑셀에서 읽기 쉬움).
+const fullFormat = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+
+/** 서버 시각을 "11. 23. 14:05"로. 없으면 '-'. */
+export function formatDateTime(iso: string | null | undefined): string {
+  return iso ? dateTimeFormat.format(new Date(iso)) : '-';
+}
+
+/** 서버 시각을 "14:05:09"로. 없으면 '-'. */
+export function formatTime(iso: string | null | undefined): string {
+  return iso ? timeFormat.format(new Date(iso)) : '-';
+}
+
+/** CSV용 "2026-11-23 14:05:09"(한국 시간). 없으면 빈칸. */
+export function formatFull(iso: string | null | undefined): string {
+  return iso ? fullFormat.format(new Date(iso)) : '';
+}
+
+/** 지금부터 얼마 전인지("방금", "3분 전", "2시간 전"). 마지막 수신 시각 표시에 쓴다. */
+export function formatAgo(iso: string | null | undefined, now: number = Date.now()): string {
+  if (!iso) return '-';
+  const seconds = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
+  if (seconds < 60) return '방금';
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}분 전`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}시간 전`;
+  return `${Math.floor(seconds / 86400)}일 전`;
+}
+
+/** 오늘 한국 날짜("2026-11-23"). 날짜 입력칸 기본값과 시간표 조회에 쓴다. */
+export function todayKst(): string {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: TIME_ZONE }).format(new Date());
+}
+
+/** 한국 날짜 문자열에 [days]일을 더한다. 한국은 서머타임이 없어 +09:00 고정으로 계산한다. */
+export function addDays(date: string, days: number): string {
+  const base = new Date(`${date}T00:00:00+09:00`);
+  base.setUTCDate(base.getUTCDate() + days);
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: TIME_ZONE }).format(base);
+}
+
+/** 한국 날짜의 0시를 서버로 보낼 UTC ISO 문자열로. 기간 조회(from 이상 to 미만)에 쓴다. */
+export function kstDayStartIso(date: string): string {
+  return new Date(`${date}T00:00:00+09:00`).toISOString();
+}
+
+/** CSV 칸 하나. 쉼표·따옴표·줄바꿈이 있으면 따옴표로 감싼다. 엑셀 수식으로 읽히는 첫 글자는 막는다. */
+function csvCell(value: unknown): string {
+  let text = value === null || value === undefined ? '' : String(value);
+  if (/^[=+\-@]/.test(text)) text = `'${text}`;
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+/**
+ * CSV 파일을 내려받는다. BOM을 붙여 엑셀이 한글을 깨뜨리지 않게 한다(폰 manager_csv.dart와 같은 방식).
+ * 파일에 작업자 이름이 들어가므로 팀 밖으로 보내지 않는다는 안내는 화면에 둔다.
+ */
+export function downloadCsv(fileName: string, header: string[], rows: unknown[][]): void {
+  const lines = [header, ...rows].map((row) => row.map(csvCell).join(','));
+  const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+/** 오류를 화면 문구로. */
+export function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : '알 수 없는 오류가 났습니다';
+}
+
+/** usePolling이 돌려주는 값. */
+export interface Polled<T> {
+  data: T | null;
+  error: string | null;
+  loading: boolean;
+  /** 지금 바로 다시 불러온다(처리 뒤 새로고침 등). */
+  reload: () => void;
+}
+
+/**
+ * [load]를 처음 한 번, 그 뒤 [intervalMs]마다 다시 부른다. 브라우저 탭이 안 보이면 쉬고, 다시 보이면 바로 부른다.
+ * [deps]가 바뀌면(구역 필터 등) 처음부터 다시 부른다. 늦게 온 옛 응답은 버린다.
+ */
+export function usePolling<T>(load: () => Promise<T>, intervalMs: number, deps: unknown[]): Polled<T> {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  // 응답 순서 번호. 마지막으로 보낸 요청의 응답만 화면에 반영한다.
+  const sequence = useRef(0);
+  // 최신 load 함수(렌더마다 새로 만들어져도 타이머는 그대로 두려고 ref에 둔다).
+  const loadRef = useRef(load);
+  loadRef.current = load;
+
+  const run = useCallback(() => {
+    const mine = ++sequence.current;
+    loadRef
+      .current()
+      .then((value) => {
+        if (mine !== sequence.current) return;
+        setData(value);
+        setError(null);
+      })
+      .catch((e) => {
+        if (mine !== sequence.current) return;
+        setError(errorText(e));
+      })
+      .finally(() => {
+        if (mine === sequence.current) setLoading(false);
+      });
+  }, []);
+
+  useEffect(() => {
+    // 필터가 바뀌면 옛 값을 지우고 새로 부른다.
+    setData(null);
+    setLoading(true);
+    run();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') run();
+    }, intervalMs);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') run();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      sequence.current++;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [intervalMs, run, ...deps]);
+
+  return { data, error, loading, reload: run };
+}

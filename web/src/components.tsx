@@ -1,0 +1,107 @@
+// 여러 탭이 같이 쓰는 화면 부품: 모달, 상태·사유 표시, 구역 선택, 빈 화면·오류 표시.
+
+import { useEffect, type ReactNode } from 'react';
+import type { Zone } from './types';
+import { reasonLabel } from './types';
+
+/** 화면 가운데 뜨는 창. Esc나 바깥을 누르면 닫는다. */
+export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  // Esc로 닫기.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  return (
+    <div className="modal-backdrop" onMouseDown={onClose}>
+      {/* 창 안을 누른 것은 바깥 클릭으로 보지 않는다. */}
+      <div className="modal" role="dialog" aria-modal="true" aria-label={title} onMouseDown={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <h2>{title}</h2>
+          <button className="icon-button" onClick={onClose} aria-label="닫기">
+            ✕
+          </button>
+        </div>
+        <div className="modal-body">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+/** 작업자 상태 표시(정상·경고). 상태 보고가 아직 없으면 '보고 없음'. */
+export function StatusBadge({ status }: { status: 'NORMAL' | 'WARNING' | null }) {
+  if (status === 'WARNING') return <span className="badge badge-warning">경고</span>;
+  if (status === 'NORMAL') return <span className="badge badge-normal">정상</span>;
+  return <span className="badge badge-muted">보고 없음</span>;
+}
+
+/** 열린 사유 목록. SOS는 긴급 색으로 보인다. */
+export function ReasonChips({ reasons }: { reasons: string[] }) {
+  if (reasons.length === 0) return <span className="muted">-</span>;
+  return (
+    <span className="chips">
+      {reasons.map((code) => (
+        <span key={code} className={code === 'SOS' ? 'chip chip-urgent' : 'chip'}>
+          {reasonLabel(code)}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/**
+ * 구역 고르기. null은 '모든 구역'이다. 꺼진 구역도 고를 수 있게 '(사용 안 함)'을 붙여 보여 준다
+ * (그 구역에서 아직 근무 중인 사람이 있을 수 있음).
+ */
+export function ZoneSelect({
+  zones,
+  value,
+  onChange,
+  allLabel = '모든 구역',
+}: {
+  zones: Zone[];
+  value: number | null;
+  onChange: (zoneId: number | null) => void;
+  allLabel?: string;
+}) {
+  return (
+    <select
+      className="select"
+      value={value ?? ''}
+      onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}
+      aria-label="구역"
+    >
+      <option value="">{allLabel}</option>
+      {zones.map((zone) => (
+        <option key={zone.zoneId} value={zone.zoneId}>
+          {zone.zoneName}
+          {zone.active ? '' : ' (사용 안 함)'}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** 빈 목록 안내. */
+export function Empty({ text }: { text: string }) {
+  return <div className="empty">{text}</div>;
+}
+
+/** 오류 안내. 새로고침이 다음 주기에 다시 시도하므로 값은 옛것을 그대로 보여 줄 수 있다. */
+export function ErrorBox({ text }: { text: string | null }) {
+  if (!text) return null;
+  return <div className="error-box">{text}</div>;
+}
+
+/** 이름·값 한 줄(상세 창용). */
+export function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="field">
+      <div className="field-label">{label}</div>
+      <div className="field-value">{children}</div>
+    </div>
+  );
+}
