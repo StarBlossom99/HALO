@@ -235,6 +235,7 @@ flowchart TD
 | `POST /api/auth/login` | 없음 | `loginId`, `password` | `accessToken`, `refreshToken`, `userId`, `loginId`, `name`, `role`. 아이디·비밀번호가 틀리면 401 |
 | `POST /api/auth/refresh` | 없음 | `refreshToken` | 로그인과 같다. 쓴 토큰은 유예 시간(`JWT_REFRESH_GRACE`, 기본 30분) 뒤에 무효가 되고, 그 안에 다시 오면 새 토큰을 한 번 더 준다. 없거나 만료되거나 유예가 지난 토큰이면 401 |
 | `POST /api/auth/logout` | 로그인 | 없음 | 없음. 그 계정의 refresh 토큰을 모두 지운다 |
+| `POST /api/auth/logout/session` | 로그인 | `refreshToken` | 없음. 그 refresh 토큰 하나만 지우고 FCM 토큰은 남긴다. 관리자 웹 대시보드 로그아웃용이며, 같은 관리자의 폰 로그인·푸시는 그대로다(2026-11-23). 다른 계정의 토큰이나 없는 토큰이면 아무것도 하지 않는다 |
 | `POST /api/auth/password` | 로그인 | `currentPassword`, `newPassword` | 없음. 새 비밀번호는 8~64자, 영문과 숫자를 각각 1개 이상, 현재와 달라야 한다. 현재 비밀번호가 틀리거나 규칙을 어기면 400. 성공하면 `mustChangePassword`가 거짓이 되고 지금 로그인은 유지된다(5단계) |
 | `GET /api/me` | 로그인 | 없음 | `name`, `employeeNo`, `mustChangePassword`, `consentAgreed`, `watchNodeId`(등록 전 null). 폰은 이 값으로 첫 로그인 흐름 중 어디부터 보여 줄지 정한다(5단계). 구역(`zones`)은 2026-11-06에 뺐다. 7단계부터 `birthYear`(없으면 null), 관리자는 `managedZoneId`·`managedZoneName`(담당 구역 없으면 null, 구역이 꺼졌어도 이름은 그대로)을 더했다(V6) |
 | `PUT /api/me/fcm-token` | 로그인 | `token`(FCM 등록 토큰, 512자까지) | 없음. 그 계정 폰의 FCM 토큰을 등록한다. 같은 토큰을 가진 다른 계정의 값은 지운다(한 폰에서 계정을 바꾼 경우). 폰 네이티브가 로그인·앱 시작·토큰 교체 때 부른다(8단계) |
