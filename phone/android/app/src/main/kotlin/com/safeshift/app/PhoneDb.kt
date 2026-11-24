@@ -172,11 +172,16 @@ object PhoneDb {
                     throw e
                 }
                 Log.w(TAG, "db key lost (${e.javaClass.simpleName}), creating a new one; existing databases will be recreated")
+                // 감싸기 키 자체가 깨졌거나 무효화됐으면 같은 별칭으로 새 키를 감쌀 수도 없으므로 지우고 다시 만든다(PR #146 리뷰).
+                deleteKeystoreKey()
                 null
             }
         } ?: ByteArray(PhoneDbRules.KEY_BYTES).also { fresh ->
             SecureRandom().nextBytes(fresh)
-            prefs.edit().putString(KEY_WRAPPED, wrap(fresh)).commit()
+            // 저장에 실패한 키로 옮기기·열기를 하면 다음 실행 때 그 DB를 열 수 없어 지우게 된다(PR #146 리뷰).
+            if (!prefs.edit().putString(KEY_WRAPPED, wrap(fresh)).commit()) {
+                throw IllegalStateException("db key not saved")
+            }
         }
         PhoneDbRules.rawKeyLiteral(raw).also { cachedKey = it }
     }
@@ -212,7 +217,15 @@ object PhoneDb {
     /** Keystore의 감싸기 키. 없으면 만든다. [LOCK] 안에서만 부른다. */
     private fun keystoreKey(): SecretKey {
         val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        val existing = try {
+            keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+        } catch (e: UnrecoverableKeyException) {
+            // 별칭이 깨져 읽을 수 없다. 감싼 DB 키도 풀 수 없으므로 지우고 새로 만든다(PR #146 리뷰).
+            Log.w(TAG, "keystore key unreadable, recreating")
+            keyStore.deleteEntry(KEY_ALIAS)
+            null
+        }
+        existing?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
         generator.init(
             KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
@@ -222,5 +235,10 @@ object PhoneDb {
                 .build(),
         )
         return generator.generateKey()
+    }
+
+    /** 감싸기 키를 지운다. 없으면 아무 일도 하지 않는다. [LOCK] 안에서만 부른다. */
+    private fun deleteKeystoreKey() {
+        KeyStore.getInstance(KEYSTORE).apply { load(null) }.deleteEntry(KEY_ALIAS)
     }
 }
