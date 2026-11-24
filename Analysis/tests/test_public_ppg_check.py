@@ -77,3 +77,39 @@ def test_samsung_hr_error_only_usable_rows():
                         "usable": [True, False, True]})
     e = samsung_hr_error(shr, phr, T0, T0 + pd.Timedelta(seconds=10))
     assert e["diff"].iloc[0] == pytest.approx(5.0) and np.isnan(e["diff"].iloc[1]) and e["diff"].iloc[2] == pytest.approx(-2.0)
+
+
+def test_lag_and_match_with_unsorted_beats():
+    # PR #136 리뷰: IBI 묶음이 다음 줄 시각을 넘으면 박동 순서가 뒤섞인다. 섞어 넣어도 정렬한 것과 같은 지연·짝
+    rng = np.random.default_rng(1)
+    ibi = 800 + np.cumsum(rng.normal(0, 15, 600)).clip(-200, 200)
+    t, ibi = _rr(ibi)
+    ref = rr_beats(pd.Series(t), ibi, IBI)
+    src = ref.assign(t=ref["t"] + pd.Timedelta(seconds=2))
+    spans = [(ref["t"].iloc[10], ref["t"].iloc[-10])]
+    order = rng.permutation(len(src))
+    lag, corr = best_lag(src.iloc[order], ref.iloc[order], spans, max_lag=4)
+    assert lag == pytest.approx(2.0, abs=0.06) and corr > 0.99
+    m = match_beats(src, ref.iloc[order], lag, spans)
+    assert m["matched"].mean() > 0.99 and m["err_ms"].abs().max() < 1e-6
+
+
+def test_match_skips_invalid_reference_beat():
+    # PR #136 리뷰: Polar 가 박동을 놓친 곳(1,600ms, ±20% 탈락)과 짝지으면 출처 오차로 세진다 → 짝짓지 않음
+    t, ibi = _rr([800] * 30 + [1600] + [800] * 30)
+    ref = rr_beats(pd.Series(t), ibi, IBI)
+    assert not ref["valid"].iloc[30]
+    src = ref.assign(ibi=800.0, valid=True)            # 출처는 같은 자리에서 800ms 로 잡음
+    m = match_beats(src, ref, 0.0, [(ref["t"].iloc[0], ref["t"].iloc[-1] + pd.Timedelta(seconds=1))])
+    bad = ~ref["valid"].to_numpy()                     # 1,600ms 와 그다음 박동(±20% 비교 기준이 1,600)
+    assert bad.sum() == 2
+    assert (m["matched"].to_numpy() == ~bad).all() and m["err_ms"].isna().to_numpy()[bad].all()
+    assert m["err_ms"].dropna().abs().max() == 0       # 고치기 전에는 −800ms 오차가 섞였다
+
+
+def test_summarize_empty_does_not_crash(capsys):
+    # PR #136 리뷰: --only 로 없는 참가자 등 → 빈 표에서 KeyError 로 멈췄다
+    from public_ppg_check import summarize
+    summarize(pd.DataFrame(), pd.DataFrame(), pd.DataFrame())
+    out = capsys.readouterr().out
+    assert "휴식 없음" in out and "칸 없음" in out

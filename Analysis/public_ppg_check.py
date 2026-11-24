@@ -41,7 +41,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from galaxyppg_inspect import POLAR_OFFSET_MS, sessions
+from galaxyppg_inspect import POLAR_OFFSET_MS, ibi_rows, sessions
 from resilience.config import load_config
 from resilience.ibi import apply_filters, extract_beats, rmssd
 from resilience.metrics import departure_peak, departure_window, hr_at, recovery_fraction
@@ -76,16 +76,10 @@ def samsung(hr_csv: Path, ibi_cfg: dict, placement: str = "start") -> tuple[pd.D
     h = pd.read_csv(hr_csv)
     hr = pd.DataFrame({"t": ts(h["timestamp"]), "hr_device": h["hr"].astype(float), "hr_device_status": h["hrStatus"]})
     hr["usable"] = (hr["hr_device_status"] == 1) & (hr["hr_device"] > 0)
-    lists = h["ibi"].fillna("[]").map(json.loads)
-    stats = h["ibiStatus"].fillna("[]").map(json.loads)
-    keep = lists.map(len) > 0
-    t = ts(h.loc[keep, "timestamp"])
+    rows = ibi_rows(h)
     if placement == "end":         # extract_beats 는 줄 시각을 묶음 시작으로 보므로, 옛 방식은 묶음 길이만큼 앞으로 당겨 넘긴다
-        t = t - pd.to_timedelta(lists[keep].map(sum).to_numpy(), unit="ms")
-    rows = pd.DataFrame({"t": t.to_numpy(),
-                         "ibi_list": lists[keep].map(lambda v: ";".join(str(x) for x in v)).to_numpy(),
-                         "ibi_status_list": stats[keep].map(lambda v: ";".join(str(x) for x in v)).to_numpy(),
-                         "label_block": ""})
+        span = rows["ibi_list"].map(lambda v: sum(int(x) for x in v.split(";")))
+        rows["t"] = rows["t"] - pd.to_timedelta(span.to_numpy(), unit="ms")
     return hr, apply_filters(extract_beats(rows), **ibi_cfg)
 
 
@@ -138,9 +132,16 @@ def valid_ratio(b: pd.DataFrame, a, z) -> float:
     return float(w["valid"].mean()) if len(w) else np.nan
 
 
+def _by_time(b: pd.DataFrame) -> pd.DataFrame:
+    """시각순으로 정렬하고 같은 시각은 첫 박동만. IBI 묶음은 줄 시각부터 앞으로 놓여(최대 1,024박동) 앞 묶음 끝이 다음 줄
+    시각을 넘으면 박동 순서가 뒤섞이고, Polar RR 도 phoneTimestamp 가 거꾸로 가는 곳이 있다(P15·P19·P22).
+    np.interp·searchsorted 는 오름차순이어야 맞는 값을 낸다 (PR #136 리뷰)."""
+    return b.sort_values("t", kind="stable").drop_duplicates("t")
+
+
 def best_lag(src: pd.DataFrame, ref: pd.DataFrame, spans, max_lag=15.0, step=0.05) -> tuple[float, float]:
     """앉은 구간에서 RR 그래프(유효 박동 IBI 를 4Hz 로 선형 보간) 상관이 가장 큰 지연(초, 출처 시각 − 기준 시각)."""
-    s, r = src[src["valid"]], ref[ref["valid"]]
+    s, r = _by_time(src[src["valid"]]), _by_time(ref[ref["valid"]])
     if len(s) < 50 or len(r) < 50:
         return np.nan, np.nan
     t0 = r["t"].iloc[0]
@@ -160,19 +161,22 @@ def best_lag(src: pd.DataFrame, ref: pd.DataFrame, spans, max_lag=15.0, step=0.0
 
 
 def match_beats(src: pd.DataFrame, ref: pd.DataFrame, lag: float, spans) -> pd.DataFrame:
-    """앉은 구간의 출처 박동마다 지연을 뺀 시각에서 ±MATCH_TOL_S 안 가장 가까운 기준 박동. 간격 차이 = 출처 − 기준."""
+    """앉은 구간의 출처 박동마다 지연을 뺀 시각에서 ±MATCH_TOL_S 안 가장 가까운 기준 박동. 간격 차이 = 출처 − 기준.
+    가장 가까운 기준 박동이 무효(범위 밖·±20% 탈락)면 짝짓지 않는다: 기준 쪽 결함(Polar 가 박동을 놓친 1,600ms 등)이
+    출처 오차로 세지지 않게 (PR #136 리뷰). 무효 박동도 후보로 두는 것은, 빼면 그 자리 출처 박동이 이웃 유효 박동에 붙어서다"""
     if np.isnan(lag):
         return pd.DataFrame()
     w = pd.concat([window(src, a, z) for a, z in spans])
-    if w.empty:
+    if w.empty or len(ref) < 2:
         return pd.DataFrame()
+    ref = _by_time(ref)
     rt = ref["t"].to_numpy()
     st = (w["t"] - pd.Timedelta(seconds=lag)).to_numpy()
     j = np.clip(np.searchsorted(rt, st), 1, len(rt) - 1)
     near = np.where(np.abs(rt[j - 1] - st) <= np.abs(rt[j] - st), j - 1, j)
     dt = np.abs(rt[near] - st) / np.timedelta64(1, "s")
     out = w[["status", "ok_range", "valid", "ibi"]].copy()
-    out["matched"] = dt <= MATCH_TOL_S
+    out["matched"] = (dt <= MATCH_TOL_S) & ref["valid"].to_numpy()[near]
     out["ref_ibi"] = np.where(out["matched"], ref["ibi"].to_numpy()[near], np.nan)
     out["err_ms"] = out["ibi"] - out["ref_ibi"]
     return out
@@ -373,8 +377,12 @@ def summarize(rec: pd.DataFrame, tiles: pd.DataFrame, beats: pd.DataFrame) -> No
         e = e.dropna()
         return f"{(e.abs() <= x).mean():.0%} ({len(e)})" if len(e) else "–"
 
-    print("\n[1] 운동 뒤 휴식: 출처 값 ÷ Polar − 1 (RMSSD 회복률·1분 회복분율), HRR60 은 bpm 차이")
-    for src in ("samsung", "ppg"):
+    # 고른 참가자에 운동 뒤 휴식·앉은 칸이 하나도 없으면(--only 로 없는 참가자, HR.csv 없는 참가자만) 그 절을 건너뛴다.
+    # 빈 표에는 열이 없어 rec["rest"]·dropna(subset=…) 가 KeyError 로 멈췄다 (PR #136 리뷰)
+    has_rec = "rest" in rec and "polar_rmssd_ratio" in rec
+    print("\n[1] 운동 뒤 휴식: 출처 값 ÷ Polar − 1 (RMSSD 회복률·1분 회복분율), HRR60 은 bpm 차이"
+          + ("" if has_rec else " — 휴식 없음"))
+    for src in ("samsung", "ppg") if has_rec else ():
         for name in [n for _k, n in RECOVERY]:
             part = rec[rec["rest"] == name]
             if f"{src}_rmssd_ratio" not in part:
@@ -385,15 +393,19 @@ def summarize(rec: pd.DataFrame, tiles: pd.DataFrame, beats: pd.DataFrame) -> No
             print(f"  {src:7s} {name}: RMSSD 회복률 오차 중앙 {e_rm.abs().median():.0%} · 20% 안 {within(e_rm, .2)}"
                   f" | 1분 회복분율 오차 중앙 {e_fr.abs().median():.0%} · 20% 안 {within(e_fr, .2)}"
                   f" | HRR60 차이 중앙 {e_hr.abs().median():.1f}bpm")
-    print("\n[2] 120초 칸: 삼성 유효 IBI 비율 구간별 RMSSD 오차(삼성 ÷ Polar − 1)")
-    t = tiles.dropna(subset=["samsung_rmssd", "polar_rmssd"]).copy()
-    t["err"] = t["samsung_rmssd"] / t["polar_rmssd"] - 1
-    t["bin"] = pd.cut(t["samsung_valid_ratio"], VALID_BINS, right=False)
-    for b, g in t.groupby("bin", observed=True):
-        print(f"  유효 {b}: 칸 {len(g)} · 오차 중앙 {g['err'].abs().median():.0%} · 20% 안 {(g['err'].abs() <= .2).mean():.0%}"
-              f" · 치우침(중앙 부호 있는 오차) {g['err'].median():+.0%}")
+    has_samsung = {"samsung_rmssd", "samsung_valid_ratio", "polar_rmssd"} <= set(tiles.columns)
+    print("\n[2] 120초 칸: 삼성 유효 IBI 비율 구간별 RMSSD 오차(삼성 ÷ Polar − 1)" + ("" if has_samsung else " — 칸 없음"))
+    if has_samsung:
+        t = tiles.dropna(subset=["samsung_rmssd", "polar_rmssd"]).copy()
+        t["err"] = t["samsung_rmssd"] / t["polar_rmssd"] - 1
+        t["bin"] = pd.cut(t["samsung_valid_ratio"], VALID_BINS, right=False)
+        for b, g in t.groupby("bin", observed=True):
+            print(f"  유효 {b}: 칸 {len(g)} · 오차 중앙 {g['err'].abs().median():.0%} · 20% 안 {(g['err'].abs() <= .2).mean():.0%}"
+                  f" · 치우침(중앙 부호 있는 오차) {g['err'].median():+.0%}")
     print("\n[3] 120초 칸 RMSSD ÷ Polar (중앙값 [25~75%]) · 상관")
     for src in ("samsung", "ppg"):
+        if not {f"{src}_rmssd", "polar_rmssd"} <= set(tiles.columns):
+            continue
         u = tiles.dropna(subset=[f"{src}_rmssd", "polar_rmssd"])
         q = (u[f"{src}_rmssd"] / u["polar_rmssd"]).quantile([.25, .5, .75])
         print(f"  {src:7s}: {q[.5]:.2f} [{q[.25]:.2f}~{q[.75]:.2f}] · 상관 {u[f'{src}_rmssd'].corr(u['polar_rmssd']):.2f} · 칸 {len(u)}")

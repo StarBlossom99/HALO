@@ -8,6 +8,7 @@ IBI 창(멈춤 −10 ~ +38초) 안 유효 박동과 앞뒤 값을 적는다. 판
   ibi_minus_1min   IBI 최고 − 회복 1분 심박 (음수면 앞뒤가 안 맞음 → 가드 (b) 후보)
   ibi_minus_watch  IBI 최고 − 워치 출발 창 최고 (−25 미만이면 가드 (a) 후보, 지금 low 규칙의 반대 방향)
   ibi_minus_watch60 IBI 최고 − 멈춘 뒤 60초 안 유효 워치 HR 최고
+휴식은 (작업자, 날짜, 멈춘 시각)으로 가로챈 호출과 맞추고, 이번 실행이 쓴 휴식 요약만 센다 (PR #136 리뷰).
 
 실행 (Analysis 폴더에서):
   .\\.venv\\Scripts\\python ibi_departure_check.py data/2026-11-12 data/2026-11-13 ... [--out 폴더]
@@ -33,43 +34,58 @@ if hasattr(sys.stdout, "reconfigure"):
 GUARD_WATCH_BPM = 25.0   # 가드 (a) 후보: config windows.peak_watch_low_bpm 과 같은 값
 
 
-def capture(inputs: list[str], out: Path, config: str) -> list[dict]:
+def capture(inputs: list[str], out: Path, config: str) -> tuple[list[dict], list[tuple[str, str]]]:
+    """(가로챈 호출, 이번 실행이 처리한 (작업자, 날짜)). 호출마다 그때 처리하던 (작업자, 날짜)를 붙인다 — 멈춘 시각만으로
+    휴식을 찾으면 같은 날 두 사람이 같은 시각에 멈췄을 때 다른 사람의 박동이 붙는다 (PR #136 리뷰)."""
     calls: list[dict] = []
-    orig = recovery.departure_peak
+    days: list[tuple[str, str]] = []
+    orig, orig_days = recovery.departure_peak, recovery_events.iter_days
 
     def wrap(hr, beats, la, lb, stop, W, ibi_lb=None):
         d = orig(hr, beats, la, lb, stop, W, ibi_lb)
         if d["source"] == "ibi":
             end = ibi_lb if ibi_lb is not None else lb
-            v = beats[(beats["t"] >= la) & (beats["t"] <= end) & beats["valid"]]
+            # 제품 departure_peak 와 같은 반열림 구간 [la, end) (_between)
+            v = beats[(beats["t"] >= la) & (beats["t"] < end) & beats["valid"]]
             h = hr[(hr["t"] >= stop) & (hr["t"] <= stop + pd.Timedelta(seconds=60)) & hr["usable"]]
-            calls.append({"stop": stop, "res": d, "beats": v.copy(),
+            calls.append({"day": days[-1] if days else None, "stop": stop, "res": d, "beats": v.copy(),
                           "watch_max_60": h["hr_device"].max() if len(h) else np.nan})
         return d
 
-    recovery.departure_peak = wrap
+    def wrap_days(*a, **k):
+        for who, pid, date, rec, rws in orig_days(*a, **k):
+            days.append((pid or who, date))       # 휴식 요약 파일 이름과 같은 키 (recovery_events.main)
+            yield who, pid, date, rec, rws
+
+    recovery.departure_peak, recovery_events.iter_days = wrap, wrap_days
     try:
         recovery_events.main([*inputs, "--no-iforest", "--config", config, "--out", str(out)])
     finally:
-        recovery.departure_peak = orig
-    return calls
+        recovery.departure_peak, recovery_events.iter_days = orig, orig_days
+    return calls, days
 
 
-def rows(calls: list[dict], out: Path) -> pd.DataFrame:
+def read_events(out: Path, days: list[tuple[str, str]]) -> pd.DataFrame:
+    """이번 실행이 쓴 휴식 요약만 (출력 폴더에 남은 지난 실행 결과는 읽지 않음, PR #136 리뷰)."""
     ev = []
-    for f in out.glob("*_휴식요약.csv"):
-        d = pd.read_csv(f)
-        who, date = f.name.split("_")[:2]
-        ev.append(d.assign(who=who, date=date))
-    if not ev:
+    for who, date in dict.fromkeys(days):
+        f = out / f"{who}_{date}_휴식요약.csv"
+        if f.exists():
+            ev.append(pd.read_csv(f).assign(who=who, date=date))
+    return pd.concat(ev, ignore_index=True) if ev else pd.DataFrame()
+
+
+def rows(calls: list[dict], ev: pd.DataFrame) -> pd.DataFrame:
+    if ev.empty:
         return pd.DataFrame()
-    ev = pd.concat(ev)
+    ev = ev.copy()
     ev["recovery_start"] = pd.to_datetime(ev["recovery_start"])
-    by = {c["stop"]: c for c in calls}
-    out_rows = []
+    by = {(*c["day"], c["stop"]): c for c in calls if c["day"] is not None}
+    out_rows, missed = [], []
     for _, r in ev[ev["departure_source"] == "ibi"].iterrows():
-        c = by.get(r["recovery_start"])
+        c = by.get((r["who"], r["date"], r["recovery_start"]))
         if c is None:
+            missed.append(f"{r['who']} {r['date']} 휴식 {r['rest_no']}")
             continue
         v, st, d = c["beats"], c["stop"], c["res"]
         out_rows.append({
@@ -85,6 +101,8 @@ def rows(calls: list[dict], out: Path) -> pd.DataFrame:
             "ibi_minus_watch60": d["ibi_peak"] - c["watch_max_60"],
             "ibi_ms": ";".join(str(int(round(x))) for x in v["ibi"]),
         })
+    if missed:
+        print(f"[경고] 출발 심박이 IBI 인데 가로챈 호출과 짝을 못 찾은 휴식 {len(missed)}개: {', '.join(missed)}")
     return pd.DataFrame(out_rows).sort_values(["date", "who", "rest_no"]) if out_rows else pd.DataFrame()
 
 
@@ -111,9 +129,10 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     out = Path(args.out) if args.out else load_config(args.config).reports_dir / "ibi_departure"
     out.mkdir(parents=True, exist_ok=True)
-    calls = capture(args.inputs, out, args.config)
-    x = rows(calls, out)
-    n_all = sum(len(pd.read_csv(f)) for f in out.glob("*_휴식요약.csv"))
+    calls, days = capture(args.inputs, out, args.config)
+    ev = read_events(out, days)
+    x = rows(calls, ev)
+    n_all = len(ev)
     x.to_csv(out / "IBI출발점검.csv", index=False, encoding="utf-8-sig")
     summarize(n_all, x)
     print(f"\n결과: {os.fspath(out / 'IBI출발점검.csv')}")

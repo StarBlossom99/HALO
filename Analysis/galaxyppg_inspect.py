@@ -6,7 +6,8 @@ Zenodo(doi:10.5281/zenodo.14635823)에서 받아 data/public/galaxyppg/ 에 푼 
 참가자마다 1행:
   ppg_rows, ppg_fs, ppg_status     Galaxy Watch 원시 PPG 줄 수, 표본 간격 중앙값으로 구한 Hz, 상태 코드별 줄 수
   hr_status                        삼성 HR 상태 코드별 줄 수 (우리 hr_device_status 와 같은 코드)
-  ibi_valid_all, ibi_valid_seated  삼성 IBI 박동 중 상태 0 비율. 전체 / 앉은 세션(baseline·meditation·rest)
+  ibi_valid_all, ibi_valid_seated  삼성 IBI 박동 중 상태 0 비율. 전체 / 앉은 세션(baseline·meditation·rest) 안에
+                                   놓인 박동(박동 시각 = extract_beats, 줄 시각부터 앞으로. PR #136 리뷰 전에는 줄 시각으로 잘랐음)
   lag_s, hr_mad_s                  Polar HR(phoneTimestamp − 9시간)과 삼성 HR(상태 1)을 1초 칸으로 맞출 때
                                    차이 절대값 중앙값이 가장 작은 지연(초, −60~+60)과 그때의 중앙값(bpm).
                                    삼성 HR 은 다듬어진 값이라 이 지연에는 알고리즘 지연이 섞인다 (박동 단위 맞추기는 다음 단계)
@@ -27,6 +28,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from resilience.ibi import extract_beats
+
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
@@ -46,11 +49,16 @@ def sessions(event: pd.DataFrame) -> tuple[dict[str, tuple[int, int]], list[str]
             if open_ is not None:
                 issues.append(f"{open_[0]} 끝 없음")
             open_ = (r.session, int(r.timestamp))
-        elif r.status == "EXIT" and open_ is not None:
+        elif r.status == "EXIT":
+            if open_ is None:      # 짝 없는 EXIT 도 소리 없이 버리지 않고 남긴다 (PR #136 리뷰)
+                issues.append(f"{r.session} 시작 없이 끝만 있음")
+                continue
             if r.session != open_[0]:
                 issues.append(f"{open_[0]} 끝이 '{r.session}'으로 찍힘")
             out[open_[0]] = (open_[1], int(r.timestamp))
             open_ = None
+    if open_ is not None:          # 기록이 ENTER 로 끝남: 그 세션은 빠진다 (PR #136 리뷰)
+        issues.append(f"{open_[0]} 끝 없음")
     if (event["status"] != event["status"].str.upper()).any():
         issues.append("상태 대소문자 오타: " + ", ".join(sorted(event.loc[event["status"] != event["status"].str.upper(), "session"])))
     return out, issues
@@ -58,6 +66,32 @@ def sessions(event: pd.DataFrame) -> tuple[dict[str, tuple[int, int]], list[str]
 
 def ibi_status(hr: pd.DataFrame) -> list[int]:
     return [x for v in hr["ibiStatus"].dropna() for x in json.loads(v)]
+
+
+def ibi_rows(h: pd.DataFrame) -> pd.DataFrame:
+    """GalaxyWatch/HR.csv → resilience.ibi.extract_beats 가 읽는 줄(t, ibi_list, ibi_status_list, label_block).
+    IBI 가 빈 줄은 뺀다. 박동은 extract_beats 가 줄 시각부터 앞으로 놓는다(묶음이 첫 데이터 포인트에 담김, PR #121)."""
+    lists = h["ibi"].fillna("[]").map(json.loads)
+    stats = h["ibiStatus"].fillna("[]").map(json.loads)
+    keep = lists.map(len) > 0
+    return pd.DataFrame({"t": pd.to_datetime(h.loc[keep, "timestamp"].astype("int64"), unit="ms").to_numpy(),
+                         "ibi_list": lists[keep].map(lambda v: ";".join(str(x) for x in v)).to_numpy(),
+                         "ibi_status_list": stats[keep].map(lambda v: ";".join(str(x) for x in v)).to_numpy(),
+                         "label_block": ""})
+
+
+def seated_valid_ratio(hr: pd.DataFrame, ses: dict[str, tuple[int, int]]) -> float:
+    """앉은 세션 안에 놓인 박동 중 상태 0 비율. 박동 시각으로 자른다: 줄 시각으로 자르면 세션 끝 직전 줄의 묶음(최대 약
+    750초)이 다음 걷기 세션 박동까지 앉은 세션에 넣는다 (PR #136 리뷰)."""
+    b = extract_beats(ibi_rows(hr))
+    if b.empty:
+        return np.nan
+    inside = pd.Series(False, index=b.index)
+    for s in SEATED:
+        if s in ses:
+            a, z = (pd.to_datetime(x, unit="ms") for x in ses[s])
+            inside |= (b["t"] >= a) & (b["t"] < z)
+    return float((b.loc[inside, "status"] == 0).mean()) if inside.any() else np.nan
 
 
 def best_lag(galaxy_hr: pd.DataFrame, polar_hr: pd.DataFrame, max_lag: int = 60, min_n: int = 300):
@@ -101,9 +135,7 @@ def inspect(root: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
             st = ibi_status(hr)
             r["ibi_beats"] = len(st)
             r["ibi_valid_all"] = float(np.mean(np.array(st) == 0)) if st else np.nan
-            seated = [x for s in SEATED if s in ses
-                      for x in ibi_status(hr[(hr["timestamp"] >= ses[s][0]) & (hr["timestamp"] < ses[s][1])])]
-            r["ibi_valid_seated"] = float(np.mean(np.array(seated) == 0)) if seated else np.nan
+            r["ibi_valid_seated"] = seated_valid_ratio(hr, ses)
             polar_hr = p / "PolarH10" / "HR.csv"
             if polar_hr.exists():
                 r["lag_s"], r["hr_mad_bpm"] = best_lag(hr, pd.read_csv(polar_hr))
