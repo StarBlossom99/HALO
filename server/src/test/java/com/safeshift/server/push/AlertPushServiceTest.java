@@ -42,12 +42,15 @@ class AlertPushServiceTest {
     /** 보낸 내용을 기억하고, 정해 둔 결과를 돌려주는 가짜 통로. */
     static class FakeGateway implements PushGateway {
         final List<List<String>> calls = new ArrayList<>();
+        // 호출마다 보낸 데이터(SOS 2차: 한 사건에 작업자·관리자 푸시가 따로 나가는 것을 보려고).
+        final List<Map<String, String>> datas = new ArrayList<>();
         Map<String, String> lastData;
         List<SendResult> results;
 
         @Override
         public List<SendResult> send(List<String> tokens, Map<String, String> data) {
             calls.add(tokens);
+            datas.add(data);
             lastData = data;
             return results != null ? results
                     : tokens.stream().map(t -> new SendResult(true, false, null)).toList();

@@ -38,6 +38,15 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         launchAlertId = alertIdOf(intent)
+        launchAlertId?.let { restoreVolumeAfterTap(it) }
+    }
+
+    /**
+     * 알림 [alertId]를 눌러 앱을 열었다(반복 소리는 멈춤). 눌린 알림은 자동으로 지워지지만 비동기라 목록에 잠깐 남으므로
+     * 빼고 세어, 다른 SOS 알람이 없으면 알람 음량을 되돌린다(PR #139 리뷰).
+     */
+    private fun restoreVolumeAfterTap(alertId: Long) {
+        AlarmVolume.restoreIfQuiet(applicationContext, ignoreId = PushRules.notificationId(alertId))
     }
 
     /**
@@ -48,6 +57,8 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         visible = true
+        // SOS 2차: 알림을 눌러 열었거나 알림 창을 열어 반복 소리가 멈췄으면 올려 둔 알람 음량을 되돌린다.
+        AlarmVolume.restoreIfQuiet(applicationContext)
     }
 
     override fun onPause() {
@@ -59,6 +70,7 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         val alertId = alertIdOf(intent) ?: return
         launchAlertId = alertId
+        restoreVolumeAfterTap(alertId)
         pushChannel?.invokeMethod("alertOpened", mapOf("alertId" to alertId))
     }
 
@@ -317,6 +329,17 @@ class MainActivity : FlutterActivity() {
                 "takeLaunchAlert" -> {
                     result.success(launchAlertId)
                     launchAlertId = null
+                }
+                // SOS 2차: 관리자가 앱에서 알림을 확인·대응 완료했다. 울리던 알람과 관리자 워치 화면을 닫는다.
+                "alertHandled" -> {
+                    val alertId = call.argument<Number>("alertId")?.toLong()
+                    if (alertId != null) AlertNotifier.stopAlarm(applicationContext, alertId, dismissWatch = true)
+                    result.success(null)
+                }
+                // PR #139 리뷰: 울린 SOS를 서버에 물어, 다른 관리자가 처리하는 등 더는 '확인 필요'가 아니면 알람을 멈춘다.
+                "checkRingingAlerts" -> {
+                    AlertNotifier.checkRingingAlerts(applicationContext)
+                    result.success(null)
                 }
                 else -> result.notImplemented()
             }

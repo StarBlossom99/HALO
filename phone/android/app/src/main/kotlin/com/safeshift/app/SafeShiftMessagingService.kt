@@ -12,6 +12,7 @@ import com.google.firebase.messaging.RemoteMessage
  * 9단계부터 SOS 처리 푸시도 받는다. 작업자 폰은 관리자 확인·해제(`SOS_ACKNOWLEDGED`·`SOS_RESOLVED`)를 [StatusEngine]에 넘기고,
  * 관리자 폰은 '작업자가 SOS를 취소함'(`SOS_CANCELLED`)을 [AlertNotifier]가 띄운다.
  * 11단계부터 작업자 폰은 생체 이상 대응 완료(`VITAL_RESOLVED`)도 받아 [StatusEngine]에 넘긴다.
+ * SOS 2차부터 관리자 폰은 'SOS를 누가 확인·대응 완료함'(`SOS_HANDLED`)을 받아 [AlertNotifier]가 알람을 멈춘다.
  */
 class SafeShiftMessagingService : FirebaseMessagingService() {
 
@@ -25,6 +26,11 @@ class SafeShiftMessagingService : FirebaseMessagingService() {
         }
         PushRules.parseCancelled(data)?.let {
             AlertNotifier.handleCancelled(applicationContext, it)
+            return
+        }
+        // SOS 2차: 이 관리자나 다른 관리자가 SOS를 확인·대응 완료했다. 이 폰의 SOS 알람과 관리자 워치를 멈춘다.
+        PushRules.parseHandled(data)?.let {
+            AlertNotifier.handleHandled(applicationContext, it)
             return
         }
         PushRules.parseSos(data)?.let {

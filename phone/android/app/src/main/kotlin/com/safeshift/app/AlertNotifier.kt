@@ -29,7 +29,9 @@ object AlertNotifier {
 
     // 알림 채널. 진동 패턴은 채널을 처음 만들 때 정해지고 그 뒤에는 바꿀 수 없으므로, 패턴을 바꾸면 채널 id도 바꾼다.
     const val CHANNEL_NORMAL = "alerts_normal_v1"
-    const val CHANNEL_URGENT = "alerts_urgent_v1"
+    // SOS 2차(2026-11-23): 긴급 채널을 알람 용도 소리로 바꿔 v2로 새로 만든다(무음·진동 모드에서도 울림). v1은 지운다.
+    const val CHANNEL_URGENT = "alerts_urgent_v2"
+    private const val CHANNEL_URGENT_OLD = "alerts_urgent_v1"
 
     // 알림을 눌러 앱을 열 때 넘기는 알림 번호 키. MainActivity가 읽어 Flutter 알림 상세로 보낸다.
     const val EXTRA_ALERT_ID = "safeshift.alertId"
@@ -42,6 +44,9 @@ object AlertNotifier {
 
     // 울린 재알림(14단계). 값은 PushRules.repeatKey(알림 번호, 회차)다.
     private const val KEY_REPEATS = "repeated_alert_keys"
+
+    // 울린 SOS(알림 번호:받은 폰 시각, PR #139 리뷰). 다른 곳에서 처리된 SOS의 알람·관리자 워치를 정리하는 데 쓴다.
+    private const val KEY_RINGING = "ringing_alerts"
 
     /** 앱이 열려 있을 때 Flutter로 알리는 통로. MainActivity가 엔진을 붙일 때 넣고 떼면 비운다. 메인 스레드에서 부른다. */
     @Volatile
@@ -127,6 +132,8 @@ object AlertNotifier {
             Log.i(TAG, "cancel ${push.alertId} already shown")
             return
         }
+        // SOS 2차: 울리던 SOS 알람을 먼저 지우고(반복 소리 멈춤) 음량을 되돌린 뒤 취소 알림을 일반 채널로 띄운다.
+        stopAlarm(context, push.alertId, dismissWatch = false)
         val shown = show(context, push)
         Log.i(TAG, "sos ${push.alertId} cancelled by the worker, shown=$shown serverSent=${push.sentAt}")
         // 10단계: 관리자 워치에 그 SOS가 떠 있으면 닫는다.
@@ -134,9 +141,99 @@ object AlertNotifier {
         main.post { flutterListener?.invoke("alertPushed", mapOf("alertId" to push.alertId)) }
     }
 
+    /**
+     * 관리자가 알림 [alertId]를 확인·대응 완료했거나 작업자가 SOS를 취소했다(SOS 2차). 울리던 SOS 알람 알림을 지워 반복 소리를
+     * 멈추고 알람 음량을 되돌린다. [dismissWatch]면 관리자 워치에 떠 있는 같은 알림도 닫는다(폰에서 확인했을 때).
+     */
+    fun stopAlarm(context: Context, alertId: Long, dismissWatch: Boolean) {
+        forgetRinging(context, alertId)
+        val id = PushRules.notificationId(alertId)
+        context.getSystemService(NotificationManager::class.java)?.cancel(id)
+        AlarmVolume.restoreIfQuiet(context, ignoreId = id)
+        if (dismissWatch) ManagerWatchRelay.dismiss(context, alertId)
+        Log.i(TAG, "alarm $alertId stopped dismissWatch=$dismissWatch")
+    }
+
+    /**
+     * 서버가 'SOS [alertId]를 누가 확인·대응 완료함'(`SOS_HANDLED`)을 보냈다(SOS 2차, PR #139 리뷰). 다른 관리자가 처리했어도
+     * 이 폰의 SOS 알람과 관리자 워치를 바로 멈추고, 앱이 열려 있으면 관리자 화면을 새로 읽게 한다. 이 관리자가 처리한 것이면
+     * 이미 멈춘 뒤라 아무 일도 없다. 관리자로 로그인해 있지 않으면 무시한다. FCM 수신 스레드에서 부른다.
+     */
+    fun handleHandled(context: Context, alertId: Long) {
+        val session = AuthSession.get(context).current()
+        if (session == null || session.role != "MANAGER") {
+            Log.i(TAG, "handled $alertId ignored: not a manager session")
+            return
+        }
+        Log.i(TAG, "sos $alertId handled by a manager")
+        stopAlarm(context, alertId, dismissWatch = true)
+        refreshFlutter(alertId)
+    }
+
+    /**
+     * 이 폰에서 울린 SOS([KEY_RINGING])를 하나씩 서버에 물어, 더는 '확인 필요'(OPEN)가 아니면 알람을 멈춘다(PR #139 리뷰).
+     * 다른 관리자가 먼저 확인·대응 완료했거나 작업자가 취소해 이 폰에 남은 알람을 정리하고, 관리자 워치에 떠 있는 같은 알림도
+     * 닫는다. 관리자 화면이 알림을 새로 읽을 때(앱을 열 때·1분마다) Flutter가 부른다. 서버 호출을 기다리므로 별도 스레드에서 한다.
+     *
+     * 떠 있는 알림이 아니라 울린 SOS 기록으로 본다: 알림을 눌러 앱을 열면 알림은 사라져도 관리자 워치는 계속 울리기 때문이다.
+     * '확인 필요' 목록과 비교하지 않는 것은 목록이 한 쪽(5개)보다 많으면 잘려서 판단할 수 없기 때문이다(시험에서 드러남).
+     */
+    fun checkRingingAlerts(context: Context) {
+        val app = context.applicationContext
+        reporter.execute {
+            try {
+                val auth = AuthSession.get(app)
+                val session = auth.current()?.takeIf { it.role == "MANAGER" } ?: return@execute
+                for (alertId in ringing(app).keys) {
+                    val reply = ApiSender(auth).call(session.userId, "GET", "/api/manager/alerts/$alertId", null)
+                    // 처리됐거나(OPEN이 아님) 서버에 없는 알림이면 멈춘다. 연결 실패 등은 다음에 다시 본다.
+                    val status = reply.data()?.optString("alertStatus")
+                    val closed = (reply.result == SendResult.SENT && status != null && status != "OPEN") || reply.status == 404
+                    if (closed) {
+                        Log.i(TAG, "alarm $alertId no longer open on the server ($status ${reply.status})")
+                        stopAlarm(app, alertId, dismissWatch = true)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "check ringing alerts failed", e)
+            }
+        }
+    }
+
+    /** 울린 SOS 기록(알림 번호 → 받은 폰 시각). 알람을 멈추면 지운다. */
+    @Synchronized
+    private fun ringing(context: Context): Map<Long, Long> =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getStringSet(KEY_RINGING, emptySet()).orEmpty()
+            .mapNotNull { entry ->
+                val parts = entry.split(':')
+                val id = parts.getOrNull(0)?.toLongOrNull() ?: return@mapNotNull null
+                val at = parts.getOrNull(1)?.toLongOrNull() ?: return@mapNotNull null
+                id to at
+            }.toMap()
+
+    /** SOS [alertId]를 울렸다고 기록한다. */
+    @Synchronized
+    private fun rememberRinging(context: Context, alertId: Long) {
+        val next = ringing(context) + (alertId to System.currentTimeMillis())
+        saveRinging(context, next)
+    }
+
+    /** SOS [alertId]의 울림 기록을 지운다. */
+    @Synchronized
+    private fun forgetRinging(context: Context, alertId: Long) {
+        val now = ringing(context)
+        if (alertId in now) saveRinging(context, now - alertId)
+    }
+
+    private fun saveRinging(context: Context, map: Map<Long, Long>) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putStringSet(KEY_RINGING, map.map { (id, at) -> "$id:$at" }.toSet()).apply()
+    }
+
     /** 알림 채널 두 개를 만든다. 이미 있으면 그대로 둔다. 앱을 켤 때도 불러 설정 화면에 채널이 미리 보이게 한다. */
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.deleteNotificationChannel(CHANNEL_URGENT_OLD)
         val sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
         val audio = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT).build()
         manager.createNotificationChannel(
@@ -149,10 +246,15 @@ object AlertNotifier {
         )
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_URGENT, "긴급 알림(SOS)", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "SOS 요청. 일반 알림보다 길고 많이 진동한다"
+                description = "SOS 요청. 확인할 때까지 알람 소리와 진동을 되풀이한다(무음·진동 모드에서도)"
                 enableVibration(true)
                 vibrationPattern = PushRules.VIBRATE_URGENT
-                setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) ?: sound, audio)
+                setSound(
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) ?: sound,
+                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build(),
+                )
+                // 방해 금지 무시는 사용자가 허용해야만 적용된다(없으면 '알람 허용' 설정을 따름).
+                setBypassDnd(true)
             },
         )
     }
@@ -191,9 +293,24 @@ object AlertNotifier {
             .setWhen(System.currentTimeMillis())
             .setCategory(if (push.urgent) Notification.CATEGORY_ALARM else Notification.CATEGORY_MESSAGE)
             .setContentIntent(open)
+            // PR #139 리뷰: 알림을 쓸어 지우면 올려 둔 알람 음량을 되돌린다(다른 SOS 알람이 아직 있으면 그대로).
+            .setDeleteIntent(
+                PendingIntent.getBroadcast(
+                    context,
+                    id,
+                    Intent(context, AlarmDismissReceiver::class.java).putExtra(AlarmDismissReceiver.EXTRA_NOTIFICATION_ID, id),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
+            )
             .setAutoCancel(true)
             .setShowWhen(true)
             .build()
+        if (push.urgent) {
+            // SOS 2차: 확인할 때까지(알림을 지우거나 알림 창을 열 때까지) 소리·진동을 되풀이하고, 그동안 알람 음량을 최대로 둔다.
+            notification.flags = notification.flags or Notification.FLAG_INSISTENT
+            AlarmVolume.raise(context)
+            rememberRinging(context, push.alertId)
+        }
         manager.notify(id, notification)
         return true
     }

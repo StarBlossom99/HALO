@@ -120,9 +120,10 @@ class HaloPreviewActivity : Activity() {
             "작업자 · 관리자에게 알렸어요" to { screens.sentToManager {} },
             "작업자 · SOS (누르기 전)" to { SosHoldView(kit) {}.apply { setDots(3, 0) } },
             "작업자 · SOS 누르는 중" to { SosHoldView(kit) {}.apply { showHoldStill(0.67f) } },
-            "작업자 · SOS 전달됨" to { screens.sosStatus(acked = false, withLocation = true) },
-            "작업자 · SOS 관리자 확인" to { screens.sosStatus(acked = true, withLocation = true) },
-            "작업자 · SOS 전송 실패" to { screens.sosFailed {} },
+            "작업자 · SOS 보내는 중" to { screens.sosStatus(HaloScreens.SosStep.SENDING, withLocation = false) },
+            "작업자 · SOS 전달됨" to { screens.sosStatus(HaloScreens.SosStep.DELIVERED, withLocation = true) },
+            "작업자 · SOS 관리자 확인" to { screens.sosStatus(HaloScreens.SosStep.ACKNOWLEDGED, withLocation = true) },
+            "작업자 · SOS 전송 실패" to { screens.sosFailed(onRetry = {}) },
             "작업자 · 맥박 신호 약함" to { DeviceNoticeActivity.noticeView(screens, DeviceNotices.KIND_SIGNAL, -1)!! },
             "작업자 · 배터리 부족" to { DeviceNoticeActivity.noticeView(screens, DeviceNotices.KIND_BATTERY, 8)!! },
             // 폰이 근처에 없을 때는 관리자 통보를 말하지 않는다(PR #102 리뷰 3번).

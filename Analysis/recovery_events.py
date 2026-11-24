@@ -218,7 +218,9 @@ def main(argv: list[str] | None = None) -> int:
             if ev["after_work"].any():
                 lim = float(cfg.windows["after_work_load_s"])
                 n_aw = int(ev["after_work"].sum())
-                over = 0 < bst.trend_overload_after_work <= n_aw
+                n_plain = int((ev["after_work"] & ev["test_set"].eq("")).sum())   # 과부하 날은 시험 세트를 빼고 셈 (judge_personal 과 같음)
+                # 추세 규칙은 개인 기준선으로 판정하는 날에만 쓰므로, 그때만 "추세 규칙에 넣음"을 찍는다 (PR #134 리뷰 nit)
+                over = 0 < bst.trend_overload_after_work <= n_plain and reference is None and baselines.get(key) is not None
                 print(f"  작업 뒤 휴식 {n_aw}개 (부하 {lim:.0f}초 이상, windows.after_work_load_s)"
                       + (" → 과부하 날: 판정·추세 규칙에는 넣고 학습 기간 셈·기준선 학습·IF 주의에는 안 넣음" if over else
                          " → 판정은 기록하되 학습 기간 셈·기준선 학습·추세 규칙·IF 주의에 안 넣음"))

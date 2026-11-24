@@ -95,7 +95,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     - 남은 것: 측정 불량 팀 확인(근무일마다 새로 셀지, '다시 착용 1분'은 작업 중 거의 안 채워져 "다시 찬 뒤 1분 가만히" 안내가 필요한지), 상시 감시 임시값(줄 끊는 공백 60초는 B-5 — 운반 중 유효 HR 간격이 블록 길이만큼 길어(제품 주기 최대 204초) 계단 데이터로는 정할 수 없어 보류, 수집 방법을 바꿔 다시 봄, `safety_line_gap.py`, 맥박 소실 잰 60초·벽시계 90초는 A-3 팀 결정 대기, 맥박 소실 간격을 끊는 무센서 공백 30초), 11-19 팀 회의 결정의 분석 코드 반영(회복 규칙 = 3분 회복 분율 우선·없으면 RMSSD 회복률·20% 유지, IF 운동 직후 제외·점심 직후 IF 칸, [분석설계_결정사항](docs/분석관련문서/분석설계_결정사항.md) 8-6), 임시값 정하기(학습 기간 12번과 IF contamination 0.05·5분 중 3분은 매일 한 세트·현장 데이터로. 계단 세트는 작업 분이 몇 분뿐이라 등급별 IF를 만들 수 없음). 품질 보류 규칙(A 지표별·B 슬라이딩 창·C 2~5분만, P4 보류 9 → 2, 팀 결정 필요, [분석툴_개선안](docs/분석관련문서/분석툴_개선안.md) 5절 4번). 다음 순서(PPG 심박 보조, 슬라이딩 품질 기준(팀 결정 필요), HRV 지표, 1분 요약 보강)는 [분석툴_개선안](docs/분석관련문서/분석툴_개선안.md).
     - 회복탄력성 수집은 사람마다 판정 가능한 휴식이 2~4개라 기본 학습 기간 12번으로는 개인 기준선이 생기지 않는다. 직업군 기준값은 판정에 쓰지 않는다(한 사람 빼기 오알림 7/11, [분석설계_결정사항](docs/분석관련문서/분석설계_결정사항.md) 8-4). 분석 쪽 문제 기록은 [Analysis/troubleshooting/](Analysis/troubleshooting/README.md).
 - **10단계 남은 시험**(다른 팀원): SpO2 성공률·배터리 비교와 9시간 배터리 시험(합격: 근무 시작 9시간 뒤 20% 이상, 점심 충전 포함). 1차(11-17, 점심 충전 없음)는 무선 디버깅을 끈 뒤 시간당 약 11.8%(완충 시 약 8.5시간), SpO2 2회 중 1회 성공. 2차 조건은 [step-plan.md](docs/step-plan.md) 10단계 "배터리·SpO2 시험 1차".
-- **HALO 워치 화면**(담당: 허재석): PR #102(시안 17화면, 워치 0.1.16) 2026-11-19 병합. 추가 시안 4화면(홈 '근무 전'·'확인 필요', 워치 연동, SOS 전송 실패)과 '내 몸의 신호'(워치 자기 값)는 PR #114(워치 0.1.17) 2026-11-19 병합. 디버그 빌드 홈의 '화면 미리보기' 목록은 PR #118. SOS 빠른 신고 1차(브랜치 `feat/sos-quick-trigger`, 워치 0.1.18): 폰·워치 1.5초 누르기, 워치 3번 탭, 작업자 워치 첫 쪽 SOS(워치 SOS는 아직 꺼 둠). 2차(워치 → 폰 SOS 요청·진행 상태, 폰·워치 알람 소리)는 팀 공지 뒤. 새 워치↔폰 경로가 필요한 화면(홈 '정상'·'확인 필요', 워치 SOS·전송 실패, '도움이 필요해요', 관리자 건수·목록)은 `HaloFeatures`로 꺼 둠(팀 공지 뒤 연결), 맥박 신호 약함은 13단계 판정 대기. 알림 작은 아이콘은 이슈 #108. 자세한 것은 [진행 기록](docs/progress-log.md).
+- **HALO 워치 화면**(담당: 허재석): PR #102(시안 17화면, 워치 0.1.16) 2026-11-19 병합. 추가 시안 4화면(홈 '근무 전'·'확인 필요', 워치 연동, SOS 전송 실패)과 '내 몸의 신호'(워치 자기 값)는 PR #114(워치 0.1.17) 2026-11-19 병합. 디버그 빌드 홈의 '화면 미리보기' 목록은 PR #118. SOS 빠른 신고 1차(PR #127, 워치 0.1.18): 폰·워치 1.5초 누르기, 워치 3번 탭, 작업자 워치 첫 쪽 SOS. 2차(브랜치 `feat/sos-watch-path`, 워치 0.1.19): 워치 → 폰 SOS 요청·폰 → 워치 진행 상태(`/psafety/sos/*`)로 워치 SOS를 켜고, 작업자·관리자 폰·워치 SOS 알람 소리. 새 워치↔폰 경로가 필요한 나머지 화면(홈 '정상'·'확인 필요', '도움이 필요해요', 관리자 건수·목록)은 `HaloFeatures`로 꺼 둠(팀 공지 뒤 연결), 맥박 신호 약함은 13단계 판정 대기. 알림 작은 아이콘은 이슈 #108. 자세한 것은 [진행 기록](docs/progress-log.md).
 
 ### 남은 일·결정 대기
 
@@ -112,7 +112,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - 공용 서버는 최신 `main`에서 `bootRunShared`로만 켠다. 공용 DB에 새 V 파일이 적용되면 모두 `main`을 받는다.
 - DB 시각은 UTC다(SQL `NOW()` 대신 `UTC_TIMESTAMP()`, [guide.md](docs/guide.md) "DB 시각은 UTC다").
-- 관리자 폰은 소리나 진동 모드로 둔다(무음이면 SOS도 진동하지 않음). 갤럭시 워치가 연결된 삼성 관리자 폰은 워치 설정의 '두 기기 함께 알림 받기'를 켠다.
+- SOS는 관리자·작업자 폰과 워치에서 알람 소리로 울려 무음·진동 모드에서도 들린다(SOS 2차, 2026-11-23). 방해 금지 모드를 쓰면 '알람 허용'을 켜 둔다(꺼 두면 앱이 넘을 수 없음). SOS가 아닌 알림은 무음이면 진동하지 않으므로 관리자 폰은 소리나 진동 모드로 둔다. 갤럭시 워치가 연결된 삼성 관리자 폰은 워치 설정의 '두 기기 함께 알림 받기'를 켠다.
 - SM-S926N은 앱 업데이트 방송을 건너뛰어, 업데이트 뒤 앱을 한 번 열어야 한다.
 - 폰 화면이 켜져 있으면 Android가 10초 취소 전체 화면 알림을 위쪽 알림으로 바꾼다(알림의 '오알림 취소' 버튼으로 취소).
 - 무선 디버깅이 다시 붙으면 `adb reverse`가 풀려 앱이 서버에 못 붙는다.
@@ -158,8 +158,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - 폰 앱과 워치 앱은 `applicationId`가 같고 같은 키로 서명해야 Wear OS Data Layer 메시지가 전달된다. 기존 팀이 Galaxy 워치 실기기에서 패키지명이 다르면 메시지가 전달되지 않는 것을 확인했다(폰 logcat에 "Failed to deliver message to AppKey").
 - 서명 키는 팀 공용 `safeshift.jks`(alias `safeshift`) 하나다. 저장소 옆 `signing/` 폴더에 `key.properties`와 함께 두고, 저장소에 올리지 않고 팀 내부 채널로 공유한다. 설정 방법과 지문 확인은 [docs/setup.md](docs/setup.md)에 있다.
-- 기존 폰 앱은 매니페스트에 등록한 `WearableListenerService`가 동작하지 않아 런타임 `MessageClient` 리스너를 쓴다. 예외로 관리자 워치 '확인'(`/psafety/alert/cancel`) 하나만 매니페스트 등록 `AlertReplyListenerService`로 받는다(2026-11-16, 관리자 폰에는 상시 서비스가 없음). 앱 프로세스를 죽인 뒤에도 5/5 받았다.
-- 워치는 10단계부터 측정 서비스 리스너와 별도로 매니페스트 등록 `PhoneMessageListenerService`가 알림(`/psafety/alert/show`·`dismiss`), 역할(`/psafety/role`), 측정 되살리기(`ping`·`set_interval`)를 받는다. 측정 서비스가 꺼진 관리자 워치도 알림을 받는다.
+- 기존 폰 앱은 매니페스트에 등록한 `WearableListenerService`가 동작하지 않아 런타임 `MessageClient` 리스너를 쓴다. 예외로 관리자 워치 '확인'(`/psafety/alert/cancel`)은 매니페스트 등록 `AlertReplyListenerService`로 받는다(2026-11-16, 관리자 폰에는 상시 서비스가 없음). 앱 프로세스를 죽인 뒤에도 5/5 받았다. SOS 2차(2026-11-23)부터 작업자 워치 SOS 요청(`/psafety/sos/request`)도 같은 서비스로 받는다(실행 중 리스너 `WatchLink`와 둘 다 받고 요청 번호로 한 번만 처리).
+- 워치는 10단계부터 측정 서비스 리스너와 별도로 매니페스트 등록 `PhoneMessageListenerService`가 알림(`/psafety/alert/show`·`dismiss`), 역할(`/psafety/role`), 측정 되살리기(`ping`·`set_interval`), SOS 진행 상태(`/psafety/sos/state`, SOS 2차)를 받는다. 측정 서비스가 꺼진 관리자 워치도 알림을 받는다.
 - 워치에서는 매니페스트 등록 `WearableListenerService`가 동작한다(2026-11-05, SM-R935N). 측정을 끈 상태에서 화면이 켜져 있을 때·꺼져 있을 때 각각 10/10회 받았고, 앱 프로세스가 없을 때도 메시지가 프로세스를 띄웠다(첫 왕복 1,065ms, 이후 중앙값 약 400ms).
 - 폰 블루투스를 꺼도 워치가 Wi-Fi에 있으면 `connectedNodes`에 남고 PING은 클라우드 경로로 넘어가 블루투스가 돌아온 뒤에야 답이 온다(2026-11-05). 그래서 연결 판정은 `isNearby`인 기기만 센다. 워치 Wi-Fi까지 꺼진 직후에는 목록에 남아도 전송이 `TARGET_NODE_NOT_CONNECTED`(4000)로 바로 실패한다.
 - 폰의 Flutter↔네이티브 워치 채널은 MethodChannel `com.safeshift.app/watch` 하나로 두고, 단계마다 메서드를 추가한다(2026-11-05 결정). 생체 신호 최신값은 EventChannel `com.safeshift.app/watch/vitals` 하나로 보낸다(2026-11-06). 로그인 세션은 MethodChannel `com.safeshift.app/auth`로 따로 둔다(2026-11-09). 토큰 저장과 로그인·갱신·로그아웃은 네이티브 `AuthCore`(`AuthCore.kt`) 한 곳만 하고, Dart `AuthService`와 네이티브 서비스는 이것을 부른다. refresh 토큰은 한 번 쓰면 무효가 되므로 토큰을 따로 저장하거나 갱신하는 코드를 새로 만들지 않는다([phone/README.md](phone/README.md) "로그인"). 기존 앱의 `com.lifecare.p_safety_solution/samsung/...` 채널 이름은 쓰지 않는다. 메시지 경로(`/psafety/...`)는 기존 것을 그대로 쓴다.

@@ -195,8 +195,9 @@ def recovery_fraction(peak: float, hr_later: float, base: float, min_rise: float
 def anchor_recovery(rows: pd.DataFrame, s: SetWindow, cfg) -> SetWindow:
     """회복 시작을 휴식 버튼에서 '걷기가 멈춘 시각'으로 옮긴다 (C안, 11-10 결정, 분석설계_결정사항 2절).
 
-    멈춘 시각 = 부하 블록 시작 ~ 휴식 버튼 + anchor_after_s 안에서 2초 가속도 SD 가 walk_std 를 넘은
-    마지막 칸의 마지막 가속도 샘플 시각. 걷기가 안 보이면 버튼 시각 그대로 쓴다.
+    멈춘 시각 = max(부하 블록 시작, 휴식 버튼 − anchor_before_s) ~ 휴식 버튼 + anchor_after_s 안에서 walk_stop 으로 찾은
+    걷기 끝(walk_still_s 동안 다시 걷지 않은 첫 걷기 구간의 마지막 가속도 샘플 시각). 그 창에 걷기가 없으면(버튼을
+    anchor_before_s 넘게 늦게 누름) 부하 블록 시작부터 한 번 더 찾는다. 그래도 걷기가 안 보이면 버튼 시각 그대로 쓴다.
     회복 5분·회복 1분·회복 RMSSD(2~5분)·회복 소요·출발 심박 창이 모두 이 시각 기준이 된다.
     회복 끝은 휴식 블록 끝을 넘지 않는다.
     """
@@ -208,12 +209,18 @@ def anchor_recovery(rows: pd.DataFrame, s: SetWindow, cfg) -> SetWindow:
     # 탐색 하한은 버튼 − anchor_before_s(휴식 요약 라벨 휴식 창 window_before_s 와 같은 2분)와 부하 시작 중 늦은 쪽.
     # 부하 시작부터 찾으면 긴 작업 중 1분 넘게 가만히 선 손 작업이 walk_still_s 를 채워 회복 시작이 작업 블록 안에
     # 잡힌다 (11-21 과부하 날 P2·P3 _2·_3: 작업 시작 18초 뒤, 회복 IBI 1~3%)
-    lo = s.load_win[0]
+    # 그 창에 걷기가 없으면(버튼을 anchor_before_s 넘게 늦게 누름) 부하 시작부터 다시 찾는다. 안 그러면 늦은 버튼 시각이
+    # 회복 시작이 되어 HRR60·회복 비율이 작게 나온다(11-10 늦은 버튼 보정이 깨짐, PR #134 리뷰 1번)
+    load0 = s.load_win[0]
+    lo = load0
     before = W.get("anchor_before_s")
     if before is not None:
         lo = max(lo, button - pd.Timedelta(seconds=before))
     hi = min(button + pd.Timedelta(seconds=W["anchor_after_s"]), s.rest.end)
-    stop = walk_stop(rows, lo, hi, W["walk_std"], W.get("walk_min_bins", 2), W.get("walk_still_s"))
+    find = lambda a: walk_stop(rows, a, hi, W["walk_std"], W.get("walk_min_bins", 2), W.get("walk_still_s"))
+    stop = find(lo)
+    if stop is None and lo > load0:
+        stop = find(load0)
     if stop is None:
         # 버튼 기준 그대로: find_sets 가 버튼 기준으로 낸 "회복 N초 (권장…)" 경고도 그대로 둔다 (리뷰 1)
         return replace(s, warnings=list(s.warnings) + ["가속도로 걷기 멈춘 시각을 못 찾음 → 휴식 버튼 기준"])

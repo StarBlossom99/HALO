@@ -276,6 +276,26 @@ def test_still_hand_work_inside_load_is_not_recovery_start(synth, tmp_path):
     assert (REST0 - s.recovery_win[0]).total_seconds() == pytest.approx(130, abs=2)
 
 
+def test_button_pressed_more_than_window_late_still_finds_stop(synth, tmp_path):
+    # PR #134 리뷰 1번: 걷기가 REST0 에 멈췄는데 버튼을 150초 늦게 누름 → 버튼 − 120초 창에는 걷기가 없음.
+    # 부하 시작부터 한 번 더 찾아 멈춘 시각(REST0)을 쓴다 (버튼 기준이면 150초 늦게 잡힘)
+    s, m = _metrics(_late_button_rows(synth, late_s=150), load_config(write_config(tmp_path)))
+    assert abs((s.recovery_win[0] - REST0).total_seconds()) < 1
+    assert m["rest_anchor_offset_s"] == pytest.approx(-150, abs=1)
+
+
+def test_set_and_rest_summary_search_windows_match():
+    # PR #134 리뷰: 세트 분석(anchor_before_s·anchor_after_s)과 휴식 요약 라벨 휴식(window_before_s·label_search_after_s)의
+    # 회복 시작 탐색 범위가 갈리면 같은 휴식의 회복 시작이 달라진다 (11-21 문제의 반대). 기본값과 config.yaml 둘 다 본다
+    import yaml
+    from anomaly.recovery import RecoverySettings
+    from resilience.config import DEFAULTS
+    st = RecoverySettings()
+    for win in (DEFAULTS["windows"], yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8"))["windows"]):
+        assert win["anchor_before_s"] == st.window_before_s
+        assert win["anchor_after_s"] == st.label_search_after_s
+
+
 def test_button_mode_keeps_old_recovery_start(synth, tmp_path):
     cfg = load_config(write_config(tmp_path, "windows:\n  rest_anchor: button\n"))
     s, m = _metrics(_late_button_rows(synth), cfg)
