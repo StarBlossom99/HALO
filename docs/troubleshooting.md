@@ -19,7 +19,7 @@ SAFE SHIFT를 개발하면서 겪은 문제와 해결 방법을 단계별로 모
 
 ## 요약
 
-0~3단계, DB 단순화, 4단계 1·2차, 공용 DB 보호, 5단계(진행 중), 열 이름 변경(V3), 6단계, 7단계 준비, 7단계, 8단계, 9단계, 10단계(진행 중), 11단계, 14단계(진행 중), 시안 v8 화면 적용에서 문제 158건을 기록했고, 모두 해결하거나 우회했다. 원인을 끝까지 확인하지 못한 항목은 표에 그렇게 적었다.
+0~3단계, DB 단순화, 4단계 1·2차, 공용 DB 보호, 5단계(진행 중), 열 이름 변경(V3), 6단계, 7단계 준비, 7단계, 8단계, 9단계, 10단계(진행 중), 11단계, 14단계(진행 중), 시안 v8 화면 적용에서 문제 162건을 기록했고, 모두 해결하거나 우회했다. 원인을 끝까지 확인하지 못한 항목은 표에 그렇게 적었다.
 
 | 단계 | 건수 | 가장 영향이 컸던 문제 |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ SAFE SHIFT를 개발하면서 겪은 문제와 해결 방법을 단계별로 모
 | 9단계: SOS | 10 | SOS 위치가 0.1초 뒤에 오면 서버의 푸시 발송 기록이 위치를 빈 값으로 덮어써 SOS 5건에 위치가 없음 |
 | 10단계: 워치 앱 수정(진행 중) | 22 | 화면이 꺼진 워치에서 죽은 측정 서비스를 OS가 다시 띄우지 못하고, 전체 화면 알림도 화면을 켜지 못함 |
 | 11단계: 10초 취소 흐름 | 6 | 관리자에게 보낸 생체 이상 경고가 닫히는 길이 없어 다음 근무까지 남고 새 후보도 막힘(PR #83 리뷰) |
-| 14단계: 운영 안정성(진행 중) | 7 | 삼성 폰 하나(SM-S926N)가 앱 업데이트 방송을 건너뛰어 앱을 열 때까지 수신이 멈춤 |
+| 14단계: 운영 안정성(진행 중) | 11 | 삼성 폰 하나(SM-S926N)가 앱 업데이트 방송을 건너뛰어 앱을 열 때까지 수신이 멈춤 |
 | 시안 v8 화면 적용(2026-11-17) | 6 | 테마의 버튼 기본 크기를 가로 전체로 두자 버튼을 한 줄에 나란히 둔 상태 엔진 디버그 화면이 통째로 빔 |
 
 다음 규칙을 지키면 같은 문제를 피할 수 있다.
@@ -364,6 +364,10 @@ DELETE FROM flyway_schema_history WHERE success = 0;
 | 실기기에 암호화 빌드를 깔았는데 DB가 평문 그대로이고 APK에 `libsqlcipher.so`가 없음 | 공용 서버를 켜느라 저장소 폴더가 `main`으로 바뀌어 있었고, 브랜치를 확인하지 않고 그 폴더에서 빌드함. 공용 서버 폴더는 깨끗한 `main`이어야 해서 브랜치를 바꿀 수도 없음 | `git worktree add ../safe_shift-db step/14-db-encryption`로 옆 폴더에서 빌드(`../signing`을 쓰므로 저장소와 같은 상위 폴더에 둠). 데이터에는 영향 없었음 | 공용 서버를 켠 PC에서는 다른 브랜치를 worktree로 빌드하고, 설치 전에 `git branch --show-current`와 APK 내용(`unzip -l`)을 본다 |
 | Wi-Fi로 공용 서버에 붙는 폰에 기본 빌드를 깔면 서버에 못 붙음 | 그 폰 앱은 `--dart-define=API_BASE_URL=http://<PC 주소>:8081`로 빌드돼 있었고, 기본 빌드는 `localhost:8081`(`adb reverse` 필요) | 같은 `API_BASE_URL`로 다시 빌드해 설치. 폰의 주소는 `shared_prefs/auth_session.xml`의 `base_url`로 확인 | 폰에 덮어 설치하기 전에 그 폰이 어느 주소로 붙는지 먼저 본다 |
 | `./gradlew :app:connectedDebugAndroidTest`가 `Skipping device … Unknown API Level`로 테스트를 못 돌리고, `adb shell am instrument`로 돌리면 `Process crashed`(에뮬레이터) | Gradle(ddmlib)이 에뮬레이터 속성을 못 읽음(원인 확인하지 못함). 크래시는 시작 ANR(`failed to complete startup`): 200MB 디버그 앱과 테스트 APK의 클래스 검증에 20초 넘게 걸림 | 테스트 APK만 빌드(`assembleDebugAndroidTest`)해 `adb install -r -t`로 깔고, `adb shell cmd package compile -m speed -f com.safeshift.app`(와 `.test`)로 미리 컴파일한 뒤 `adb shell am instrument -w -e class com.safeshift.app.PhoneDbInstrumentedTest com.safeshift.app.test/androidx.test.runner.AndroidJUnitRunner`. 실기기에서는 컴파일 없이 됨 | 실기기 앱을 다시 깔면 서버 주소가 바뀔 수 있으므로 테스트 APK만 깔고, 끝나면 앱이 멈춘 채 남으니 앱을 다시 연다 |
+| SQLCipher로 바꾸자 `d.rawQuery("PRAGMA table_info(...)", null)`가 어느 함수를 부르는지 모호해짐(`AnalysisStore`) | SQLCipher `SQLiteDatabase`에는 Android에 없는 `rawQuery(String, Object...)`가 더 있어, `null` 하나만 넘기면 `String[]`판과 가변 인자판 둘 다 맞음 | `null as Array<String>?`로 타입을 적음 | 폰 DB 코드를 새로 쓸 때 인자 없는 `rawQuery`는 `null as Array<String>?`나 빈 배열을 넘긴다. `android.database.sqlite.SQLiteDatabase`를 import하지 않는다(암호화되지 않은 연결이 됨) |
+| 옮기기 시험용 DB를 PC에서 만들 때, WAL에만 행을 남기려 했는데 결과 파일에는 본 파일에 다 들어가 있었음 | 확인하려고 PC의 `sqlite3`(Python)로 복사본을 열었다 닫자, SQLite가 닫으면서 WAL을 본 파일에 합치고 WAL을 비움 | WAL에만 있는 행은 기기 안 계측 테스트(`rowsOnlyInWalAreMigrated`)에서 연결을 연 채 파일을 복사해 만듦 | 시험용 DB 파일은 만든 뒤 PC에서 다시 열지 않는다. 열어야 하면 사본을 하나 더 떠서 연다 |
+| 에뮬레이터에서 덮어 설치 10초 뒤 확인하니 `PhoneDb` 로그도 없고 파일도 평문이라 실패로 봤는데, 그 뒤 `encrypted in 1654 ms` 로그가 나옴 | 판단 착오. 에뮬레이터는 앱이 뜨고 DB를 처음 열기까지 10초 넘게 걸림. DB는 앱 시작 때가 아니라 각 Store를 처음 쓸 때 열림 | 정해진 시간 대신 `PhoneDb` 로그가 나올 때까지 기다린 뒤 파일을 봄 | 옮기기 확인은 `logcat`의 `PhoneDb ... encrypted in` 줄을 기준으로 한다. `collect_label.db`처럼 화면을 열어야 쓰는 DB는 그때까지 평문으로 남는 것이 정상이다 |
+| 실기기 화면 꺼짐 2분 시험에서 `vitals.db`와 `-wal` 크기 합이 4.89MB → 2.02MB로 줄어 데이터가 지워진 줄 앎 | 판단 착오. 체크포인트 뒤 WAL 파일이 Android 기본 한도(약 512KB)로 잘린 것. 본 파일은 0.97MB → 1.61MB로 커졌고 DB를 새로 만든 로그도 없었음 | 본 파일 크기와 `PhoneDb` 로그(새로 만듦 여부), 머리글로 다시 확인 | 저장이 이어지는지는 WAL을 더한 합이 아니라 본 파일 크기 변화나 받은 청크 수로 본다 |
 | 미확인 재알림 첫 시험에서 관리자 에뮬레이터가 시험 알림 하나가 아니라 생체 이상 알림 8건의 '재알림 1회'를 3초 안에 받음(85분 전 알림 104 포함) | 재알림 조건이 "OPEN이고 마지막 발송에서 3분 지남"뿐이라, 로컬 DB에 남아 있던 오래된 미확인 시험 알림이 서버를 켜자마자 한꺼번에 대상이 됨. 공용 DB에는 미확인 알림이 수십 건이라 배포 순간 관리자 폰이 쏟아지게 울렸을 것 | 첫 발송 15분 안의 알림만 다시 보냄(`AlertRepushService.MAX_AGE`, 3분×3번은 약 9분). 폰 끊김도 같은 이유로 하트비트가 12시간 넘게 없는 행은 알리지 않음 | 스케줄러로 지난 기록을 훑는 기능은 처음 켜는 순간 쌓여 있던 행이 모두 대상이 되는지 먼저 본다 |
 | 폰 끊김 시험으로 작업자 폰의 `adb reverse`를 지웠는데 하트비트가 3분 넘게 계속 서버에 옴 | `adb reverse --remove`는 새 연결만 막고, 이미 열려 있던 연결(HTTP keep-alive)은 끊지 않음(PC 쪽 연결 하나가 남아 있었음) | 로컬 서버를 다시 켜 열린 연결을 끊음. 그 뒤 하트비트가 멈추고 3분 14초 뒤 `PHONE_OFFLINE`이 열림 | 끊김 시험은 연결을 지운 뒤 `netstat`으로 남은 연결이 없는지 본다(또는 폰 Wi-Fi APK로 Wi-Fi를 끔) |
 
