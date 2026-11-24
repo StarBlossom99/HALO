@@ -3,6 +3,7 @@ package com.safeshift.server.auth;
 import com.safeshift.server.auth.AuthDtos.ChangePasswordRequest;
 import com.safeshift.server.auth.AuthDtos.LoginRequest;
 import com.safeshift.server.auth.AuthDtos.RefreshRequest;
+import com.safeshift.server.auth.AuthDtos.SessionLogoutRequest;
 import com.safeshift.server.auth.AuthDtos.TokenResponse;
 import com.safeshift.server.common.ApiResponse;
 import jakarta.validation.Valid;
@@ -48,6 +49,14 @@ public class AuthController {
     @PostMapping("/logout")
     public ApiResponse<Void> logout(@AuthenticationPrincipal Jwt jwt) {
         authService.logout(Long.parseLong(jwt.getSubject()));
+        return ApiResponse.ok(null);
+    }
+
+    /** 보낸 refresh 토큰의 세션 하나만 로그아웃한다. 웹 대시보드가 쓴다(폰 로그인·FCM 토큰은 남김). */
+    @PostMapping("/logout/session")
+    public ApiResponse<Void> logoutSession(@AuthenticationPrincipal Jwt jwt,
+            @Valid @RequestBody SessionLogoutRequest request) {
+        authService.logoutSession(Long.parseLong(jwt.getSubject()), request.refreshToken());
         return ApiResponse.ok(null);
     }
 }

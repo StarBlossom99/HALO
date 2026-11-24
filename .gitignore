@@ -66,3 +66,9 @@ bin/
 *.class
 *.log
 logs/
+
+# 관리자 웹 대시보드(web/, 2026-11-23): 의존성과 빌드 결과는 올리지 않는다.
+# 빌드 결과는 server가 내보내도록 server/src/main/resources/static/에 생긴다(web/README.md).
+node_modules/
+web/dist/
+server/src/main/resources/static/

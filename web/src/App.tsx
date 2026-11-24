@@ -1,0 +1,284 @@
+// 관리자 웹 대시보드의 뼈대: 로그인 확인, 위쪽 탭, 상세 창, 새 알림 감시.
+// - 탭은 주소의 #(예: #alerts)로 기억해 새로고침해도 같은 탭이 열린다. 서버는 index.html 하나만 내보내면 된다.
+// - 현황·작업자 탭이 같이 쓰는 구역 필터는 여기서 들고, 처음 값은 관리자의 담당 구역이다(폰과 같음).
+// - 웹에는 푸시가 없어 '확인 필요' 알림을 15초마다 확인하고, 새로 생기면 위쪽 띠·소리·탭 제목으로 알린다.
+//   알림을 놓치지 않는 책임은 여전히 관리자 폰(FCM)에 있다.
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertDetail } from './AlertDetail';
+import { api, currentSession, logout, query, restoreSession, setSessionEndedHandler, type Session } from './api';
+import { Login } from './Login';
+import { AlertsTab } from './tabs/AlertsTab';
+import { DashboardTab } from './tabs/DashboardTab';
+import { RecordsTab } from './tabs/RecordsTab';
+import { SettingsTab } from './tabs/SettingsTab';
+import { WorkersTab } from './tabs/WorkersTab';
+import type { Alert, AlertPage, Me, Zone } from './types';
+import { reasonLabel } from './types';
+import { WorkerDetail } from './WorkerDetail';
+import { usePolling } from './util';
+
+/** 탭 이름(주소 # 값)과 화면 제목. */
+const TABS = [
+  { key: 'dashboard', label: '현장 현황' },
+  { key: 'workers', label: '작업자' },
+  { key: 'alerts', label: '위험 알림' },
+  { key: 'records', label: '근무 기록' },
+  { key: 'settings', label: '설정' },
+] as const;
+type TabKey = (typeof TABS)[number]['key'];
+
+/** 새 알림 확인 주기. */
+const ALERT_WATCH_MS = 15_000;
+
+/** 주소의 #에서 탭을 읽는다. 모르는 값이면 현황. */
+function tabFromHash(): TabKey {
+  const key = window.location.hash.replace('#', '');
+  return (TABS.find((t) => t.key === key)?.key ?? 'dashboard') as TabKey;
+}
+
+// 알림음용 AudioContext 하나를 만들어 다시 쓴다. 알림마다 새로 만들면, 사용자 동작 전(새로고침으로 로그인을 되살린
+// 경우 등)에는 멈춘(suspended) 채 만들어져 소리가 나지 않고 닫히지도 않아 쌓인다(PR #142 리뷰).
+let audio: AudioContext | null = null;
+
+/** 공용 AudioContext. 소리를 낼 수 없는 환경이면 null. */
+function audioContext(): AudioContext | null {
+  if (!audio) {
+    try {
+      audio = new AudioContext();
+    } catch {
+      return null;
+    }
+  }
+  return audio;
+}
+
+/** 짧은 알림음. 브라우저가 소리를 막고 있으면 내지 않는다(위쪽 '소리 켜기' 안내가 보인다). */
+function beep(urgent: boolean): void {
+  const context = audio;
+  if (!context || context.state !== 'running') return;
+  try {
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.frequency.value = urgent ? 880 : 660;
+    gain.gain.value = 0.15;
+    oscillator.connect(gain).connect(context.destination);
+    oscillator.start();
+    oscillator.stop(context.currentTime + (urgent ? 0.6 : 0.25));
+    oscillator.onended = () => {
+      oscillator.disconnect();
+      gain.disconnect();
+    };
+  } catch {
+    // 소리를 낼 수 없는 환경: 띠와 제목으로만 알린다.
+  }
+}
+
+/**
+ * 알림음 상태. 브라우저는 사용자가 페이지를 한 번 누르기 전에는 소리를 막아 두므로, 페이지를 누르거나 키를 누르면
+ * 다시 켠다. 'off'면 화면에 '소리 켜기' 안내를 보이고, 'none'(소리를 낼 수 없는 환경)이면 띠와 제목으로만 알린다.
+ */
+function useAlertSound(): 'on' | 'off' | 'none' {
+  const [state, setState] = useState<'on' | 'off' | 'none'>(() => (audioContext() ? 'off' : 'none'));
+  useEffect(() => {
+    const context = audioContext();
+    if (!context) return;
+    const update = () => setState(context.state === 'running' ? 'on' : 'off');
+    const unlock = () => {
+      if (context.state !== 'running') context.resume().catch(() => undefined);
+    };
+    context.addEventListener('statechange', update);
+    for (const type of ['pointerdown', 'keydown', 'touchend']) window.addEventListener(type, unlock);
+    // 로그인 버튼을 누른 직후라면 바로 켜진다.
+    unlock();
+    update();
+    return () => {
+      context.removeEventListener('statechange', update);
+      for (const type of ['pointerdown', 'keydown', 'touchend']) window.removeEventListener(type, unlock);
+    };
+  }, []);
+  return state;
+}
+
+export function App() {
+  // undefined: 로그인 되살리는 중, null: 로그인 필요.
+  const [session, setSession] = useState<Session | null | undefined>(undefined);
+
+  // 페이지를 열면 sessionStorage의 refresh 토큰으로 로그인을 되살린다.
+  useEffect(() => {
+    restoreSession().then(setSession);
+    // 토큰 갱신이 실패하면(다른 곳에서 비밀번호 변경 등) 로그인 화면으로 돌린다.
+    setSessionEndedHandler(() => setSession(null));
+    return () => setSessionEndedHandler(null);
+  }, []);
+
+  if (session === undefined) return <div className="login-page muted">불러오는 중…</div>;
+  if (session === null) return <Login onLoggedIn={setSession} />;
+  return (
+    <Shell
+      session={session}
+      onLogout={async () => {
+        await logout();
+        setSession(null);
+      }}
+    />
+  );
+}
+
+/** 로그인한 뒤의 화면. */
+function Shell({ session, onLogout }: { session: Session; onLogout: () => void }) {
+  const [tab, setTab] = useState<TabKey>(tabFromHash);
+  const [me, setMe] = useState<Me | null>(null);
+  const [zones, setZones] = useState<Zone[]>([]);
+  // 현황·작업자 탭 구역 필터. undefined면 아직 담당 구역으로 정하지 않음.
+  const [zoneId, setZoneId] = useState<number | null | undefined>(undefined);
+  // 열려 있는 상세 창.
+  const [openAlertId, setOpenAlertId] = useState<number | null>(null);
+  const [openWorkerId, setOpenWorkerId] = useState<number | null>(null);
+  // 알림을 처리하면 올려서 목록들이 바로 다시 불러오게 한다.
+  const [refreshKey, setRefreshKey] = useState(0);
+  const bumpRefresh = useCallback(() => setRefreshKey((k) => k + 1), []);
+  // 새로 생긴 '확인 필요' 알림(위쪽 띠).
+  const [fresh, setFresh] = useState<Alert[]>([]);
+  const sound = useAlertSound();
+
+  // 주소 #과 탭을 맞춘다(뒤로 가기 포함).
+  useEffect(() => {
+    const onHash = () => setTab(tabFromHash());
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+  const goTab = (key: TabKey) => {
+    window.location.hash = key;
+    setTab(key);
+  };
+
+  /** 내 정보(담당 구역)를 불러온다. 처음 한 번은 구역 필터를 담당 구역으로 맞춘다. */
+  const loadMe = useCallback(() => {
+    api<Me>('GET', '/api/me')
+      .then((value) => {
+        setMe(value);
+        setZoneId((current) => (current === undefined ? value.managedZoneId : current));
+      })
+      .catch(() => setZoneId((current) => (current === undefined ? null : current)));
+  }, []);
+
+  /** 구역 목록(꺼진 구역 포함, 관리자용). */
+  const loadZones = useCallback(() => {
+    api<Zone[]>('GET', '/api/manager/zones')
+      .then(setZones)
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    loadMe();
+    loadZones();
+  }, [loadMe, loadZones]);
+
+  // '확인 필요' 알림 감시. 처음 받은 목록은 이미 있던 것으로 보고, 그 뒤 새 번호만 알린다.
+  const seen = useRef<Set<number> | null>(null);
+  const { data: openAlerts } = usePolling(
+    () => api<AlertPage>('GET', `/api/manager/alerts${query({ status: 'OPEN', size: 50 })}`),
+    ALERT_WATCH_MS,
+    [],
+    refreshKey,
+  );
+  useEffect(() => {
+    if (!openAlerts) return;
+    const ids = new Set(openAlerts.items.map((a) => a.alertId));
+    if (seen.current) {
+      const added = openAlerts.items.filter((a) => !seen.current!.has(a.alertId));
+      if (added.length > 0) {
+        setFresh((prev) => [...added, ...prev].slice(0, 5));
+        beep(added.some((a) => a.urgent));
+        bumpRefresh();
+      }
+    }
+    // 이미 처리된 알림은 띠에서 뺀다.
+    setFresh((prev) => prev.filter((a) => ids.has(a.alertId)));
+    seen.current = new Set([...(seen.current ?? []), ...ids]);
+  }, [openAlerts, bumpRefresh]);
+
+  // 탭 제목에 확인 필요 건수를 보인다(다른 창을 보고 있어도 알 수 있게).
+  const openCount = openAlerts?.items.length ?? 0;
+  useEffect(() => {
+    document.title = openCount > 0 ? `(${openCount}) SAFE SHIFT 관리자` : 'SAFE SHIFT 관리자';
+  }, [openCount]);
+
+  // 구역 필터가 정해지기 전에는 화면을 그리지 않는다(구역 없는 값으로 한 번 더 부르지 않게).
+  const zoneReady = zoneId !== undefined;
+  const zoneValue = zoneId ?? null;
+  const name = me?.name ?? currentSession()?.name ?? session.name;
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">SAFE SHIFT</div>
+        <nav className="tabs">
+          {TABS.map((t) => (
+            <button key={t.key} className={`tab-button ${tab === t.key ? 'active' : ''}`} onClick={() => goTab(t.key)}>
+              {t.label}
+              {t.key === 'alerts' && openCount > 0 && <span className="count">{openCount}</span>}
+            </button>
+          ))}
+        </nav>
+        <div className="user">
+          {sound === 'off' && (
+            // 누르는 것 자체가 사용자 동작이라 useAlertSound의 pointerdown이 소리를 켠다.
+            <button className="button sound-off" title="브라우저가 알림음을 막고 있어요. 누르면 새 알림 때 소리가 납니다">
+              🔇 소리 켜기
+            </button>
+          )}
+          <span className="muted">{name}</span>
+          <button className="button" onClick={onLogout}>
+            로그아웃
+          </button>
+        </div>
+      </header>
+
+      {fresh.length > 0 && (
+        <div className={`fresh-bar ${fresh.some((a) => a.urgent) ? 'fresh-urgent' : ''}`}>
+          {fresh.map((alert) => (
+            <button key={alert.alertId} className="fresh-item" onClick={() => setOpenAlertId(alert.alertId)}>
+              새 알림 · {alert.workerName} · {reasonLabel(alert.reasonCode)}
+            </button>
+          ))}
+          <button className="icon-button" onClick={() => setFresh([])} aria-label="띠 닫기">
+            ✕
+          </button>
+        </div>
+      )}
+
+      <main className="content">
+        {!zoneReady ? (
+          <p className="muted">불러오는 중…</p>
+        ) : tab === 'dashboard' ? (
+          <DashboardTab
+            zones={zones}
+            zoneId={zoneValue}
+            onZoneChange={setZoneId}
+            onOpenAlert={setOpenAlertId}
+            onOpenWorker={setOpenWorkerId}
+            onGoAlerts={() => goTab('alerts')}
+            refreshKey={refreshKey}
+          />
+        ) : tab === 'workers' ? (
+          <WorkersTab zones={zones} zoneId={zoneValue} onZoneChange={setZoneId} onOpenWorker={setOpenWorkerId} refreshKey={refreshKey} />
+        ) : tab === 'alerts' ? (
+          <AlertsTab onOpenAlert={setOpenAlertId} refreshKey={refreshKey} />
+        ) : tab === 'records' ? (
+          <RecordsTab zones={zones} refreshKey={refreshKey} />
+        ) : (
+          <SettingsTab me={me} zones={zones} onMeChanged={loadMe} onZonesChanged={loadZones} />
+        )}
+      </main>
+
+      {openWorkerId !== null && (
+        <WorkerDetail userId={openWorkerId} onClose={() => setOpenWorkerId(null)} onOpenAlert={setOpenAlertId} />
+      )}
+      {openAlertId !== null && (
+        <AlertDetail alertId={openAlertId} onClose={() => setOpenAlertId(null)} onChanged={bumpRefresh} />
+      )}
+    </div>
+  );
+}

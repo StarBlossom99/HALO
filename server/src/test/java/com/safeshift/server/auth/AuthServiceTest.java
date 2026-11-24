@@ -65,6 +65,65 @@ class AuthServiceTest {
         assertThat(saved.getValue().getTokenHash()).hasSize(64).isNotEqualTo(response.refreshToken());
     }
 
+    // 웹 로그아웃은 그 세션의 토큰 계열만 지우고, 폰 세션(다른 계열)과 FCM 토큰은 건드리지 않는다.
+    @Test
+    void sessionLogoutDeletesOnlyThatFamilyAndKeepsFcm() {
+        TokenResponse response = authService.login("tester", "right");
+        ArgumentCaptor<RefreshToken> saved = ArgumentCaptor.forClass(RefreshToken.class);
+        verify(tokens).save(saved.capture());
+        given(tokens.findByTokenHash(saved.getValue().getTokenHash())).willReturn(Optional.of(saved.getValue()));
+
+        authService.logoutSession(7L, response.refreshToken());
+
+        verify(tokens).deleteFamily(7L, saved.getValue().getFamilyId());
+        verify(tokens, never()).delete(any());
+        verify(tokens, never()).deleteAllOfUser(any());
+        verify(users, never()).findById(7L);
+    }
+
+    // 로그인할 때마다 새 계열을 만들어, 폰과 웹(같은 관리자)의 세션이 서로 다른 계열이 된다.
+    @Test
+    void eachLoginStartsANewFamily() {
+        authService.login("tester", "right");
+        authService.login("tester", "right");
+
+        ArgumentCaptor<RefreshToken> saved = ArgumentCaptor.forClass(RefreshToken.class);
+        verify(tokens, times(2)).save(saved.capture());
+        assertThat(saved.getAllValues().get(0).getFamilyId()).isNotBlank()
+                .isNotEqualTo(saved.getAllValues().get(1).getFamilyId());
+    }
+
+    // 리뷰 재현: A로 갱신해 B를 받은 뒤(A는 30분 유예) B로 로그아웃하면 A도 같은 계열이라 함께 지워진다.
+    @Test
+    void refreshedTokenKeepsTheFamilySoLogoutEndsTheGraceToken() {
+        RefreshToken tokenA = new RefreshToken(7L, "hash-a", Instant.now().plus(Duration.ofDays(14)), "family-a");
+        given(tokens.findByTokenHash(anyString())).willReturn(Optional.of(tokenA));
+
+        TokenResponse withB = authService.refresh("a");
+
+        ArgumentCaptor<RefreshToken> saved = ArgumentCaptor.forClass(RefreshToken.class);
+        verify(tokens).save(saved.capture());
+        RefreshToken tokenB = saved.getValue();
+        assertThat(tokenB.getFamilyId()).isEqualTo("family-a");
+
+        given(tokens.findByTokenHash(tokenB.getTokenHash())).willReturn(Optional.of(tokenB));
+        authService.logoutSession(7L, withB.refreshToken());
+        verify(tokens).deleteFamily(7L, "family-a");
+    }
+
+    // 다른 계정의 refresh 토큰이나 없는 토큰으로는 아무것도 지우지 않는다.
+    @Test
+    void sessionLogoutIgnoresOtherUsersAndUnknownTokens() {
+        RefreshToken others = new RefreshToken(8L, "h", Instant.now().plusSeconds(60), "family");
+        given(tokens.findByTokenHash(anyString())).willReturn(Optional.of(others));
+        authService.logoutSession(7L, "someone-elses");
+
+        given(tokens.findByTokenHash(anyString())).willReturn(Optional.empty());
+        authService.logoutSession(7L, "unknown");
+
+        verify(tokens, never()).deleteFamily(any(), any());
+    }
+
     @Test
     void wrongPasswordAndUnknownIdFailTheSameWay() {
         assertUnauthorized(() -> authService.login("tester", "wrong"));
@@ -75,7 +134,7 @@ class AuthServiceTest {
     @Test
     void refreshIssuesNewTokenAndEndsTheOldOneAfterTheGrace() {
         given(tokens.findByTokenHash(anyString()))
-                .willReturn(Optional.of(new RefreshToken(7L, "hash", Instant.now().plus(Duration.ofDays(14)))));
+                .willReturn(Optional.of(new RefreshToken(7L, "hash", Instant.now().plus(Duration.ofDays(14)), "family")));
         Instant before = Instant.now();
 
         TokenResponse response = authService.refresh("old");
@@ -93,7 +152,7 @@ class AuthServiceTest {
     @Test
     void sameTokenWithinTheGraceStillWorks() {
         given(tokens.findByTokenHash(anyString()))
-                .willReturn(Optional.of(new RefreshToken(7L, "hash", Instant.now().plus(Duration.ofMinutes(20)))));
+                .willReturn(Optional.of(new RefreshToken(7L, "hash", Instant.now().plus(Duration.ofMinutes(20)), "family")));
 
         TokenResponse first = authService.refresh("old");
         TokenResponse second = authService.refresh("old");
@@ -112,7 +171,7 @@ class AuthServiceTest {
     @Test
     void expiredRefreshTokenIsRejected() {
         given(tokens.findByTokenHash(anyString()))
-                .willReturn(Optional.of(new RefreshToken(7L, "hash", Instant.now().minusSeconds(1))));
+                .willReturn(Optional.of(new RefreshToken(7L, "hash", Instant.now().minusSeconds(1), "family")));
 
         assertUnauthorized(() -> authService.refresh("old"));
         verify(tokens, never()).save(any());

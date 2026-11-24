@@ -1,5 +1,6 @@
 package com.safeshift.server.auth;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -152,6 +153,36 @@ class SecurityRulesTest {
                 .andExpect(jsonPath("$.data.loginId").value("tester"))
                 .andExpect(jsonPath("$.data.name").value("시험"))
                 .andExpect(jsonPath("$.data.role").value("MANAGER"));
+    }
+
+    // 웹 대시보드 화면 파일은 토큰 없이 열린다. 웹을 빌드했으면(static/에 파일이 있으면) 200, 아니면 404이므로
+    // 상태 코드를 정하지 않고 401이 아닌지만 본다(PR #142 리뷰: 빌드한 PC에서 isNotFound가 깨졌음).
+    @Test
+    void webDashboardFilesArePublic() throws Exception {
+        for (String path : new String[] {"/", "/index.html", "/assets/index.js", "/favicon.svg"}) {
+            mockMvc.perform(get(path))
+                    .andExpect(result -> assertThat(result.getResponse().getStatus()).as(path).isNotEqualTo(401));
+        }
+    }
+
+    // 화면 파일 말고 다른 경로는 여전히 토큰이 필요하다.
+    @Test
+    void otherNonApiPathsStillNeedLogin() throws Exception {
+        mockMvc.perform(get("/secret.html")).andExpect(status().isUnauthorized());
+    }
+
+    // 세션 로그아웃은 로그인이 필요하고 refresh 토큰을 body로 받는다.
+    @Test
+    void sessionLogoutNeedsLoginAndToken() throws Exception {
+        String body = "{\"refreshToken\":\"r\"}";
+        mockMvc.perform(post("/api/auth/logout/session").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/auth/logout/session").header("Authorization", bearer(Role.MANAGER))
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/auth/logout/session").header("Authorization", bearer(Role.MANAGER))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk());
     }
 
     @Test

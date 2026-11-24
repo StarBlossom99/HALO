@@ -27,14 +27,19 @@ public class RefreshToken {
     @Column(name = "expires_at", nullable = false)
     private Instant expiresAt;
 
+    // 로그인 한 번에서 회전으로 이어진 토큰들이 같이 갖는 값(V12). 세션 로그아웃은 이 계열을 모두 지운다.
+    @Column(name = "family_id", nullable = false, columnDefinition = "CHAR(36)")
+    private String familyId;
+
     /** JPA 전용 기본 생성자. */
     protected RefreshToken() {
     }
 
-    public RefreshToken(Long userId, String tokenHash, Instant expiresAt) {
+    public RefreshToken(Long userId, String tokenHash, Instant expiresAt, String familyId) {
         this.userId = userId;
         this.tokenHash = tokenHash;
         this.expiresAt = expiresAt;
+        this.familyId = familyId;
     }
 
     public Long getUserId() {
@@ -47,5 +52,9 @@ public class RefreshToken {
 
     public Instant getExpiresAt() {
         return expiresAt;
+    }
+
+    public String getFamilyId() {
+        return familyId;
     }
 }
