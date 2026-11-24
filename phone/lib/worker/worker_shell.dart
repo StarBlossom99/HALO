@@ -66,7 +66,9 @@ class _WorkerShellState extends State<WorkerShell> {
   /// 앱을 켤 때 네이티브 값을 잠깐 옛 값으로 읽어도 화면이 깜빡이지 않게 하기 위해서다. 서버에 닿지 못하면 다음 갱신 때 다시 본다.
   Future<void> _onWorkState() async {
     final state = WorkController.instance.state;
-    if (_checkingConsent || !state.loggedIn || state.consent || !AccountSetup.instance.consentAgreed) return;
+    // 작업자가 스스로 동의를 철회하는 중이면(14단계) 동의 화면으로 보내지 않는다.
+    if (_checkingConsent || AccountSetup.instance.withdrawing) return;
+    if (!state.loggedIn || state.consent || !AccountSetup.instance.consentAgreed) return;
     _checkingConsent = true;
     try {
       await AccountSetup.instance.refresh();

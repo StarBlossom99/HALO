@@ -588,6 +588,10 @@ class WatchLink {
   /// 진행 중인 SOS를 작업자 취소로 닫는다(9단계). 관리자에게 '작업자가 취소함'이 간다.
   Future<String?> cancelSos() => _channel.invokeMethod<String>('sosAction', {'open': false});
 
+  /// 수집 동의를 철회한다(14단계). 네이티브가 서버에 철회를 보내고, 받으면 이 폰의 생체 데이터를 지운다.
+  /// 되면 null, 안 되면 작업자에게 보일 문구를 돌려준다(근무 중, 통신 실패 등). 서버 호출과 지우기를 기다리므로 몇 초 걸릴 수 있다.
+  Future<String?> withdrawConsent() => _channel.invokeMethod<String>('withdrawConsent');
+
   /// 위치를 보내지 못한 마지막 SOS의 위치를 다시 찾아 보낸다(9단계). 되면 null, 안 되면 이유를 돌려준다.
   Future<String?> retrySosLocation() => _channel.invokeMethod<String>('retrySosLocation');
 

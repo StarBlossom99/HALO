@@ -131,6 +131,28 @@ object VitalsStore {
         }
     }
 
+    /**
+     * 동의 철회(14단계): 원시 측정값(`raw_samples`)과 CSV 첫 줄용 정보(`meta_log`)를 모두 지우고 파일을 정리(VACUUM)한다.
+     * 이 파일에는 계정 번호가 없으므로 폰에 있는 측정값 전부다(1인 1폰).
+     *
+     * 받은 청크 번호(`received_chunks`)는 남긴다. 생체값이 아닌 번호뿐이고, 남겨 두어야 서버 응답(ACK)을 잃어 워치가 다시 보낸
+     * 철회 전 청크를 다시 동의한 뒤에 저장하지 않는다. 2일 보관 기간대로 지워진다. 동의가 이미 거짓이라 새로 쓰는 값은 없다.
+     */
+    fun wipe(context: Context) {
+        val database = database(context)
+        database.beginTransaction()
+        try {
+            database.delete(TABLE, null, null)
+            database.delete(META_TABLE, null, null)
+            database.setTransactionSuccessful()
+        } finally {
+            database.endTransaction()
+        }
+        // 지운 내용이 DB 파일에 남지 않게 정리한다.
+        DbCompact.afterWipe(database, TAG)
+        Log.i(TAG, "wiped raw samples (consent withdrawn)")
+    }
+
     /** [ChunkIntake]가 쓰는 청크 저장소. */
     fun chunkStore(context: Context): ChunkStore = object : ChunkStore {
         override fun has(key: String): Boolean = try {

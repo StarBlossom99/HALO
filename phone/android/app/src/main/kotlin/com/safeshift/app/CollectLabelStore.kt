@@ -29,6 +29,18 @@ object CollectLabelStore {
 
     private var db: SQLiteDatabase? = null
 
+    /**
+     * 동의 철회(14단계): 수집 기록 라벨을 모두 지우고 파일을 정리(VACUUM)한다. 계정 번호가 없으므로 폰에 있는 라벨 전부다(1인 1폰).
+     * 측정 블록·자세·메모·착용 손목은 측정값과 함께 개인 기록이 되므로 측정값과 같이 지운다.
+     */
+    @Synchronized
+    fun wipe(context: Context) {
+        val database = database(context)
+        database.delete(TABLE, null, null)
+        // 지운 내용이 DB 파일에 남지 않게 정리한다.
+        DbCompact.afterWipe(database, "CollectLabelStore")
+    }
+
     /** DB 연결을 연다. 처음 열 때 테이블을 만든다. */
     @Synchronized
     private fun database(context: Context): SQLiteDatabase {

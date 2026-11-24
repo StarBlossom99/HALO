@@ -308,6 +308,9 @@ class MainActivity : FlutterActivity() {
                             StatusEngine.sosAction(applicationContext, open) { runOnUiThread { result.success(it) } }
                         }
                     }
+                    // 동의 철회(14단계): 서버에 철회를 보내고 이 폰의 생체 데이터를 지운다. 되면 null, 안 되면 작업자에게 보일 문구.
+                    // 서버 호출과 지우기를 기다리므로 바로 답하지 않는다.
+                    "withdrawConsent" -> StatusEngine.withdrawConsent(applicationContext) { runOnUiThread { result.success(it) } }
                     // 위치를 보내지 못한 마지막 SOS의 위치를 다시 찾는다(9단계, 권한을 나중에 허용한 경우).
                     "retrySosLocation" -> StatusEngine.retrySosLocation(applicationContext) { runOnUiThread { result.success(it) } }
                     // SOS 위치 권한(9단계). SOS 화면을 열 때 미리 요청한다. 정밀·대략 중 하나라도 있으면 true다.

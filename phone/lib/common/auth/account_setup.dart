@@ -107,6 +107,14 @@ class AccountSetup {
   Future<void> markConsentAgreed() =>
       _save(mustChangePassword: _mustChangePassword, consentAgreed: true, watchNodeId: _watchNodeId);
 
+  /// 동의 철회 중인지(14단계). 네이티브가 동의를 거짓으로 바꾼 뒤 데이터를 지우는 동안, 작업자 화면이 이를 '동의가 풀림'으로 보고
+  /// 동의 화면으로 보내지 않게 한다(`WorkerShell._onWorkState`). 철회가 끝나면 [markConsentWithdrawn]이나 실패 처리에서 내린다.
+  bool withdrawing = false;
+
+  /// 수집 동의를 철회했다(14단계). 복사본을 거짓으로 둔다. 다시 동의하기 전에는 근무를 시작할 수 없다.
+  Future<void> markConsentWithdrawn() =>
+      _save(mustChangePassword: _mustChangePassword, consentAgreed: false, watchNodeId: _watchNodeId);
+
   /// 워치를 등록했다.
   Future<void> markWatchRegistered(String nodeId) =>
       _save(mustChangePassword: _mustChangePassword, consentAgreed: _consentAgreed, watchNodeId: nodeId);

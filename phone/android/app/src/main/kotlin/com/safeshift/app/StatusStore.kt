@@ -527,6 +527,33 @@ object StatusStore {
         database(context).execSQL("UPDATE outbox SET next_attempt_at = 0")
     }
 
+    /**
+     * 동의 철회(14단계): [userId] 계정의 생체 관련 기록(`local_alerts`, `work_events`, `daily_surveys`, `pvt_results`)을 지운다.
+     * 열린 사유(`active_reasons`)·마지막 SOS(`sos_state`)·보낼 보고(`outbox`)는 생체값이 아니고, 지우면 서버 상태와 어긋나므로 남긴다.
+     *
+     * 근무 기록을 지운 뒤 [at] 시각의 근무 종료(WORK_END) 하나를 서버로 보내지 않고 남긴다. 근무 기록이 비면 근무 단계가
+     * '근무 전'이 되어 워치가 다시 센서를 켜기 때문이다(근무 전은 수집, 근무 종료 뒤만 센서 없는 일정, [WorkPhase.collecting]).
+     * 다시 동의한 뒤 근무를 시작하면 평소처럼 근무 종료 → 근무 시작이 된다. 지운 행이 파일에 남지 않게 정리(VACUUM)한다.
+     */
+    fun wipeWorkerData(context: Context, userId: Long, at: Long) {
+        val database = database(context)
+        val args = arrayOf(userId.toString())
+        database.beginTransaction()
+        try {
+            listOf("local_alerts", "work_events", "daily_surveys", "pvt_results").forEach { database.delete(it, "user_id = ?", args) }
+            database.insert("work_events", null, ContentValues().apply {
+                put("user_id", userId)
+                put("type", WorkEventType.WORK_END.name)
+                put("at_millis", at)
+            })
+            database.setTransactionSuccessful()
+        } finally {
+            database.endTransaction()
+        }
+        // 지운 내용이 DB 파일에 남지 않게 정리한다.
+        DbCompact.afterWipe(database, "StatusStore")
+    }
+
     /** [userId] 계정의 outbox에 남은 행 수. */
     fun outboxCount(context: Context, userId: Long): Int =
         database(context).rawQuery("SELECT COUNT(*) FROM outbox WHERE user_id = ?", arrayOf(userId.toString())).use { cursor ->

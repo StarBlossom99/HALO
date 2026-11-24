@@ -191,6 +191,19 @@ object AnalysisStore {
         return out
     }
 
+    /**
+     * 동의 철회(14단계): [userId] 계정의 분석 기록(근무일·휴식 판정·1분 요약·상시 감시·측정 불량·개인 기준선)을 모두 지우고 파일을
+     * 정리(VACUUM)한다. 메모리의 분석기는 [AnalysisRunner.forget]이 함께 버린다(파일만 지우면 메모리의 학습 이력이 다음 확정 때
+     * 다시 저장됨). 분석기 스레드에서 부른다.
+     */
+    fun wipe(context: Context, userId: Long) {
+        val d = database(context)
+        val args = arrayOf(userId.toString())
+        d.tx { listOf(WORKDAYS, EVENTS, MINUTES, MONITOR, POOR, BASELINES).forEach { delete(it, "user_id = ?", args) } }
+        // 지운 내용이 DB 파일에 남지 않게 정리한다.
+        DbCompact.afterWipe(d, "AnalysisStore")
+    }
+
     private fun <T> SQLiteDatabase.tx(block: SQLiteDatabase.() -> T): T {
         beginTransaction()
         try {

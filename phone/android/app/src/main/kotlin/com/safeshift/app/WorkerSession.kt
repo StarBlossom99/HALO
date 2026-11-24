@@ -38,14 +38,24 @@ object WorkerSession {
     }
 
     /** [nodeId] 워치가 보낸 데이터를 받아도 되는지. 워치 메시지마다 부르므로 메인 스레드에서 부르지 않는다. */
-    fun accepts(context: Context, nodeId: String): Boolean {
+    fun accepts(context: Context, nodeId: String): Boolean =
+        accepts(AuthSession.get(context).current(), stored(context), nodeId)
+
+    /**
+     * [nodeId]가 지금 로그인한 작업자의 등록 워치인지. 동의 여부는 보지 않는다. 철회한 뒤 다시 연결된 워치에 센서 없는 일정을 보낼 때만
+     * 쓰고([WatchVitals]), 데이터를 받는 판단에는 쓰지 않는다([accepts]).
+     */
+    fun ownWatch(context: Context, nodeId: String): Boolean =
+        ownWatch(AuthSession.get(context).current(), stored(context), nodeId)
+
+    /** 저장된 값을 읽는다. */
+    private fun stored(context: Context): Stored {
         val prefs = prefs(context)
-        val stored = Stored(
+        return Stored(
             userId = if (prefs.contains(KEY_USER_ID)) prefs.getLong(KEY_USER_ID, 0) else null,
             consent = prefs.getBoolean(KEY_CONSENT, false),
             nodeId = prefs.getString(KEY_NODE_ID, null),
         )
-        return accepts(AuthSession.get(context).current(), stored, nodeId)
     }
 
     /** [userId] 계정이 수집에 동의했는지. 근무 시작 버튼을 막는 데 쓴다(6단계, 서버도 다시 검사한다). */
@@ -93,10 +103,13 @@ object WorkerSession {
      * 다시 보낸다.
      */
     fun accepts(session: Session?, stored: Stored, nodeId: String): Boolean =
+        ownWatch(session, stored, nodeId) && stored.consent
+
+    /** [accepts]에서 동의만 뺀 규칙. 로그인한 작업자의 등록 워치인지만 본다. */
+    fun ownWatch(session: Session?, stored: Stored, nodeId: String): Boolean =
         session != null &&
             session.role == WatchService.WORKER_ROLE &&
             stored.userId == session.userId &&
-            stored.consent &&
             stored.nodeId == nodeId
 
     private fun prefs(context: Context) =

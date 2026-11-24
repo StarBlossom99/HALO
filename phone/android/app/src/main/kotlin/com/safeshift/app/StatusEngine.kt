@@ -121,6 +121,8 @@ object StatusEngine {
             guarded("start") { StatusStore.retryOutboxNow(appContext) }
             // 앱이 죽은 사이 대기 중이던 생체 이상 알림(11단계)을 이어서 처리한다.
             guarded("recover alerts") { recoverAlerts() }
+            // 14단계: 앱이 죽어 마치지 못한 동의 철회를 다시 한다.
+            guarded("resume withdraw") { resumeWithdraw() }
             guarded("network callback") { listenNetwork() }
             tick.run()
         }
@@ -542,6 +544,124 @@ object StatusEngine {
             ConsentNotice.cancel(appContext)
         } else if (!ConsentNotice.show(appContext)) {
             VitalsLog.write(appContext, "consent notice not shown: notification permission missing")
+        }
+    }
+
+    /**
+     * 동의 철회(14단계, step-plan 14단계 "동의 철회"). 되면 null, 안 되면 작업자에게 보일 문구를 [callback]으로 준다.
+     * [callback]은 이 객체의 스레드나 전송 스레드에서 불린다.
+     *
+     * 1. 근무 중이거나 SOS가 열려 있으면 하지 않는다(서버도 근무 중이면 409로 막는다).
+     * 2. 진행 중 표시를 남기고([ConsentWithdraw.markPending]), 미뤄 둔 보고(근무 종료 등)를 먼저 보낸 뒤 서버에 철회를 보낸다.
+     *    보고가 남아 있으면 서버가 아직 근무 중으로 알 수 있어 하지 않는다.
+     * 3. 서버가 받으면 [finishWithdraw]가 폰 동의를 거짓으로 두고 생체 데이터를 지운다.
+     */
+    fun withdrawConsent(context: Context, callback: (String?) -> Unit) {
+        appContext = context.applicationContext
+        handler.post {
+            try {
+                startWithdraw(callback)
+            } catch (e: Exception) {
+                Log.w(TAG, "withdraw failed", e)
+                callback("철회하지 못했어요: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /** [withdrawConsent]의 1·2. 이 객체의 스레드에서 부른다. */
+    private fun startWithdraw(callback: (String?) -> Unit) {
+        val userId = currentUserId() ?: return callback(ConsentWithdraw.TEXT_NOT_WORKER)
+        loadPhase(userId)
+        if (phase.onDuty) return callback(ConsentWithdraw.TEXT_ON_DUTY)
+        if (StatusStore.reasons(appContext, userId).any { it.reason == Reasons.SOS }) return callback(ConsentWithdraw.TEXT_SOS_OPEN)
+        ConsentWithdraw.markPending(appContext, userId)
+        VitalsLog.write(appContext, "consent withdraw requested")
+        // 미뤄 둔 보고를 지금 보내게 한다. 전송 스레드가 하나라 아래 철회 요청은 그 보고들을 보낸 뒤에 실행된다.
+        StatusStore.retryOutboxNow(appContext)
+        flushOutbox()
+        network.execute {
+            try {
+                if (StatusStore.outboxCount(appContext, userId) > 0) {
+                    ConsentWithdraw.clearPending(appContext)
+                    VitalsLog.write(appContext, "consent withdraw stopped: outbox not empty")
+                    callback(ConsentWithdraw.TEXT_OUTBOX)
+                    return@execute
+                }
+                val reply = guardedCall { sender.call(userId, "POST", ConsentWithdraw.PATH, null) }
+                val problem = ConsentWithdraw.failureText(reply)
+                if (problem != null) {
+                    // 서버가 받지 않았으면 폰 데이터는 그대로 두고 그만둔다(작업자가 다시 누른다).
+                    ConsentWithdraw.clearPending(appContext)
+                    VitalsLog.write(appContext, "consent withdraw failed: ${reply.result} ${reply.status}")
+                    callback(problem)
+                    return@execute
+                }
+                handler.post { finishWithdraw(userId, callback) }
+            } catch (e: Exception) {
+                Log.w(TAG, "withdraw send failed", e)
+                ConsentWithdraw.clearPending(appContext)
+                callback(ConsentWithdraw.TEXT_UNREACHABLE)
+            }
+        }
+    }
+
+    /**
+     * 서버가 철회를 받았다. 폰 동의를 거짓으로 두고(워치 데이터 저장·ACK가 바로 멈춤) 생체 데이터를 지운다. 이 객체의 스레드에서 부른다.
+     *
+     * - `status.db`: `local_alerts`·`work_events`·`daily_surveys`·`pvt_results`를 지우고 근무 종료 하나를 남긴다. 근무 단계가
+     *   근무 종료가 되어 워치에 센서 없는 일정을 보낸다(근무 전으로 돌아가면 센서가 다시 켜짐, [StatusStore.wipeWorkerData]).
+     * - `vitals.db`의 원시 측정값, 수집 기록 라벨, 화면의 최신 값.
+     * - `analysis.db`와 메모리의 분석기([AnalysisRunner.forget], 분석기 스레드에서).
+     * - 마지막으로 폰 동작 기록 파일. 분석기가 지우는 동안 쓴 줄까지 지우려고 맨 뒤에 한다.
+     *
+     * 지우다 실패하면 진행 중 표시를 남겨 상태 엔진이 다시 켜질 때 다시 한다.
+     */
+    private fun finishWithdraw(userId: Long, callback: (String?) -> Unit) {
+        try {
+            val now = System.currentTimeMillis()
+            // 지우기 전에 남긴다. 워치가 들고 있던 철회 전 청크를 다시 동의한 뒤에 보내도 저장하지 않는다.
+            ConsentWithdraw.markWithdrawn(appContext, now)
+            WorkerSession.updateConsent(appContext, userId, false)
+            // 서버 동의가 풀렸다는 '다시 동의' 알림은 작업자가 스스로 철회했으므로 띄우지 않는다.
+            ConsentNotice.cancel(appContext)
+            StatusStore.wipeWorkerData(appContext, userId, now)
+            // 근무 기록을 다시 읽는다. 근무 단계가 근무 종료가 되고, 수집 여부가 바뀌었으면 워치에 일정을 다시 보낸다.
+            loadedUserId = null
+            loadPhase(userId)
+            VitalsStore.wipe(appContext)
+            CollectLabelStore.wipe(appContext)
+            WatchVitals.clear()
+        } catch (e: Exception) {
+            Log.w(TAG, "withdraw wipe failed", e)
+            VitalsLog.write(appContext, "consent withdrawn, wipe failed: ${e.javaClass.simpleName}")
+            callback("서버 철회는 됐지만 이 폰의 기록을 다 지우지 못했어요. 앱을 다시 열면 다시 지워요.")
+            return
+        }
+        AnalysisRunner.forget(appContext, userId) { error ->
+            handler.post {
+                VitalsLog.clear(appContext)
+                if (error != null) {
+                    VitalsLog.write(appContext, "consent withdrawn, analysis wipe failed: ${error.javaClass.simpleName}")
+                    callback("서버 철회는 됐지만 이 폰의 기록을 다 지우지 못했어요. 앱을 다시 열면 다시 지워요.")
+                } else {
+                    ConsentWithdraw.clearPending(appContext)
+                    VitalsLog.write(appContext, "consent withdrawn: phone data wiped")
+                    callback(null)
+                }
+            }
+        }
+    }
+
+    /**
+     * 앱이 죽어 마치지 못한 철회가 있으면 다시 한다([ConsentWithdraw]). 지금 로그인한 계정의 것일 때만 하고, 다른 계정이면 그 계정이
+     * 다시 로그인할 때까지 둔다. 근무 중이면 서버가 거절하고 표시를 지운다(철회 뒤 근무는 시작할 수 없으므로 드문 경우).
+     */
+    private fun resumeWithdraw() {
+        val pending = ConsentWithdraw.pendingUser(appContext) ?: return
+        if (currentUserId() != pending) return
+        VitalsLog.write(appContext, "resuming unfinished consent withdraw")
+        startWithdraw { problem ->
+            VitalsLog.write(appContext, "resumed consent withdraw: ${problem ?: "done"}")
         }
     }
 
