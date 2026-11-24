@@ -4,8 +4,8 @@
 // - access 토큰은 메모리에만 둔다. refresh 토큰은 sessionStorage에 두어 새로고침해도 로그인이 남고,
 //   탭을 닫으면 지워진다(localStorage보다 노출 시간이 짧다). 14일짜리 토큰을 브라우저에 오래 두지 않기 위해서다.
 // - 401이면 refresh 토큰으로 한 번 갱신하고 다시 부른다. 갱신은 동시에 한 번만 한다(서버가 refresh 토큰을 회전시키므로).
-//   서버가 갱신을 거절했을 때만 세션을 끝낸다. 갱신하는 순간 통신이 끊긴 것이면 세션을 두고 통신 오류만 알린다
-//   (다음 15초 새로고침에서 다시 시도하므로 관리자 모니터링이 끊기지 않는다, PR #142 리뷰).
+//   서버가 갱신을 거절했을 때(401·403)만 세션을 끝낸다. 갱신하는 순간 통신이 끊겼거나 서버가 5xx로 답했으면 세션을 두고
+//   오류만 알린다(다음 15초 새로고침에서 다시 시도하므로 관리자 모니터링이 끊기지 않는다, PR #142 리뷰).
 // - 로그아웃은 POST /api/auth/logout/session(이 세션만)을 쓴다. /api/auth/logout은 같은 관리자의 폰 FCM 토큰까지 지운다.
 
 import type { TokenResponse } from './types';
@@ -36,9 +36,9 @@ let session: Session | null = null;
 
 /**
  * 토큰 갱신 결과. 'rejected'는 서버가 거절했거나(만료·로그아웃·비밀번호 변경) refresh 토큰이 없는 경우로 세션이 끝난다.
- * 'network'는 서버에 닿지 못한 경우로, refresh 토큰을 남겨 다음에 다시 시도한다.
+ * 'unavailable'은 서버에 닿지 못했거나 서버 오류(5xx 등)로 답한 경우로, refresh 토큰을 남겨 다음에 다시 시도한다.
  */
-type RefreshResult = 'ok' | 'rejected' | 'network';
+type RefreshResult = 'ok' | 'rejected' | 'unavailable';
 
 // 진행 중인 토큰 갱신. 여러 요청이 동시에 401을 받아도 갱신은 한 번만 한다.
 let refreshing: Promise<RefreshResult> | null = null;
@@ -127,10 +127,14 @@ async function refreshTokens(): Promise<RefreshResult> {
         applyTokens(await send<TokenResponse>('POST', '/api/auth/refresh', { refreshToken }, {}));
         return 'ok';
       } catch (error) {
-        // 통신 실패(status 0)면 토큰을 남겨 다음에 다시 시도한다. 서버가 거절(401)했거나 관리자가 아니면 세션을 끝낸다.
-        if (error instanceof ApiError && error.status === 0) return 'network';
-        clearSession();
-        return 'rejected';
+        // 서버가 실제로 거절한 경우(401: 만료·로그아웃·비밀번호 변경, 403: 관리자가 아닌 계정 — applyTokens가 던짐)만
+        // 세션을 끝낸다. 그 밖(0: 통신 실패, 5xx: 서버 재시작 직후·DB 끊김·개발 서버 프록시 오류 등)은 토큰을 남겨
+        // 다음 새로고침에서 다시 시도한다(PR #142 2차 리뷰).
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          clearSession();
+          return 'rejected';
+        }
+        return 'unavailable';
       }
     })().finally(() => {
       refreshing = null;
@@ -140,12 +144,12 @@ async function refreshTokens(): Promise<RefreshResult> {
 }
 
 /**
- * 갱신 결과가 'ok'가 아니면 오류를 던진다. 서버가 거절했으면 세션을 끝내고 화면에 알리고, 통신 실패면 세션은 그대로
- * 두고 status 0 오류만 던진다(화면은 옛 값과 오류 안내를 보이고 다음 새로고침에서 다시 시도한다).
+ * 갱신 결과가 'ok'가 아니면 오류를 던진다. 서버가 거절했으면 세션을 끝내고 화면에 알리고, 통신 실패·서버 오류면
+ * 세션은 그대로 두고 status 0 오류만 던진다(화면은 옛 값과 오류 안내를 보이고 다음 새로고침에서 다시 시도한다).
  */
 function requireRefreshed(result: RefreshResult): void {
   if (result === 'ok') return;
-  if (result === 'network') throw new ApiError(0, '서버에 연결할 수 없습니다');
+  if (result === 'unavailable') throw new ApiError(0, '서버에 연결할 수 없습니다. 잠시 뒤 다시 시도합니다');
   endSession();
   throw new ApiError(401, '다시 로그인해 주세요');
 }
