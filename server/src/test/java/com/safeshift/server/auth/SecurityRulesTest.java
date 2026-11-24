@@ -154,6 +154,33 @@ class SecurityRulesTest {
                 .andExpect(jsonPath("$.data.role").value("MANAGER"));
     }
 
+    // 웹 대시보드 화면 파일은 토큰 없이 열린다. 테스트에는 빌드 결과가 없어 404가 정상이고, 401이 아니면 통과한 것이다.
+    @Test
+    void webDashboardFilesArePublic() throws Exception {
+        mockMvc.perform(get("/index.html")).andExpect(status().isNotFound());
+        mockMvc.perform(get("/assets/index.js")).andExpect(status().isNotFound());
+    }
+
+    // 화면 파일 말고 다른 경로는 여전히 토큰이 필요하다.
+    @Test
+    void otherNonApiPathsStillNeedLogin() throws Exception {
+        mockMvc.perform(get("/secret.html")).andExpect(status().isUnauthorized());
+    }
+
+    // 세션 로그아웃은 로그인이 필요하고 refresh 토큰을 body로 받는다.
+    @Test
+    void sessionLogoutNeedsLoginAndToken() throws Exception {
+        String body = "{\"refreshToken\":\"r\"}";
+        mockMvc.perform(post("/api/auth/logout/session").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/auth/logout/session").header("Authorization", bearer(Role.MANAGER))
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/auth/logout/session").header("Authorization", bearer(Role.MANAGER))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk());
+    }
+
     @Test
     void missingLoginFieldIsBadRequest() throws Exception {
         mockMvc.perform(post("/api/auth/login")

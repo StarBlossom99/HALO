@@ -35,6 +35,9 @@ public class SecurityConfig {
                 .authorizeHttpRequests(requests -> requests
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/api/health", "/api/auth/login", "/api/auth/refresh").permitAll()
+                        // 관리자 웹 대시보드 정적 파일(web/ 빌드 결과, 2026-11-23). 화면 파일만 열고,
+                        // 데이터는 아래 /api/manager/** 규칙대로 MANAGER 토큰이 있어야 받는다.
+                        .requestMatchers("/", "/index.html", "/assets/**", "/favicon.svg").permitAll()
                         .requestMatchers("/api/worker/**").hasRole("WORKER")
                         .requestMatchers("/api/manager/**").hasRole("MANAGER")
                         .anyRequest().authenticated())

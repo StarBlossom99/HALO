@@ -107,6 +107,18 @@ public class AuthService {
         userRepository.findById(userId).ifPresent(user -> user.updateFcmToken(null));
     }
 
+    /**
+     * [rawToken] 세션 하나만 로그아웃한다(웹 대시보드, 2026-11-23). {@link #logout}은 계정의 모든 refresh 토큰과
+     * FCM 토큰을 지워, 웹에서 쓰면 같은 관리자의 폰이 알림 푸시를 못 받고 30분 뒤 로그아웃된다. 그래서 웹은 이것을 쓴다.
+     * 다른 계정의 토큰이거나 이미 없는 토큰이면 아무것도 하지 않는다(두 번 눌러도 오류가 아니다).
+     */
+    @Transactional
+    public void logoutSession(long userId, String rawToken) {
+        refreshTokenRepository.findByTokenHash(sha256(rawToken))
+                .filter(token -> token.getUserId() == userId)
+                .ifPresent(refreshTokenRepository::delete);
+    }
+
     /** 새 access·refresh 토큰을 만들고 refresh 토큰의 해시만 저장한다. */
     private TokenResponse issueTokens(User user) {
         Instant now = Instant.now();

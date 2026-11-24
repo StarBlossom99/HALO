@@ -17,6 +17,13 @@ final class AuthDtos {
     record RefreshRequest(@NotBlank String refreshToken) {
     }
 
+    /**
+     * POST /api/auth/logout/session 요청. 이 refresh 토큰 하나만 끝낸다(웹 대시보드 로그아웃, 2026-11-23).
+     * 같은 관리자의 폰 로그인과 FCM 토큰은 그대로 둔다.
+     */
+    record SessionLogoutRequest(@NotBlank String refreshToken) {
+    }
+
     /** POST /api/auth/password 요청. 새 비밀번호 규칙은 {@link PasswordPolicy}가 검사한다. */
     record ChangePasswordRequest(@NotBlank String currentPassword, @NotBlank String newPassword) {
     }

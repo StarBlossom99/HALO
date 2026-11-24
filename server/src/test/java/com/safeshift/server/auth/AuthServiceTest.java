@@ -65,6 +65,34 @@ class AuthServiceTest {
         assertThat(saved.getValue().getTokenHash()).hasSize(64).isNotEqualTo(response.refreshToken());
     }
 
+    // 웹 로그아웃은 그 세션 토큰 하나만 지우고, 폰 세션(다른 토큰)과 FCM 토큰은 건드리지 않는다.
+    @Test
+    void sessionLogoutDeletesOnlyThatTokenAndKeepsFcm() {
+        TokenResponse response = authService.login("tester", "right");
+        ArgumentCaptor<RefreshToken> saved = ArgumentCaptor.forClass(RefreshToken.class);
+        verify(tokens).save(saved.capture());
+        given(tokens.findByTokenHash(saved.getValue().getTokenHash())).willReturn(Optional.of(saved.getValue()));
+
+        authService.logoutSession(7L, response.refreshToken());
+
+        verify(tokens).delete(saved.getValue());
+        verify(tokens, never()).deleteAllOfUser(any());
+        verify(users, never()).findById(7L);
+    }
+
+    // 다른 계정의 refresh 토큰이나 없는 토큰으로는 아무것도 지우지 않는다.
+    @Test
+    void sessionLogoutIgnoresOtherUsersAndUnknownTokens() {
+        RefreshToken others = new RefreshToken(8L, "h", Instant.now().plusSeconds(60));
+        given(tokens.findByTokenHash(anyString())).willReturn(Optional.of(others));
+        authService.logoutSession(7L, "someone-elses");
+
+        given(tokens.findByTokenHash(anyString())).willReturn(Optional.empty());
+        authService.logoutSession(7L, "unknown");
+
+        verify(tokens, never()).delete(any());
+    }
+
     @Test
     void wrongPasswordAndUnknownIdFailTheSameWay() {
         assertUnauthorized(() -> authService.login("tester", "wrong"));
