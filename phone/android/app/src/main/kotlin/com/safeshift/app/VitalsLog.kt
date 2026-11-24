@@ -33,4 +33,16 @@ object VitalsLog {
             Log.w(TAG, "write failed", e)
         }
     }
+
+    /**
+     * 동의 철회(14단계): 기록 파일 둘을 지운다. 생체 값은 없지만 휴식 판정 결과·상시 감시 사건·알림 시각·착용 여부가 남기 때문이다.
+     * 지운 뒤 [write]가 새 파일을 만든다.
+     */
+    @Synchronized
+    fun clear(context: Context) {
+        listOf(FILE_NAME, OLD_FILE_NAME).forEach { name ->
+            val file = File(context.filesDir, name)
+            if (file.exists() && !file.delete()) Log.w(TAG, "could not delete $name")
+        }
+    }
 }

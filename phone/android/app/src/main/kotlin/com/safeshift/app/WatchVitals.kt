@@ -242,6 +242,7 @@ object WatchVitals {
             // 동의하지 않았거나 등록되지 않은 워치면 저장도 ACK도 하지 않는다. 워치가 보관했다가 다시 보낸다.
             if (!WorkerSession.accepts(appContext, nodeId)) {
                 Log.d(TAG, "ignoring $path from $nodeId: no consent or not the registered watch")
+                if (path == PATH_WATCH_INFO) stopUnconsentedWatch(nodeId)
                 return@post
             }
             try {
@@ -425,10 +426,15 @@ object WatchVitals {
     /**
      * [collected]를 [rows]에 모으거나, [rows]가 없으면(청크가 아닌 메시지) 바로 저장한다.
      * 근무 종료 뒤(OFF_WORK)에 잰 생체 신호는 저장하지 않는다([DutyWindows], 2026-11-18). 근무 전(BEFORE_WORK) 수집은
-     * 그대로 저장한다. 청크는 그래도 ACK되어 워치가 지운다.
+     * 그대로 저장한다. 동의를 철회하기 전에 잰 값도 저장하지 않는다([ConsentWithdraw.keepAfter], 14단계).
+     * 청크는 그래도 ACK되어 워치가 지운다.
      */
     private fun save(rows: MutableList<VitalsStore.Row>?, collected: List<VitalsStore.Row>) {
-        val (kept, dropped) = DutyWindows.keep(collected, currentDutyWindows())
+        val agreed = ConsentWithdraw.keepAfter(collected, ConsentWithdraw.withdrawnAt(appContext, System.currentTimeMillis()))
+        if (agreed.size < collected.size) {
+            counts["withdrawn_dropped"] = (counts["withdrawn_dropped"] ?: 0) + (collected.size - agreed.size)
+        }
+        val (kept, dropped) = DutyWindows.keep(agreed, currentDutyWindows())
         if (dropped > 0) counts["off_duty_dropped"] = (counts["off_duty_dropped"] ?: 0) + dropped
         if (rows != null) rows += kept else if (kept.isNotEmpty()) VitalsStore.insert(appContext, kept)
     }
@@ -533,6 +539,16 @@ object WatchVitals {
         // 10단계: 근무 중에 옛 운영 일정을 보낸 뒤에야 워치가 하루 시간표를 안다는 것을 알았으면(앱이 막 켜진 직후 근무 시작)
         // 하루 시간표로 다시 보낸다. 그러지 않으면 그 근무 내내 휴식 창 측정이 빠진다.
         if (scheduleSent && !(watchDayPlan && !knewDayPlan && StatusEngine.phase.collecting)) return
+        sendSchedule()
+    }
+
+    /**
+     * 동의가 없는데 내 워치가 측정 서비스를 돌리고 있으면 센서 없는 일정을 한 번 보낸다(14단계). 워치가 끊긴 채 근무를 끝내고 철회하면
+     * 센서 없는 일정을 못 받는데, 동의가 없으면 `watch_info`를 처리하지 않아 다시 연결돼도 보내지 못했다(2026-11-24 실기기에서 철회
+     * 뒤에도 워치가 잰 것을 확인). 내용은 저장하지 않고 일정만 보낸다.
+     */
+    private fun stopUnconsentedWatch(nodeId: String) {
+        if (scheduleSent || StatusEngine.phase.collecting || !WorkerSession.ownWatch(appContext, nodeId)) return
         sendSchedule()
     }
 

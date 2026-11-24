@@ -19,6 +19,15 @@ class WorkerSessionTest {
     }
 
     @Test
+    fun ownWatchIgnoresConsentOnly() {
+        // 철회한 뒤 센서 없는 일정을 보낼 때는 동의만 보지 않는다. 남의 워치·다른 계정·로그아웃이면 보내지 않는다.
+        assertTrue(WorkerSession.ownWatch(worker, agreed.copy(consent = false), "watch-a"))
+        assertFalse(WorkerSession.ownWatch(worker, agreed.copy(consent = false), "watch-b"))
+        assertFalse(WorkerSession.ownWatch(worker, agreed.copy(userId = null), "watch-a"))
+        assertFalse(WorkerSession.ownWatch(null, agreed, "watch-a"))
+    }
+
+    @Test
     fun otherWatchIsRejected() {
         assertFalse(WorkerSession.accepts(worker, agreed, "watch-b"))
     }

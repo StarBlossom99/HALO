@@ -90,6 +90,14 @@ public class User {
         this.consentAgreedAt = at;
     }
 
+    /**
+     * 수집 동의를 철회한다(14단계). 철회 시각은 남기지 않고(2026-11-05 결정), 마지막 동의 시각(`consent_agreed_at`)은 그대로
+     * 둔다. 다시 동의하면 [agreeConsent]가 시각을 새로 남긴다.
+     */
+    public void withdrawConsent() {
+        this.consentAgreed = false;
+    }
+
     /** 계정의 워치를 [nodeId]로 등록한다. 이전 워치는 덮어쓴다. */
     public void registerWatch(String nodeId) {
         this.watchNodeId = nodeId;

@@ -1,15 +1,19 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../common/api/api_client.dart';
+import '../common/auth/account_setup.dart';
 import '../common/theme/app_colors.dart';
 import '../common/theme/app_text_styles.dart';
 import '../common/ui/ss.dart';
+import '../common/watch/watch_link.dart';
 import 'work_controller.dart';
 
 // 작업자 화면의 바닥 시트(시안 v8 sheetHtml의 작업자 몫, 2026-11-17).
 //
 // - 내 데이터는 어디에 있나요?(privacy): 14단계 개인정보 화면. 보존 기간과 '서버로 보냄' 목록은 동의서(V10)와 guide.md 표대로다.
-// - 수집 동의 관리·철회 확인(consentManage, withdrawConfirm): 14단계 2차 동의 철회. 지울 테이블을 13단계 담당과 정하는 중이라
-//   철회 버튼은 화면만 있고 실제 철회는 아직 하지 않는다(누르면 준비 중 안내).
+// - 수집 동의 관리·철회 확인(consentManage, withdrawConfirm): 14단계 2차 동의 철회. 네이티브(`StatusEngine.withdrawConsent`)가
+//   서버에 철회를 보내고 이 폰의 생체 데이터를 지운다. 지우는 것·남기는 것은 docs/guide.md "동의 철회".
 // - 기준선 학습(baseline): 13단계. 판정 가능한 휴식 수는 네이티브 분석기가 센 값이다(상태 엔진 상태의 `analysis`).
 
 /// 기준선 학습에 필요한 판정 가능한 휴식 수. 네이티브 분석기가 보낸 값(`RecoverySettings.learningRests`)을 쓰고, 아직 모르면
@@ -78,38 +82,114 @@ Future<void> showPrivacySheet(BuildContext context, {required String consentText
   );
 }
 
-/// '수집 동의 관리' 시트. 철회는 14단계 2차에서 연결한다.
+/// '수집 동의 관리' 시트(14단계 동의 철회). 동의한 상태면 철회 버튼을, 철회했거나 동의서가 바뀌어 동의가 없으면 '다시 동의하기'를 보인다.
 Future<void> showConsentManageSheet(BuildContext context, {required String consentText}) {
+  final agreed = WorkController.instance.state.consent;
+  // 철회 처리 중(서버 호출·폰 기록 지우기)인지. 그동안 버튼을 막고 돌림표를 보인다.
+  var withdrawing = false;
+  // 철회하지 못한 이유. 토스트(SnackBar)는 이 시트 뒤에 그려져 보이지 않으므로 시트 안 경고 상자로 보인다.
+  String? problem;
   return showSsSheet<void>(
     context,
     title: '수집 동의 관리',
-    builder: (sheet) => Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text('개인정보·민감정보 수집 동의를 확인하고 철회할 수 있어요.', style: AppTextStyles.caption),
-        const SizedBox(height: 16),
-        SsCard(flat: true, padding: const EdgeInsets.symmetric(horizontal: 16), child: SsKv('동의 상태', consentText)),
-        Padding(
-          padding: EdgeInsets.fromLTRB(4, 2, 0, 14),
-          child: Text(
-            '• 철회하면 생체정보 수집과 안전 모니터링을 중단해요.\n'
-            '• 이 폰의 건강 설문·반응 검사·개인 기준 기록을 삭제해요.\n'
-            '• 다시 동의하기 전에는 근무를 시작할 수 없어요.\n'
-            '• 근무 중에는 근무를 종료한 뒤 철회해요.',
-            style: TextStyle(fontSize: 14, height: 1.8, color: AppColors.sub),
+    builder: (sheet) => StatefulBuilder(
+      builder: (sheet, setSheetState) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('개인정보·민감정보 수집 동의를 확인하고 철회할 수 있어요.', style: AppTextStyles.caption),
+          const SizedBox(height: 16),
+          SsCard(flat: true, padding: const EdgeInsets.symmetric(horizontal: 16), child: SsKv('동의 상태', consentText)),
+          Padding(
+            padding: EdgeInsets.fromLTRB(4, 2, 0, 14),
+            child: Text(
+              '• 철회하면 생체정보 수집과 안전 모니터링을 중단해요.\n'
+              '• 이 폰의 측정값·개인 기준·판정 기록과 건강 설문·반응 검사를 바로 삭제해요.\n'
+              '• 다시 동의하기 전에는 근무를 시작할 수 없어요.\n'
+              '• 근무 중에는 근무를 종료한 뒤 철회해요.',
+              style: TextStyle(fontSize: 14, height: 1.8, color: AppColors.sub),
+            ),
           ),
-        ),
-        SsButton(
-          '동의 철회',
-          kind: SsButtonKind.withdraw,
-          // 14단계 2차(동의 철회): 지울 폰 테이블을 13단계 담당과 정한 뒤 연결한다(2026-11-17).
-          onPressed: () => ssToast(sheet, '동의 철회는 준비 중이에요. 철회가 필요하면 관리자에게 알려 주세요.'),
-        ),
-        const SizedBox(height: 10),
-        SsButton('닫기', kind: SsButtonKind.ghost, onPressed: () => Navigator.of(sheet).pop()),
-      ],
+          if (problem != null) SsAlertBox(icon: Icons.error_outline, child: Text(problem!)),
+          if (agreed)
+            SsButton(
+              '동의 철회',
+              kind: SsButtonKind.withdraw,
+              busy: withdrawing,
+              onPressed: () async {
+                if (!await _confirmWithdraw(sheet) || !sheet.mounted) return;
+                setSheetState(() {
+                  withdrawing = true;
+                  problem = null;
+                });
+                final failure = await _withdrawConsent();
+                if (!sheet.mounted) return;
+                if (failure != null) {
+                  setSheetState(() {
+                    withdrawing = false;
+                    problem = failure;
+                  });
+                  return;
+                }
+                Navigator.of(sheet).pop();
+                if (context.mounted) {
+                  ssToast(context, "동의를 철회하고 이 폰의 기록을 지웠어요. 'CSV 내보내기'로 Download 폴더에 저장한 파일이 있으면 직접 지워 주세요.");
+                }
+              },
+            )
+          else
+            SsButton(
+              '다시 동의하기',
+              onPressed: () {
+                Navigator.of(sheet).pop();
+                if (context.mounted) goToNextSetupScreen(context);
+              },
+            ),
+          const SizedBox(height: 10),
+          SsButton('닫기', kind: SsButtonKind.ghost, onPressed: withdrawing ? null : () => Navigator.of(sheet).pop()),
+        ],
+      ),
     ),
   );
+}
+
+/// 철회 확인 시트. 지우는 것·남는 것과 되돌릴 수 없다는 것을 알린다. 철회를 누르면 참.
+Future<bool> _confirmWithdraw(BuildContext context) => confirmSsSheet(
+      context,
+      title: '동의를 철회할까요?',
+      message: '이 폰에 있는 측정값, 1분 요약, 개인 기준선, 판정 기록, 근무·휴게 시각, 건강 설문, 반응 검사 기록을 바로 지워요. '
+          '지운 기록은 되돌릴 수 없고, 다시 동의하면 개인 기준선 학습을 처음부터 다시 해요.\n\n'
+          "서버의 계정·근무 기록·알림 기록은 남아요. 'CSV 내보내기'로 Download 폴더에 저장한 파일은 앱이 지우지 못하니 직접 지워 주세요.",
+      confirm: '철회하기',
+      confirmKind: SsButtonKind.withdraw,
+    );
+
+/// 네이티브에 철회를 맡기고(서버 철회 → 이 폰의 기록 삭제) 결과 문구를 돌려준다. 되면 null.
+///
+/// 네이티브가 동의를 거짓으로 바꾼 뒤 기록을 지우는 동안 작업자 화면이 동의 화면으로 가지 않게 [AccountSetup.withdrawing]을 올려 둔다.
+/// 끝나면 서버 값으로 첫 로그인 상태 복사본을 맞춘다. 서버는 철회했는데 폰 지우기가 실패한 경우에도 복사본이 서버와 같아진다.
+Future<String?> _withdrawConsent() async {
+  final setup = AccountSetup.instance;
+  setup.withdrawing = true;
+  try {
+    final problem = await WatchLink.instance.withdrawConsent();
+    if (problem == null) await setup.markConsentWithdrawn();
+    try {
+      await setup.refresh();
+    } on ApiException {
+      // 세션이 끝났으면(401) RoleShell이 로그인 화면으로 보낸다. 복사본은 위에서 이미 맞췄다.
+    }
+    await WorkController.instance.refresh();
+    // 응답을 잃었지만 위에서 서버에 물어 철회된 것을 알았으면 네이티브가 이미 지웠다. 지우기까지 끝났는지 묻고 그 결과를 쓴다.
+    if (problem != null && !setup.consentAgreed) return await WatchLink.instance.finishPendingWithdraw();
+    return problem;
+  } on PlatformException catch (e) {
+    return '철회하지 못했어요: ${e.message ?? e.code}';
+  } on MissingPluginException {
+    // 네이티브가 없는 위젯 테스트.
+    return '이 기기에서는 철회할 수 없어요';
+  } finally {
+    setup.withdrawing = false;
+  }
 }
 
 /// 기준선 학습 시트(시안 baseline). 판정 가능한 휴식 수와 학습 단계.

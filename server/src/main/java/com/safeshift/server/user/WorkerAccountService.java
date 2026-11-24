@@ -1,6 +1,10 @@
 package com.safeshift.server.user;
 
+import com.safeshift.server.common.ApiException;
+import com.safeshift.server.status.WorkerStatus;
+import com.safeshift.server.status.WorkerStatusRepository;
 import java.time.Instant;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -8,16 +12,37 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class WorkerAccountService {
 
-    private final MeService meService;
+    /** 근무 중이라 동의 철회를 거절할 때 응답 data.code. 폰은 이 값으로 '근무를 종료한 뒤 철회' 안내를 띄운다(14단계). */
+    public static final String ON_DUTY = "ON_DUTY";
 
-    public WorkerAccountService(MeService meService) {
+    private final MeService meService;
+    private final WorkerStatusRepository statuses;
+
+    public WorkerAccountService(MeService meService, WorkerStatusRepository statuses) {
         this.meService = meService;
+        this.statuses = statuses;
     }
 
     /** 수집 동의를 지금 시각으로 남긴다. 이미 동의했어도 시각을 새로 고친다. */
     @Transactional
     public void agreeConsent(long userId) {
         meService.find(userId).agreeConsent(Instant.now());
+    }
+
+    /**
+     * 수집 동의를 철회한다(14단계, 2026-11-05 결정: 철회하면 근무 불가). 근무 중(근무·휴게)이면 409 `ON_DUTY`로 거절한다.
+     * 근무 단계 보고와 겹쳐도 한쪽만 이기도록 작업자 상태 행을 잠근 뒤 단계를 보고 동의를 바꾼다. 근무 시작 보고는 같은 행을
+     * 잠근 뒤 계정을 읽으므로([com.safeshift.server.status.WorkerStatusService#reportPhase]), 철회가 먼저 커밋되면 403
+     * CONSENT_REQUIRED로 막힌다. 이미 철회했어도 다시 부르면 그대로 성공한다(폰이 다시 보내도 됨).
+     * 계정·근무 이력·알림 기록은 지우지 않는다(생체값은 원래 서버에 없음).
+     */
+    @Transactional
+    public void withdrawConsent(long userId) {
+        WorkerStatus row = statuses.findForUpdate(userId).orElse(null);
+        if (row != null && row.getPhase().isOnDuty()) {
+            throw new ApiException(HttpStatus.CONFLICT, "근무 중에는 동의를 철회할 수 없습니다. 근무를 종료한 뒤 철회해 주세요", ON_DUTY);
+        }
+        meService.find(userId).withdrawConsent();
     }
 
     /** 워치 노드 id를 등록하고 등록한 값을 돌려준다. 앞뒤 공백은 지운다. */

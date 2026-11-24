@@ -39,8 +39,17 @@ class _ConsentScreenState extends State<ConsentScreen> {
       _error = null;
     });
     try {
-      await ApiClient.instance.post('/api/worker/consent', null, (_) {});
-      await AccountSetup.instance.markConsentAgreed();
+      // 마치지 못한 동의 철회가 있으면 먼저 지우고, 안 되면 동의하지 않고 이유를 보인다(14단계).
+      final problem = await AccountSetup.instance.agreeConsent();
+      if (problem != null) {
+        if (mounted) {
+          setState(() {
+            _submitting = false;
+            _error = problem;
+          });
+        }
+        return;
+      }
       if (mounted) goToNextSetupScreen(context);
     } on ApiException catch (e) {
       if (mounted) {

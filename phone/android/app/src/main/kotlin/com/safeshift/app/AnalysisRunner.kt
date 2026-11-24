@@ -131,6 +131,35 @@ object AnalysisRunner {
         }
     }
 
+    /**
+     * 동의 철회(14단계): 이 스레드에서 메모리의 분석기와 진행 상태를 버리고 [userId] 계정의 `analysis.db` 기록을 지운 뒤 [done]을
+     * 이 스레드에서 부른다. 실패하면 예외를 [done]에 넘긴다(성공이면 null).
+     *
+     * 분석기를 버리지 않으면, 같은 계정·같은 출생연도면 메모리의 분석기를 그대로 다시 쓰므로([stepNow]) 다시 동의한 뒤 첫 근무를
+     * 확정할 때 옛 학습 이력과 기준선이 새 DB에 다시 저장된다. 같은 스레드에서 지우므로 진행 중인 판단과 겹치지 않고, 확정을
+     * 기다리던 근무도 함께 지워져 다시 쓰이지 않는다. 실행기는 멈추지 않는다(다시 동의하면 빈 분석기로 이어서 돈다).
+     * 실행기를 아직 켜지 않았어도(서비스가 꺼진 채 철회) 지운다.
+     */
+    fun forget(context: Context, userId: Long, done: (Exception?) -> Unit) {
+        val app = context.applicationContext
+        handler.post {
+            val error = try {
+                loaded = null
+                previewed.clear()
+                commitFailures.clear()
+                lunchWarned.clear()
+                raising = false
+                if (progress?.userId == userId) progress = null
+                AnalysisStore.wipe(app, userId)
+                null
+            } catch (e: Exception) {
+                Log.w(TAG, "forget failed", e)
+                e
+            }
+            done(error)
+        }
+    }
+
     /** 근무 시작·종료 직후 바로 한 번 판단한다. 돌고 있지 않으면 아무것도 하지 않는다. */
     fun poke() {
         handler.post { if (running) step() }

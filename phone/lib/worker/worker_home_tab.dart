@@ -284,14 +284,15 @@ class _WorkerHomeTabState extends State<WorkerHomeTab> {
   /// 상태 카드 아래 경고 상자들(다시 동의, 등록되지 않은 워치, 권한, 전체 화면 알림).
   List<Widget> _warnings(WorkState work, WorkerVitalsController controller) {
     return [
-      // 동의서가 바뀌어 다시 동의해야 할 때(7단계). 화면은 WorkerShell이 동의 화면으로 보내지만, 서버에 닿지 못하면 여기 남는다.
+      // 동의가 없을 때. 동의서가 바뀌었으면(7단계) WorkerShell이 동의 화면으로 보내지만 서버에 닿지 못하면 여기 남고,
+      // 작업자가 스스로 철회했으면(14단계) 동의 화면으로 보내지 않고 여기서 다시 동의할 수 있게 한다. 두 경우를 함께 말하는 문구다.
       if (work.loggedIn && !work.consent)
         SsAlertBox(
           icon: Icons.shield_outlined,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('동의서 내용이 바뀌었어요. 다시 동의할 때까지 워치 데이터를 저장하지 않고, 근무를 시작할 수 없어요.'),
+              const Text('수집 동의가 필요해요. 동의할 때까지 워치 데이터를 저장하지 않고, 근무를 시작할 수 없어요.'),
               const SizedBox(height: 10),
               SsButton('다시 동의하기', small: true, onPressed: () => goToNextSetupScreen(context)),
             ],

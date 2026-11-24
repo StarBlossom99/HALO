@@ -82,6 +82,9 @@ object StatusEngine {
     // 아래는 이 객체의 스레드에서만 쓴다.
     private var running = false
 
+    // 동의 철회로 폰 데이터를 지우는 중이면 결과를 기다리는 콜백들. 아니면 null이다(14단계).
+    private var finishing: MutableList<(String?) -> Unit>? = null
+
     // 근무 단계를 읽어 온 계정. 다른 계정으로 로그인하면 다시 읽는다.
     private var loadedUserId: Long? = null
     private var phaseSince: Long? = null
@@ -121,6 +124,8 @@ object StatusEngine {
             guarded("start") { StatusStore.retryOutboxNow(appContext) }
             // 앱이 죽은 사이 대기 중이던 생체 이상 알림(11단계)을 이어서 처리한다.
             guarded("recover alerts") { recoverAlerts() }
+            // 14단계: 앱이 죽어 마치지 못한 동의 철회의 지우기를 마저 한다.
+            guarded("resume withdraw") { finishPendingWithdraw { } }
             guarded("network callback") { listenNetwork() }
             tick.run()
         }
@@ -511,7 +516,7 @@ object StatusEngine {
             val data = reply.data()
             if (data != null && data.has("consentAgreed")) {
                 val agreed = data.optBoolean("consentAgreed")
-                handler.post { guarded("server consent") { applyServerConsent(userId, agreed, "heartbeat") } }
+                handler.post { guarded("server consent") { applyServerConsent(userId, agreed, "heartbeat", now) } }
             }
             // 11단계 서버는 마지막 생체 이상 알림 상태를 싣는다. FCM(VITAL_RESOLVED)을 놓쳐도 1분 안에 대응 완료를 따라잡는다.
             val vital = data?.optJSONObject("vital")
@@ -535,8 +540,11 @@ object StatusEngine {
      * 멈추고(워치는 보관했다가 다시 동의하면 다시 보냄), 작업자에게 다시 동의 알림을 띄운다. 참으로 돌아오면 알림을 지운다.
      * 그 사이 모은 데이터는 지우지 않는다(앞 동의가 유효할 때 모은 것, guide.md "다시 동의 전의 틈" 4).
      */
-    private fun applyServerConsent(userId: Long, agreed: Boolean, source: String) {
-        if (!WorkerSession.updateConsent(appContext, userId, agreed)) return
+    private fun applyServerConsent(userId: Long, agreed: Boolean, source: String, askedAt: Long) {
+        // 남아 있는 철회가 있으면 먼저 처리한다. 지우기로 이어졌으면 동의 값도 거기서 바꾸고 '다시 동의' 알림은 띄우지 않는다.
+        if (followUpWithdraw(userId, agreed, askedAt) { }) return
+        val consent = ConsentWithdraw.effectiveConsent(appContext, userId, agreed, askedAt)
+        if (!WorkerSession.updateConsent(appContext, userId, consent)) return
         VitalsLog.write(appContext, "consent -> $agreed ($source)")
         if (agreed) {
             ConsentNotice.cancel(appContext)
@@ -546,13 +554,220 @@ object StatusEngine {
     }
 
     /**
+     * 동의 철회(14단계, step-plan 14단계 "동의 철회"). 되면 null, 안 되면 작업자에게 보일 문구를 [callback]으로 준다.
+     * [callback]은 이 객체의 스레드나 전송 스레드에서 불린다.
+     *
+     * 1. 근무 중이거나 SOS가 열려 있으면 하지 않는다(서버도 근무 중이면 409로 막는다).
+     * 2. 미뤄 둔 보고(근무 종료 등)를 먼저 보낸다. 보고가 남아 있으면 서버가 아직 근무 중으로 알 수 있어 하지 않는다.
+     * 3. 요청 표시([ConsentWithdraw.Stage.REQUESTED])를 남기고 서버에 철회를 보낸다. 응답을 받지 못하면 표시를 남겨, 다음에 서버가
+     *    알려 준 동의 값으로 정한다([followUpWithdraw]).
+     * 4. 서버가 받으면 그 표시와 철회 시각을 남기고 [finishWithdraw]가 폰 동의를 거짓으로 두고 생체 데이터를 지운다.
+     */
+    fun withdrawConsent(context: Context, callback: (String?) -> Unit) {
+        appContext = context.applicationContext
+        handler.post {
+            try {
+                startWithdraw(callback)
+            } catch (e: Exception) {
+                Log.w(TAG, "withdraw failed", e)
+                callback("철회하지 못했어요: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /** [withdrawConsent]의 1~3. 이 객체의 스레드에서 부른다. */
+    private fun startWithdraw(callback: (String?) -> Unit) {
+        val userId = currentUserId() ?: return callback(ConsentWithdraw.TEXT_NOT_WORKER)
+        // 서버는 이미 철회했고 지우기만 남았으면 서버를 다시 부르지 않고 마저 지운다.
+        if (ConsentWithdraw.pendingOf(appContext, userId)?.stage == ConsentWithdraw.Stage.SERVER_DONE) return finishWithdraw(userId, callback)
+        loadPhase(userId)
+        if (phase.onDuty) return callback(ConsentWithdraw.TEXT_ON_DUTY)
+        if (StatusStore.reasons(appContext, userId).any { it.reason == Reasons.SOS }) return callback(ConsentWithdraw.TEXT_SOS_OPEN)
+        VitalsLog.write(appContext, "consent withdraw requested")
+        // 미뤄 둔 보고를 지금 보내게 한다. 전송 스레드가 하나라 아래 철회 요청은 그 보고들을 보낸 뒤에 실행된다.
+        StatusStore.retryOutboxNow(appContext)
+        flushOutbox()
+        network.execute {
+            try {
+                if (StatusStore.outboxCount(appContext, userId) > 0) {
+                    VitalsLog.write(appContext, "consent withdraw stopped: outbox not empty")
+                    callback(ConsentWithdraw.TEXT_OUTBOX)
+                    return@execute
+                }
+                ConsentWithdraw.markRequested(appContext, userId, System.currentTimeMillis())
+                val reply = guardedCall { sender.call(userId, "POST", ConsentWithdraw.PATH, null) }
+                when (ConsentWithdraw.afterReply(reply)) {
+                    ConsentWithdraw.Step.WIPE -> {
+                        ConsentWithdraw.markServerDone(appContext, userId, System.currentTimeMillis())
+                        handler.post { finishWithdraw(userId, callback) }
+                        return@execute
+                    }
+                    // 서버가 분명히 거절했다. 폰 데이터는 그대로 두고 그만둔다(작업자가 다시 누른다).
+                    ConsentWithdraw.Step.CLEAR -> ConsentWithdraw.clearPending(appContext)
+                    // 서버가 받았는지 모른다. 표시를 남겨 서버가 알려 줄 동의 값으로 정한다.
+                    ConsentWithdraw.Step.KEEP -> Unit
+                }
+                VitalsLog.write(appContext, "consent withdraw failed: ${reply.result} ${reply.status}")
+                callback(ConsentWithdraw.failureText(reply))
+            } catch (e: Exception) {
+                Log.w(TAG, "withdraw send failed", e)
+                callback(ConsentWithdraw.TEXT_CHECKING)
+            }
+        }
+    }
+
+    /**
+     * 서버가 철회를 받았다. 폰 동의를 거짓으로 두고(워치 데이터 저장·ACK가 바로 멈춤) 생체 데이터를 지운다. 이 객체의 스레드에서 부른다.
+     *
+     * - `status.db`: `local_alerts`·`work_events`·`daily_surveys`·`pvt_results`를 지우고 근무 종료 하나를 남긴다. 근무 단계가
+     *   근무 종료가 되어 워치에 센서 없는 일정을 보낸다(근무 전으로 돌아가면 센서가 다시 켜짐, [StatusStore.wipeWorkerData]).
+     * - `vitals.db`의 원시 측정값, 수집 기록 라벨, 화면의 최신 값.
+     * - `analysis.db`와 메모리의 분석기([AnalysisRunner.forget], 분석기 스레드에서).
+     * - 마지막으로 폰 동작 기록 파일. 분석기가 지우는 동안 쓴 줄까지 지우려고 맨 뒤에 한다.
+     *
+     * 부르기 전에 [ConsentWithdraw.markServerDone]을 남겨 둔다. 지우다 실패하면 그 표시가 남아 앱을 열 때·상태 엔진이 켜질 때·동의 값을
+     * 받을 때·다시 동의하기 전에 다시 한다. 이미 지우는 중이면 그 결과를 함께 받는다. 다시 동의하기 전에 지우기를 끝내므로
+     * ([finishPendingWithdraw]) 근무 중일 수 없지만, 근무 중이면 지금 근무의 기록까지 지우게 되므로 하지 않는다(안전장치).
+     */
+    private fun finishWithdraw(userId: Long, callback: (String?) -> Unit) {
+        val waiting = finishing
+        if (waiting != null) {
+            waiting += callback
+            return
+        }
+        loadPhase(userId)
+        if (phase.onDuty) return callback(ConsentWithdraw.TEXT_ON_DUTY)
+        val callbacks = mutableListOf(callback)
+        finishing = callbacks
+        val done: (String?) -> Unit = { problem ->
+            finishing = null
+            callbacks.forEach { it(problem) }
+        }
+        try {
+            val now = System.currentTimeMillis()
+            WorkerSession.updateConsent(appContext, userId, false)
+            // 서버 동의가 풀렸다는 '다시 동의' 알림은 작업자가 스스로 철회했으므로 띄우지 않는다.
+            ConsentNotice.cancel(appContext)
+            StatusStore.wipeWorkerData(appContext, userId, now)
+            // 근무 기록을 다시 읽는다. 근무 단계가 근무 종료가 되고, 수집 여부가 바뀌었으면 워치에 일정을 다시 보낸다.
+            loadedUserId = null
+            loadPhase(userId)
+            VitalsStore.wipe(appContext)
+            CollectLabelStore.wipe(appContext)
+            WatchVitals.clear()
+        } catch (e: Exception) {
+            Log.w(TAG, "withdraw wipe failed", e)
+            VitalsLog.write(appContext, "consent withdrawn, wipe failed: ${e.javaClass.simpleName}")
+            done(ConsentWithdraw.TEXT_WIPE_FAILED)
+            return
+        }
+        AnalysisRunner.forget(appContext, userId) { error ->
+            handler.post {
+                VitalsLog.clear(appContext)
+                if (error != null) {
+                    VitalsLog.write(appContext, "consent withdrawn, analysis wipe failed: ${error.javaClass.simpleName}")
+                    done(ConsentWithdraw.TEXT_WIPE_FAILED)
+                } else {
+                    ConsentWithdraw.clearPending(appContext)
+                    VitalsLog.write(appContext, "consent withdrawn: phone data wiped")
+                    done(null)
+                }
+            }
+        }
+    }
+
+    /**
+     * 서버는 철회했는데 지우기를 마치지 못한 것이 있으면 마저 지우고 결과를 [callback]으로 준다(없거나 다 지웠으면 null, 아니면 문구).
+     * 앱을 열 때(동의 화면이라 수신 서비스가 꺼져 있어도)와 다시 동의하기 전에 화면이 부른다. 서버가 철회했는지 아직 모르면
+     * 지우지 않고 [ConsentWithdraw.TEXT_CHECKING]을 준다. 다시 동의한 뒤 늦게 지우면 새로 동의한 뒤의 값까지 지우기 때문이다(PR #145 리뷰).
+     */
+    fun finishPendingWithdraw(context: Context, callback: (String?) -> Unit) {
+        appContext = context.applicationContext
+        handler.post {
+            try {
+                finishPendingWithdraw(callback)
+            } catch (e: Exception) {
+                Log.w(TAG, "finish withdraw failed", e)
+                callback(ConsentWithdraw.TEXT_WIPE_FAILED)
+            }
+        }
+    }
+
+    /** 위 함수의 본문. 지금 로그인한 계정의 것만 하고 서버를 부르지 않는다. 이 객체의 스레드에서 부른다. */
+    private fun finishPendingWithdraw(callback: (String?) -> Unit) {
+        val userId = currentUserId() ?: return callback(null)
+        when (ConsentWithdraw.pendingOf(appContext, userId)?.stage) {
+            null -> callback(null)
+            ConsentWithdraw.Stage.REQUESTED -> callback(ConsentWithdraw.TEXT_CHECKING)
+            ConsentWithdraw.Stage.SERVER_DONE -> {
+                VitalsLog.write(appContext, "resuming consent withdraw wipe")
+                finishWithdraw(userId, callback)
+            }
+        }
+    }
+
+    /**
+     * 화면이 알려 준 동의 값과 등록 워치를 저장하고 남아 있는 철회를 처리한 뒤 [done]을 부른다. [askedAt]은 동의 값을 서버에 물은
+     * 시각이고, 서버에 묻지 않은 복사본이면 null이다([ConsentWithdraw.onServerConsent]). [userId]가 null이면 저장한 값을 지운다(로그아웃).
+     * 저장과 지우기가 부른 순서대로 되게 모두 이 객체의 스레드에서 한다.
+     */
+    fun setWorkerSession(context: Context, userId: Long?, consent: Boolean, nodeId: String?, askedAt: Long?, done: () -> Unit) {
+        appContext = context.applicationContext
+        handler.post {
+            try {
+                if (userId == null) {
+                    WorkerSession.clear(appContext)
+                    return@post done()
+                }
+                val effective = ConsentWithdraw.effectiveConsent(appContext, userId, consent, askedAt)
+                WorkerSession.set(appContext, userId, effective, nodeId)
+                // 앱에서 다시 동의했으면 다시 동의 알림(7단계)을 지운다.
+                if (effective) ConsentNotice.cancel(appContext)
+                if (currentUserId() == userId && followUpWithdraw(userId, consent, askedAt, done)) return@post
+            } catch (e: Exception) {
+                Log.w(TAG, "set worker session failed", e)
+            }
+            done()
+        }
+    }
+
+    /**
+     * 남아 있는 철회를 동의 값 [agreed]로 처리한다([ConsentWithdraw.onServerConsent]). 지우기를 시작했으면 참이고, 끝나면 [done]을 부른다.
+     * 근무 중이면 지우지 않고 거짓이다. 이 객체의 스레드에서 부른다.
+     */
+    private fun followUpWithdraw(userId: Long, agreed: Boolean, askedAt: Long?, done: () -> Unit): Boolean {
+        val pending = ConsentWithdraw.pendingOf(appContext, userId) ?: return false
+        when (ConsentWithdraw.onServerConsent(pending, agreed, askedAt)) {
+            ConsentWithdraw.Step.KEEP -> return false
+            ConsentWithdraw.Step.CLEAR -> {
+                ConsentWithdraw.clearPending(appContext)
+                VitalsLog.write(appContext, "consent withdraw not applied by server, request cleared")
+                return false
+            }
+            ConsentWithdraw.Step.WIPE -> {
+                loadPhase(userId)
+                if (phase.onDuty) return false
+                if (pending.stage == ConsentWithdraw.Stage.REQUESTED) {
+                    VitalsLog.write(appContext, "server had withdrawn consent (reply lost), wiping")
+                    ConsentWithdraw.markServerDone(appContext, userId, System.currentTimeMillis())
+                }
+                finishWithdraw(userId) { problem ->
+                    VitalsLog.write(appContext, "followed up consent withdraw: ${problem ?: "done"}")
+                    done()
+                }
+                return true
+            }
+        }
+    }
+
+    /**
      * [startedAt]에 시작한 근무 시작 보고가 동의 없음(403 CONSENT_REQUIRED)으로 거절됐다. 서버는 근무 전이므로 폰도 근무 전으로
      * 되돌린다: `work_events`에 되돌린 기록을 남기고, 근무 중에만 여는 사유(배터리·미착용·연결 끊김)를 닫는다. 동의 값도 거짓으로
      * 바꾼다. 폰의 지금 근무가 그 근무일 때만 되돌린다(PR #51 리뷰 2): 그사이 근무를 끝냈거나 새 근무를 시작했으면 단계는 그대로
      * 둔다. 이 객체의 스레드에서 부른다.
      */
-    private fun onWorkStartRejected(userId: Long, startedAt: Long) {
-        applyServerConsent(userId, false, "work start 403")
+    private fun onWorkStartRejected(userId: Long, startedAt: Long, askedAt: Long) {
+        applyServerConsent(userId, false, "work start 403", askedAt)
         if (currentUserId() != userId) return
         loadPhase(userId)
         if (!phase.onDuty || StatusStore.lastWorkStartAt(appContext, userId) != startedAt) {
@@ -613,10 +828,10 @@ object StatusEngine {
                                     val ids = StatusRules.reportsOfRejectedShift(later.map { it.first to StatusRules.workEventOf(it.second) })
                                     StatusStore.deleteOutboxIds(appContext, ids)
                                     VitalsLog.write(appContext, "consent required: dropped ${ids.size} reports of the rejected shift")
-                                    handler.post { guarded("work start rejected") { onWorkStartRejected(row.userId, startedAt) } }
+                                    handler.post { guarded("work start rejected") { onWorkStartRejected(row.userId, startedAt, now) } }
                                 } else {
                                     // 근무 시작이 아닌 보고(옛 서버)면 근무는 되돌리지 않고 다시 동의만 안내한다.
-                                    handler.post { guarded("consent required") { applyServerConsent(row.userId, false, "phase 403") } }
+                                    handler.post { guarded("consent required") { applyServerConsent(row.userId, false, "phase 403", now) } }
                                 }
                             }
                         }

@@ -82,6 +82,8 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         WatchLink.ensureListening(applicationContext)
+        // 14단계: 마치지 못한 동의 철회의 지우기를 마저 한다. 동의 화면이면 수신 서비스가 꺼져 있어 여기서 해야 한다.
+        StatusEngine.finishPendingWithdraw(applicationContext) { }
         // 로그인 세션 채널. 토큰은 네이티브가 저장하고 갱신한다(AuthChannel.kt).
         AuthChannel.register(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         // Dart의 호출 이름을 WatchLink의 기능으로 연결한다.
@@ -126,14 +128,9 @@ class MainActivity : FlutterActivity() {
                         val userId = call.argument<Number>("userId")?.toLong()
                         val consent = call.argument<Boolean>("consent") == true
                         val nodeId = call.argument<String>("watchNodeId")
-                        background.execute {
-                            if (userId == null) {
-                                WorkerSession.clear(applicationContext)
-                            } else {
-                                WorkerSession.set(applicationContext, userId, consent, nodeId)
-                                // 앱에서 다시 동의했으면 다시 동의 알림(7단계)을 지운다.
-                                if (consent) ConsentNotice.cancel(applicationContext)
-                            }
+                        // 동의 값을 서버에 물은 시각. 폰 복사본이면 null이다(14단계 동의 철회가 이 둘을 가린다).
+                        val askedAt = call.argument<Number>("consentAskedAt")?.toLong()
+                        StatusEngine.setWorkerSession(applicationContext, userId, consent, nodeId, askedAt) {
                             runOnUiThread { result.success(null) }
                         }
                     }
@@ -308,6 +305,11 @@ class MainActivity : FlutterActivity() {
                             StatusEngine.sosAction(applicationContext, open) { runOnUiThread { result.success(it) } }
                         }
                     }
+                    // 다시 동의하기 전에 마치지 못한 철회의 지우기를 끝낸다(14단계). 되면 null, 안 되면 문구.
+                    "finishPendingWithdraw" -> StatusEngine.finishPendingWithdraw(applicationContext) { runOnUiThread { result.success(it) } }
+                    // 동의 철회(14단계): 서버에 철회를 보내고 이 폰의 생체 데이터를 지운다. 되면 null, 안 되면 작업자에게 보일 문구.
+                    // 서버 호출과 지우기를 기다리므로 바로 답하지 않는다.
+                    "withdrawConsent" -> StatusEngine.withdrawConsent(applicationContext) { runOnUiThread { result.success(it) } }
                     // 위치를 보내지 못한 마지막 SOS의 위치를 다시 찾는다(9단계, 권한을 나중에 허용한 경우).
                     "retrySosLocation" -> StatusEngine.retrySosLocation(applicationContext) { runOnUiThread { result.success(it) } }
                     // SOS 위치 권한(9단계). SOS 화면을 열 때 미리 요청한다. 정밀·대략 중 하나라도 있으면 true다.
