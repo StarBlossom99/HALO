@@ -174,6 +174,47 @@ def walk_stop(rows: pd.DataFrame, lo, hi, walk_std: float, min_bins: int = 2,
     return end_of(in_win[-1])
 
 
+REFIND, NO_ACC = "refind", "no_acc"
+REFIND_MIN_ACC_COVER = 0.8   # 다시 찾기 전 [lo, hi) 를 덮어야 하는 2초 가속도 칸 비율 (PR #138 리뷰)
+
+
+def recovery_start(rows: pd.DataFrame, lo, hi, W: dict, refind_lo=None) -> tuple[pd.Timestamp | None, str]:
+    """회복 시작(걷기가 멈춘 시각). 계단 세트(anchor_recovery)와 휴식 요약(anomaly/recovery.py, 라벨 휴식)이 같이 쓴다
+    (PR #135 리뷰 2번: 두 쪽이 따로 찾아 같은 휴식의 회복 시작이 갈렸음). 반환 (시각 또는 None, how).
+
+    1. [max(lo, refind_lo), hi] 안에서 walk_stop(walk_still_s 규칙) → how ''. 부하 블록 시작보다 앞은 찾지 않는다
+       (세트 분석 lo = max(부하 시작, 버튼 − 2분)과 같게. 부하가 2분보다 짧은 라벨 휴식이 그 앞의 걷기를 잡아 세트 분석과
+       갈렸음, PR #138 리뷰 3번)
+    2. 못 찾았고 refind_lo(부하 블록 시작)가 lo 보다 앞이면, [refind_lo, hi) 안 **마지막 걷기 구간의 끝** → how REFIND.
+       [lo, hi] 에 걷기가 하나도 없었으니 그 끝부터는 계속 가만히 있었다는 뜻이다. walk_still_s 규칙(앞에서부터 첫 정지)으로
+       다시 찾으면 작업 중 1분 넘게 가만히 선 손 작업이 먼저 잡혀 11-21 문제가 되살아난다 (PR #135 리뷰 1번).
+       끝을 lo 가 아니라 hi 로 두는 것은 lo 에 걸친 짧은 걷기를 통째로 보려는 것이다. lo 에서 자르면 양쪽 조각이 모두
+       walk_min_bins 보다 짧아 어느 쪽에서도 걷기가 아니게 되고, 더 앞의 걷기가 회복 시작이 된다 (PR #138 리뷰 2번)
+    3. [lo, hi) 를 2초 가속도 칸이 REFIND_MIN_ACC_COVER(80%) 미만으로 덮으면(끊김·벗음) 다시 찾지 않는다 → (None, NO_ACC).
+       빈 곳에 걷기가 있었는지 알 수 없어서, 부하 블록 앞쪽 걷기가 회복 시작이 되면 작업 중 심박으로 회복을 재게 된다
+       (PR #135 리뷰 3번: 가속도가 아예 없을 때, PR #138 리뷰 1번: 창 앞 10초에만 남았을 때도)
+    """
+    find = lambda a, z, still: walk_stop(rows, a, z, W["walk_std"], W.get("walk_min_bins", 2), still)
+    stop = find(lo if refind_lo is None else max(lo, refind_lo), hi, W.get("walk_still_s"))
+    if stop is not None:
+        return stop, ""
+    if refind_lo is None or refind_lo >= lo:
+        return None, ""
+    if acc_cover(rows, lo, hi) < REFIND_MIN_ACC_COVER:
+        return None, NO_ACC
+    stop = find(refind_lo, hi, None)
+    return (stop, REFIND) if stop is not None else (None, "")
+
+
+def acc_cover(rows: pd.DataFrame, lo, hi) -> float:
+    """[lo, hi) 를 덮은 2초 가속도 칸(walk_stop 과 같은 칸: 표본 5개 이상) 비율. 창이 비면 0."""
+    span = (hi - lo).total_seconds()
+    if span <= 0:
+        return 0.0
+    bins = acc_std_bins(_between(rows, lo, hi), 2, 5)
+    return min(1.0, len(bins) * 2 / span)
+
+
 def hr_at(hw: pd.DataFrame, c: pd.Timestamp, half_s: float) -> float:
     """c ± half_s 초 안 유효 워치 HR 중앙값 (회복 1분·3분 심박). 없으면 NaN.
     계단 세트(set_metrics)와 13단계 휴식 요약(anomaly/recovery.py)이 같이 쓴다 (PR #79 리뷰)."""
@@ -197,7 +238,8 @@ def anchor_recovery(rows: pd.DataFrame, s: SetWindow, cfg) -> SetWindow:
 
     멈춘 시각 = max(부하 블록 시작, 휴식 버튼 − anchor_before_s) ~ 휴식 버튼 + anchor_after_s 안에서 walk_stop 으로 찾은
     걷기 끝(walk_still_s 동안 다시 걷지 않은 첫 걷기 구간의 마지막 가속도 샘플 시각). 그 창에 걷기가 없으면(버튼을
-    anchor_before_s 넘게 늦게 누름) 부하 블록 시작부터 한 번 더 찾는다. 그래도 걷기가 안 보이면 버튼 시각 그대로 쓴다.
+    anchor_before_s 넘게 늦게 누름) 부하 블록 안 마지막 걷기의 끝을 쓴다(recovery_start, 경고를 붙임). 그래도 걷기가
+    안 보이거나 버튼 앞뒤 창에 가속도가 없으면 버튼 시각 그대로 쓴다.
     회복 5분·회복 1분·회복 RMSSD(2~5분)·회복 소요·출발 심박 창이 모두 이 시각 기준이 된다.
     회복 끝은 휴식 블록 끝을 넘지 않는다.
     """
@@ -209,21 +251,20 @@ def anchor_recovery(rows: pd.DataFrame, s: SetWindow, cfg) -> SetWindow:
     # 탐색 하한은 버튼 − anchor_before_s(휴식 요약 라벨 휴식 창 window_before_s 와 같은 2분)와 부하 시작 중 늦은 쪽.
     # 부하 시작부터 찾으면 긴 작업 중 1분 넘게 가만히 선 손 작업이 walk_still_s 를 채워 회복 시작이 작업 블록 안에
     # 잡힌다 (11-21 과부하 날 P2·P3 _2·_3: 작업 시작 18초 뒤, 회복 IBI 1~3%)
-    # 그 창에 걷기가 없으면(버튼을 anchor_before_s 넘게 늦게 누름) 부하 시작부터 다시 찾는다. 안 그러면 늦은 버튼 시각이
-    # 회복 시작이 되어 HRR60·회복 비율이 작게 나온다(11-10 늦은 버튼 보정이 깨짐, PR #134 리뷰 1번)
+    # 그 창에 걷기가 없으면(버튼을 anchor_before_s 넘게 늦게 누름) 부하 블록 안 마지막 걷기의 끝을 쓴다. 안 그러면 늦은
+    # 버튼 시각이 회복 시작이 되어 HRR60·회복 비율이 작게 나온다(11-10 늦은 버튼 보정이 깨짐, PR #134 리뷰 1번).
+    # 휴식 요약(라벨 휴식)도 같은 recovery_start 를 쓴다 (PR #135 리뷰)
     load0 = s.load_win[0]
     lo = load0
     before = W.get("anchor_before_s")
     if before is not None:
         lo = max(lo, button - pd.Timedelta(seconds=before))
     hi = min(button + pd.Timedelta(seconds=W["anchor_after_s"]), s.rest.end)
-    find = lambda a: walk_stop(rows, a, hi, W["walk_std"], W.get("walk_min_bins", 2), W.get("walk_still_s"))
-    stop = find(lo)
-    if stop is None and lo > load0:
-        stop = find(load0)
+    stop, how = recovery_start(rows, lo, hi, W, load0)
     if stop is None:
         # 버튼 기준 그대로: find_sets 가 버튼 기준으로 낸 "회복 N초 (권장…)" 경고도 그대로 둔다 (리뷰 1)
-        return replace(s, warnings=list(s.warnings) + ["가속도로 걷기 멈춘 시각을 못 찾음 → 휴식 버튼 기준"])
+        why = "휴식 버튼 앞뒤에 가속도 없음" if how == NO_ACC else "가속도로 걷기 멈춘 시각을 못 찾음"
+        return replace(s, warnings=list(s.warnings) + [f"{why} → 휴식 버튼 기준"])
     r_end = min(stop + pd.Timedelta(seconds=W["recovery_s"]), s.rest.end)
     if r_end - stop <= pd.Timedelta(seconds=2):  # 휴식 블록 끝(마지막 2초 칸)까지 걸음
         return replace(s, warnings=list(s.warnings) + ["휴식 블록이 끝날 때까지 걷기 → 휴식 버튼 기준 (라벨 확인)"])
@@ -233,7 +274,14 @@ def anchor_recovery(rows: pd.DataFrame, s: SetWindow, cfg) -> SetWindow:
     off = (stop - button).total_seconds()
     if off > 15:
         warnings.append(f"휴식 버튼 뒤 {off:.0f}초까지 걷기 → 그 시각부터 회복 (일어났다 앉았는지 그래프 확인)")
+    if how == REFIND:   # PR #135 리뷰 3번: 다시 찾았으면 표시
+        warnings.append(f"{refind_note(-off)} (그래프 확인)")
     return replace(s, recovery_win=(stop, r_end), warnings=warnings, recovery_button=button)
+
+
+def refind_note(before_s: float) -> str:
+    """다시 찾기로 회복 시작을 정했을 때 세트 경고·휴식 요약 notes 에 같이 쓰는 말."""
+    return f"휴식 버튼 {before_s:.0f}초 전 걷기 끝 → 부하 블록 마지막 걷기로 다시 찾음"
 
 
 def tanaka_hr_max(age):

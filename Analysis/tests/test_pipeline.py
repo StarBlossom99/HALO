@@ -284,6 +284,34 @@ def test_button_pressed_more_than_window_late_still_finds_stop(synth, tmp_path):
     assert m["rest_anchor_offset_s"] == pytest.approx(-150, abs=1)
 
 
+def _still(rows, a_s, z_s):
+    """REST0 기준 a_s ~ z_s 초 구간의 가속도를 가만히(일정한 값) 둔다."""
+    hit = rows["acc_x"].notna() & (rows["t"] >= REST0 + pd.Timedelta(seconds=a_s)) & (rows["t"] < REST0 + pd.Timedelta(seconds=z_s))
+    rows.loc[hit, ["acc_x", "acc_y", "acc_z"]] = [10.0, 20.0, 4000.0]
+    return rows
+
+
+def test_late_button_refind_skips_still_hand_work_inside_load(synth, tmp_path):
+    # PR #135 리뷰 1번: 부하 중 80초 가만히 선 손 작업(REST0 −130 ~ −50초) + 버튼 150초 늦음. 다시 찾을 때 walk_still_s 규칙을
+    # 쓰면 손 작업 정지(REST0 − 130초)가 회복 시작이 됐다. 부하 블록 마지막 걷기의 끝(REST0)이어야 한다
+    rows = _still(_late_button_rows(synth, late_s=150), -130, -50)
+    s, m = _metrics(rows, load_config(write_config(tmp_path)))
+    assert abs((s.recovery_win[0] - REST0).total_seconds()) < 1
+    assert m["rest_anchor_offset_s"] == pytest.approx(-150, abs=1)
+    assert any("다시 찾음" in w for w in s.warnings)   # 리뷰 3번: 다시 찾았으면 경고
+
+
+def test_no_acc_around_button_does_not_refind(synth, tmp_path):
+    # PR #135 리뷰 3번: 버튼 앞뒤 창(버튼 − 120초 ~ + 60초)에 가속도가 없으면 걷기가 없었는지 알 수 없다 → 다시 찾지 않고 버튼 기준
+    rows = _late_button_rows(synth, late_s=150)
+    btn = REST0 + pd.Timedelta(seconds=150)
+    gap = (rows["t"] >= btn - pd.Timedelta(seconds=125)) & (rows["t"] < btn + pd.Timedelta(seconds=65))
+    rows.loc[gap, ["acc_x", "acc_y", "acc_z"]] = np.nan
+    s, _ = _metrics(rows, load_config(write_config(tmp_path)))
+    assert abs((s.recovery_win[0] - btn).total_seconds()) < 1
+    assert any("가속도 없음" in w for w in s.warnings)
+
+
 def test_set_and_rest_summary_search_windows_match():
     # PR #134 리뷰: 세트 분석(anchor_before_s·anchor_after_s)과 휴식 요약 라벨 휴식(window_before_s·label_search_after_s)의
     # 회복 시작 탐색 범위가 갈리면 같은 휴식의 회복 시작이 달라진다 (11-21 문제의 반대). 기본값과 config.yaml 둘 다 본다
