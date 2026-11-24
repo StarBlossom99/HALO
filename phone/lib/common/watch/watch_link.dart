@@ -469,12 +469,26 @@ class WatchLink {
 
   /// [userId] 계정의 수집 동의 여부와 등록 워치를 네이티브에 알린다. 둘 다 맞고, 네이티브 로그인 세션이 같은
   /// 작업자 계정일 때만 네이티브가 워치 데이터를 저장하고 ACK한다. [userId]가 null이면 지운다.
-  Future<void> setWorkerSession({required int? userId, required bool consent, required String? watchNodeId}) async {
-    await _channel.invokeMethod<void>(
-      'setWorkerSession',
-      {'userId': userId, 'consent': consent, 'watchNodeId': watchNodeId},
-    );
+  ///
+  /// [consentAskedAt]은 동의 값을 서버에 물은 시각이다. 폰에 저장해 둔 복사본이면 null로 둔다. 네이티브는 응답을 잃은 동의 철회가
+  /// 서버에서 됐는지를 서버에 물은 값으로만 판단한다(14단계, PR #145 리뷰).
+  Future<void> setWorkerSession({
+    required int? userId,
+    required bool consent,
+    required String? watchNodeId,
+    DateTime? consentAskedAt,
+  }) async {
+    await _channel.invokeMethod<void>('setWorkerSession', {
+      'userId': userId,
+      'consent': consent,
+      'watchNodeId': watchNodeId,
+      'consentAskedAt': consentAskedAt?.millisecondsSinceEpoch,
+    });
   }
+
+  /// 서버는 철회했는데 폰에서 지우기를 마치지 못한 것이 있으면 마저 지운다(14단계). 다시 동의하기 전에 부른다.
+  /// 없거나 다 지웠으면 null, 아직 지우지 못했거나 철회됐는지 모르면 작업자에게 보일 문구다.
+  Future<String?> finishPendingWithdraw() => _channel.invokeMethod<String>('finishPendingWithdraw');
 
   /// [userId] 작업자 계정의 출생연도를 네이티브 분석기에 남긴다(13단계). 서버에 값이 없으면 [birthYear]가 null이다.
   Future<void> setBirthYear({required int userId, required int? birthYear}) async {

@@ -179,6 +179,8 @@ Future<String?> _withdrawConsent() async {
       // 세션이 끝났으면(401) RoleShell이 로그인 화면으로 보낸다. 복사본은 위에서 이미 맞췄다.
     }
     await WorkController.instance.refresh();
+    // 응답을 잃었지만 위에서 서버에 물어 철회된 것을 알았으면 네이티브가 이미 지웠다. 지우기까지 끝났는지 묻고 그 결과를 쓴다.
+    if (problem != null && !setup.consentAgreed) return await WatchLink.instance.finishPendingWithdraw();
     return problem;
   } on PlatformException catch (e) {
     return '철회하지 못했어요: ${e.message ?? e.code}';

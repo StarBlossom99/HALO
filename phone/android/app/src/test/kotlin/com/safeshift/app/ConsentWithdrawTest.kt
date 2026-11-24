@@ -1,7 +1,9 @@
 package com.safeshift.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -16,7 +18,7 @@ class ConsentWithdrawTest {
     @Test
     fun onlySentIsSuccess() {
         assertNull(ConsentWithdraw.failureText(SendReply(SendResult.SENT, 200, """{"success":true,"data":null}""")))
-        assertEquals(ConsentWithdraw.TEXT_UNREACHABLE, ConsentWithdraw.failureText(SendReply(SendResult.RETRY)))
+        assertEquals(ConsentWithdraw.TEXT_CHECKING, ConsentWithdraw.failureText(SendReply(SendResult.RETRY)))
         assertEquals(ConsentWithdraw.TEXT_NO_SESSION, ConsentWithdraw.failureText(SendReply(SendResult.NO_SESSION)))
     }
 
@@ -25,6 +27,59 @@ class ConsentWithdrawTest {
         assertEquals(ConsentWithdraw.TEXT_ON_DUTY, ConsentWithdraw.failureText(SendReply(SendResult.DROPPED, 409, onDutyBody)))
         // 다른 거절은 상태 코드를 보여 준다(관리자 계정 토큰 등).
         assertEquals("철회하지 못했어요(서버 응답 403).", ConsentWithdraw.failureText(SendReply(SendResult.DROPPED, 403, null)))
+    }
+
+    /** 응답을 받지 못하면 서버가 철회했을 수도 있으므로 요청 표시를 남긴다. 분명한 거절에서만 지운다(PR #145 리뷰). */
+    @Test
+    fun requestMarkIsKeptUnlessServerClearlyRefused() {
+        assertEquals(ConsentWithdraw.Step.WIPE, ConsentWithdraw.afterReply(SendReply(SendResult.SENT, 200, null)))
+        assertEquals(ConsentWithdraw.Step.CLEAR, ConsentWithdraw.afterReply(SendReply(SendResult.DROPPED, 409, onDutyBody)))
+        assertEquals(ConsentWithdraw.Step.KEEP, ConsentWithdraw.afterReply(SendReply(SendResult.RETRY)))
+        assertEquals(ConsentWithdraw.Step.KEEP, ConsentWithdraw.afterReply(SendReply(SendResult.NO_SESSION)))
+    }
+
+    private val requestedAt = 5_000_000L
+    private val requested = ConsentWithdraw.Pending(1L, ConsentWithdraw.Stage.REQUESTED, requestedAt)
+    private val serverDone = requested.copy(stage = ConsentWithdraw.Stage.SERVER_DONE)
+
+    /** 응답을 잃었는데 서버가 동의 거짓이라고 하면 철회된 것이므로 지운다. */
+    @Test
+    fun requestedIsWipedOnlyWhenServerSaysNotAgreed() {
+        assertEquals(ConsentWithdraw.Step.WIPE, ConsentWithdraw.onServerConsent(requested, agreed = false, askedAt = requestedAt + 1))
+        // 요청 전에 물은 값, 서버에 묻지 않은 폰 복사본으로는 지우지 않는다.
+        assertEquals(ConsentWithdraw.Step.KEEP, ConsentWithdraw.onServerConsent(requested, agreed = false, askedAt = requestedAt))
+        assertEquals(ConsentWithdraw.Step.KEEP, ConsentWithdraw.onServerConsent(requested, agreed = false, askedAt = null))
+        assertEquals(ConsentWithdraw.Step.KEEP, ConsentWithdraw.onServerConsent(null, agreed = false, askedAt = requestedAt + 1))
+    }
+
+    /** 서버가 동의 참이라고 하면 근무 중이 아니어도 표시를 지운다. 바로 뒤에 물은 참은 처리 중일 수 있어 남긴다. */
+    @Test
+    fun requestedIsClearedWhenServerStillAgrees() {
+        val late = requestedAt + ConsentWithdraw.CLEAR_AFTER_MS + 1
+        assertEquals(ConsentWithdraw.Step.CLEAR, ConsentWithdraw.onServerConsent(requested, agreed = true, askedAt = late))
+        assertEquals(ConsentWithdraw.Step.KEEP, ConsentWithdraw.onServerConsent(requested, agreed = true, askedAt = requestedAt + 1))
+        assertEquals(ConsentWithdraw.Step.KEEP, ConsentWithdraw.onServerConsent(requested, agreed = true, askedAt = null))
+    }
+
+    /** 서버가 철회한 뒤에는 서버 값과 상관없이(인터넷이 없어도) 마저 지운다. */
+    @Test
+    fun serverDoneIsAlwaysWiped() {
+        assertEquals(ConsentWithdraw.Step.WIPE, ConsentWithdraw.onServerConsent(serverDone, agreed = true, askedAt = null))
+        assertEquals(ConsentWithdraw.Step.WIPE, ConsentWithdraw.onServerConsent(serverDone, agreed = false, askedAt = null))
+        assertEquals(ConsentWithdraw.Step.WIPE, ConsentWithdraw.onServerConsent(serverDone, agreed = true, askedAt = requestedAt + 1))
+    }
+
+    /** 철회한 뒤 옛 복사본(동의함)이 다시 들어와도 참으로 두지 않고, 철회 뒤 서버에 물은 참이면 받는다. */
+    @Test
+    fun staleAgreedCopyIsIgnoredAfterWithdraw() {
+        assertFalse(ConsentWithdraw.effectiveConsent(1L, withdrawnAt, 1L, consent = true, askedAt = null))
+        assertFalse(ConsentWithdraw.effectiveConsent(1L, withdrawnAt, 1L, consent = true, askedAt = withdrawnAt))
+        assertTrue(ConsentWithdraw.effectiveConsent(1L, withdrawnAt, 1L, consent = true, askedAt = withdrawnAt + 1))
+        // 철회한 적이 없거나 다른 계정이면 복사본도 그대로 쓴다.
+        assertTrue(ConsentWithdraw.effectiveConsent(null, null, 1L, consent = true, askedAt = null))
+        assertTrue(ConsentWithdraw.effectiveConsent(2L, withdrawnAt, 1L, consent = true, askedAt = null))
+        // 거짓은 언제나 거짓이다.
+        assertFalse(ConsentWithdraw.effectiveConsent(null, null, 1L, consent = false, askedAt = withdrawnAt + 1))
     }
 
     // 철회한 시각과 시계 차이 여유.
