@@ -80,50 +80,53 @@ export function Sidebar<K extends string>({
         </button>
       </div>
 
-      <nav className="side-nav" aria-label="주 메뉴">
-        {items.map((item) => {
-          const count = item.key === 'alerts' ? openCount : 0;
-          return (
-            <button
-              key={item.key}
-              type="button"
-              aria-current={item.key === active ? 'page' : undefined}
-              aria-label={count > 0 ? `${item.label}, 확인 필요 ${count}건` : item.label}
-              title={item.label}
-              onClick={() => onSelect(item.key)}
-            >
-              <Icon name={item.icon} />
-              <span className="side-label">{item.label}</span>
-              {count > 0 && (
-                <b className="side-count" aria-hidden="true">
-                  {count}
-                </b>
-              )}
-            </button>
-          );
-        })}
-      </nav>
+      {/* 창 높이가 낮으면 이 안만 스크롤한다. .side 전체에 스크롤을 주면 가장자리 접기 탭이 잘린다(PR #161 리뷰). */}
+      <div className="side-scroll">
+        <nav className="side-nav" aria-label="주 메뉴">
+          {items.map((item) => {
+            const count = item.key === 'alerts' ? openCount : 0;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                aria-current={item.key === active ? 'page' : undefined}
+                aria-label={count > 0 ? `${item.label}, 확인 필요 ${count}건` : item.label}
+                title={item.label}
+                onClick={() => onSelect(item.key)}
+              >
+                <Icon name={item.icon} />
+                <span className="side-label">{item.label}</span>
+                {count > 0 && (
+                  <b className="side-count" aria-hidden="true">
+                    {count}
+                  </b>
+                )}
+              </button>
+            );
+          })}
+        </nav>
 
-      <div className="side-foot">
-        <button
-          type="button"
-          className="side-user"
-          onClick={onOpenManagedZone}
-          title="담당 구역 바꾸기"
-          aria-label={`${name}, ${zoneText || '담당 구역'}. 담당 구역 바꾸기`}
-        >
-          <span className="side-avatar" aria-hidden="true">
-            {name.slice(0, 1)}
-          </span>
-          <span className="side-user-text">
-            <b>{name}</b>
-            <small>{zoneText}</small>
-          </span>
-        </button>
-        <button type="button" className="side-logout" onClick={onLogout} aria-label="로그아웃" title="로그아웃">
-          <Icon name="logout" />
-          <span className="side-label">로그아웃</span>
-        </button>
+        <div className="side-foot">
+          <button
+            type="button"
+            className="side-user"
+            onClick={onOpenManagedZone}
+            title="담당 구역 바꾸기"
+            aria-label={`${name}, ${zoneText || '담당 구역'}. 담당 구역 바꾸기`}
+          >
+            <span className="side-avatar" aria-hidden="true">
+              {name.slice(0, 1)}
+            </span>
+            <span className="side-user-text">
+              <b>{name}</b>
+              <small>{zoneText}</small>
+            </span>
+          </button>
+          <button type="button" className="side-logout" onClick={onLogout} aria-label="로그아웃" title="로그아웃">
+            <Icon name="logout" />
+            <span className="side-label">로그아웃</span>
+          </button>
+        </div>
       </div>
     </aside>
   );

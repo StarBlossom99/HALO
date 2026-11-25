@@ -144,6 +144,19 @@ a {
   stroke-width: 2.4;
   transition: transform 0.22s ease;
 }
+/* 메뉴·아래쪽 영역. 창 높이가 낮으면 이 안만 스크롤한다(.side 전체에 주면 가장자리 접기 탭이 잘림).
+   음수 여백 + 안쪽 여백은 스크롤 영역이 버튼의 포커스 테두리를 자르지 않게 하려는 것이다. */
+.side-scroll {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin: -6px;
+  padding: 6px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #46536b transparent;
+}
 .side-nav {
   display: grid;
   gap: 9px;
@@ -348,6 +361,12 @@ a {
   }
   .side-toggle {
     display: none;
+  }
+  .side-scroll {
+    display: block;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
   }
   .side.collapsed .side-name,
   .side.collapsed .side-label,
@@ -964,7 +983,7 @@ a {
   border-radius: 26px;
   box-shadow: 0 0 0 1px #3a5590, 0 14px 50px #2f7dff55;
 }
-.halo-login-hero h1 {
+.halo-login-title {
   margin: 0 0 14px;
   font-size: clamp(2.1rem, 2.6vw, 2.6rem);
   font-weight: 800;
@@ -973,7 +992,7 @@ a {
   color: #ffffff;
   word-break: keep-all;
 }
-.halo-login-hero h1 em {
+.halo-login-title em {
   font-style: normal;
   color: var(--hl-sky);
 }
@@ -1059,7 +1078,7 @@ a {
   width: 100%;
   max-width: 380px;
 }
-.halo-login-card h2 {
+.halo-login-card h1 {
   margin: 0 0 8px;
   font-size: 1.6rem;
   font-weight: 800;

@@ -44,7 +44,9 @@ const ALERT_WATCH_MS = 15_000;
 /** 주소의 #에서 탭을 읽는다. 모르는 값이면 현황. */
 function tabFromHash(): TabKey {
   const key = window.location.hash.replace('#', '');
-  return TABS.find((t) => t.key === key)?.key ?? OLD_TAB_KEYS[key] ?? 'dashboard';
+  // OLD_TAB_KEYS는 일반 객체라 #constructor 같은 내장 이름을 걸러야 한다(PR #161 리뷰).
+  const old = Object.hasOwn(OLD_TAB_KEYS, key) ? OLD_TAB_KEYS[key] : undefined;
+  return TABS.find((t) => t.key === key)?.key ?? old ?? 'dashboard';
 }
 
 // 위쪽 줄 시계. 화면의 다른 시각처럼 브라우저 시간대와 상관없이 한국 시간이다(util.ts).
@@ -217,6 +219,21 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
     loadZones();
   }, [loadMe, loadZones]);
 
+  /**
+   * 담당 구역을 저장한 뒤: 화면의 내 정보를 저장한 값으로 바로 고치고 서버에서 다시 읽는다.
+   * loadMe는 오류를 삼키므로, 다시 읽기가 실패해도 드롭다운·사이드바가 옛 구역으로 남지 않게 먼저 고친다(PR #161 리뷰).
+   */
+  const onManagedZoneSaved = (zoneId: number | null) => {
+    setMe((current) =>
+      current && {
+        ...current,
+        managedZoneId: zoneId,
+        managedZoneName: zoneId === null ? null : (zones.find((z) => z.zoneId === zoneId)?.zoneName ?? null),
+      },
+    );
+    loadMe();
+  };
+
   // '확인 필요' 알림 감시. 처음 받은 목록은 이미 있던 것으로 보고, 그 뒤 새 번호만 알린다.
   const seen = useRef<Set<number> | null>(null);
   const { data: openAlerts } = usePolling(
@@ -318,7 +335,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
       </div>
 
       {zoneDialogOpen && (
-        <ManagedZoneDialog me={me} zones={zones} onChanged={loadMe} onClose={() => setZoneDialogOpen(false)} />
+        <ManagedZoneDialog me={me} zones={zones} onSaved={onManagedZoneSaved} onClose={() => setZoneDialogOpen(false)} />
       )}
       {openWorkerId !== null && (
         <WorkerDetail userId={openWorkerId} onClose={() => setOpenWorkerId(null)} onOpenAlert={setOpenAlertId} />

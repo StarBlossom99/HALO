@@ -1,6 +1,7 @@
 // 로그인 화면(HALO 디자인, 2026-11-25). 관리자 계정만 들어갈 수 있다(작업자 계정이면 api.login이 거부함).
 // 회원가입·비밀번호 찾기는 없고 계정은 미리 만들어 나눠 준다(CLAUDE.md). 첫 비밀번호 변경은 폰 앱에서 한다.
 // - 서버는 작업자의 실제 위치를 모른다(SOS 때 위도·경도만 남김). 소개 문구에 위치 추적처럼 읽히는 말을 넣지 않는다.
+// - 웹은 푸시 없이 15초마다 다시 불러온다. '실시간'·'즉시'·'바로'처럼 웹이 곧바로 알리는 것으로 읽히는 말도 넣지 않는다.
 // - '아이디 저장'은 이 브라우저에만 아이디를 남기는 편의 기능이다. 비밀번호·토큰은 여기에 두지 않는다.
 
 import { useState, type FormEvent, type ReactNode } from 'react';
@@ -121,12 +122,13 @@ export function Login({ onLoggedIn }: { onLoggedIn: (session: Session) => void }
         </div>
         <div className="halo-login-hero">
           <img className="halo-login-icon" src={logo} alt="" width={112} height={112} />
-          <h1>
+          {/* 이 영역은 스크린리더에서 숨기므로 제목(h1)으로 두지 않는다. 페이지 제목은 오른쪽 '관리자 로그인'이다(PR #161 리뷰). */}
+          <div className="halo-login-title">
             현장의 모든 작업자를
             <br />
-            <em>실시간으로</em> 지킵니다
-          </h1>
-          <p>갤럭시 워치로 작업자의 상태를 확인하고, 위험 알림에 바로 대응하세요.</p>
+            <em>지킵니다</em>
+          </div>
+          <p>갤럭시 워치로 작업자 상태를 살피고, 위험 알림을 확인하고 대응하세요.</p>
           <ul className="halo-login-features">
             {FEATURES.map((feature) => (
               <li key={feature.text}>
@@ -153,7 +155,7 @@ export function Login({ onLoggedIn }: { onLoggedIn: (session: Session) => void }
               <small>산업 안전 관제</small>
             </div>
           </div>
-          <h2>관리자 로그인</h2>
+          <h1>관리자 로그인</h1>
           <p className="halo-login-lead">발급받은 관리자 계정으로 로그인해 주세요.</p>
 
           {notice && (

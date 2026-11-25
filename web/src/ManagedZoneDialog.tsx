@@ -11,12 +11,16 @@ import { errorText } from './util';
 export function ManagedZoneDialog({
   me,
   zones,
-  onChanged,
+  onSaved,
   onClose,
 }: {
   me: Me | null;
   zones: Zone[];
-  onChanged: () => void;
+  /**
+   * 서버에 저장한 뒤 부른다. App이 화면의 내 정보(드롭다운·사이드바 '담당:')를 바로 고치고 서버에서 다시 읽는다.
+   * 다시 읽기가 실패해도 저장한 값이 보이게 하려는 것이다(PR #161 리뷰).
+   */
+  onSaved: (zoneId: number | null) => void;
   onClose: () => void;
 }) {
   const [error, setError] = useState<string | null>(null);
@@ -30,7 +34,7 @@ export function ManagedZoneDialog({
     setNotice(null);
     try {
       await api('PATCH', '/api/manager/me/zone', { zoneId });
-      onChanged();
+      onSaved(zoneId);
       setNotice('저장했어요. 다음에 로그인하면 이 구역부터 보여요.');
     } catch (e) {
       setError(errorText(e));
