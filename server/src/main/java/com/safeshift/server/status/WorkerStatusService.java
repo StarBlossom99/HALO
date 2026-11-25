@@ -381,6 +381,11 @@ public class WorkerStatusService {
      * 작업자 [userId]의 폰이 끊겼으면 PHONE_OFFLINE을 열고 알림을 만든다(14단계). 행을 잠근 뒤 조건(서버가 켜진 지 3분 지남, 근무 중,
      * 하트비트 3분~12시간 없음, 아직 안 열림)을 다시 보므로 서버가 여러 대여도 한 번만 연다. 같은 사유 5분 재알림 억제는 폰 사유와 같게 적용한다.
      * 새로 만든 알림 번호를, 열지 않았거나 억제됐으면 null을 돌려준다. 폰이 다시 하트비트나 상태 보고를 보내면 닫힌다.
+     *
+     * 같은 끊김에는 알림을 한 번만 만든다(이슈 #170). 다시 연결될 때 쌓인 상태 보고가 하트비트보다 먼저 오면 폰 끊김은 닫히지만 마지막
+     * 하트비트는 옛 시각이라, 하트비트가 오기 전(최대 60초)에 여기서 다시 열린다. 마지막 하트비트 뒤에 만든 폰 끊김 알림이 이미 있으면
+     * 사유만 열고(그사이 폰이 또 끊겼을 수 있음) 알림은 만들지 않는다. 하트비트 시각을 상태 보고 때 앞당기지 않는 까닭은, 관리자 폰의
+     * '수신 없음'이 하트비트 시각과 그 하트비트가 실어 온 워치 수신 시각을 비교하기 때문이다.
      */
     @Transactional
     public Long markPhoneOffline(long userId) {
@@ -398,7 +403,11 @@ public class WorkerStatusService {
             return null;
         }
         log.info("작업자 {} 폰 끊김: 마지막 하트비트 {}", userId, last);
-        if (alerts.existsByUserIdAndReasonCodeAndReceivedAtAfter(userId, ReasonCode.PHONE_OFFLINE, now.minus(REALERT_SUPPRESS))) {
+        // 5분 재알림 억제와 같은 끊김(마지막 하트비트 뒤) 중 더 이른 때부터 본다.
+        Instant suppressFrom = now.minus(REALERT_SUPPRESS);
+        Instant since = last.isBefore(suppressFrom) ? last : suppressFrom;
+        if (alerts.existsByUserIdAndReasonCodeAndReceivedAtAfter(userId, ReasonCode.PHONE_OFFLINE, since)) {
+            log.info("작업자 {} 폰 끊김: 같은 끊김이거나 5분 안이라 알리지 않음", userId);
             return null;
         }
         // 폰 보고가 아니므로 보고 번호는 서버가 새로 만든다. 발생 시각은 서버가 알아챈 시각이다.
