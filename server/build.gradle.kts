@@ -38,15 +38,30 @@ tasks.withType<Test> {
 	useJUnitPlatform()
 }
 
+/**
+ * bootRun에 넘긴 --spring.profiles.active·include 값과 SPRING_PROFILES_ACTIVE·INCLUDE 환경 변수에서 프로필 이름을 모은다.
+ * 글자 일부가 아니라 쉼표로 나눈 이름 전체로 비교해, production_copy 같은 다른 값에 걸리지 않게 한다(PR #169 리뷰).
+ */
+fun requestedProfiles(args: List<String>): Set<String> {
+	val option = Regex("^--spring\\.profiles\\.(active|include)=(.*)$")
+	val values = args.mapNotNull { option.find(it)?.groupValues?.get(2) } +
+		listOfNotNull(System.getenv("SPRING_PROFILES_ACTIVE"), System.getenv("SPRING_PROFILES_INCLUDE"))
+	return values.flatMap { it.split(",") }.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+}
+
 // gradlew bootRun은 개발 전용이므로 local 프로필(시험 계정, 개발용 JWT 키)을 켠다. 빌드한 jar에는 적용되지 않는다.
 // 로컬 DB(.env)만 쓴다. 공용 DB는 아래 bootRunShared로만 켠다.
 tasks.bootRun {
 	systemProperty("spring.profiles.active", "local")
 	doFirst {
-		// --args나 환경 변수로 shared 프로필을 켜서 안전장치를 건너뛰지 못하게 막는다.
-		val requested = (args.orEmpty() + listOfNotNull(System.getenv("SPRING_PROFILES_ACTIVE"))).joinToString(" ")
-		if (requested.contains("shared")) {
+		// --args나 환경 변수로 shared·prod 프로필을 켜서 안전장치를 건너뛰지 못하게 막는다.
+		// prod는 클라우드 VM에서 jar로만 켠다(docs/deploy.md). 서버의 SharedDbGuard도 따로 막는다.
+		val requested = requestedProfiles(args.orEmpty())
+		if ("shared" in requested) {
 			throw GradleException("공용 DB는 gradlew bootRunShared로만 켭니다.")
+		}
+		if ("prod" in requested) {
+			throw GradleException("prod 프로필은 클라우드 VM에서 jar로만 켭니다(docs/deploy.md).")
 		}
 	}
 }
