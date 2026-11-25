@@ -18,8 +18,6 @@ import type { Alert, AlertPage, AlertStatus, Worker, Zone } from '../types';
 import { ALERT_STATUS_LABELS, MAX_PAGE_SIZE, PHASE_LABELS, reasonLabel } from '../types';
 import { kstDayStartIso, todayKst, usePolling } from '../util';
 
-/** 현황 새로고침 주기. */
-const REFRESH_MS = 15_000;
 /** 작업자 표에서 처음 보여 줄 줄 수(시안과 같음). */
 const TABLE_LIMIT = 6;
 /** 우선 확인할 알림 수(시안과 같음). */
@@ -94,9 +92,9 @@ export function DashboardTab({
   onZonesStale,
   openAlerts,
   openError,
+  openSettled,
   onWorkers,
   onRefresh,
-  refreshKey,
 }: {
   zones: Zone[];
   /** 고른 구역. null이면 전체 배치도. */
@@ -112,32 +110,44 @@ export function DashboardTab({
    * 받았으면 true, 실패하면 false.
    */
   onZonesStale: () => Promise<boolean>;
-  /** App이 받은 확인 필요 알림(전부). 아직 못 받았으면 null. */
+  /** App이 마지막으로 받은 확인 필요 알림(전부). 아직 못 받았으면 null. */
   openAlerts: Alert[] | null;
   openError: string | null;
+  /**
+   * App의 확인 필요 요청이 끝날 때마다(15초·알림 처리·새로고침, 성공·실패 모두) 바뀐다. 현황은 그때 나머지 목록을 받는다.
+   * 실패해도 바뀌므로 확인 필요만 실패하는 동안에도 지도·표·대응 중은 갱신된다(PR #168 리뷰).
+   */
+  openSettled: number;
   /** 받은 작업자 목록을 App에 알린다(SOS 띠의 구역 이름). 탭을 떠나면 null. */
   onWorkers: (workers: Worker[] | null) => void;
   /** '새로고침': 확인 필요 알림(App)과 현황을 함께 다시 받는다. */
   onRefresh: () => void;
-  refreshKey: number;
 }) {
   const [showAll, setShowAll] = useState(false);
 
   // 지도와 표는 모든 작업자로 그린다(구역별로 나누는 것은 화면에서). 알림은 구역과 상관없이 받는다.
   // 대응 중은 끝까지 받는다(한 쪽만 받으면 기기 알림이 쌓였을 때 오래된 알림이 빠짐, PR #165 리뷰). 확인 필요는 App이 넘긴다.
+  // 스스로 15초마다 받지 않고 App이 확인 필요 목록을 받으려 할 때마다(App의 15초·알림 처리·새로고침) 나머지를 받는다.
+  // 받은 값은 그때 App이 가진 확인 필요 목록(실패했으면 마지막으로 받은 것)과 짝으로 둔다. 따로 받으면 다른 관리자가
+  // '확인'한 알림이 확인 필요에서는 빠졌는데 대응 중에는 아직 없어 우선 알림에서 최대 15초 빠졌다(PR #167 리뷰).
+  // 확인 필요를 한 번도 받지 못했으면 받지 않는다(우선 알림이 비어 SOS가 없는 것처럼 보이지 않게, 오류 상자는 보임).
+  const openRef = useRef(openAlerts);
+  openRef.current = openAlerts;
   const { data: polled, error } = usePolling(
     async () => {
+      const open = openRef.current;
+      if (!open) return null;
       const today = todayKst();
       const [workers, acknowledged, resolved] = await Promise.all([
         api<Worker[]>('GET', '/api/manager/workers'),
         allAlerts('ACKNOWLEDGED'),
         api<AlertPage>('GET', `/api/manager/alerts${query({ status: 'RESOLVED', from: kstDayStartIso(today), size: MAX_PAGE_SIZE })}`),
       ]);
-      return { workers, acknowledged, resolvedToday: { count: resolved.items.length, more: resolved.nextCursor !== null } };
+      return { open, workers, acknowledged, resolvedToday: { count: resolved.items.length, more: resolved.nextCursor !== null } };
     },
-    REFRESH_MS,
+    0,
     [],
-    refreshKey,
+    openSettled,
   );
 
   // 받은 작업자 목록을 App에 돌려준다(SOS 띠가 따로 받지 않게). 탭을 떠나면 App이 다시 직접 받는다.
@@ -146,17 +156,17 @@ export function DashboardTab({
   }, [polled, onWorkers]);
   useEffect(() => () => onWorkers(null), [onWorkers]);
 
-  // 확인 필요(App)와 대응 중(여기)은 받은 때가 달라, 그사이 확인된 알림이 두 목록에 다 있을 수 있다. 번호로 한 번만 두고
+  // 대응 중은 확인 필요보다 뒤에 받으므로 그사이 확인된 알림이 두 목록에 다 있을 수 있다. 번호로 한 번만 두고
   // 대응 중 쪽을 남긴다(처리 단계는 확인 필요 → 대응 중으로만 넘어감).
   const data = useMemo(() => {
-    if (!polled || !openAlerts) return null;
+    if (!polled) return null;
     const acknowledgedIds = new Set(polled.acknowledged.map((a) => a.alertId));
     return {
       workers: polled.workers,
-      pending: [...openAlerts.filter((a) => !acknowledgedIds.has(a.alertId)), ...polled.acknowledged],
+      pending: [...polled.open.filter((a) => !acknowledgedIds.has(a.alertId)), ...polled.acknowledged],
       resolvedToday: polled.resolvedToday,
     };
-  }, [polled, openAlerts]);
+  }, [polled]);
 
   // 웹을 연 뒤 서버에 생긴 구역: 구역 목록을 다시 받기 전까지 작업자가 가진 구역 이름으로 임시 구역을 만들어 보여 준다
   // (빠지면 그 구역의 SOS가 지도·카드·탭 어디에도 안 보임, PR #165 리뷰). 구역 목록이 오면 진짜 값으로 바뀐다.
