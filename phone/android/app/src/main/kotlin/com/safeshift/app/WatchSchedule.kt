@@ -34,4 +34,38 @@ object WatchSchedule {
         watchDayPlan -> Choice.DAY_PLAN
         else -> Choice.OPERATING
     }
+
+    /**
+     * 일정 전송을 한 번에 하나로 묶는 문(PR #155 리뷰 1). 전송은 비동기라 근무 시작 직전의 센서 없는 일정과 시작의 하루 시간표를
+     * 나란히 보내면 뒤바뀌어 도착해 하루 시간표가 지워질 수 있다. 앞 전송이 끝난 뒤 그때의 근무 단계로 다시 골라 보내게 한다.
+     * 한 스레드에서만 쓴다.
+     */
+    class Gate {
+        private var current: Int? = null
+        private var lastId = 0
+        private var again = false
+
+        /** 보내는 중인지. */
+        val busy: Boolean get() = current != null
+
+        /** 전송을 시작하고 그 번호를 준다. 보내는 중이 아닐 때만 부른다. */
+        fun begin(): Int {
+            check(!busy)
+            lastId++
+            current = lastId
+            return lastId
+        }
+
+        /** 보내는 중이라 지금 보내지 못했다. 앞 전송이 끝나면 다시 고르게 남긴다. */
+        fun queue() {
+            again = true
+        }
+
+        /** 전송 [id]가 끝났다. 지금 보내는 것이 아니면(시간 제한으로 이미 끝낸 전송의 늦은 답) null, 아니면 다시 골라 보내야 하는지를 준다. */
+        fun end(id: Int): Boolean? {
+            if (current != id) return null
+            current = null
+            return again.also { again = false }
+        }
+    }
 }

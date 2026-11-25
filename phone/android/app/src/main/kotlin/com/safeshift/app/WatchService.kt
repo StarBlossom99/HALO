@@ -31,15 +31,8 @@ class WatchService : Service() {
     private val heartbeat = object : Runnable {
         override fun run() {
             handler.postDelayed(this, HEARTBEAT_INTERVAL_MS)
-            // 근무 중에만 워치에 상태(배터리·착용·앱 정보)를 묻는다. 근무 밖에는 묻지 않고 센서 없는 일정만 다시 알린다(2026-11-25).
-            // 세션·근무 기록을 읽다 실패해도 아래 기록은 남긴다.
-            runCatching {
-                if (StatusEngine.phaseNow(applicationContext)?.onDuty == true) {
-                    WatchLink.requestWatchState(applicationContext)
-                } else {
-                    WatchVitals.remindOffDuty()
-                }
-            }.onFailure { Log.w(TAG, "watch heartbeat failed", it) }
+            // 근무 중이면 워치에 상태를 묻고, 근무 밖이면 묻지 않고 센서 없는 일정만 다시 알린다(2026-11-25).
+            WatchVitals.tick()
             WatchVitals.writeSummary()
         }
     }

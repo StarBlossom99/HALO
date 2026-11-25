@@ -38,6 +38,31 @@ class WatchScheduleTest {
     }
 
     @Test
+    fun gateSendsOneAtATimeAndChoosesAgain() {
+        // PR #155 리뷰 1: 센서 없는 일정을 보내는 사이 근무를 시작하면, 끝난 뒤 다시 골라 하루 시간표를 보내야 한다.
+        val gate = WatchSchedule.Gate()
+        val first = gate.begin()
+        assertEquals(true, gate.busy)
+        gate.queue()
+        assertEquals(true, gate.end(first))
+        assertEquals(false, gate.busy)
+        // 다시 보낸 것이 끝나면 더 보낼 것이 없다.
+        assertEquals(false, gate.end(gate.begin()))
+    }
+
+    @Test
+    fun gateIgnoresLateReplyOfTimedOutSend() {
+        // 시간 제한으로 끝낸 전송의 늦은 답이 다음 전송을 끝난 것으로 만들면 안 된다.
+        val gate = WatchSchedule.Gate()
+        val first = gate.begin()
+        assertEquals(false, gate.end(first))
+        val second = gate.begin()
+        assertEquals(null, gate.end(first))
+        assertEquals(true, gate.busy)
+        assertEquals(false, gate.end(second))
+    }
+
+    @Test
     fun firstWorkStartChangesCollecting() {
         // StatusEngine은 collecting이 바뀔 때 일정을 다시 보낸다. 첫 근무(BEFORE_WORK → WORKING)에서도 바뀌어야
         // 하루 시간표가 간다(2026-11-24 시범에서 빠진 원인으로 봄).
