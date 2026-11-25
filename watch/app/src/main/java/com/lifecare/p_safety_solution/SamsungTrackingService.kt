@@ -466,6 +466,7 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
      * reconnect) leaves the running cycle alone. */
     private fun setSchedule(json: String) {
         // 폰은 근무 종료 때 센서 없는 일정을 이 경로로 보낸다. 하루 시간표가 돌고 있으면 끝낸다(10단계).
+        noticeWatcher?.onPhoneContact()
         clearDayPlan("set_schedule")
         // 센서 없는 일정(근무 종료)이면 '내 몸의 신호'에 지난 근무 값이 남지 않게 비운다(PR #114 리뷰).
         parseSchedule(json)?.let { steps -> if (steps.none { it.sensors.isNotEmpty() }) WatchSignals.clear() }
@@ -514,6 +515,22 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
     @Volatile
     private var rawPpgEnabled = true
 
+    // 근처 폰이 오래 안 보여 하루 시간표 측정을 멈췄는지([DeviceNoticeWatcher], 2026-11-25 팀 결정). 시간표는 지우지 않고
+    // 센서 없는 일정을 돌리며, 폰이 다시 보이거나 일정을 보내면 지금 구간부터 이어 잰다. 근무가 끝났으면 폰이 센서 없는
+    // 일정을 보내 시간표를 지운다(근무 밖 1분마다).
+    private var phoneAwayPaused = false
+
+    /** 폰 멀어짐 측정 멈춤을 켜거나 끈다. 바뀌면 지금 구간을 다시 적용한다. */
+    private fun setPhoneAwayPaused(paused: Boolean) {
+        if (paused == phoneAwayPaused) return
+        phoneAwayPaused = paused
+        if (dayPlan == null) return
+        WatchLifecycleLog.log(applicationContext, if (paused) "DAY_PLAN_PAUSED phone_away" else "DAY_PLAN_UNPAUSED")
+        segmentIndex = -1
+        handler.removeCallbacks(segmentRunnable)
+        handler.post(segmentRunnable)
+    }
+
     private val segmentRunnable = object : Runnable {
         override fun run() {
             var delay = SCHEDULE_RETRY_MS
@@ -531,10 +548,11 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         if (index != segmentIndex) {
             val segment = plan.segments[index]
             finishSpo2Attempt()
-            var json = plan.stepsJson(segment)
+            // 폰 멀어짐으로 멈췄으면 구간과 상관없이 센서를 끈다.
+            var json = if (phoneAwayPaused) IDLE_STEPS else plan.stepsJson(segment)
             // 10-5: SpO2는 손목이 정지해 있을 때만 잰다. 움직이면 이번 휴식은 건너뛰고 다시 시도하지 않는다
             // (2026-11-13 결정). 건너뛴 구간은 SpO2 대신 연속 측정(원시 PPG는 보내지 않음)이다.
-            if (segment.mode == MODE_SPO2) {
+            if (!phoneAwayPaused && segment.mode == MODE_SPO2) {
                 if (isStill()) {
                     spo2Attempt = Spo2Attempt()
                     WatchLifecycleLog.log(applicationContext, "SPO2_START")
@@ -546,8 +564,9 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
             val steps = json?.let { parseSchedule(it) }
             if (json != null && steps != null) {
                 segmentIndex = index
-                rawPpgEnabled = segment.rawPpg
-                WatchLifecycleLog.log(applicationContext, "SEGMENT ${segment.name} mode=${segment.mode} rawPpg=${segment.rawPpg} ($index/${plan.segments.size})")
+                rawPpgEnabled = segment.rawPpg && !phoneAwayPaused
+                val pausedNote = if (phoneAwayPaused) " paused=phone_away" else ""
+                WatchLifecycleLog.log(applicationContext, "SEGMENT ${segment.name} mode=${segment.mode} rawPpg=${segment.rawPpg}$pausedNote ($index/${plan.segments.size})")
                 startSchedule(json, steps)
             }
         }
@@ -584,6 +603,8 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         }
         // 폰이 보낸 시간표이므로 기기 안내가 믿어도 된다(재부팅 뒤 이어 돌던 시간표를 폰이 다시 보낸 경우 포함).
         noticeWatcher?.onPlanFromPhone()
+        // 폰과 닿았으므로 폰 멀어짐 멈춤을 푼다. 같은 시간표면 아래에서 바로 돌아가므로 여기서 지금 구간을 다시 적용한다.
+        setPhoneAwayPaused(false)
         if (plan.id == dayPlan?.id) {
             WatchLifecycleLog.log(applicationContext, "DAY_PLAN_SAME ${plan.id}")
             return
@@ -608,6 +629,7 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         dayPlan = null
         segmentIndex = -1
         rawPpgEnabled = true
+        phoneAwayPaused = false
         handler.removeCallbacks(segmentRunnable)
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove(KEY_DAY_PLAN).apply()
     }
@@ -745,7 +767,7 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
             } != null
         handler.post(maintenanceRunnable)
         handler.postDelayed(watchdogRunnable, WATCHDOG_INTERVAL_MS)
-        noticeWatcher = DeviceNoticeWatcher(app, handler) { dayPlan }.also {
+        noticeWatcher = DeviceNoticeWatcher(app, handler, { dayPlan }) { paused -> setPhoneAwayPaused(paused) }.also {
             if (resumedPlan) it.onPlanResumed()
             it.start()
         }
