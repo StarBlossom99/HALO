@@ -59,6 +59,9 @@ object WatchVitals {
     // 근무 구간 캐시를 다시 읽는 간격(ms).
     private const val DUTY_CACHE_MS = 5_000L
 
+    // 일정 전송 하나를 기다리는 최대 시간(ms). 답이 오지 않아도 다음 일정을 보낼 수 있게 한다.
+    private const val SCHEDULE_SEND_TIMEOUT_MS = 10_000L
+
     // Flutter로 최신값을 보내는 최소 간격.
     private const val PUBLISH_INTERVAL_MS = 1_000L
 
@@ -152,6 +155,10 @@ object WatchVitals {
     internal var worn: Boolean? = null
         private set
 
+    // 착용 값을 마지막으로 받은 폰 시각(ms). 근무 밖에는 착용 변화가 오지 않아 옛 값일 수 있으므로 [freshWorn]이 본다.
+    @Volatile
+    private var wornReceivedAt: Long? = null
+
     // 폰이 워치 배터리 값을 마지막으로 받은 폰 시각(ms). 하트비트에 배터리 값과 함께 보낸다(7단계, watchBatteryAt).
     @Volatile
     internal var batteryReceivedAt: Long? = null
@@ -177,6 +184,9 @@ object WatchVitals {
 
     // 워치 앱이 응답한 뒤 운영 일정을 보냈는지.
     private var scheduleSent = false
+
+    // 일정을 한 번에 하나씩만 보내게 하는 문. 이 객체의 스레드에서만 쓴다.
+    private val scheduleGate = WatchSchedule.Gate()
 
     // 워치가 하루 시간표(set_day_plan)를 아는지. watch_info의 dayPlan(0.1.14+)으로 안다(10단계).
     private var watchDayPlan = false
@@ -217,6 +227,15 @@ object WatchVitals {
         sink = null
     }
 
+    /**
+     * [now] 기준 [StatusRules.WATCH_READY_WITHIN_MS] 안에 받은 착용 값. 더 오래됐으면 null이다. 근무 시작 확인이 근무 밖의 옛 착용
+     * 값으로 통과하지 않게 한다(2026-11-25).
+     */
+    internal fun freshWorn(now: Long): Boolean? {
+        val at = wornReceivedAt ?: return null
+        return if (now - at <= StatusRules.WATCH_READY_WITHIN_MS) worn else null
+    }
+
     /** 로그아웃하면 이전 작업자의 값이 남지 않게 지운다. */
     fun clear() {
         worker.post {
@@ -228,6 +247,7 @@ object WatchVitals {
             charging = null
             batteryReceivedAt = null
             worn = null
+            wornReceivedAt = null
             watchVersion = null
             lastReceivedAt = null
             scheduleSent = false
@@ -242,7 +262,7 @@ object WatchVitals {
             // 동의하지 않았거나 등록되지 않은 워치면 저장도 ACK도 하지 않는다. 워치가 보관했다가 다시 보낸다.
             if (!WorkerSession.accepts(appContext, nodeId)) {
                 Log.d(TAG, "ignoring $path from $nodeId: no consent or not the registered watch")
-                if (path == PATH_WATCH_INFO) stopUnconsentedWatch(nodeId)
+                if (path == PATH_WATCH_INFO) guarded("stop unconsented") { stopUnconsentedWatch(nodeId) }
                 return@post
             }
             try {
@@ -408,6 +428,7 @@ object WatchVitals {
             PATH_WEAR -> {
                 val status = JSONObject(json)
                 worn = status.getBoolean("worn")
+                wornReceivedAt = now
                 val row = VitalsStore.Row(status.optLong("t", now), "wear", v1 = if (status.getBoolean("worn")) 1.0 else 0.0)
                 save(rows, listOf(row))
             }
@@ -529,7 +550,7 @@ object WatchVitals {
         }
     }
 
-    /** 워치 앱 정보를 기억한다. 이 메시지는 측정 서비스가 돌 때만 오므로 이때 운영 일정을 보낸다. */
+    /** 워치 앱 정보를 기억한다. 이 메시지는 측정 서비스가 돌 때만 오므로, 아직 못 보낸 일정이 있으면 이때 보낸다. */
     private fun onWatchInfo(info: JSONObject) {
         watchVersion = info.optString("version")
         val knewDayPlan = watchDayPlan
@@ -538,7 +559,7 @@ object WatchVitals {
         watchVersion?.takeIf { it.isNotEmpty() }?.let { VitalsStore.logMeta(appContext, VitalsStore.KEY_WATCH_APP_VERSION, it) }
         // 10단계: 근무 중에 옛 운영 일정을 보낸 뒤에야 워치가 하루 시간표를 안다는 것을 알았으면(앱이 막 켜진 직후 근무 시작)
         // 하루 시간표로 다시 보낸다. 그러지 않으면 그 근무 내내 휴식 창 측정이 빠진다.
-        if (scheduleSent && !(watchDayPlan && !knewDayPlan && StatusEngine.phase.collecting)) return
+        if (scheduleSent && !(watchDayPlan && !knewDayPlan && StatusEngine.phaseNow(appContext)?.collecting == true)) return
         sendSchedule()
     }
 
@@ -548,35 +569,82 @@ object WatchVitals {
      * 뒤에도 워치가 잰 것을 확인). 내용은 저장하지 않고 일정만 보낸다.
      */
     private fun stopUnconsentedWatch(nodeId: String) {
-        if (scheduleSent || StatusEngine.phase.collecting || !WorkerSession.ownWatch(appContext, nodeId)) return
+        if (scheduleSent || StatusEngine.phaseNow(appContext)?.collecting == true || !WorkerSession.ownWatch(appContext, nodeId)) return
         sendSchedule()
     }
 
     /**
-     * 근무 단계에 맞는 일정을 보낸다. 근무 종료 뒤면 센서 없는 일정, 아니면 운영 일정이다(6단계). 실패하면 다음
-     * `watch_info`(워치 상태 요청에 1분마다 답함) 때 다시 보낸다. 이 객체의 스레드에서 부른다.
+     * 근무 단계에 맞는 일정을 보낸다. 근무 중이 아니면 센서 없는 일정, 근무 중이면 하루 시간표나 운영 일정이다([WatchSchedule]).
+     * 실패하면 근무 중에는 다음 `watch_info`(1분마다 물어봄), 근무 밖에는 [tick](1분마다) 때 다시 보낸다.
+     * 앞 전송이 끝나지 않았으면 기다렸다가 그때의 근무 단계로 다시 고른다([WatchSchedule.Gate]). [reminder]는 근무 밖에 되풀이하는
+     * 전송이라 기록을 남기지 않는다. 이 객체의 스레드에서 부른다.
      */
-    private fun sendSchedule() {
+    private fun sendSchedule(reminder: Boolean = false) {
+        if (scheduleGate.busy) {
+            // 되풀이 전송은 다음 1분에 또 하므로 줄 세우지 않는다.
+            if (!reminder) scheduleGate.queue()
+            return
+        }
+        // 작업자로 로그인하지 않았으면 근무 여부를 알 수 없으므로 보내지 않는다.
+        val phase = StatusEngine.phaseNow(appContext)
+        if (phase == null) {
+            scheduleSent = false
+            return
+        }
+        val collecting = phase.collecting
+        val active = if (collecting) ShiftSchedule.active(appContext) else null
+        val choice = WatchSchedule.choose(collecting, active != null, watchVersion != null, watchDayPlan)
+        if (choice == WatchSchedule.Choice.WAIT_FOR_INFO) {
+            // 워치 정보가 오면 onWatchInfo가 다시 부른다.
+            scheduleSent = false
+            VitalsLog.write(appContext, "schedule waits for watchInfo")
+            WatchLink.requestWatchState(appContext)
+            return
+        }
         scheduleSent = true
-        val collecting = StatusEngine.phase.collecting
-        // 10단계: 근무 중이고 워치가 하루 시간표를 알면 하루 시간표를 보낸다. 모르는 옛 워치나 이 기능 전에 시작한 근무는
-        // 지금처럼 운영 일정(105초/15초 반복)이다.
-        val plan = if (collecting && watchDayPlan) ShiftSchedule.active(appContext) else null
+        val plan = if (choice == WatchSchedule.Choice.DAY_PLAN) active else null
+        // 무엇을 보내는지. 늦은 답이 왔을 때 그 뒤에 보낸 것과 같은지 비교한다.
+        val what = when {
+            plan != null -> "plan ${DayPlan.id(plan.startMs, plan.params)}"
+            collecting -> "operating"
+            else -> "idle"
+        }
+        val id = scheduleGate.begin(what)
+        // 보내기에 성공한 일정을 CSV 첫 줄에 남긴다. 되풀이한 같은 일정이면 이미 남아 있다.
+        val logSummary = {
+            if (!reminder) {
+                val summary = when {
+                    plan != null -> DayPlan.summary(plan.params)
+                    collecting -> WatchLink.scheduleSummary()
+                    else -> WatchLink.IDLE_SCHEDULE_SUMMARY
+                }
+                VitalsStore.logMeta(appContext, VitalsStore.KEY_SCHEDULE, summary)
+            }
+        }
+        // 시간 제한 안에 온 답을 처리한다. 제한을 넘긴 뒤 온 답이면 [lateSchedule]로 넘긴다.
         val done: (Boolean) -> Unit = { sent ->
-            VitalsLog.write(appContext, "schedule sent=$sent collecting=$collecting")
             worker.post {
-                if (sent) {
-                    val summary = when {
-                        plan != null -> DayPlan.summary(plan.params)
-                        collecting -> WatchLink.scheduleSummary()
-                        else -> WatchLink.IDLE_SCHEDULE_SUMMARY
-                    }
-                    VitalsStore.logMeta(appContext, VitalsStore.KEY_SCHEDULE, summary)
+                val again = scheduleGate.end(id)
+                if (again == null) {
+                    guarded("schedule late") { lateSchedule(id, what, sent, logSummary) }
                 } else {
-                    scheduleSent = false
+                    if (!reminder || !sent) VitalsLog.write(appContext, "schedule sent=$sent collecting=$collecting")
+                    if (!sent) scheduleSent = false
+                    // 기록을 남기다 실패해도 줄 서 있던 일정은 보낸다.
+                    if (sent) guarded("schedule done") { logSummary() }
+                    if (again) guarded("schedule again") { sendSchedule() }
                 }
             }
         }
+        // 시간 제한: 보냈는지 모르므로 실패(false)와 다르게 남기고, 못 보낸 것으로 보아 다음 기회에 다시 보낸다.
+        worker.postDelayed({
+            val again = scheduleGate.timeout(id)
+            if (again != null) {
+                VitalsLog.write(appContext, "schedule sent=unknown(timeout) $what")
+                scheduleSent = false
+                if (again) guarded("schedule again") { sendSchedule() }
+            }
+        }, SCHEDULE_SEND_TIMEOUT_MS)
         when {
             plan != null -> WatchLink.sendDayPlan(appContext, DayPlan.json(plan.startMs, plan.params), done)
             collecting -> WatchLink.sendOperatingSchedule(appContext, done)
@@ -584,9 +652,54 @@ object WatchVitals {
         }
     }
 
-    /** 근무 시작·종료로 일정이 바뀌었을 때 [StatusEngine]이 부른다. 바로 보내고, 실패하면 다음 `watch_info` 때 보낸다. */
+    /**
+     * 시간 제한으로 끝낸 전송 [id]의 답이 늦게 왔다(PR #155 리뷰). 성공이면 그때 워치에 닿은 것이므로, 그 뒤에 다른 일정을 보냈으면 지금
+     * 일정을 다시 보내 마지막에 도착하는 것이 지금 일정이 되게 한다. 다른 일정을 보내지 않았으면 CSV 첫 줄 요약만 남긴다([logSummary]).
+     * [scheduleSent]는 그대로 두어 다음 기회에 한 번 더 보낸다(같은 일정이면 워치가 이어서 돈다).
+     */
+    private fun lateSchedule(id: Int, what: String, sent: Boolean, logSummary: () -> Unit) {
+        val late = if (sent) scheduleGate.late(id) else WatchSchedule.Late.NONE
+        VitalsLog.write(appContext, "schedule sent=$sent(late) $what $late")
+        when (late) {
+            WatchSchedule.Late.STALE -> sendSchedule()
+            WatchSchedule.Late.SAME -> logSummary()
+            WatchSchedule.Late.NONE -> Unit
+        }
+    }
+
+    /**
+     * 1분마다 [WatchService]가 부른다(2026-11-25). 근무 중이면 워치에 상태(배터리·착용·앱 정보)를 묻고, 아니면 묻지 않고 센서 없는
+     * 일정만 다시 보낸다. 근무 단계를 DB에서 읽을 수 있어 메인 스레드가 아닌 이 객체의 스레드에서 한다(PR #155 리뷰 2).
+     *
+     * 근무 밖에는 워치에 상태를 묻지 않아 `watch_info`로 재시도할 수 없다. 종료 때 끊겨 있었거나, 워치 서비스가 죽어 있다가 옛 하루
+     * 시간표를 이어 돌거나, 워치가 재부팅해도 다시 연결되면 1분 안에 멈추게 한다. 같은 내용이면 워치는 아무것도 하지 않고 답도 하지 않는다.
+     */
+    fun tick() {
+        worker.post {
+            guarded("tick") {
+                val phase = StatusEngine.phaseNow(appContext) ?: return@guarded
+                if (phase.onDuty) {
+                    WatchLink.requestWatchState(appContext)
+                } else {
+                    // 아직 한 번도 못 보냈으면 성공 여부를 기록하며 보내고, 보낸 뒤에는 기록 없이 되풀이한다.
+                    sendSchedule(reminder = scheduleSent)
+                }
+            }
+        }
+    }
+
+    /** [block]의 예외를 삼키고 기록한다. 근무 단계를 읽다 DB 오류가 나도 앱이 죽지 않게 한다. */
+    private inline fun guarded(name: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (e: Exception) {
+            Log.w(TAG, "$name failed", e)
+        }
+    }
+
+    /** 근무 시작·종료로 일정이 바뀌었을 때 [StatusEngine]이 부른다. 바로 보내고, 실패하면 [sendSchedule] 설명대로 다시 보낸다. */
     fun resendSchedule() {
-        worker.post { sendSchedule() }
+        worker.post { guarded("resend schedule") { sendSchedule() } }
     }
 
     /** 변경을 묶어 [PUBLISH_INTERVAL_MS]마다 한 번만 Flutter로 보내도록 예약한다. */

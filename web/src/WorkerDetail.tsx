@@ -4,7 +4,7 @@
 import { api, query } from './api';
 import { Empty, ErrorBox, Field, Modal, ReasonChips, StatusBadge } from './components';
 import type { AlertPage, Worker } from './types';
-import { ALERT_STATUS_LABELS, PHASE_LABELS, reasonLabel } from './types';
+import { ALERT_STATUS_LABELS, isOnDuty, PHASE_LABELS, reasonLabel } from './types';
 import { formatAgo, formatDateTime, usePolling } from './util';
 
 /** 상세 창 새로고침 주기. 목록과 같게 15초다. */
@@ -55,7 +55,8 @@ export function WorkerDetail({
               {worker.watchConnected === null ? '-' : worker.watchConnected ? '연결됨' : '끊김'}
             </Field>
             <Field label="워치 배터리">
-              {worker.watchBattery === null ? '-' : `${worker.watchBattery}%${worker.watchCharging ? ' (충전 중)' : ''}`}
+              {/* 서버는 마지막 배터리 값을 남겨 두므로 근무 밖에는 보이지 않는다. */}
+              {worker.watchBattery === null || !isOnDuty(worker.phase) ? '-' : `${worker.watchBattery}%${worker.watchCharging ? ' (충전 중)' : ''}`}
             </Field>
             <Field label="워치 마지막 수신">{formatAgo(worker.watchLastReceivedAt)}</Field>
             <Field label="폰 마지막 하트비트">{formatAgo(worker.lastHeartbeatAt)}</Field>

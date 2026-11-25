@@ -207,6 +207,8 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         val percent = (level * 100) / scale
         val charging = isCharging(intent)
         guarded("battery notice") { noticeWatcher?.onBattery(percent, charging) }
+        // 근무 중이 아니면 저절로 보내지 않는다. 폰이 물었을 때와 근무가 시작될 때(force)만 보낸다(0.1.20).
+        if (!force && !scheduleCollecting) return
         if (!force && percent == lastSentBatteryPercent && charging == lastSentCharging) return
         lastSentBatteryPercent = percent
         lastSentCharging = charging
@@ -219,6 +221,13 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
 
     private fun resendWear() {
         offBody?.worn?.let { relay.sendWear(it) }
+    }
+
+    /** 배터리·착용·앱 정보를 지금 값으로 한 번 보낸다. 폰이 물었을 때와 근무 중으로 바뀔 때 쓴다. */
+    private fun sendState() {
+        resendBattery()
+        resendWear()
+        relay.sendWatchInfo(appVersionName(), SamsungHealthSensorManager.edaSupported)
     }
 
     /** Re-reads the sticky battery broadcast and sends it unconditionally. */
@@ -248,11 +257,9 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
                 WatchDataRelay.PATH_TIME_REQUEST -> relay.sendTimeReply(event.sourceNodeId, event.data)
                 WatchDataRelay.PATH_ACK -> relay.onAck(event.data)
                 WatchDataRelay.PATH_SET_INTERVAL -> {
-                    // The phone sends this on every (re)connect: hand it the current battery /
-                    // charging state, which is otherwise only ever sent on a change.
-                    resendBattery()
-                    resendWear()
-                    relay.sendWatchInfo(appVersionName(), SamsungHealthSensorManager.edaSupported)
+                    // 폰은 근무 중에 1분마다, 근무 밖에는 근무 시작을 누를 때만 이 요청을 보낸다(2026-11-25).
+                    // 물어보면 근무 여부와 상관없이 답한다.
+                    sendState()
                 }
                 WatchDataRelay.PATH_SET_SCHEDULE -> setSchedule(String(event.data, Charsets.UTF_8))
                 // 10단계 10-6: 근무 하루 시간표.
@@ -473,7 +480,10 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         scheduleJson = json
         schedule = steps
         // 홈 '근무 전' 판단용: 센서를 켜는 단계가 있으면 근무 중 일정이다(근무 종료 때 오는 일정은 센서 없음).
+        val wasCollecting = scheduleCollecting
         scheduleCollecting = steps.any { it.sensors.isNotEmpty() }
+        // 근무 중으로 바뀌면 근무 밖에서 보내지 않은 배터리·착용·앱 정보를 한 번 보낸다(0.1.20).
+        if (!wasCollecting && scheduleCollecting) handler.post { guarded("duty state") { sendState() } }
         stepIndex = 0
         // Optional {"edaDuty": {"onMs", "periodMs"}} (0.1.9+); absent = EDA continuous.
         val duty = runCatching { JSONObject(json).optJSONObject("edaDuty") }.getOrNull()
@@ -699,7 +709,8 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         guarded("offBody start") {
             offBody = OffBodyMonitor(app) { worn ->
                 WatchLifecycleLog.log(app, "OFFBODY worn=$worn")
-                guarded("wear relay") { relay.sendWear(worn) }
+                // 근무 중에만 저절로 보낸다. 근무 밖에는 폰이 근무 시작 때 물어볼 때만 답한다(0.1.20).
+                if (scheduleCollecting) guarded("wear relay") { relay.sendWear(worn) }
             }.also { monitor ->
                 if (!monitor.start()) WatchLifecycleLog.log(app, "OFFBODY unavailable (no off-body sensor on this watch)")
             }
@@ -714,12 +725,15 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         SamsungHealthSensorManager.connect()
         handler.postDelayed(flushRunnable, FLUSH_INTERVAL_MS)
         handler.postDelayed(ppgFlushRunnable, nextInterval { ppgFlushIntervalMs() })
+        // 같은 프로세스에서 서비스가 다시 떴을 때 앞 서비스의 값이 남지 않게 한다.
+        scheduleCollecting = false
         val savedSchedule = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_SCHEDULE, null)
         val savedSteps = savedSchedule?.let { parseSchedule(it) }
         if (savedSchedule != null && savedSteps != null) {
             startSchedule(savedSchedule, savedSteps)
         } else {
-            handler.postDelayed(measureRunnable, measureOffMs())
+            // 받은 일정이 없으면(새로 설치) 센서를 켜지 않고 폰의 근무 시작을 기다린다(0.1.20). 그 전에는 옛 연속 측정으로 시작했다.
+            parseSchedule(IDLE_STEPS)?.let { startSchedule(IDLE_STEPS, it) }
         }
         // 10단계: 저장된 하루 시간표가 있으면 지금 구간부터 이어서 돈다(재부팅·서비스 재시작).
         // 이어 도는 시간표는 기기 안내가 폰 확인 전까지 믿지 않는다(아래 noticeWatcher, PR #102 리뷰 2번).
@@ -799,8 +813,8 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
 
     override fun onConnected() {
         isTracking = true
-        // 폰의 요청이 SDK 연결보다 먼저 오면 EDA 지원 여부가 빠지므로, 알게 된 뒤 다시 보낸다.
-        relay.sendWatchInfo(appVersionName(), SamsungHealthSensorManager.edaSupported)
+        // 폰의 요청이 SDK 연결보다 먼저 오면 EDA 지원 여부가 빠지므로, 알게 된 뒤 다시 보낸다. 근무 중에만 보낸다(0.1.20).
+        if (scheduleCollecting) relay.sendWatchInfo(appVersionName(), SamsungHealthSensorManager.edaSupported)
     }
 
     override fun onDisconnected() {
@@ -1004,6 +1018,9 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         private const val KEY_SCHEDULE = "schedule_json"
         // 10단계 하루 시간표 저장 키와 구간 대기 시간.
         private const val KEY_DAY_PLAN = "day_plan_json"
+
+        // 받은 일정이 없을 때 쓰는 센서 없는 일정. 폰 WatchLink.IDLE_SCHEDULE_JSON과 같은 뜻이다.
+        private const val IDLE_STEPS = """{"steps":[{"name":"idle","ms":60000,"sensors":[]}]}"""
         private const val MIN_SEGMENT_WAIT_MS = 1_000L
         // 10-5 SpO2 구간 이름과, 움직여서 건너뛸 때 대신 쓰는 연속 측정. 측정 완료 상태는 SDK SpO2Set.STATUS 2다.
         private const val MODE_SPO2 = "spo2"
