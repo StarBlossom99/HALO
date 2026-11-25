@@ -305,7 +305,11 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
       <Sidebar
         items={TABS}
         active={tab}
-        onSelect={goTab}
+        onSelect={(key) =>
+          // 현황에서 넘겨받은 필터로 위험 알림을 보는 중에 메뉴 '위험 알림'을 다시 누르면 필터 없이 새로 연다
+          // (탭을 떠나지 않으면 위 effect가 지우지 않음, PR #165 2차 리뷰). 직접 고른 필터는 그대로 둔다.
+          key === 'alerts' && tab === 'alerts' && alertsPreset ? goAlerts() : goTab(key)
+        }
         openCount={openCount}
         name={name}
         managedZoneName={me ? me.managedZoneName : undefined}
