@@ -112,6 +112,11 @@ export interface Polled<T> {
   data: T | null;
   error: string | null;
   loading: boolean;
+  /**
+   * 요청이 끝날 때마다(성공·실패 모두) 1씩 는다. 이 목록을 받으려 할 때마다 다른 목록도 받고 싶을 때 refreshKey로 쓴다
+   * (실패하면 data가 그대로라 data로는 알 수 없음). 성공하면 data와 같은 렌더에 바뀐다.
+   */
+  settled: number;
   /** 지금 바로 다시 불러온다(처리 뒤 새로고침 등). */
   reload: () => void;
 }
@@ -120,6 +125,7 @@ export interface Polled<T> {
  * [load]를 처음 한 번, 그 뒤 [intervalMs]마다 다시 부른다. 브라우저 탭이 안 보이면 쉬고, 다시 보이면 바로 부른다.
  * [deps]가 바뀌면(구역 필터 등) 옛 값을 지우고 처음부터 다시 부른다. [refreshKey]가 바뀌면(알림 처리 등) 옛 값을 둔 채
  * 바로 다시 부른다. 그래서 처리할 때마다 목록·배지가 '불러오는 중…'으로 깜박이지 않는다. 늦게 온 옛 응답은 버린다.
+ * [intervalMs]가 0이면 처음 한 번과 [refreshKey]가 바뀔 때만 부른다.
  */
 export function usePolling<T>(
   load: () => Promise<T>,
@@ -130,6 +136,7 @@ export function usePolling<T>(
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [settled, setSettled] = useState(0);
   // 응답 순서 번호. 마지막으로 보낸 요청의 응답만 화면에 반영한다.
   const sequence = useRef(0);
   // 최신 load 함수(렌더마다 새로 만들어져도 타이머는 그대로 두려고 ref에 둔다).
@@ -146,10 +153,12 @@ export function usePolling<T>(
         if (mine !== sequence.current) return;
         setData(value);
         setError(null);
+        setSettled((n) => n + 1);
       })
       .catch((e) => {
         if (mine !== sequence.current) return;
         setError(errorText(e));
+        setSettled((n) => n + 1);
       })
       .finally(() => {
         if (mine === sequence.current) setLoading(false);
@@ -162,6 +171,8 @@ export function usePolling<T>(
     setData(null);
     setLoading(true);
     run();
+    // 주기가 0이면 스스로 다시 부르지 않는다(refreshKey가 바뀔 때만, 다른 목록에 맞춰 받을 때).
+    if (intervalMs <= 0) return () => void sequence.current++;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') run();
     }, intervalMs);
@@ -184,5 +195,5 @@ export function usePolling<T>(
     run();
   }, [refreshKey, run]);
 
-  return { data, error, loading, reload: run };
+  return { data, error, loading, settled, reload: run };
 }

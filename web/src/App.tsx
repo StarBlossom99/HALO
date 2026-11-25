@@ -5,7 +5,7 @@
 // - 웹에는 푸시가 없어 '확인 필요' 알림을 15초마다 확인하고, 새로 생기면 위쪽 띠·소리·탭 제목·메뉴 숫자로 알린다.
 //   알림을 놓치지 않는 책임은 여전히 관리자 폰(FCM)에 있다.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertDetail } from './AlertDetail';
 import { allAlerts, api, currentSession, logout, restoreSession, setSessionEndedHandler, type Session } from './api';
 import { Icon } from './icons';
@@ -215,12 +215,17 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
       .catch(() => setZoneId((current) => (current === undefined ? null : current)));
   }, []);
 
-  /** 구역 목록(꺼진 구역 포함, 관리자용). */
-  const loadZones = useCallback(() => {
-    api<Zone[]>('GET', '/api/manager/zones')
-      .then(setZones)
-      .catch(() => undefined);
-  }, []);
+  /** 구역 목록(꺼진 구역 포함, 관리자용). 받았으면 true, 실패하면 false(현황이 실패한 뒤 다시 시도할 때 씀). */
+  const loadZones = useCallback(
+    () =>
+      api<Zone[]>('GET', '/api/manager/zones')
+        .then((value) => {
+          setZones(value);
+          return true;
+        })
+        .catch(() => false),
+    [],
+  );
 
   useEffect(() => {
     loadMe();
@@ -246,8 +251,13 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
   // 한 쪽만 받으면 기기 알림이 쌓였을 때 오래된 SOS가 빠지므로 끝까지 받는다(PR #165 리뷰).
   // 띠·소리·탭 제목이 다른 응답을 기다리지 않도록 알림만 받는다. SOS 띠의 구역 이름은 아래에서 따로 받는다(PR #165 리뷰).
   const seen = useRef<Set<number> | null>(null);
-  const { data: openItems } = usePolling(async () => ({ items: await allAlerts('OPEN') }), ALERT_WATCH_MS, [], refreshKey);
-  const openAlerts = openItems;
+  // 현장 현황 탭도 이 목록을 넘겨받아 쓴다(같은 목록을 두 번 받지 않게).
+  const { data: openAlerts, error: openError, settled: openSettled } = usePolling(
+    async () => ({ items: await allAlerts('OPEN') }),
+    ALERT_WATCH_MS,
+    [],
+    refreshKey,
+  );
   useEffect(() => {
     if (!openAlerts) return;
     const ids = new Set(openAlerts.items.map((a) => a.alertId));
@@ -278,20 +288,31 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
   const name = me?.name ?? currentSession()?.name ?? session.name;
   // 확인 필요 SOS(최신 먼저). 모든 탭 위에 띠로 보인다(HALO 시안).
   const openSos = (openAlerts?.items ?? []).filter((a) => a.urgent).sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
-  // SOS 띠의 구역 이름(팀 결정 A1: 위치는 구역 이름만). SOS가 있을 때만 작업자 목록을 받고, 받기 전에는 '구역 확인 중'이다.
+  // SOS 띠의 구역 이름(팀 결정 A1: 위치는 구역 이름만). 받기 전에는 '구역 확인 중'이다.
+  // 현장 현황을 보는 동안에는 현황이 받은 작업자 목록을 쓰고, 다른 탭에서는 SOS가 있을 때만 직접 받는다
+  // (현황과 같은 목록을 15초마다 두 번 받지 않게, PR #165 2차 리뷰).
+  const onDashboard = zoneReady && tab === 'dashboard';
+  const [dashboardWorkers, setDashboardWorkers] = useState<Worker[] | null>(null);
   const sosUsers = [...new Set(openSos.map((a) => a.userId))].sort((a, b) => a - b).join(',');
-  const { data: sosZones } = usePolling(
+  const { data: polledSosZones } = usePolling(
     async () => {
-      if (!sosUsers) return null;
+      if (!sosUsers || onDashboard) return null;
       const workers = await api<Worker[]>('GET', '/api/manager/workers');
       return new Map(workers.map((w) => [w.userId, w.zoneName]));
     },
     ALERT_WATCH_MS,
     // 알림 처리 새로고침(refreshKey)과는 묶지 않는다. 새 SOS가 오면 SOS 목록이 바뀐 것과 새로고침이 겹쳐 같은 요청이 두 번
     // 나가고, 서버가 느리면 늦은 쪽만 반영돼 구역 이름이 늦게 채워진다.
-    [sosUsers],
+    [sosUsers, onDashboard],
   );
-  const sosZoneText = (userId: number) => (sosZones ? (sosZones.get(userId) ?? '구역 없음') : '구역 확인 중');
+  const dashboardZones = useMemo(
+    () => (dashboardWorkers ? new Map(dashboardWorkers.map((w) => [w.userId, w.zoneName])) : null),
+    [dashboardWorkers],
+  );
+  const sosZones = onDashboard ? dashboardZones : polledSosZones;
+  // 목록에 아직 없는 작업자(목록을 받은 뒤 생긴 SOS)는 다음 목록까지 '구역 확인 중'이다(새 알림이 오면 목록도 다시 받음).
+  const sosZoneText = (userId: number) =>
+    sosZones?.has(userId) ? (sosZones.get(userId) ?? '구역 없음') : '구역 확인 중';
 
   /** 위험 알림 탭으로 간다. [preset]이 있으면 그 필터로 새로 연다(현황의 '오늘 대응 완료 보기'). */
   const goAlerts = (preset?: AlertsPreset) => {
@@ -377,7 +398,11 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
               onGoAlerts={goAlerts}
               onGoWorkers={() => goTab('workers')}
               onZonesStale={loadZones}
-              refreshKey={refreshKey}
+              openAlerts={openAlerts?.items ?? null}
+              openError={openError}
+              openSettled={openSettled}
+              onWorkers={setDashboardWorkers}
+              onRefresh={bumpRefresh}
             />
           ) : tab === 'workers' ? (
             <WorkersTab zones={zones} zoneId={zoneValue} onZoneChange={setZoneId} onOpenWorker={setOpenWorkerId} refreshKey={refreshKey} />
