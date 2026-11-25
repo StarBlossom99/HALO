@@ -109,10 +109,14 @@ class _WorkerRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 사유가 있으면 사유를, 없으면 근무 단계·구역·워치를 보인다.
+    // 사유가 있으면 사유를, 없으면 근무 단계·구역·워치를 보인다. 워치는 근무 중에만 값을 보내므로 근무 밖에는 뺀다.
     final detail = worker.reasons.isNotEmpty
         ? worker.reasons.map((reason) => reason.label).join(' · ')
-        : [worker.phase.label, ?worker.zoneName, '워치 ${watchText(worker)} ${batteryText(worker)}'].join(' · ');
+        : [
+            worker.phase.label,
+            ?worker.zoneName,
+            if (worker.phase.isOnDuty) '워치 ${watchText(worker)} ${batteryText(worker)}',
+          ].join(' · ');
     return InkWell(
       onTap: () async {
         await openWorkerDetail(context, worker.userId);

@@ -527,7 +527,10 @@ class _SignalsCard extends StatelessWidget {
               ),
               const SizedBox(width: 10),
               // SpO2는 휴식마다 한 번 재는 값이라 실시간이 아니다. 마지막 성공 값과 그 시각을 보여 준다(10단계).
-              Expanded(child: _Signal(icon: Icons.water_drop_outlined, label: '산소포화도', text: spo2Card(vitals.spo2))),
+              // 근무 밖에는 다른 칸처럼 지난 값을 보이지 않는다.
+              Expanded(
+                child: _Signal(icon: Icons.water_drop_outlined, label: '산소포화도', text: spo2Card(onDuty ? vitals.spo2 : null)),
+              ),
             ],
           ),
         ],

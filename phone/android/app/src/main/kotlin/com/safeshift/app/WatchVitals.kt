@@ -603,34 +603,67 @@ object WatchVitals {
         }
         scheduleSent = true
         val plan = if (choice == WatchSchedule.Choice.DAY_PLAN) active else null
-        val id = scheduleGate.begin()
-        // 전송이 끝났거나 시간 제한을 넘겼을 때 한 번만 처리한다. 늦게 온 답은 [WatchSchedule.Gate.end]가 null을 줘 버린다.
-        val finish: (Boolean) -> Unit = finish@{ sent ->
-            val again = scheduleGate.end(id) ?: return@finish
-            if (!reminder || !sent) VitalsLog.write(appContext, "schedule sent=$sent collecting=$collecting")
-            // 기록을 남기다 실패해도 줄 서 있던 일정은 보낸다.
-            guarded("schedule done") {
-                if (sent && reminder) {
-                    // 같은 일정을 되풀이한 것이라 CSV 첫 줄 요약은 그대로다.
-                } else if (sent) {
-                    val summary = when {
-                        plan != null -> DayPlan.summary(plan.params)
-                        collecting -> WatchLink.scheduleSummary()
-                        else -> WatchLink.IDLE_SCHEDULE_SUMMARY
-                    }
-                    VitalsStore.logMeta(appContext, VitalsStore.KEY_SCHEDULE, summary)
+        // 무엇을 보내는지. 늦은 답이 왔을 때 그 뒤에 보낸 것과 같은지 비교한다.
+        val what = when {
+            plan != null -> "plan ${DayPlan.id(plan.startMs, plan.params)}"
+            collecting -> "operating"
+            else -> "idle"
+        }
+        val id = scheduleGate.begin(what)
+        // 보내기에 성공한 일정을 CSV 첫 줄에 남긴다. 되풀이한 같은 일정이면 이미 남아 있다.
+        val logSummary = {
+            if (!reminder) {
+                val summary = when {
+                    plan != null -> DayPlan.summary(plan.params)
+                    collecting -> WatchLink.scheduleSummary()
+                    else -> WatchLink.IDLE_SCHEDULE_SUMMARY
+                }
+                VitalsStore.logMeta(appContext, VitalsStore.KEY_SCHEDULE, summary)
+            }
+        }
+        // 시간 제한 안에 온 답을 처리한다. 제한을 넘긴 뒤 온 답이면 [lateSchedule]로 넘긴다.
+        val done: (Boolean) -> Unit = { sent ->
+            worker.post {
+                val again = scheduleGate.end(id)
+                if (again == null) {
+                    guarded("schedule late") { lateSchedule(id, what, sent, logSummary) }
                 } else {
-                    scheduleSent = false
+                    if (!reminder || !sent) VitalsLog.write(appContext, "schedule sent=$sent collecting=$collecting")
+                    if (!sent) scheduleSent = false
+                    // 기록을 남기다 실패해도 줄 서 있던 일정은 보낸다.
+                    if (sent) guarded("schedule done") { logSummary() }
+                    if (again) guarded("schedule again") { sendSchedule() }
                 }
             }
-            if (again) guarded("schedule again") { sendSchedule() }
         }
-        val done: (Boolean) -> Unit = { sent -> worker.post { finish(sent) } }
-        worker.postDelayed({ finish(false) }, SCHEDULE_SEND_TIMEOUT_MS)
+        // 시간 제한: 보냈는지 모르므로 실패(false)와 다르게 남기고, 못 보낸 것으로 보아 다음 기회에 다시 보낸다.
+        worker.postDelayed({
+            val again = scheduleGate.timeout(id)
+            if (again != null) {
+                VitalsLog.write(appContext, "schedule sent=unknown(timeout) $what")
+                scheduleSent = false
+                if (again) guarded("schedule again") { sendSchedule() }
+            }
+        }, SCHEDULE_SEND_TIMEOUT_MS)
         when {
             plan != null -> WatchLink.sendDayPlan(appContext, DayPlan.json(plan.startMs, plan.params), done)
             collecting -> WatchLink.sendOperatingSchedule(appContext, done)
             else -> WatchLink.sendIdleSchedule(appContext, done)
+        }
+    }
+
+    /**
+     * 시간 제한으로 끝낸 전송 [id]의 답이 늦게 왔다(PR #155 리뷰). 성공이면 그때 워치에 닿은 것이므로, 그 뒤에 다른 일정을 보냈으면 지금
+     * 일정을 다시 보내 마지막에 도착하는 것이 지금 일정이 되게 한다. 다른 일정을 보내지 않았으면 CSV 첫 줄 요약만 남긴다([logSummary]).
+     * [scheduleSent]는 그대로 두어 다음 기회에 한 번 더 보낸다(같은 일정이면 워치가 이어서 돈다).
+     */
+    private fun lateSchedule(id: Int, what: String, sent: Boolean, logSummary: () -> Unit) {
+        val late = if (sent) scheduleGate.late(id) else WatchSchedule.Late.NONE
+        VitalsLog.write(appContext, "schedule sent=$sent(late) $what $late")
+        when (late) {
+            WatchSchedule.Late.STALE -> sendSchedule()
+            WatchSchedule.Late.SAME -> logSummary()
+            WatchSchedule.Late.NONE -> Unit
         }
     }
 

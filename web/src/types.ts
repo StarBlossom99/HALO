@@ -39,6 +39,11 @@ export const PHASE_LABELS: Record<WorkPhase, string> = {
   OFF_WORK: '종료',
 };
 
+/** 근무 중(휴식 포함)인지. 워치는 근무 중에만 값을 보내므로 근무 밖의 배터리는 지난 근무 값이다(2026-11-25). */
+export function isOnDuty(phase: WorkPhase | null): boolean {
+  return phase === 'WORKING' || phase === 'BREAK';
+}
+
 /** 알림 처리 상태(서버 Alert.AlertStatus). */
 export type AlertStatus = 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED' | 'AUTO_CLEARED' | 'CANCELLED';
 
