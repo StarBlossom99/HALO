@@ -60,6 +60,8 @@ object StatusEngine {
     // 연결된 워치의 응답은 보통 1초 안에 오고(1단계 왕복 측정), 꺼졌거나 멀리 있으면 5초 뒤 막는다.
     private const val WATCH_CHECK_WAIT_MS = 5_000L
     private const val WATCH_CHECK_POLL_MS = 250L
+    // 기다리는 동안 다시 물어보는 간격. 워치 측정 서비스가 죽어 있으면 첫 요청은 되살리기만 하고 답하지 않기 때문이다.
+    private const val WATCH_CHECK_ASK_MS = 1_500L
 
     // 근무 시작이 워치 응답을 기다리는 중인지(이 객체의 스레드에서만 읽고 쓴다). 기다리는 동안(최대 5초) 들어온 다른 근무
     // 동작이 근무 시작보다 먼저 기록되지 않게 막는다(PR #56 승인 리뷰). 화면도 바쁠 때 버튼을 막지만 네이티브에서 한 번 더 지킨다.
@@ -79,13 +81,25 @@ object StatusEngine {
     var phase: WorkPhase = WorkPhase.BEFORE_WORK
         private set
 
+    /**
+     * 지금 로그인한 작업자의 근무 단계. 작업자 로그인이 아니면 null이다. 앱이 켜진 직후처럼 아직 읽지 않았으면 근무 기록에서
+     * 바로 읽는다. 기본값(근무 전)을 쓰면 근무 중인 워치에 센서 없는 일정을 보내 하루 시간표를 지우기 때문이다. 어느 스레드에서나 부른다.
+     */
+    fun phaseNow(context: Context): WorkPhase? {
+        val app = context.applicationContext
+        val userId = AuthSession.get(app).current()?.takeIf { it.role == WatchService.WORKER_ROLE }?.userId ?: return null
+        if (loadedUserId == userId) return phase
+        return StatusRules.phaseOf(StatusStore.lastWorkEvent(app, userId)?.first)
+    }
+
     // 아래는 이 객체의 스레드에서만 쓴다.
     private var running = false
 
     // 동의 철회로 폰 데이터를 지우는 중이면 결과를 기다리는 콜백들. 아니면 null이다(14단계).
     private var finishing: MutableList<(String?) -> Unit>? = null
 
-    // 근무 단계를 읽어 온 계정. 다른 계정으로 로그인하면 다시 읽는다.
+    // 근무 단계를 읽어 온 계정. 다른 계정으로 로그인하면 다시 읽는다. 쓰기는 이 객체의 스레드에서만, 읽기는 [phaseNow]도 한다.
+    @Volatile
     private var loadedUserId: Long? = null
     private var phaseSince: Long? = null
 
@@ -248,24 +262,29 @@ object StatusEngine {
      * 바로 null을 준다. 아니면 워치에 상태를 다시 보내 달라고 하고 [WATCH_CHECK_WAIT_MS] 동안 [WATCH_CHECK_POLL_MS]마다
      * 다시 본다. 그래도 안 되면 마지막 문구를 준다.
      *
-     * 근무 종료 뒤에는 워치가 센서 없는 일정으로 돌아 배터리·착용을 바뀔 때만 보내고, 폰은 60초마다 상태를 물을 뿐이다.
-     * 그래서 마지막 수신 시각만 보면 워치가 멀쩡해도 대기 시간의 약 2/3 동안 '연결 안 됨'으로 막혔다(PR #56 리뷰 1).
-     * 요청에 대한 워치 응답이 수신 시각과 착용 값을 채우므로, 연결된 워치는 보통 1초 안에 통과한다.
+     * 근무 밖에는 워치가 아무것도 보내지 않고 폰도 묻지 않으므로(2026-11-25) 근무 시작을 누른 이때만 물어본다(묻고 기다리는 방법은
+     * PR #56 리뷰 1). 근무 밖에 벗은 것은 폰이 모르므로 착용은 방금 받은 값만 믿는다([WatchVitals.freshWorn]). 요청에 대한 워치 응답이
+     * 수신 시각과 착용 값을 채우므로, 연결된 워치는 보통 1초 안에 통과한다.
      */
     private fun awaitWatchReady(callback: (String?) -> Unit) {
         val start = System.currentTimeMillis()
-        if (StatusRules.watchStartProblem(WatchVitals.worn, WatchVitals.lastReceivedAt, start) == null) {
+        if (StatusRules.watchStartProblem(WatchVitals.freshWorn(start), WatchVitals.lastReceivedAt, start) == null) {
             callback(null)
             return
         }
         WatchLink.requestWatchState(appContext)
+        var askedAt = start
         val poll = object : Runnable {
             override fun run() {
                 val now = System.currentTimeMillis()
-                val problem = StatusRules.watchStartProblem(WatchVitals.worn, WatchVitals.lastReceivedAt, now)
+                val problem = StatusRules.watchStartProblem(WatchVitals.freshWorn(now), WatchVitals.lastReceivedAt, now)
                 if (problem == null || now - start >= WATCH_CHECK_WAIT_MS) {
                     callback(problem)
                 } else {
+                    if (now - askedAt >= WATCH_CHECK_ASK_MS) {
+                        askedAt = now
+                        WatchLink.requestWatchState(appContext)
+                    }
                     handler.postDelayed(this, WATCH_CHECK_POLL_MS)
                 }
             }
@@ -413,6 +432,12 @@ object StatusEngine {
 
         if (wasCollecting != phase.collecting) WatchVitals.resendSchedule()
         flushOutbox()
+        // 근무 밖에는 하트비트에 워치 값을 싣지 않으므로(2026-11-25) 서버의 마지막 수신 시각이 옛 값이다. 관리자 화면이 '어제부터
+        // 수신 없음'으로 보이지 않게 근무를 시작하면 바로 한 번 보낸다.
+        if (action == WorkAction.START_WORK) {
+            lastHeartbeatAt = 0L
+            guarded("work start heartbeat") { heartbeatIfDue() }
+        }
         return null
     }
 
@@ -486,6 +511,7 @@ object StatusEngine {
      * 하트비트 시각이 됐으면 보낸다. 워치 연결 여부는 연결 끊김 사유와 같은 60초 기준이다. 7단계부터 워치 배터리 %·충전 여부와
      * 그 값을 받은 시각, 마지막 워치 수신 시각을 싣는다(아직 받지 못한 값은 빼서 서버가 앞 값을 두게 한다). 동의가 없어
      * 워치 데이터를 받지 않는 동안에도 보낸다. 다시 동의했는지 이 응답으로 알기 때문이다.
+     * 근무 밖에는 워치 값을 싣지 않는다(2026-11-25). 워치가 보내지 않는 때라 '연결 끊김'이 아니라 '정보 없음'으로 보이게 한다.
      */
     private fun heartbeatIfDue() {
         if (!running) return
@@ -495,15 +521,18 @@ object StatusEngine {
         lastHeartbeatAt = now
         val received = WatchVitals.lastReceivedAt
         val connected = received != null && now - received < StatusRules.DISCONNECTED_AFTER_MS
-        val body = JSONObject().put("watchConnected", connected)
+        loadPhase(userId)
+        val onDuty = phase.onDuty
+        val body = JSONObject()
+        if (onDuty) body.put("watchConnected", connected)
         val battery = WatchVitals.batteryPercent
         val batteryAt = WatchVitals.batteryReceivedAt
-        if (battery != null && batteryAt != null) {
+        if (onDuty && battery != null && batteryAt != null) {
             body.put("watchBattery", battery.coerceIn(0, 100))
                 .put("watchCharging", WatchVitals.charging == true)
                 .put("watchBatteryAt", iso(batteryAt))
         }
-        if (received != null) body.put("watchLastReceivedAt", iso(received))
+        if (onDuty && received != null) body.put("watchLastReceivedAt", iso(received))
         // 서버가 폰 시각을 서버 시계로 고치도록 이 하트비트를 보낸 폰 시각을 함께 보낸다(PR #51 리뷰 8).
         body.put("sentAt", iso(now))
         network.execute {
@@ -1376,7 +1405,7 @@ object StatusEngine {
         phaseSince = last?.second
         dutySince = if (phase.onDuty) last?.second ?: 0L else 0L
         loadedUserId = userId
-        // 앱이 켜진 직후 워치가 먼저 응답하면 읽기 전 기본값(수집)으로 일정을 보냈을 수 있다. 다르면 다시 보낸다.
+        // 계정이나 앱이 다시 켜져 근무 중 여부가 앞 값과 다르면 워치 일정을 다시 보낸다.
         if (wasCollecting != phase.collecting) WatchVitals.resendSchedule()
     }
 

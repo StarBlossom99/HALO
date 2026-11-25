@@ -12,10 +12,11 @@ import 'manager_widgets.dart';
 Future<void> openWorkerDetail(BuildContext context, int userId) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => WorkerDetailScreen(userId: userId)));
 
-/// 워치 배터리 문구: '42% · 충전 중' 같은 꼴. 값이 없으면 '정보 없음'.
+/// 워치 배터리 문구: '42% · 충전 중' 같은 꼴. 값이 없거나 근무 밖이면 '정보 없음'이다. 워치는 근무 중에만 보내고 서버는 마지막 값을
+/// 남겨 두므로, 근무 밖에 보이면 지난 근무의 값이다(2026-11-25).
 String batteryText(WorkerSummary worker) {
   final battery = worker.watchBattery;
-  if (battery == null) return '정보 없음';
+  if (battery == null || !worker.phase.isOnDuty) return '정보 없음';
   return worker.watchCharging == true ? '$battery% · 충전 중' : '$battery%';
 }
 
@@ -95,7 +96,7 @@ class _WorkerDetailScreenState extends State<WorkerDetailScreen> {
       );
     }
     final sos = worker.reasons.contains(Reason.sos);
-    final lowBattery = (worker.watchBattery ?? 100) <= 10 && worker.watchCharging != true;
+    final lowBattery = worker.phase.isOnDuty && (worker.watchBattery ?? 100) <= 10 && worker.watchCharging != true;
     final phoneOff = worker.reasons.contains(Reason.phoneOffline);
     return SsPage(
       scaffold: true,

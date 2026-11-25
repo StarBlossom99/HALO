@@ -9,6 +9,7 @@ import '../common/ui/ss.dart';
 import '../common/watch/watch_link.dart';
 import 'day_segments.dart';
 import 'worker_home_tab.dart';
+import 'work_controller.dart';
 import 'worker_vitals_controller.dart';
 
 /// 그래프에서 점 사이가 이보다 멀면 선을 끊고 그 사이를 '측정 제외'(빗금)로 칠한다. 미착용·연결 끊김·신호 약함 구간을 이어 그려
@@ -114,7 +115,8 @@ class _WorkerRecordsTabState extends State<WorkerRecordsTab> {
         SsHeader(
           title: '내 기록',
           right: ListenableBuilder(
-            listenable: WorkerVitalsController.instance,
+            // 근무 시작·종료로도 표시가 바뀌므로 근무 상태도 함께 듣는다.
+            listenable: Listenable.merge([WorkController.instance, WorkerVitalsController.instance]),
             builder: (context, _) => WatchIndicator(vitals: WorkerVitalsController.instance.vitals, now: DateTime.now()),
           ),
         ),
