@@ -172,4 +172,101 @@ class StatusRulesTest {
         assertEquals(listOf(21L), StatusRules.reportsOfRejectedShift(listOf(21L to null, 22L to "WORK_START")))
         assertEquals(emptyList<Long>(), StatusRules.reportsOfRejectedShift(listOf(31L to "WORK_START")))
     }
+
+    @Test
+    fun lunchGraceDoesNotOpenDeviceReasons() {
+        // 점심(휴게로 자동 기록됨)에는 벗거나 끊기거나 배터리가 낮아도 새로 열지 않는다(2026-11-13).
+        val lunch = normal.copy(phase = WorkPhase.BREAK, lunchGrace = true)
+        assertEquals(emptySet<String>(), eval(lunch.copy(worn = false)))
+        assertEquals(emptySet<String>(), eval(lunch.copy(batteryPercent = 5)))
+        assertEquals(emptySet<String>(), eval(lunch.copy(lastReceivedAt = now - 600_000)))
+        // 점심이 끝난 뒤 5분 유예는 단계가 작업 중이어도 같다.
+        assertEquals(emptySet<String>(), eval(lunch.copy(phase = WorkPhase.WORKING, worn = false, batteryPercent = 5, lastReceivedAt = null)))
+        // 유예가 끝났는데 그대로면 다음 판정에서 모두 연다.
+        assertEquals(
+            setOf(Reasons.OFF_WRIST, Reasons.LOW_BATTERY, Reasons.WATCH_DISCONNECTED),
+            eval(normal.copy(worn = false, batteryPercent = 5, lastReceivedAt = null)),
+        )
+    }
+
+    @Test
+    fun lunchGraceKeepsReasonsOpenedBeforeLunchUntilTheyClear() {
+        // 점심 전에 열린 사유는 닫지 않고(C-3 팀 결정 대기), 평소 조건대로 풀리면 닫는다.
+        val lunch = normal.copy(phase = WorkPhase.BREAK, lunchGrace = true)
+        assertEquals(setOf(Reasons.OFF_WRIST), eval(lunch.copy(worn = false), setOf(Reasons.OFF_WRIST)))
+        assertEquals(emptySet<String>(), eval(lunch, setOf(Reasons.OFF_WRIST)))
+        assertEquals(emptySet<String>(), eval(lunch.copy(batteryPercent = 5, charging = true), setOf(Reasons.LOW_BATTERY)))
+        // 하나가 열려 있다고 다른 사유가 함께 열리지 않는다.
+        assertEquals(setOf(Reasons.OFF_WRIST), eval(lunch.copy(worn = false, batteryPercent = 5), setOf(Reasons.OFF_WRIST)))
+        // 점심 중에 근무를 끝내면 평소처럼 닫는다.
+        assertEquals(emptySet<String>(), eval(lunch.copy(phase = WorkPhase.OFF_WORK, worn = false), setOf(Reasons.OFF_WRIST)))
+    }
+
+    // 자동 기록 시험에 쓰는 근무 시작과 현장 시간표(1시간 40분 / 20분)의 휴식·점심.
+    private val shiftStart = 1_000_000_000_000L
+    private val siteBreaks = DayPlan.breaks(shiftStart, DayPlan.Params(100, 20))
+
+    /** 근무 시작 뒤 [minute]분의 시각. */
+    private fun at(minute: Long) = shiftStart + minute * 60_000
+
+    /** [StatusRules.plannedEvents]의 시각을 근무 시작 뒤 분으로 바꾼 목록. */
+    private fun planned(phase: WorkPhase, since: Long, now: Long) =
+        StatusRules.plannedEvents(phase, since, now, siteBreaks).map { (type, ms) -> type to (ms - shiftStart) / 60_000 }
+
+    @Test
+    fun plannedBreakStartsAndEndsAtScheduleTime() {
+        assertEquals(emptyList<Any>(), planned(WorkPhase.WORKING, at(0), at(100) - 1))
+        assertEquals(listOf(WorkEventType.BREAK_START to 100L), planned(WorkPhase.WORKING, at(0), at(100)))
+        // 남긴 뒤(마지막 기록 = 1:40)에는 다시 주지 않는다.
+        assertEquals(emptyList<Any>(), planned(WorkPhase.BREAK, at(100), at(119)))
+        assertEquals(listOf(WorkEventType.BREAK_END to 120L), planned(WorkPhase.BREAK, at(100), at(121)))
+        // 근무 밖이면 없다.
+        assertEquals(emptyList<Any>(), planned(WorkPhase.OFF_WORK, at(0), at(300)))
+        assertEquals(emptyList<Any>(), planned(WorkPhase.BEFORE_WORK, at(0), at(300)))
+    }
+
+    @Test
+    fun plannedBreaksMissedWhileTheAppWasDeadAreCaughtUpInOrder() {
+        // 근무 시작부터 5시간 10분까지 앱이 죽어 있었어도 시간표의 시각으로 순서대로 남긴다. 3:40 휴식과 점심은 한 휴게로 잇는다.
+        assertEquals(
+            listOf(
+                WorkEventType.BREAK_START to 100L, WorkEventType.BREAK_END to 120L,
+                WorkEventType.BREAK_START to 220L, WorkEventType.BREAK_END to 300L,
+            ),
+            planned(WorkPhase.WORKING, at(0), at(310)),
+        )
+    }
+
+    @Test
+    fun plannedBreakRespectsTheBreakButton() {
+        // 휴식 5분 전에 휴게를 눌렀으면 시작은 건너뛰고 끝만 시간표대로 남긴다.
+        assertEquals(listOf(WorkEventType.BREAK_END to 120L), planned(WorkPhase.BREAK, at(95), at(125)))
+        // 휴식 중에 휴게 끝을 눌렀으면 그 휴식의 끝은 남기지 않고 다음 휴식부터 이어진다.
+        assertEquals(listOf(WorkEventType.BREAK_START to 220L), planned(WorkPhase.WORKING, at(110), at(230)))
+        // 점심 바로 앞 휴식에서 휴게 끝을 눌렀으면 점심 시작에 다시 휴게가 된다.
+        assertEquals(
+            listOf(WorkEventType.BREAK_START to 240L, WorkEventType.BREAK_END to 300L),
+            planned(WorkPhase.WORKING, at(230), at(300)),
+        )
+    }
+
+    @Test
+    fun plannedBreaksFromFiveSecondTicksAddUpToTheSchedule() {
+        // 9시간 근무를 5초마다 판정해도 한꺼번에 본 것과 같고, 휴게 합계는 휴식 4번(80분) + 점심 60분이다.
+        var phase = WorkPhase.WORKING
+        var since = at(0)
+        val all = mutableListOf<Pair<WorkEventType, Long>>()
+        var t = at(0)
+        while (t <= at(545)) {
+            StatusRules.plannedEvents(phase, since, t, siteBreaks).forEach { event ->
+                all += event
+                phase = event.first.phaseAfter
+                since = event.second
+            }
+            t += 5_000
+        }
+        assertEquals(StatusRules.plannedEvents(WorkPhase.WORKING, at(0), at(545), siteBreaks), all)
+        val total = all.chunked(2).sumOf { (from, to) -> to.second - from.second }
+        assertEquals(140 * 60_000L, total)
+    }
 }

@@ -8,7 +8,7 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
  * 상태 엔진의 폰 내부 DB(`status.db`, 6단계). 측정값(`vitals.db`)과 따로 두어 보관 기간 삭제와 상관없이 남는다.
  *
  * - `active_reasons`: 지금 열린 사유와 연 시각. 디버그로 강제로 연 사유는 `forced`가 1이고 규칙이 닫지 않는다.
- * - `work_events`: 근무·휴게 버튼을 누른 시각(ms, 화면과 분석기는 초 단위로 쓴다). 지금 근무 단계는 마지막 기록으로 정한다.
+ * - `work_events`: 근무 버튼을 누른 시각과 시간표대로 자동으로 남긴 휴식·점심 시각(ms, 화면과 분석기는 초 단위로 쓴다). 지금 근무 단계는 마지막 기록으로 정한다.
  * - `outbox`: 서버에 아직 보내지 못한 상태·근무 단계 보고. 보낸 순서를 지키도록 id 순서로 하나씩 보낸다.
  * - `daily_surveys`(7단계): 근무 시작 설문 응답. 근무 시작 1건에 1건이며 `work_event_id`로 `work_events`의 WORK_START를 가리킨다.
  *   서버로 보내지 않는다(구역만 근무 시작 보고에 실어 보냄). 관리자는 보지 않는다.

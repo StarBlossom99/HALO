@@ -25,7 +25,11 @@ enum class WorkPhase {
     val collecting: Boolean get() = onDuty
 }
 
-/** 폰 내부 DB `work_events`에 남기는 버튼 기록. 분석기가 휴게 시작을 회복 측정 시작점(t=0)으로 쓴다. */
+/**
+ * 폰 내부 DB `work_events`에 남기는 근무 기록. 근무 시작·종료는 작업자가 누른 시각이고, 휴게 시작·끝은 폰이 시간표대로 자동으로
+ * 남긴 시각이거나([StatusRules.plannedEvents], 2026-11-13 결정) 휴게 버튼을 누른 시각이다. 분석기는 휴게 기록 대신 시간표의
+ * 휴식 예정 시각을 쓴다.
+ */
 enum class WorkEventType(val phaseAfter: WorkPhase) {
     WORK_START(WorkPhase.WORKING),
     BREAK_START(WorkPhase.BREAK),
@@ -86,6 +90,8 @@ data class StatusInputs(
     // 끊김을 재기 시작한 시각(ms). 근무 시작이나 엔진 시작 중 늦은 쪽이다. 그 전의 끊김은 세지 않는다.
     val watchSince: Long,
     val now: Long,
+    // 점심이거나 점심 끝 5분 유예 안인지([DayPlan.inLunchGrace]). 시간표를 모르면 거짓이다.
+    val lunchGrace: Boolean = false,
 )
 
 /**
@@ -127,6 +133,10 @@ object StatusRules {
      * - WATCH_DISCONNECTED: 근무 중에 워치 데이터가 60초 이상 없으면 연다. 데이터가 다시 들어오거나 근무 밖이면 닫는다.
      *
      * 아직 모르는 값(null)이면 그 사유는 지금 상태를 유지한다.
+     *
+     * 점심과 점심 끝 5분 유예([StatusInputs.lunchGrace])에는 세 사유를 새로 열지 않는다(2026-11-13: 점심에는 벗거나 충전해도 됨).
+     * 점심 전에 열린 사유는 그대로 두고 위 조건대로 풀릴 때만 닫는다(점심 시작 때 닫을지는 팀 결정 대기, 체크리스트 C-3). 유예가
+     * 끝났을 때도 그 상태면 다음 판정에서 연다.
      */
     fun evaluate(open: Set<String>, inputs: StatusInputs): Set<String> {
         val next = mutableSetOf<String>()
@@ -153,7 +163,31 @@ object StatusRules {
             val lastData = maxOf(inputs.lastReceivedAt ?: Long.MIN_VALUE, inputs.watchSince)
             if (inputs.now - lastData >= DISCONNECTED_AFTER_MS) next += Reasons.WATCH_DISCONNECTED
         }
-        return next
+        return if (inputs.lunchGrace) next intersect open else next
+    }
+
+    /**
+     * 시간표의 휴식·점심 [breaks] 중 마지막 근무 기록 [since] 뒤부터 지금 [now]까지 지난 시작·끝을 자동으로 남길 기록으로 준다
+     * (종류, 시간표의 시각). 앱이 죽었다 켜졌으면 놓친 것을 한꺼번에 순서대로 준다.
+     *
+     * - 근무 밖이면 없다.
+     * - 지금 단계 [phase]에 맞는 것만 준다. 이미 휴게 중이면 시작을, 이미 작업 중이면 끝을 건너뛴다(휴게 버튼을 먼저 누른 경우).
+     * - 휴식 바로 뒤가 점심이면 그 사이의 끝·시작을 남기지 않고 한 휴게로 잇는다. 휴식 중에 휴게 끝을 누른 작업자는 점심 시작에서
+     *   다시 휴게가 된다.
+     */
+    fun plannedEvents(phase: WorkPhase, since: Long, now: Long, breaks: List<DayPlan.Break>): List<Pair<WorkEventType, Long>> {
+        if (!phase.onDuty) return emptyList()
+        val starts = breaks.map { it.startMs }.toSet()
+        val due = breaks
+            .flatMap { listOf(WorkEventType.BREAK_START to it.startMs, WorkEventType.BREAK_END to it.endMs) }
+            .filter { (type, at) -> at > since && at <= now && !(type == WorkEventType.BREAK_END && at in starts) }
+            .sortedBy { it.second }
+        var current = phase
+        return due.filter { (type, _) ->
+            val fits = if (type == WorkEventType.BREAK_START) current == WorkPhase.WORKING else current == WorkPhase.BREAK
+            if (fits) current = type.phaseAfter
+            fits
+        }
     }
 
     /**

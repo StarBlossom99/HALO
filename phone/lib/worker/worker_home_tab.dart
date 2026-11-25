@@ -211,8 +211,9 @@ class _WorkerHomeTabState extends State<WorkerHomeTab> {
   /// 큰 상태 카드(시안 wHome의 hero).
   Widget _hero(WorkState work) {
     final segment = _segmentNow();
+    // 폰이 점심을 휴게(BREAK)로 자동 기록하므로, 휴게 중이어도 시간표가 점심이면 점심으로 보인다.
     final phaseText = switch (work.phase) {
-      WorkPhase.onBreak => '휴식 중',
+      WorkPhase.onBreak => segment == DaySegmentType.lunch ? '점심' : '휴식 중',
       WorkPhase.working => segment == DaySegmentType.lunch
           ? '점심'
           : segment == DaySegmentType.rest
@@ -261,7 +262,7 @@ class _WorkerHomeTabState extends State<WorkerHomeTab> {
         );
       case WorkPhase.working:
       case WorkPhase.onBreak:
-        if (segment == DaySegmentType.lunch && work.phase == WorkPhase.working) {
+        if (segment == DaySegmentType.lunch) {
           return const SsHero(
             tone: SsTone.mute,
             icon: Icons.coffee_outlined,
