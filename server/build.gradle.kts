@@ -43,10 +43,14 @@ tasks.withType<Test> {
 tasks.bootRun {
 	systemProperty("spring.profiles.active", "local")
 	doFirst {
-		// --args나 환경 변수로 shared 프로필을 켜서 안전장치를 건너뛰지 못하게 막는다.
+		// --args나 환경 변수로 shared·prod 프로필을 켜서 안전장치를 건너뛰지 못하게 막는다.
+		// prod는 클라우드 VM에서 jar로만 켠다(docs/deploy.md).
 		val requested = (args.orEmpty() + listOfNotNull(System.getenv("SPRING_PROFILES_ACTIVE"))).joinToString(" ")
 		if (requested.contains("shared")) {
 			throw GradleException("공용 DB는 gradlew bootRunShared로만 켭니다.")
+		}
+		if (requested.contains("prod")) {
+			throw GradleException("prod 프로필은 클라우드 VM에서 jar로만 켭니다(docs/deploy.md).")
 		}
 	}
 }

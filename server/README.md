@@ -54,7 +54,7 @@ FIREBASE_CREDENTIALS=../../safe_shift_secret/safe-shift-78307-firebase-adminsdk-
   - `server/src` 안에 `.gitignore`에 걸린 파일이 없다.
   - `server/.env.shared`가 있고, 그 안에 `JWT_SECRET`(32바이트 이상, 개발용 키가 아닌 값)이 있다.
 - **`bootRun` 거부:** `bootRun`에 `--args`나 `SPRING_PROFILES_ACTIVE`로 `shared` 프로필을 넘기면 거부한다.
-- **서버 쪽 검사:** 서버는 시작할 때 최종 DB 주소를 확인해, `localhost`가 아닌 주소는 `bootRunShared`로 켰을 때만 붙는다(`SharedDbGuard`). 환경 변수(`DB_HOST`, `SPRING_DATASOURCE_URL`)나 IDE에서 `ServerApplication`을 바로 실행해 공용 DB 주소가 들어가도 시작을 멈춘다. 운영 배포 때는 운영 프로필에서 이 검사를 끄는 예외가 필요하다([docs/deploy.md](../docs/deploy.md) "1. 코드 준비").
+- **서버 쪽 검사:** 서버는 시작할 때 최종 DB 주소를 확인해, `localhost`가 아닌 주소는 `bootRunShared`로 켰을 때만 붙는다(`SharedDbGuard`). 환경 변수(`DB_HOST`, `SPRING_DATASOURCE_URL`)나 IDE에서 `ServerApplication`을 바로 실행해 공용 DB 주소가 들어가도 시작을 멈춘다. 예외로 클라우드 VM의 `prod` 프로필은 공용 DB에 붙을 수 있고, `prod`를 `local`·`shared`와 함께 켜면 멈춘다([docs/deploy.md](../docs/deploy.md) "1. 코드 준비"). `bootRun`에 `prod`를 넘겨도 거부한다.
 
 **공용 DB 규칙**
 

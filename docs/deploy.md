@@ -1,6 +1,6 @@
 # 공용 서버 클라우드 배포
 
-지금은 팀원 PC 한 대에서 `bootRunShared`로 공용 서버를 켜고, 폰이 같은 Wi-Fi로 붙는다([setup.md](setup.md) "같은 Wi-Fi로 공용 서버에 붙기"). 이 문서는 그 서버를 클라우드 VM으로 옮겨 https 주소로 여는 방법이다. 아직 배포하지 않았다(2026-11-25 작성). 팀이 정할 것은 [아래 표](#팀이-정할-것)에 있다.
+지금은 팀원 PC 한 대에서 `bootRunShared`로 공용 서버를 켜고, 폰이 같은 Wi-Fi로 붙는다([setup.md](setup.md) "같은 Wi-Fi로 공용 서버에 붙기"). 이 문서는 그 서버를 클라우드 VM으로 옮겨 https 주소로 여는 방법이다. 아직 배포하지 않았다(2026-11-25 작성). 코드 준비(`prod` 프로필)는 끝났고, 팀이 정할 것은 [아래 표](#팀이-정할-것)에 있다.
 
 ## 한눈에 보기
 
@@ -31,28 +31,22 @@ VM은 서울 리전의 AWS Lightsail·EC2, NCP 서버 중 하나를 쓴다. 요�
 | --- | --- | --- |
 | 클라우드 VM | Ubuntu 24.04, 서울 리전, 메모리 2GB 이상(1GB면 스왑 2GB 추가), 고정 IP | 방화벽은 22, 80, 443만 연다. **8081은 열지 않는다** |
 | 도메인 | VM 고정 IP를 가리키는 주소 | 없으면 DuckDNS 서브도메인이나 `<IP>.sslip.io`(예: `1-2-3-4.sslip.io`) |
-| 학원 DB 접속 허용 | VM 고정 IP에서 공용 DB 포트로 접속 가능해야 함 | **가장 먼저 확인한다.** 막혀 있으면 학원에 IP 허용을 요청한다. DB 연결이 인터넷을 지나므로 DB가 TLS를 지원하는지도 함께 확인한다(지금 접속 주소에 `sslMode`가 없어 드라이버 기본값 PREFERRED: DB가 지원할 때만 암호화하고 인증서는 검사하지 않음) |
+| 학원 DB 접속 허용 | VM 고정 IP에서 공용 DB 포트로 접속 가능해야 함 | **확인함(2026-11-25): 요청할 것 없음.** 학원 밖(휴대폰 핫스팟)에서 포트 접속과 로그인이 됐고 DB 계정이 `@%`라 접속 IP를 제한하지 않는다. TLS(TLSv1.3)를 지원해 `prod` 프로필은 `sslMode=REQUIRED`로 암호화를 강제한다. 인증서는 MySQL 자동 생성 자체 서명이라 검사하지 않는다([남은 한계](#남은-한계)) |
 | 공용 DB 값 | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | 지금 `server/.env.shared`와 같다. 팀 채널로만 주고받는다 |
 | `JWT_SECRET` | 32바이트 이상 | 지금 공용 서버 키를 그대로 쓰면 폰 로그인이 유지된다 |
 | Firebase 서비스 계정 키 | FCM 발송용 json 파일 | 저장소 밖 `safe_shift_secret/`에 있는 파일. 내용은 어디에도 붙이지 않는다 |
 | 빌드 PC | JDK 21, Node.js 20 이상 | 최신 `main`에서 빌드한다 |
 
-## 1. 코드 준비 (배포 전 PR 1개)
+## 1. 코드 준비 (끝남)
 
-지금 코드는 공용 DB에 `bootRunShared`로만 붙게 되어 있어 그대로는 클라우드에서 켜지지 않는다.
+`prod` 프로필(`server/src/main/resources/application-prod.properties`)로 켠다. 클라우드 VM에서 jar로만 켜고, 팀원 PC의 `bootRun`에 `prod`를 넘기면 거부한다.
 
-1. **`prod` 프로필 추가** (`application-prod.properties`)
-   - `JWT_SECRET`, `DB_*`를 환경 변수로만 받는다. `local` 프로필(개발용 키, 시험 계정 시드)은 켜지 않는다.
-   - Caddy 뒤에서 돌므로 `server.forward-headers-strategy=framework`를 넣는다.
-2. **`SharedDbGuard` 예외**
-   - 지금은 `bootRunShared`가 넘기는 시스템 속성이 없으면 로컬이 아닌 DB에 붙지 못하게 막는다(`common/SharedDbGuard.java`).
-   - `prod` 프로필이 켜져 있으면 이 검사를 통과하게 하고, `SharedDbGuardTest`에 그 경우를 더한다.
-   - 실행 명령에 `-Dsafeshift.shared-db-approved=true`를 넣어 우회하지 않는다. 최신 `main` 검사를 건너뛰는 표시라 뜻이 맞지 않는다.
-3. **Flyway 시드 기록 처리**
-   - 공용 DB에는 시험 계정 시드(`db/seed-local/R__local_seed.sql`)가 이미 적용돼 있다. `local` 프로필 없이 켜면 Flyway 검증에서 멈춘다.
-   - 시연에도 시험 계정을 쓰면 `prod`에도 `spring.flyway.locations=classpath:db/migration,classpath:db/seed-local`을 둔다.
-   - 시험 계정 없이 가면 `spring.flyway.ignore-migration-patterns=repeatable:missing`을 둔다(이미 들어간 계정은 남는다). `*:missing`은 실수로 지우거나 이름을 바꾼 V 파일까지 검증에서 숨기므로 쓰지 않는다. 빠지는 것은 반복 시드(`R__local_seed`) 하나뿐이다.
-4. **로컬에서 확인**: 로컬 MySQL에 `local`로 한 번 켜서 시드를 넣은 뒤, `prod` 프로필로 다시 켜서 시작되는지 본다.
+- **환경 변수만 읽는다.** `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `JWT_SECRET`에 기본값이 없어 하나라도 빠지면 시작을 멈춘다. `local` 프로필(개발용 키, 공개됨)은 켜지 않는다.
+- **`SharedDbGuard` 예외:** `prod` 프로필이면 공용 DB에 붙어도 된다. `prod`를 `local`이나 `shared`와 함께 켜면 주소와 상관없이 시작을 멈춘다(`local`의 개발용 JWT 키가 섞이지 않게). `-Dsafeshift.shared-db-approved=true`로 우회하지 않는다. 최신 `main` 검사를 건너뛰는 표시라 뜻이 맞지 않는다.
+- **시험 계정을 그대로 쓴다**(2026-11-25 팀 결정). `prod`도 `spring.flyway.locations`에 `db/seed-local`을 넣어, 공용 DB에 이미 적용된 시드(`R__local_seed`)를 Flyway가 검증하고 시드 파일이 바뀌면 다시 실행한다(`bootRunShared`와 같음). 시드 파일 첫 줄 주석의 "운영 DB에는 들어가지 않는다"는 이 결정 전 문구다. 주석만 고쳐도 모든 DB에서 시드가 다시 실행되므로 다음에 시드를 고칠 때 함께 고친다.
+- **DB 연결은 TLS를 강제한다**(`sslMode=REQUIRED`). 학원 DB가 TLS를 지원하지 않게 바뀌면 시작을 멈춘다.
+- Caddy 뒤에서 돌므로 `server.forward-headers-strategy=framework`를 둔다.
+- 로컬 확인(2026-11-25): 로컬 MySQL에 `local`로 켜 V12와 시드를 넣은 뒤, `prod`로 다시 켜자 Flyway 검증 15개 통과, `/api/health` 200, 접속 주소에 `sslMode=REQUIRED`. `prod,local`은 시작을 멈췄고, `prod`로 원격 주소를 주면 guard를 지나 DB 연결 단계까지 갔다.
 
 ## 2. VM 준비 (처음 한 번)
 
@@ -198,11 +192,15 @@ flutter build apk --debug --dart-define=API_BASE_URL=https://<도메인>
 - VM에 접속할 수 있는 사람과 SSH 키는 팀 채널에 적어 둔다. 비밀번호 로그인은 끈다.
 - 서버 로그는 `journalctl -u safeshift`로 본다. 생체 신호는 서버에 오지 않으므로([guide.md](guide.md)) 로그에도 없어야 한다.
 
+## 남은 한계
+
+- **DB 인증서를 검사하지 않는다.** 학원 DB 인증서는 MySQL이 자동으로 만든 자체 서명(`MySQL_Server_8.0.26_Auto_Generated_Server_Certificate`, 2033년까지)이라, 검사하려면 학원 DB 서버의 CA 파일(`ca.pem`)을 받아야 한다. 지금은 암호화만 하므로 지나가는 통신을 엿보는 것은 막지만, VM과 학원 DB 사이 경로에서 DB인 척하는 공격(중간자)은 막지 못한다. CA 파일을 받으면 `sslMode=VERIFY_CA`와 `trustCertificateKeyStoreUrl`로 바꾼다.
+
 ## 팀이 정할 것
 
 | 항목 | 선택지 | 영향 |
 | --- | --- | --- |
-| 시연 때 시험 계정(`worker01`·`manager01` 등) | 그대로 쓴다 / 뺀다 | [1. 코드 준비](#1-코드-준비-배포-전-pr-1개) 3번 처리 방식 |
+| ~~시연 때 시험 계정(`worker01`·`manager01` 등)~~ | **그대로 쓴다**(2026-11-25 결정) | [1. 코드 준비](#1-코드-준비-끝남) |
 | 클라우드 | Lightsail / EC2 / NCP 등 | 요금, 결제 계정 |
 | 도메인 | 구매 / DuckDNS / sslip.io | 앱에 들어가는 주소. 바꾸면 앱을 다시 빌드한다 |
 | 공용 DB 시험 기록 | 이어 쓴다 / 새 DB로 시작 | 새 DB면 학원 DB에 새 스키마를 만들고 `DB_NAME`만 바꾼다([step-plan.md](step-plan.md) 6단계) |
