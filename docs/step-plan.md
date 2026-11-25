@@ -847,6 +847,12 @@ Project_3/
 - 실기기 SM-S931N(Android 17, 공용 서버, 근무 중): 덮어 설치 뒤 `vitals`(약 1.4MB) 119ms·`status` 61ms·`analysis` 66ms에 옮김, 근무 중 1분 65청크·화면 꺼짐 2분 104청크 저장, 근무 종료 기록, 재부팅 뒤 잠금 해제하자 앱을 열지 않고 서비스가 켜져 DB를 엶(새로 만들지 않음), 계측 테스트 4개 통과(키 분실은 에뮬레이터만), 백업 거부.
 - 큰 `vitals.db` 옮기는 시간: 2026-11-25 태블릿 SM-P610(Android 13)에서 평문 300MB를 24.8초에 옮김(약 83ms/MB, `watch-vitals` 스레드, ANR 없음, 평문 문자열 0건, [진행 기록](progress-log.md)).
 - 남은 것: 옮기는 동안의 워치 ACK 지연(옮기기가 `watch-vitals` 스레드를 잡으므로 약 25초로 추정, 워치가 붙은 폰에서 재야 함. 같은 시간 동안 `VitalsStore.database()`를 기다리는 상시 감시·분석 실행기·CSV 내보내기도 늦어짐), `collect_label.db`는 '수집 기록' 화면을 열 때 옮겨짐, CSV 내보내기 정책. 동의 철회 때 DB 파일·키는 지우지 않고 행을 지운 뒤 파일을 정리하기로 했다(PR #145, 이유는 [guide.md](guide.md) "동의 철회" 4).
+- ACK 지연 측정 방법(디버그 빌드만, 출시 빌드는 도착 시각을 모으지 않음):
+  - 대상: 평문 `vitals.db`가 있는 작업자 폰(워치 착용·근무 중). 평문인지는 `adb exec-out run-as com.safeshift.app head -c 16 databases/vitals.db`가 `SQLite format 3`인지로 본다. 이 명령은 지금 설치된 빌드가 디버그 빌드일 때만 된다. 출시 빌드가 깔린 폰은 덮어 설치하기 전에 평문인지 볼 수 없다. 시험 DB를 넣는 방법은 실제 수집 폰에서 쓰지 않는다.
+  - 휴식 창을 피해 작업 구간에 디버그 빌드를 덮어 설치하고 앱을 한 번 연다.
+  - `adb logcat -v time -s PhoneDb WatchVitals`에서 `vitals.db encrypted in N ms` 줄 뒤 `ACK_TIMING` 줄들의 `maxWaitMs`(묶음에서 가장 먼저 도착한 청크의 도착 → ACK 보냄)가 가장 큰 값을 옮기기 때문에 늦어진 ACK로 적는다. 옮기기 전후 평소 값(`minWaitMs` 300ms 안팎, 모아 보내는 간격)과 `sendMs`(보냄 → Data Layer 전송 완료)·`ok`도 함께 적는다.
+  - 도착 시각은 `watch-vitals` 스레드에 넘기기 전에 재므로 스레드가 막힌 시간이 들어간다. 그래서 `maxWaitMs`는 옮긴 시간에 300ms(`ACK_DELAY_MS`)쯤 더한 값이 된다.
+  - 옮긴 뒤에는 그 전 빌드로 되돌릴 수 없다([troubleshooting.md](troubleshooting.md) "폰 DB" 줄).
 - 계측 테스트: `cd phone/android; ./gradlew :app:connectedDebugAndroidTest`. 안 되면 [troubleshooting.md](troubleshooting.md) "14단계"의 `adb shell am instrument` 방법.
 
 **완료 기준**
