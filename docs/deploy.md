@@ -1,0 +1,209 @@
+# 공용 서버 클라우드 배포
+
+지금은 팀원 PC 한 대에서 `bootRunShared`로 공용 서버를 켜고, 폰이 같은 Wi-Fi로 붙는다([setup.md](setup.md) "같은 Wi-Fi로 공용 서버에 붙기"). 이 문서는 그 서버를 클라우드 VM으로 옮겨 https 주소로 여는 방법이다. 아직 배포하지 않았다(2026-11-25 작성). 팀이 정할 것은 [아래 표](#팀이-정할-것)에 있다.
+
+## 한눈에 보기
+
+```
+폰 앱(release) ─┐
+관리자 웹 ──────┼─ https://<도메인> ─ Caddy(443, 인증서 자동) ─ Spring 서버(localhost:8081) ─ 공용 DB(학원 MySQL 8.0)
+                │                                                     └─ FCM ─ 관리자 폰
+```
+
+- **옮기는 것은 Spring 서버 하나다.** 공용 DB(MySQL 8.0.26)는 지금 학원 서버에 있고 그대로 쓴다.
+- **관리자 웹도 함께 열린다.** `web/` 빌드 결과는 서버 jar 안(`static/`)에 들어가, API와 같은 주소로 열린다([web/README.md](../web/README.md)).
+- **https가 꼭 필요하다.** 폰 앱은 debug 빌드만 http를 허용한다(`phone/android/app/src/debug/AndroidManifest.xml`의 `usesCleartextTraffic`). release 빌드는 https 서버가 없으면 접속하지 못한다([troubleshooting.md](troubleshooting.md) "남은 한계").
+- **서버는 늘 켜져 있고 한 대만 돈다.** `ops/OpsScheduler`가 30초마다 폰 끊김(`PHONE_OFFLINE`) 판정과 미확인 알림 재푸시를 한다. 서버가 잠들면 판정이 멈추고, 두 대가 같은 DB에 붙으면 알림이 두 번 간다.
+
+## 왜 VM인가
+
+| 방식 | 판단 |
+| --- | --- |
+| **VM 한 대 + Caddy (추천)** | 늘 켜져 있고 고정 IP가 있다. 학원 DB가 접속 IP를 제한해도 그 IP 하나만 허용받으면 된다. Caddy가 인증서를 자동으로 발급·갱신한다 |
+| PaaS(Render, Railway, Fly.io 등) | https는 쉽지만 무료 요금제는 접속이 없으면 서버를 재워 30초 판정이 멈춘다. 나가는 IP가 고정되지 않아 DB IP 허용이 어렵다 |
+| 서버리스(Cloud Run 등) | 요청이 없으면 꺼지고 여러 대로 늘어날 수 있어 스케줄러와 맞지 않는다 |
+
+VM은 서울 리전의 AWS Lightsail·EC2, NCP 서버 중 하나를 쓴다. 요금은 고르는 시점에 확인한다.
+
+## 준비물
+
+| 항목 | 내용 | 비고 |
+| --- | --- | --- |
+| 클라우드 VM | Ubuntu 24.04, 서울 리전, 메모리 2GB 이상(1GB면 스왑 2GB 추가), 고정 IP | 방화벽은 22, 80, 443만 연다. **8081은 열지 않는다** |
+| 도메인 | VM 고정 IP를 가리키는 주소 | 없으면 DuckDNS 서브도메인이나 `<IP>.sslip.io`(예: `1-2-3-4.sslip.io`) |
+| 학원 DB 접속 허용 | VM 고정 IP에서 공용 DB 포트로 접속 가능해야 함 | **가장 먼저 확인한다.** 막혀 있으면 학원에 IP 허용을 요청한다 |
+| 공용 DB 값 | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | 지금 `server/.env.shared`와 같다. 팀 채널로만 주고받는다 |
+| `JWT_SECRET` | 32바이트 이상 | 지금 공용 서버 키를 그대로 쓰면 폰 로그인이 유지된다 |
+| Firebase 서비스 계정 키 | FCM 발송용 json 파일 | 저장소 밖 `safe_shift_secret/`에 있는 파일. 내용은 어디에도 붙이지 않는다 |
+| 빌드 PC | JDK 21, Node.js 20 이상 | 최신 `main`에서 빌드한다 |
+
+## 1. 코드 준비 (배포 전 PR 1개)
+
+지금 코드는 공용 DB에 `bootRunShared`로만 붙게 되어 있어 그대로는 클라우드에서 켜지지 않는다.
+
+1. **`prod` 프로필 추가** (`application-prod.properties`)
+   - `JWT_SECRET`, `DB_*`를 환경 변수로만 받는다. `local` 프로필(개발용 키, 시험 계정 시드)은 켜지 않는다.
+   - Caddy 뒤에서 돌므로 `server.forward-headers-strategy=framework`를 넣는다.
+2. **`SharedDbGuard` 예외**
+   - 지금은 `bootRunShared`가 넘기는 시스템 속성이 없으면 로컬이 아닌 DB에 붙지 못하게 막는다(`common/SharedDbGuard.java`).
+   - `prod` 프로필이 켜져 있으면 이 검사를 통과하게 하고, `SharedDbGuardTest`에 그 경우를 더한다.
+   - 실행 명령에 `-Dsafeshift.shared-db-approved=true`를 넣어 우회하지 않는다. 최신 `main` 검사를 건너뛰는 표시라 뜻이 맞지 않는다.
+3. **Flyway 시드 기록 처리**
+   - 공용 DB에는 시험 계정 시드(`db/seed-local/R__local_seed.sql`)가 이미 적용돼 있다. `local` 프로필 없이 켜면 Flyway 검증에서 멈춘다.
+   - 시연에도 시험 계정을 쓰면 `prod`에도 `spring.flyway.locations=classpath:db/migration,classpath:db/seed-local`을 둔다.
+   - 시험 계정 없이 가면 `spring.flyway.ignore-migration-patterns=*:missing`을 둔다(이미 들어간 계정은 남는다).
+4. **로컬에서 확인**: 로컬 MySQL에 `local`로 한 번 켜서 시드를 넣은 뒤, `prod` 프로필로 다시 켜서 시작되는지 본다.
+
+## 2. VM 준비 (처음 한 번)
+
+```bash
+# JDK 21(Temurin)
+sudo apt update && sudo apt install -y wget apt-transport-https gpg
+wget -qO - https://packages.adoptium.net/artifactory/api/gpg/key/public | sudo gpg --dearmor -o /usr/share/keyrings/adoptium.gpg
+echo "deb [signed-by=/usr/share/keyrings/adoptium.gpg] https://packages.adoptium.net/artifactory/deb $(. /etc/os-release; echo $VERSION_CODENAME) main" | sudo tee /etc/apt/sources.list.d/adoptium.list
+sudo apt update && sudo apt install -y temurin-21-jre
+
+# Caddy
+sudo apt install -y debian-keyring debian-archive-keyring
+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | sudo gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | sudo tee /etc/apt/sources.list.d/caddy-stable.list
+sudo apt update && sudo apt install -y caddy
+
+# 서버 전용 계정과 폴더
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin safeshift
+sudo mkdir -p /opt/safeshift /etc/safeshift
+```
+
+학원 DB 접속을 먼저 확인한다. `nc -vz <DB_HOST> <DB_PORT>`가 `succeeded`로 나와야 한다.
+
+## 3. 빌드 (팀원 PC, 최신 `main`)
+
+```bash
+git switch main && git pull
+cd web && npm ci && npm run build      # 관리자 웹 → server/src/main/resources/static/
+cd ../server && ./gradlew bootJar      # → server/build/libs/server-*.jar (plain이 붙지 않은 파일)
+```
+
+`bootRunShared`와 같은 규칙이다. 다른 브랜치나 커밋하지 않은 V 파일로 만든 jar는 올리지 않는다.
+
+## 4. 올리기와 설정
+
+```bash
+scp server/build/libs/server-<버전>.jar <VM>:/tmp/server.jar
+scp <safe_shift_secret의 Firebase 키>.json <VM>:/tmp/firebase.json
+```
+
+VM에서:
+
+```bash
+sudo mv /tmp/server.jar /opt/safeshift/server.jar
+sudo mv /tmp/firebase.json /etc/safeshift/firebase.json
+sudo nano /etc/safeshift/env           # 아래 내용
+sudo chown -R safeshift:safeshift /opt/safeshift /etc/safeshift
+sudo chmod 600 /etc/safeshift/env /etc/safeshift/firebase.json
+```
+
+`/etc/safeshift/env`(줄 맨 앞에만 `#` 주석을 쓴다):
+
+```properties
+SPRING_PROFILES_ACTIVE=prod
+DB_HOST=
+DB_PORT=
+DB_NAME=
+DB_USER=
+DB_PASSWORD=
+JWT_SECRET=
+FIREBASE_CREDENTIALS=/etc/safeshift/firebase.json
+```
+
+`/etc/systemd/system/safeshift.service`:
+
+```ini
+[Unit]
+Description=SAFE SHIFT server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=safeshift
+EnvironmentFile=/etc/safeshift/env
+ExecStart=/usr/bin/java -Xmx768m -Duser.timezone=Asia/Seoul -jar /opt/safeshift/server.jar
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`-Xmx`는 VM 메모리에 맞춘다(2GB VM 기준 768m~1g). DB 시각은 시간대 설정과 상관없이 UTC로 저장된다([guide.md](guide.md) "DB 시각은 UTC다").
+
+`/etc/caddy/Caddyfile`:
+
+```
+<도메인> {
+    reverse_proxy localhost:8081
+}
+```
+
+켜기:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now safeshift
+sudo systemctl reload caddy
+journalctl -u safeshift -f             # "FCM 발송을 켭니다", Flyway 적용 로그 확인
+```
+
+## 5. 확인
+
+| 확인 | 기대 결과 |
+| --- | --- |
+| `curl https://<도메인>/api/health` | 200 `{"success":true,"message":"OK","data":{"db":"UP"}}` |
+| `curl http://<VM IP>:8081/api/health` (밖에서) | 접속 안 됨(방화벽) |
+| 브라우저 `https://<도메인>/` | 관리자 웹 로그인 화면, 관리자 계정으로 로그인 |
+| 서버 로그 | `FCM 발송을 켭니다(Firebase 프로젝트 safe-shift-78307)` |
+| 폰 앱 로그인 → 근무 시작 → SOS | 관리자 폰 푸시 도착, 웹 '확인 필요'에 보임 |
+| 작업자 폰 Wi-Fi 끄기 3분 이상 | 관리자에게 폰 끊김 알림 1번(두 번 오면 서버가 두 대 돌고 있음) |
+
+서버가 켜진 뒤 3분 동안은 폰 끊김 판정을 하지 않는다(재시작 때 오알림 방지, [guide.md](guide.md)).
+
+## 6. 앱 주소 바꾸기
+
+```bash
+cd phone
+flutter build apk --release --dart-define=API_BASE_URL=https://<도메인>
+# 시험용 debug도 같은 주소로 만들 수 있다
+flutter build apk --debug --dart-define=API_BASE_URL=https://<도메인>
+```
+
+**서버를 먼저 배포하고 폰 앱을 나중에 배포한다.** 새 앱이 새 API를 부르는데 서버가 옛 버전이면 오류가 난다.
+
+## 7. 업데이트
+
+1. 팀 채널에 배포 시각을 알린다. 새 V 파일이 있으면 서버가 켜질 때 공용 DB에 바로 적용되므로, 수집 시험과 겹치지 않게 맞춘다([server/README.md](../server/README.md) "공용 DB 규칙").
+2. 최신 `main`에서 [3. 빌드](#3-빌드-팀원-pc-최신-main)를 한다.
+3. jar를 올리고 바꾼다.
+   ```bash
+   sudo cp /opt/safeshift/server.jar /opt/safeshift/server.prev.jar
+   sudo mv /tmp/server.jar /opt/safeshift/server.jar && sudo chown safeshift:safeshift /opt/safeshift/server.jar
+   sudo systemctl restart safeshift
+   ```
+4. [5. 확인](#5-확인)의 health를 다시 본다.
+5. 문제가 있으면 `server.prev.jar`로 되돌린다. **새 V 파일이 적용된 뒤에는 옛 jar로 되돌리지 않는다.** 옛 코드는 새 스키마에서 켜지지 않거나 오동작할 수 있다(V12 이전 코드로 켜면 로그인 오류). 그때는 고친 코드로 다시 배포한다.
+
+## 운영 규칙
+
+- **클라우드 서버를 켜면 팀원 PC의 `bootRunShared`는 쓰지 않는다.** 같은 DB에 서버가 두 대 돌면 재알림과 폰 끊김 알림이 두 번 간다. 브랜치 시험은 계속 로컬 DB(`bootRun`)로 한다.
+- 비밀 값(`JWT_SECRET`, DB 비밀번호, Firebase 키)은 VM의 `/etc/safeshift/`에만 둔다. 저장소, 문서, 채널 메시지에 값을 붙이지 않는다.
+- VM에 접속할 수 있는 사람과 SSH 키는 팀 채널에 적어 둔다. 비밀번호 로그인은 끈다.
+- 서버 로그는 `journalctl -u safeshift`로 본다. 생체 신호는 서버에 오지 않으므로([guide.md](guide.md)) 로그에도 없어야 한다.
+
+## 팀이 정할 것
+
+| 항목 | 선택지 | 영향 |
+| --- | --- | --- |
+| 시연 때 시험 계정(`worker01`·`manager01` 등) | 그대로 쓴다 / 뺀다 | [1. 코드 준비](#1-코드-준비-배포-전-pr-1개) 3번 처리 방식 |
+| 클라우드 | Lightsail / EC2 / NCP 등 | 요금, 결제 계정 |
+| 도메인 | 구매 / DuckDNS / sslip.io | 앱에 들어가는 주소. 바꾸면 앱을 다시 빌드한다 |
+| 공용 DB 시험 기록 | 이어 쓴다 / 새 DB로 시작 | 새 DB면 학원 DB에 새 스키마를 만들고 `DB_NAME`만 바꾼다([step-plan.md](step-plan.md) 6단계) |
+| 배포 담당 | 한 사람 | 업데이트·되돌리기·VM 접근 |
