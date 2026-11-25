@@ -402,7 +402,6 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
               openError={openError}
               onWorkers={setDashboardWorkers}
               onRefresh={bumpRefresh}
-              refreshKey={refreshKey}
             />
           ) : tab === 'workers' ? (
             <WorkersTab zones={zones} zoneId={zoneValue} onZoneChange={setZoneId} onOpenWorker={setOpenWorkerId} refreshKey={refreshKey} />
