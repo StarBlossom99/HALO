@@ -276,6 +276,8 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
   useEffect(() => {
     document.title = openCount > 0 ? `(${openCount}) ${TITLE}` : TITLE;
   }, [openCount]);
+  // 로그아웃·세션 만료로 로그인 화면에 돌아가면 건수를 지운다(남아 있으면 로그인 화면 탭에 '(3)'이 보임).
+  useEffect(() => () => void (document.title = TITLE), []);
 
   // 구역 필터가 정해지기 전에는 화면을 그리지 않는다(구역 없는 값으로 한 번 더 부르지 않게).
   const zoneReady = zoneId !== undefined;
