@@ -92,6 +92,7 @@ export function DashboardTab({
   onZonesStale,
   openAlerts,
   openError,
+  openSettled,
   onWorkers,
   onRefresh,
 }: {
@@ -109,12 +110,14 @@ export function DashboardTab({
    * 받았으면 true, 실패하면 false.
    */
   onZonesStale: () => Promise<boolean>;
-  /**
-   * App이 받은 확인 필요 알림(전부). 아직 못 받았으면 null. App이 새로 받을 때마다(15초·알림 처리·새로고침) 새 배열이고,
-   * 현황은 그때 나머지 목록을 다시 받는다.
-   */
+  /** App이 마지막으로 받은 확인 필요 알림(전부). 아직 못 받았으면 null. */
   openAlerts: Alert[] | null;
   openError: string | null;
+  /**
+   * App의 확인 필요 요청이 끝날 때마다(15초·알림 처리·새로고침, 성공·실패 모두) 바뀐다. 현황은 그때 나머지 목록을 받는다.
+   * 실패해도 바뀌므로 확인 필요만 실패하는 동안에도 지도·표·대응 중은 갱신된다(PR #168 리뷰).
+   */
+  openSettled: number;
   /** 받은 작업자 목록을 App에 알린다(SOS 띠의 구역 이름). 탭을 떠나면 null. */
   onWorkers: (workers: Worker[] | null) => void;
   /** '새로고침': 확인 필요 알림(App)과 현황을 함께 다시 받는다. */
@@ -124,9 +127,10 @@ export function DashboardTab({
 
   // 지도와 표는 모든 작업자로 그린다(구역별로 나누는 것은 화면에서). 알림은 구역과 상관없이 받는다.
   // 대응 중은 끝까지 받는다(한 쪽만 받으면 기기 알림이 쌓였을 때 오래된 알림이 빠짐, PR #165 리뷰). 확인 필요는 App이 넘긴다.
-  // 스스로 15초마다 받지 않고 App이 확인 필요 목록을 새로 받을 때마다(App의 15초·알림 처리·새로고침) 나머지를 받는다.
-  // 받은 값은 그때의 확인 필요 목록과 짝으로 둔다. 따로 받으면 다른 관리자가 '확인'한 알림이 확인 필요에서는 빠졌는데
-  // 대응 중에는 아직 없어 우선 알림에서 최대 15초 빠졌다(PR #167 리뷰).
+  // 스스로 15초마다 받지 않고 App이 확인 필요 목록을 받으려 할 때마다(App의 15초·알림 처리·새로고침) 나머지를 받는다.
+  // 받은 값은 그때 App이 가진 확인 필요 목록(실패했으면 마지막으로 받은 것)과 짝으로 둔다. 따로 받으면 다른 관리자가
+  // '확인'한 알림이 확인 필요에서는 빠졌는데 대응 중에는 아직 없어 우선 알림에서 최대 15초 빠졌다(PR #167 리뷰).
+  // 확인 필요를 한 번도 받지 못했으면 받지 않는다(우선 알림이 비어 SOS가 없는 것처럼 보이지 않게, 오류 상자는 보임).
   const openRef = useRef(openAlerts);
   openRef.current = openAlerts;
   const { data: polled, error } = usePolling(
@@ -143,7 +147,7 @@ export function DashboardTab({
     },
     0,
     [],
-    openAlerts,
+    openSettled,
   );
 
   // 받은 작업자 목록을 App에 돌려준다(SOS 띠가 따로 받지 않게). 탭을 떠나면 App이 다시 직접 받는다.

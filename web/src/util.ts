@@ -112,6 +112,11 @@ export interface Polled<T> {
   data: T | null;
   error: string | null;
   loading: boolean;
+  /**
+   * 요청이 끝날 때마다(성공·실패 모두) 1씩 는다. 이 목록을 받으려 할 때마다 다른 목록도 받고 싶을 때 refreshKey로 쓴다
+   * (실패하면 data가 그대로라 data로는 알 수 없음). 성공하면 data와 같은 렌더에 바뀐다.
+   */
+  settled: number;
   /** 지금 바로 다시 불러온다(처리 뒤 새로고침 등). */
   reload: () => void;
 }
@@ -131,6 +136,7 @@ export function usePolling<T>(
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [settled, setSettled] = useState(0);
   // 응답 순서 번호. 마지막으로 보낸 요청의 응답만 화면에 반영한다.
   const sequence = useRef(0);
   // 최신 load 함수(렌더마다 새로 만들어져도 타이머는 그대로 두려고 ref에 둔다).
@@ -147,10 +153,12 @@ export function usePolling<T>(
         if (mine !== sequence.current) return;
         setData(value);
         setError(null);
+        setSettled((n) => n + 1);
       })
       .catch((e) => {
         if (mine !== sequence.current) return;
         setError(errorText(e));
+        setSettled((n) => n + 1);
       })
       .finally(() => {
         if (mine === sequence.current) setLoading(false);
@@ -187,5 +195,5 @@ export function usePolling<T>(
     run();
   }, [refreshKey, run]);
 
-  return { data, error, loading, reload: run };
+  return { data, error, loading, settled, reload: run };
 }

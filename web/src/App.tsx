@@ -252,7 +252,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
   // 띠·소리·탭 제목이 다른 응답을 기다리지 않도록 알림만 받는다. SOS 띠의 구역 이름은 아래에서 따로 받는다(PR #165 리뷰).
   const seen = useRef<Set<number> | null>(null);
   // 현장 현황 탭도 이 목록을 넘겨받아 쓴다(같은 목록을 두 번 받지 않게).
-  const { data: openAlerts, error: openError } = usePolling(
+  const { data: openAlerts, error: openError, settled: openSettled } = usePolling(
     async () => ({ items: await allAlerts('OPEN') }),
     ALERT_WATCH_MS,
     [],
@@ -400,6 +400,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
               onZonesStale={loadZones}
               openAlerts={openAlerts?.items ?? null}
               openError={openError}
+              openSettled={openSettled}
               onWorkers={setDashboardWorkers}
               onRefresh={bumpRefresh}
             />
