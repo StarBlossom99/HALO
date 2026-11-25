@@ -1,12 +1,15 @@
 # 공용 서버 클라우드 배포
 
-지금은 팀원 PC 한 대에서 `bootRunShared`로 공용 서버를 켜고, 폰이 같은 Wi-Fi로 붙는다([setup.md](setup.md) "같은 Wi-Fi로 공용 서버에 붙기"). 이 문서는 그 서버를 클라우드 VM으로 옮겨 https 주소로 여는 방법이다. 아직 배포하지 않았다(2026-11-25 작성). 코드 준비(`prod` 프로필)는 끝났고, 팀이 정할 것은 [아래 표](#팀이-정할-것)에 있다.
+공용 서버는 **2026-11-25부터 클라우드 VM(AWS Lightsail 서울)에서 돈다.** 주소는 `https://54-116-227-19.sslip.io`이고, 폰 앱(release)과 관리자 웹이 이 주소로 붙는다. 그 전에는 팀원 PC 한 대에서 `bootRunShared`로 켜고 폰이 같은 Wi-Fi로 붙었다([setup.md](setup.md) "같은 Wi-Fi로 공용 서버에 붙기").
+
+- **서버 코드를 바꿔 다시 배포할 때:** [7. 업데이트](#7-업데이트)의 `scripts/deploy-server.sh` 한 줄. 웹 콘솔에 들어갈 필요가 없다.
+- **처음부터 다시 만들 때(VM을 잃었을 때 등):** [2. VM 준비](#2-vm-준비-처음-한-번)부터 차례로 한다. 2026-11-25에 이 순서로 만들었다.
 
 ## 한눈에 보기
 
 ```
 폰 앱(release) ─┐
-관리자 웹 ──────┼─ https://<도메인> ─ Caddy(443, 인증서 자동) ─ Spring 서버(localhost:8081) ─ 공용 DB(학원 MySQL 8.0)
+관리자 웹 ──────┼─ https://54-116-227-19.sslip.io ─ Caddy(443, 인증서 자동) ─ Spring 서버(localhost:8081) ─ 공용 DB(학원 MySQL 8.0)
                 │                                                     └─ FCM ─ 관리자 폰
 ```
 
@@ -23,14 +26,36 @@
 | PaaS(Render, Railway, Fly.io 등) | https는 쉽지만 무료 요금제는 접속이 없으면 서버를 재워 30초 판정이 멈춘다. 나가는 IP가 고정되지 않아 DB IP 허용이 어렵다 |
 | 서버리스(Cloud Run 등) | 요청이 없으면 꺼지거나 CPU가 멈춰 30초 스케줄러가 돌지 않는다 |
 
-VM은 서울 리전의 AWS Lightsail·EC2, NCP 서버 중 하나를 쓴다. 요금은 고르는 시점에 확인한다.
+Lightsail·EC2·NCP 중 **Lightsail을 골랐다**(2026-11-25). 월 요금이 정해져 있고(트래픽 포함), 고정 IP와 방화벽을 웹 화면에서 바로 설정한다.
+
+## 지금 서버
+
+| 항목 | 값 |
+| --- | --- |
+| 클라우드 | AWS Lightsail, 서울(`ap-northeast-2`), 인스턴스 `HALO-server` |
+| 요금제 | `small_3_0`(2 vCPU, 메모리 2GB, SSD 60GB), 월 약 12달러. 무료 크레딧·무료 기간이 남았는지는 콘솔 결제 화면에서 본다 |
+| 고정 IP | `54.116.227.19`(Lightsail 고정 IP. 인스턴스에 붙어 있는 동안 무료) |
+| 도메인 | `54-116-227-19.sslip.io`(sslip.io: 주소 안의 IP로 바로 연결되는 무료 도메인, 가입 없음) |
+| OS·프로그램 | Ubuntu 24.04, Java 21, Caddy 2.11(https 인증서 자동 발급·갱신) |
+| 방화벽 | 22(SSH), 80, 443만 열림. 8081은 닫힘 |
+| SSH | 사용자 `ubuntu`, Lightsail 기본 키(`LightsailDefaultKey-ap-northeast-2.pem`). 비밀번호 로그인은 꺼져 있다(Ubuntu 이미지 기본값) |
+| 배포한 커밋 | VM의 `/opt/safeshift/DEPLOYED_COMMIT`(배포 스크립트가 적음) |
+
+**SSH 키는 저장소와 팀 채널에 올리지 않는다.** 키가 있으면 서버 전체(DB 비밀번호, JWT 키 포함)를 볼 수 있다. 키는 배포 담당이 저장소 밖(예: `~/keys/`, 권한 `chmod 400`)에 둔다. 다른 팀원이 배포해야 하면 Lightsail 콘솔 → 계정 → SSH 키에서 배포 담당이 직접 전한다.
+
+### AWS 계정 구성
+
+- **결제·서버 계정:** 조직(AWS Organizations)의 관리 계정에 Lightsail 서버가 있다. 새로 만든 AWS 계정은 무료 요금제라 Lightsail 리전을 시드니만 고를 수 있어서, **유료 요금제로 올렸다**(콘솔 → 결제 → "Upgrade plan"). 올려도 무료 크레딧은 남고, 쓴 만큼만 청구된다.
+- **예산 알림:** 관리 계정에 월 5달러 예산(실제 85%·100%, 예측 100%에서 이메일)을 걸었다. 서버 요금(약 12달러)보다 낮아, 실제 요금이 나가기 시작하면 알림이 온다. 그때 계속 쓸지 정한다.
+- **로그인:** IAM Identity Center로 로그인한다. Identity Center는 **`us-east-1`(버지니아)에 만들어져 있다.** AWS CLI의 `aws configure sso`에서 SSO region은 `us-east-1`, 기본 region은 `ap-northeast-2`로 넣는다. 서울에 Identity Center를 새로 만들지 않는다(계정마다 하나만 둘 수 있음).
+- 계정 번호와 로그인 주소는 저장소에 적지 않는다. 팀 채널에서 받는다.
 
 ## 준비물
 
 | 항목 | 내용 | 비고 |
 | --- | --- | --- |
 | 클라우드 VM | Ubuntu 24.04, 서울 리전, 메모리 2GB 이상(1GB면 스왑 2GB 추가), 고정 IP | 방화벽은 22, 80, 443만 연다. **8081은 열지 않는다** |
-| 도메인 | VM 고정 IP를 가리키는 주소 | 없으면 DuckDNS 서브도메인이나 `<IP>.sslip.io`(예: `1-2-3-4.sslip.io`) |
+| 도메인 | VM 고정 IP를 가리키는 주소 | `<IP를 -로 이은 값>.sslip.io`. 고정 IP가 바뀌면 도메인도 바뀌어 앱을 다시 빌드한다 |
 | 학원 DB 접속 허용 | VM 고정 IP에서 공용 DB 포트로 접속 가능해야 함 | **확인함(2026-11-25): 요청할 것 없음.** 학원 밖(휴대폰 핫스팟)에서 포트 접속과 로그인이 됐고 DB 계정이 `@%`라 접속 IP를 제한하지 않는다. TLS(TLSv1.3)를 지원해 `prod` 프로필은 `sslMode=REQUIRED`로 암호화를 강제한다. 인증서는 MySQL 자동 생성 자체 서명이라 검사하지 않는다([남은 한계](#남은-한계)) |
 | 공용 DB 값 | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | 지금 `server/.env.shared`와 같다. 팀 채널로만 주고받는다 |
 | `JWT_SECRET` | 32바이트 이상 | 지금 공용 서버 키를 그대로 쓰면 폰 로그인이 유지된다 |
@@ -70,6 +95,17 @@ VM은 서울 리전의 AWS Lightsail·EC2, NCP 서버 중 하나를 쓴다. 요�
 
 ## 2. VM 준비 (처음 한 번)
 
+**Lightsail 인스턴스(웹 콘솔, 2026-11-25에 한 순서):**
+
+1. 콘솔 위쪽 검색에서 Lightsail을 연다. 리전이 "서울"인지 본다. 서울을 고를 수 없으면(403, 시드니만 보임) 계정이 무료 요금제다([AWS 계정 구성](#aws-계정-구성)).
+2. 인스턴스 생성: 위치 서울, Linux/Unix → OS 전용 → Ubuntu 24.04 LTS, 요금제 2GB, 이름 `HALO-server`. SSH 키는 기본 키를 그대로 둔다.
+3. 기본 키 받기: 계정 → SSH 키 → 서울의 기본 키 다운로드. 저장소 밖에 두고 `chmod 400`.
+4. 네트워킹 → 고정 IP 생성 → `HALO-server`에 붙인다.
+5. 네트워킹 → IPv4 방화벽: SSH(22), HTTP(80), HTTPS(443). IPv6 방화벽도 같게 둔다. 8081은 더하지 않는다.
+6. 접속: `ssh -i <키 파일> ubuntu@<고정 IP>`.
+
+**VM 안:**
+
 ```bash
 # JDK 21(Temurin)
 sudo apt update && sudo apt install -y wget apt-transport-https gpg
@@ -98,7 +134,7 @@ cd web && npm ci && npm run build      # 관리자 웹 → server/src/main/resou
 cd ../server && ./gradlew bootJar      # → server/build/libs/server-*.jar (plain이 붙지 않은 파일)
 ```
 
-`bootRunShared`와 같은 규칙이다. 다른 브랜치나 커밋하지 않은 V 파일로 만든 jar는 올리지 않는다.
+`bootRunShared`와 같은 규칙이다. 다른 브랜치나 커밋하지 않은 V 파일로 만든 jar는 올리지 않는다. 업데이트 때는 이 빌드를 [배포 스크립트](#7-업데이트)가 검사와 함께 한다.
 
 ## 4. 올리기와 설정
 
@@ -154,10 +190,12 @@ WantedBy=multi-user.target
 `/etc/caddy/Caddyfile`:
 
 ```
-<도메인> {
+54-116-227-19.sslip.io {
     reverse_proxy localhost:8081
 }
 ```
+
+Caddy 설치 때 들어 있던 기본 파일은 `/etc/caddy/Caddyfile.default`로 옮겨 두었다. Caddy를 처음 켜면 로그에 `default.json: no such file`이 나오는데, 인증서 기록 파일이 아직 없다는 뜻이라 무시한다. 바로 뒤에 `certificate obtained successfully`가 나오면 된다.
 
 켜기:
 
@@ -179,37 +217,63 @@ journalctl -u safeshift -f             # "FCM 발송을 켭니다", Flyway 적�
 | 폰 앱 로그인 → 근무 시작 → SOS | 관리자 폰 푸시 도착, 웹 '확인 필요'에 보임 |
 | 작업자 폰 Wi-Fi 끄기 3분 이상 | 관리자에게 폰 끊김 알림 1번 |
 
+2026-11-25 첫 배포(`main` `45c7f01`)에서 확인한 것: https health 200(`db` UP), 서버 로그의 `prod` 프로필·`sslMode=REQUIRED`·Flyway 검증 통과(공용 DB는 V12, 새로 적용한 것 없음)·FCM 켜짐, 관리자 웹 로그인 화면 200, 틀린 비밀번호와 토큰 없는 관리자 API는 401, 밖에서 8081은 닫힘. Java 메모리 약 380MB, VM에서 학원 DB 연결 약 10ms. 폰 앱(release)으로 하는 시험은 아직이다.
+
 서버가 켜진 뒤 3분 동안은 폰 끊김 판정을 하지 않는다(서버가 꺼져 있던 시간을 폰이 끊긴 시간으로 세지 않게, PR #84 리뷰). 근거는 [`WorkerStatusService.java`](../server/src/main/java/com/safeshift/server/status/WorkerStatusService.java) 62행 주석이다. 배포 직후 폰 끊김 시험은 3분 뒤에 한다.
 
 ## 6. 앱 주소 바꾸기
 
 ```bash
 cd phone
-flutter build apk --release --dart-define=API_BASE_URL=https://<도메인>
+flutter build apk --release --dart-define=API_BASE_URL=https://54-116-227-19.sslip.io
 # 시험용 debug도 같은 주소로 만들 수 있다
-flutter build apk --debug --dart-define=API_BASE_URL=https://<도메인>
+flutter build apk --debug --dart-define=API_BASE_URL=https://54-116-227-19.sslip.io
 ```
+
+- release APK는 팀 키(`signing/safeshift.jks`)로 서명되므로 debug 앱 위에 지우지 않고 덮어 설치된다(`adb install -r`, 로그인과 폰 DB 유지). 설치한 뒤 앱을 한 번 연다(네이티브 쪽이 새 주소를 받고, 삼성 폰이 업데이트 방송을 건너뛰는 문제도 피함).
+- 2026-11-25에 이 팀의 첫 release APK를 만들었다(`main` `c3cdb12`). release는 코드 축소(R8)가 켜져 debug에서 되던 네이티브 기능이 깨질 수 있으므로, 나눠 주기 전에 폰 한 대로 로그인·워치 연결·근무 시작과 종료·SOS 푸시를 먼저 본다.
 
 **서버를 먼저 배포하고 폰 앱을 나중에 배포한다.** 새 앱이 새 API를 부르는데 서버가 옛 버전이면 오류가 난다.
 
 ## 7. 업데이트
 
+`server/`나 `web/`이 바뀌었을 때만 한다. 폰·워치 코드만 바뀌면 서버는 그대로 두고 앱만 다시 빌드한다. 배포는 SSH 키를 가진 배포 담당이 한다.
+
 1. 팀 채널에 배포 시각을 알린다. 새 V 파일이 있으면 서버가 켜질 때 공용 DB에 바로 적용되므로, 수집 시험과 겹치지 않게 맞춘다([server/README.md](../server/README.md) "공용 DB 규칙").
-2. 최신 `main`에서 [3. 빌드](#3-빌드-팀원-pc-최신-main)를 한다.
-3. jar를 올리고 바꾼다.
+2. 저장소에서 배포 스크립트를 실행한다(macOS·Linux 터미널, Windows는 Git Bash).
    ```bash
-   sudo cp /opt/safeshift/server.jar /opt/safeshift/server.prev.jar
-   sudo mv /tmp/server.jar /opt/safeshift/server.jar && sudo chown safeshift:safeshift /opt/safeshift/server.jar
-   sudo systemctl restart safeshift
+   git switch main && git pull
+   scripts/deploy-server.sh --dry-run   # 검사와 빌드, 배포된 커밋과의 차이만 본다(VM은 읽기만 함)
+   scripts/deploy-server.sh             # 실제 배포. 올리기 전에 한 번 묻는다
    ```
-4. [5. 확인](#5-확인)의 health를 다시 본다.
-5. 문제가 있으면 `server.prev.jar`로 되돌린다. **새 V 파일이 적용된 뒤에는 옛 jar로 되돌리지 않는다.** 옛 코드는 새 스키마에서 켜지지 않거나 오동작할 수 있다(V12 이전 코드로 켜면 로그인 오류). 그때는 고친 코드로 다시 배포한다.
+   스크립트가 하는 일:
+   - `bootRunShared`와 같은 검사: 브랜치가 `main`이고 `origin/main`과 같음, 커밋하지 않은 변경·새 파일 없음, `server/src` 안에 git이 관리하지 않는 파일 없음(웹 빌드 결과 `static/`은 빼고 새로 만듦).
+   - VM의 `DEPLOYED_COMMIT`과 비교해 새 커밋 목록과 **바뀐 V 파일·시드**를 보인다. 처음 한 번은 기록이 없어 비교하지 못한다고 나온다.
+   - 웹 빌드, 서버 테스트와 `bootJar`, jar 안에 관리자 웹이 있는지 확인.
+   - 확인 질문(`y`) 뒤에 jar를 올리고 `server.prev.jar`로 백업한 뒤 재시작, `DEPLOYED_COMMIT` 기록.
+   - https health가 `db` UP이 될 때까지 최대 2분 기다린다. 안 되면 서버 로그 60줄을 보이고 멈춘다.
+   - SSH 대상과 키는 환경 변수 `SAFESHIFT_SSH`(기본 `ubuntu@54.116.227.19`), `SAFESHIFT_SSH_KEY`(기본 `~/keys/LightsailDefaultKey-ap-northeast-2.pem`, 없으면 ssh 설정을 따름)로 바꾼다.
+3. 폰 앱으로 로그인과 SOS를 한 번 본다. 폰 끊김 시험은 서버가 켜지고 3분 뒤에 한다([5. 확인](#5-확인)).
+4. 문제가 있으면 `scripts/deploy-server.sh --rollback`으로 바로 전 jar로 되돌린다. 두 커밋 사이에 V 파일이 바뀌었으면 경고를 보이고 다시 묻는다. **새 V 파일이 적용된 뒤에는 옛 jar로 되돌리지 않는다.** 옛 코드는 새 스키마에서 켜지지 않거나 오동작할 수 있다(V12 이전 코드로 켜면 로그인 오류). 그때는 고친 코드로 다시 배포한다.
+
+**스크립트 없이 할 때:** 최신 `main`에서 [3. 빌드](#3-빌드-팀원-pc-최신-main)를 하고 `scp`로 jar를 VM의 `/tmp/server.jar`에 올린 뒤, VM에서 바꾼다.
+
+```bash
+sudo cp /opt/safeshift/server.jar /opt/safeshift/server.prev.jar
+sudo mv /tmp/server.jar /opt/safeshift/server.jar && sudo chown safeshift:safeshift /opt/safeshift/server.jar
+sudo systemctl restart safeshift
+```
+
+그 뒤 [5. 확인](#5-확인)의 health를 본다. 이렇게 배포하면 `DEPLOYED_COMMIT`이 옛 값으로 남으므로 `echo <커밋> | sudo tee /opt/safeshift/DEPLOYED_COMMIT`으로 고친다.
+
+**자동 배포(GitHub Actions)는 쓰지 않는다.** `main`에 병합될 때마다 배포하면 새 V 파일이 병합 즉시 공용 DB에 적용돼 수집 시험 중에 스키마가 바뀔 수 있고, VM 접속 키를 GitHub에 넣어야 한다. 배포 시각은 사람이 정한다.
 
 ## 운영 규칙
 
-- **클라우드 서버를 켜면 팀원 PC의 `bootRunShared`는 쓰지 않는다.** 팀원 PC가 더 새로운 `main`으로 켜면 새 V 파일이 공용 DB에 먼저 적용되고, 클라우드에서 도는 옛 jar가 새 스키마에서 멈추거나 오동작할 수 있다. 새 V 파일은 [7. 업데이트](#7-업데이트)로 클라우드 서버를 바꿀 때만 적용한다. 브랜치 시험은 계속 로컬 DB(`bootRun`)로 한다.
+- **팀원 PC의 `bootRunShared`는 쓰지 않는다**(2026-11-25 클라우드 서버를 켠 뒤). 팀원 PC가 더 새로운 `main`으로 켜면 새 V 파일이 공용 DB에 먼저 적용되고, 클라우드에서 도는 옛 jar가 새 스키마에서 멈추거나 오동작할 수 있다. 새 V 파일은 [7. 업데이트](#7-업데이트)로 클라우드 서버를 바꿀 때만 적용한다. 브랜치 시험은 계속 로컬 DB(`bootRun`)로 한다.
 - 비밀 값(`JWT_SECRET`, DB 비밀번호, Firebase 키)은 VM의 `/etc/safeshift/`에만 둔다. 저장소, 문서, 채널 메시지에 값을 붙이지 않는다.
-- VM에 접속할 수 있는 사람과 SSH 키는 팀 채널에 적어 둔다. 비밀번호 로그인은 끈다.
+- VM에 접속할 수 있는 사람(배포 담당)은 팀 채널에 적어 둔다. SSH 키 파일은 채널에 올리지 않는다([지금 서버](#지금-서버)). 비밀번호 로그인은 꺼져 있다.
+- VM을 크게 바꾸기 전(OS 업데이트, Caddy·Java 설정 변경)에는 Lightsail 콘솔에서 스냅샷을 만든다. 스냅샷은 저장 용량만큼 요금이 붙으니 다 쓴 것은 지운다.
 - 서버 로그는 `journalctl -u safeshift`로 본다. 생체 신호는 서버에 오지 않으므로([guide.md](guide.md)) 로그에도 없어야 한다.
 
 ## 남은 한계
@@ -222,7 +286,8 @@ flutter build apk --debug --dart-define=API_BASE_URL=https://<도메인>
 | 항목 | 선택지 | 영향 |
 | --- | --- | --- |
 | ~~시연 때 시험 계정(`worker01`·`manager01` 등)~~ | **그대로 쓴다**(2026-11-25 결정) | [1. 코드 준비](#1-코드-준비-끝남) |
-| 클라우드 | Lightsail / EC2 / NCP 등 | 요금, 결제 계정 |
-| 도메인 | 구매 / DuckDNS / sslip.io | 앱에 들어가는 주소. 바꾸면 앱을 다시 빌드한다 |
+| ~~클라우드~~ | **Lightsail 서울**(2026-11-25) | [지금 서버](#지금-서버) |
+| ~~도메인~~ | **sslip.io**(2026-11-25) | 앱에 들어가는 주소. 바꾸면 앱을 다시 빌드한다 |
+| 요금이 나가기 시작한 뒤 | 계속 쓴다(월 약 12달러) / 끈다 | 예산 알림이 오면 정한다 |
 | 공용 DB 시험 기록 | 이어 쓴다 / 새 DB로 시작 | 새 DB면 학원 DB에 새 스키마를 만들고 `DB_NAME`만 바꾼다([step-plan.md](step-plan.md) 6단계) |
 | 배포 담당 | 한 사람 | 업데이트·되돌리기·VM 접근 |

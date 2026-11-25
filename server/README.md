@@ -23,6 +23,8 @@ DB_PASSWORD=safeshift
 
 - **주석은 줄 맨 앞에만 쓴다.** 서버는 `.env`와 `.env.shared`를 `.properties` 형식으로 읽어 줄 맨 앞의 `#`만 주석으로 본다. `DB_PORT=3306  # 설명`처럼 값 뒤에 쓰면 `#` 뒤까지 값이 되어 서버가 DB에 붙지 못한다. `docker compose`는 값 뒤 주석을 지원해 컨테이너는 정상으로 뜨므로 원인을 찾기 어렵다(2026-11-09).
 
+**2026-11-25부터 공용 DB에는 클라우드 VM의 공용 서버만 붙는다**([docs/deploy.md](../docs/deploy.md)). 서버 코드를 바꿔 공용 서버에 반영하려면 배포 담당이 `scripts/deploy-server.sh`로 다시 배포한다. 아래 `bootRunShared`는 그 전에 팀원 PC에서 공용 서버를 켜던 방법이고, 지금은 쓰지 않는다(클라우드의 옛 jar가 팀원 PC가 먼저 적용한 새 V 파일 때문에 멈출 수 있음).
+
 공용 DB 값은 `server/.env`가 아니라 `server/.env.shared`(git 제외)에 적고, 값은 팀 채널에서 받는다. 공용 DB로는 `./gradlew bootRunShared`로만 켠다.
 
 ```properties
@@ -61,7 +63,7 @@ FIREBASE_CREDENTIALS=../../safe_shift_secret/safe-shift-78307-firebase-adminsdk-
 - 공용 DB로 켜기 전에 `main`에서 `git pull`로 최신 코드를 받는다. `bootRunShared`는 받지 않았으면 멈춘다.
 - 적용된 `V` 파일(`db/migration/`)은 고치지 않는다. 구조를 바꿀 때는 다음 번호의 `V` 파일을 추가한다. 시험 데이터(`db/seed-local/R__local_seed.sql`)는 반복 실행 파일이라 스키마가 바뀌면 함께 고친다. 고치면 다음 서버 시작 때 다시 실행된다.
 - `V` 파일이나 시험 데이터를 바꾼 PR을 합친 뒤에는 모든 팀원이 `main`을 받고 나서 서버를 켠다. 받지 않은 코드로 켜면 서버가 시작되지 않는다. 시험 데이터가 바뀐 경우에는 공용 DB에 실패 기록까지 남아 최신 코드의 서버도 켜지지 않는다(2026-11-06 확인, 복구 방법은 [troubleshooting.md](../docs/troubleshooting.md) "DB 단순화").
-- 계정 데이터를 바꾸는 `V` 파일(예: V6의 다시 동의 `UPDATE`)은 합친 뒤 다음 `bootRunShared` 때 바로 공용 DB에 적용된다. 수집 시험과 겹치지 않게 적용 날짜를 팀과 맞추고, 적용한 사람이 팀 채널에 알린다. 2026-11-10 기준 공용 DB는 V6까지 적용됐다.
+- 계정 데이터를 바꾸는 `V` 파일(예: V6의 다시 동의 `UPDATE`)은 합친 뒤 다음 배포(2026-11-25 전에는 다음 `bootRunShared`) 때 바로 공용 DB에 적용된다. 배포 스크립트는 배포된 커밋과 비교해 바뀐 V 파일을 먼저 보여 준다. 수집 시험과 겹치지 않게 적용 날짜를 팀과 맞추고, 적용한 사람이 팀 채널에 알린다. 2026-11-10 기준 공용 DB는 V6까지 적용됐다.
 - 테이블과 `flyway_schema_history`를 직접 바꾸지 않는다. 공용 DB에서 쓴 `DELETE`, `UPDATE`는 모든 팀원에게 바로 적용된다. 예외로 위의 실패 기록을 지울 때는 팀 채널에 알린 뒤 한 사람만 한다. 지우는 API가 없는 시험 데이터(예: 2026-11-11 통합 시험 구역)를 지울 때도 같다. 먼저 그 행을 가리키는 행이 0건인지 확인한다([troubleshooting.md](../docs/troubleshooting.md) "7단계").
 - **DB의 시각은 UTC다**(2026-11-11). 서버가 쓴 근무·알림·하트비트 시각은 Workbench에서 한국 시간보다 9시간 이르게 보인다. SQL로 시각을 넣을 때는 `NOW()` 대신 `UTC_TIMESTAMP(3)`를 쓰고, 날짜별 집계는 `CONVERT_TZ(열, '+00:00', '+09:00')`로 바꿔서 한다([docs/guide.md](../docs/guide.md) "DB 시각은 UTC다").
 - 공용 DB는 MySQL 8.0이다. SQL은 8.0에서 동작하게 쓴다. 정확한 버전은 공용 DB 8.0.26, 로컬 `mysql:8.0` 이미지는 받을 때의 최신 8.0 패치(2026-11-09 기준 8.0.46)다. 같은 8.0이라 SQL 문법 차이는 거의 없지만, 로컬에서 되고 공용 DB에서 안 되는 일이 생기면 이 차이를 먼저 의심한다.

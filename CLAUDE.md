@@ -49,6 +49,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | `server/` | 로그인·역할 권한, 작업자 상태, 관리자 알림(FCM) | Spring Boot 4.1, Java 21, MySQL 8 |
 | `web/` | 관리자 웹 대시보드(2026-11-23). 빌드 결과는 `server/src/main/resources/static/`(git 제외) | React + Vite, Node.js |
 | `Analysis/` | 회복탄력성 수집 데이터 분석(CSV → 세트 분할 → 회복 지표 → 현황판 엑셀). 앱과 별개인 오프라인 분석이며 원시 CSV·결과는 git 제외. 사용법은 [Analysis/README.md](Analysis/README.md) | Python 3.14, venv(`Analysis/.venv`) |
+| `scripts/` | 공용 서버 배포 스크립트 `deploy-server.sh`(2026-11-26, [docs/deploy.md](docs/deploy.md) "7. 업데이트") | Bash(Windows는 Git Bash) |
 | `docs/` | 개발 가이드라인, 단계별 계획, 분석 설계·수집 계획(`docs/분석관련문서/`) | |
 
 ### 빌드와 실행
@@ -64,7 +65,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | 워치 APK | `cd watch; ./gradlew :app:assembleDebug` | `cd watch; .\gradlew.bat :app:assembleDebug` |
 | 로컬 MySQL 8.0 | `cd server; docker compose up -d --wait` | 같음 |
 | 서버 실행(로컬 DB) | `cd server; ./gradlew bootRun` | `cd server; .\gradlew.bat bootRun` |
-| 서버 실행(공용 DB) | `cd server; ./gradlew bootRunShared` | `cd server; .\gradlew.bat bootRunShared` |
+| 공용 서버 배포(클라우드) | `scripts/deploy-server.sh --dry-run` → `scripts/deploy-server.sh` (배포 담당, [docs/deploy.md](docs/deploy.md) "7. 업데이트") | Git Bash에서 같음 |
 | 서버 테스트 | `cd server; ./gradlew test` | `cd server; .\gradlew.bat test` |
 | 웹 대시보드 개발 서버 | `cd web; npm install; npm run dev` (`http://localhost:5173`, `/api`는 8081로 넘김) | 같음 |
 | 웹 대시보드 빌드 | `cd web; npm run build` (서버 `static/`에 넣음, 서버를 켜면 `http://localhost:8081/`) | 같음 |
@@ -73,7 +74,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | 폰 계측 테스트(기기) | `cd phone/android; ./gradlew :app:connectedDebugAndroidTest` (안 되면 [troubleshooting.md](docs/troubleshooting.md) "14단계") | `cd phone/android; .\gradlew.bat :app:connectedDebugAndroidTest` |
 | 분석기 Kotlin 비교 | `cd Analysis; .venv/bin/python kotlin_fixture.py [--real ../bio_data] [--random 1 2 3 4 5]; cd ../phone/android; ./gradlew :app:testDebugUnitTest` | `cd Analysis; .\.venv\Scripts\python kotlin_fixture.py [--real ../bio_data] [--random 1 2 3 4 5]; cd ..\phone\android; .\gradlew.bat :app:testDebugUnitTest` |
 
-- 서버 확인: `curl http://localhost:8081/api/health` → DB 연결 시 200 `{"success":true,"message":"OK","data":{"db":"UP"}}`, 끊기면 503. 평소 개발은 로컬 MySQL 8.0(`compose.yaml`)으로 하고, 팀 공용 MySQL 8.0은 통합 시험에만 쓴다(2026-11-09). 로컬 값은 `server/.env`, 공용 DB 값은 `server/.env.shared`에 `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`로 적고, `.env.shared`에는 공용 서버 키 `JWT_SECRET`도 적는다(둘 다 git 제외, 공용 값은 팀 채널로만 공유). 서버 기본 포트는 8081이고(2026-11-09 팀 표준), 8081이 이미 쓰이는 PC만 `.env`에 `SERVER_PORT`를 적는다. 폰 앱 기본 주소는 `http://localhost:8081`이고, 폰에서 `adb reverse tcp:8081 tcp:8081`로 PC 서버에 잇는다([docs/setup.md](docs/setup.md) "폰에서 PC 서버에 붙기"). `bootRunShared`는 최신 `main`(origin/main과 같고 커밋하지 않은 변경과 git에 추가하지 않은 새 파일이 없음)에서만 실행되고, `bootRun`에 `shared` 프로필을 넘기면 거부한다. 서버도 시작할 때 DB 주소를 검사해, 로컬이 아닌 주소는 `bootRunShared`로 켰거나 클라우드 VM의 `prod` 프로필(`-Dsafeshift.cloud-vm=true` 필요)일 때만 붙는다(`SharedDbGuard`, 환경 변수·IDE 실행도 막음).
+- 서버 확인: `curl http://localhost:8081/api/health` → DB 연결 시 200 `{"success":true,"message":"OK","data":{"db":"UP"}}`, 끊기면 503. 평소 개발은 로컬 MySQL 8.0(`compose.yaml`)으로 하고, 팀 공용 MySQL 8.0은 통합 시험에만 쓴다(2026-11-09). 로컬 값은 `server/.env`, 공용 DB 값은 `server/.env.shared`에 `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`로 적고, `.env.shared`에는 공용 서버 키 `JWT_SECRET`도 적는다(둘 다 git 제외, 공용 값은 팀 채널로만 공유). 서버 기본 포트는 8081이고(2026-11-09 팀 표준), 8081이 이미 쓰이는 PC만 `.env`에 `SERVER_PORT`를 적는다. 폰 앱 기본 주소는 `http://localhost:8081`이고, 폰에서 `adb reverse tcp:8081 tcp:8081`로 PC 서버에 잇는다([docs/setup.md](docs/setup.md) "폰에서 PC 서버에 붙기"). **공용 서버는 2026-11-25부터 클라우드 VM(`https://54-116-227-19.sslip.io`, AWS Lightsail 서울)에서 돌고, 팀원 PC의 `bootRunShared`는 쓰지 않는다**([docs/deploy.md](docs/deploy.md) "운영 규칙"). `bootRunShared`는 최신 `main`(origin/main과 같고 커밋하지 않은 변경과 git에 추가하지 않은 새 파일이 없음)에서만 실행되고, `bootRun`에 `shared` 프로필을 넘기면 거부한다. 서버도 시작할 때 DB 주소를 검사해, 로컬이 아닌 주소는 `bootRunShared`로 켰거나 클라우드 VM의 `prod` 프로필(`-Dsafeshift.cloud-vm=true` 필요)일 때만 붙는다(`SharedDbGuard`, 환경 변수·IDE 실행도 막음).
 - 서버 스키마는 Flyway(`server/src/main/resources/db/migration/`)로 관리한다. 공용 DB에 적용된 파일을 고치면 모든 팀원의 서버가 멈추므로 새 번호로 추가한다. `gradlew bootRun`은 `local` 프로필로 켜져 시험 계정(`worker01`~`05`, `manager01`~`05`)을 넣는다. 공용 DB 규칙은 [server/README.md](server/README.md)에 있다.
 - 워치는 `watch/local.properties`에 `sdk.dir`(Android SDK 경로)이 있어야 한다. Android Studio로 열면 자동으로 생기고, 명령줄로만 빌드하면 직접 만든다. 폰은 `flutter` 명령이 만든다.
 - 워치 Kotlin 소스의 패키지(`com.lifecare.p_safety_solution`)와 `namespace`는 기존 그대로이고 `applicationId`만 `com.safeshift.app`이다. 폰은 `namespace`와 `applicationId` 모두 `com.safeshift.app`이다.
@@ -112,12 +113,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **5단계:** '다른 워치 경고' 시험(워치를 한 대 더 구하면).
 - **15단계** 통합 테스트·평가 지표 측정: 시작 전.
 - **시안 v8과 다른 점**(휴게 버튼 임시 유지, 넓은 화면 폭 제한 없음)과 시안에만 있는 기능은 팀 결정 필요: [산출문서 README](docs/산출문서/README.md) "시안과 다르게 구현하는 점".
-- **최종 시연 방식**(학교·클라우드 배포와 그때의 Flyway 시드 기록 처리)은 13단계 무렵 정한다. 학교 서버를 쓸 수 있는지 문의한다. 클라우드 VM 배포 준비물·절차와 팀이 정할 것은 [docs/deploy.md](docs/deploy.md)(2026-11-25 초안, 아직 배포 안 함). 서버 `prod` 프로필(시험 계정 유지, DB TLS 강제, VM systemd에서만 켜짐)은 준비됐고, 학원 DB는 외부 IP에서도 접속돼 요청할 것이 없다(11-25 확인). 배포 전에 처음 비밀번호인 시험 계정(11-25 기준 5개)을 바꾼다(deploy.md "배포 전 시험 계정 비밀번호"). 배포하면 아래 "공용 서버는 `bootRunShared`로만 켠다" 규칙도 고친다.
+- **공용 서버 클라우드 배포:** 2026-11-25 AWS Lightsail 서울 VM에 배포했다(`https://54-116-227-19.sslip.io`, `prod` 프로필, 공용 DB는 학원 DB 그대로, [docs/deploy.md](docs/deploy.md)). 서버 코드가 바뀌면 배포 담당이 `scripts/deploy-server.sh`로 다시 배포한다(자동 배포는 쓰지 않음, V 파일 적용 시각을 사람이 정함). 남은 것: release APK(11-25 첫 빌드, `c3cdb12`) 실기기 확인 뒤 배포, 처음 비밀번호인 시험 계정이 0개인지 확인(deploy.md "배포 전 시험 계정 비밀번호"), 팀원 PC의 `bootRunShared` 끄기. 최종 시연을 이 서버로 할지는 13단계 무렵 정한다.
 - 기획서·발표자료·요구사항 정의서에 고칠 점은 [산출문서 README](docs/산출문서/README.md)에 모아 두었다.
 
 ### 지켜야 할 운영 규칙 (단계 기록에서 나온 것)
 
-- 공용 서버는 최신 `main`에서 `bootRunShared`로만 켠다. 공용 DB에 새 V 파일이 적용되면 모두 `main`을 받는다.
+- 공용 서버는 클라우드 VM이고, 최신 `main`에서 `scripts/deploy-server.sh`로만 바꾼다(2026-11-25부터, 팀원 PC의 `bootRunShared`는 쓰지 않음). 공용 DB에 새 V 파일이 적용되면 모두 `main`을 받는다.
 - DB 시각은 UTC다(SQL `NOW()` 대신 `UTC_TIMESTAMP()`, [guide.md](docs/guide.md) "DB 시각은 UTC다").
 - SOS는 관리자·작업자 폰과 워치에서 알람 소리로 울려 무음·진동 모드에서도 들린다(SOS 2차, 2026-11-23). 방해 금지 모드를 쓰면 '알람 허용'을 켜 둔다(꺼 두면 앱이 넘을 수 없음). SOS가 아닌 알림은 무음이면 진동하지 않으므로 관리자 폰은 소리나 진동 모드로 둔다. 갤럭시 워치가 연결된 삼성 관리자 폰은 워치 설정의 '두 기기 함께 알림 받기'를 켠다.
 - 삼성 폰은 앱 업데이트 방송을 건너뛸 수 있어(SM-S926N, 2026-11-24 SM-S931N도), 업데이트 뒤 앱을 한 번 열어야 한다.
