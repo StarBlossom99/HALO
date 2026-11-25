@@ -198,8 +198,22 @@ object WatchVitals {
         main.post { sink?.success(snapshot) }
     }
 
-    /** 앱 컨텍스트를 기억하고 CSV에 넣을 폰 앱 버전을 남긴다. [WatchLink.ensureListening]이 메시지를 받기 전에 부른다. */
+    /**
+     * 앱 컨텍스트를 기억한다. [WatchLink.ensureListening]이 메시지를 받기 전에 부른다.
+     * 관리자 폰에서도 불리므로 `vitals.db`를 새로 만들지 않는다(이슈 #157). 앱 버전 기록·SpO2 되살리기는 [startStore]가 한다.
+     * 다만 파일이 이미 있으면 열어서, 암호화 전 빌드가 남긴 평문 파일을 역할과 상관없이 옮긴다(PR #159 리뷰).
+     */
     fun init(context: Context) {
+        appContext = context.applicationContext
+        worker.post { guarded("open existing vitals.db") { VitalsStore.openIfPresent(appContext) } }
+    }
+
+    /**
+     * CSV에 넣을 폰 앱 버전을 남기고 오늘 마지막 SpO2를 되살린다. `vitals.db`를 처음 여는 곳이라, 암호화 전 빌드에서
+     * 업데이트한 폰은 여기서 평문 DB를 옮긴다(300MB 약 25초, 그동안 이 스레드의 청크 저장·ACK가 기다림).
+     * 작업자 수신 서비스([WatchService])가 켜질 때만 부른다.
+     */
+    fun startStore(context: Context) {
         appContext = context.applicationContext
         worker.post {
             runCatching {
@@ -207,7 +221,7 @@ object WatchVitals {
                 VitalsStore.logMeta(appContext, VitalsStore.KEY_APP_VERSION, "${info.versionName}+${info.longVersionCode}")
             }.onFailure { Log.w(TAG, "app version lookup failed", it) }
             // 10-5: SpO2는 휴식 때만 재므로, 앱이 다시 켜져도 오늘 마지막 성공 값을 카드에 다시 보여 준다.
-            // 1인 1폰이라 폰 DB에 계정 구분이 없어 오늘 값만 읽는다. 작업자 수신 서비스가 켤 때만 불린다.
+            // 1인 1폰이라 폰 DB에 계정 구분이 없어 오늘 값만 읽는다.
             val todayStart = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
             VitalsStore.lastSpo2Success(appContext, todayStart)?.let { (value, at) ->
                 spo2.restore(value, at)
