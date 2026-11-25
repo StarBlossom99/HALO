@@ -1,12 +1,14 @@
-// '설정' 탭. 폰 settings_tab·zone_manage_screen·schedule_tab과 같은 일을 한다.
-// - 담당 구역: 현황·작업자 탭이 처음 보여 줄 구역(PATCH /api/manager/me/zone). 폰과 같은 값이라 폰에도 반영된다.
-// - 구역 관리: 추가, 이름·순서 바꾸기, 사용 끄기·켜기. 지우지는 않는다(지난 근무 기록이 구역을 가리킴).
+// '근무 시간표' 탭. 폰 schedule_tab·zone_manage_screen과 같은 일을 한다.
+// HALO 메뉴(2026-11-25)에 맞춰 옛 '설정' 탭을 나눴다. 담당 구역은 사이드바 아래쪽 창(ManagedZoneDialog)으로 옮겼다.
 // - 근무 시간표: 날짜·구역별 작업 n분·휴식 m분. 오늘·앞으로의 날짜만 넣을 수 있고, 근무 중에 바꾼 값은 다음 근무 시작부터 쓴다.
+//   HALO 시안의 시간표 화면은 보류 중이라(구역 선택이 없음) 지금은 기존 화면을 그대로 둔다.
+// - 근무 구역 관리: 추가, 이름·순서 바꾸기, 사용 끄기·켜기. 지우지는 않는다(지난 근무 기록이 구역을 가리킴).
+//   시간표를 구역별로 넣으므로 같은 화면에 둔다.
 
 import { useState } from 'react';
 import { api, query } from '../api';
 import { Empty, ErrorBox, ZoneSelect } from '../components';
-import type { Me, Schedule, Zone } from '../types';
+import type { Schedule, Zone } from '../types';
 import { SCHEDULE_RULES } from '../types';
 import { addDays, errorText, formatDateTime, todayKst, usePolling } from '../util';
 
@@ -26,62 +28,15 @@ function minutesText(minutes: number): string {
   return rest === 0 ? `${hours}시간` : `${hours}시간 ${rest}분`;
 }
 
-export function SettingsTab({
-  me,
-  zones,
-  onMeChanged,
-  onZonesChanged,
-}: {
-  me: Me | null;
-  zones: Zone[];
-  onMeChanged: () => void;
-  onZonesChanged: () => void;
-}) {
+export function ScheduleTab({ zones, onZonesChanged }: { zones: Zone[]; onZonesChanged: () => void }) {
   return (
     <div className="tab">
       <div className="tab-head">
-        <h1>설정</h1>
+        <h1>근무 시간표</h1>
       </div>
-      <ManagedZoneCard me={me} zones={zones} onChanged={onMeChanged} />
-      <ZonesCard zones={zones} onChanged={onZonesChanged} />
       <SchedulesCard zones={zones} />
+      <ZonesCard zones={zones} onChanged={onZonesChanged} />
     </div>
-  );
-}
-
-/** 담당 구역 고르기. */
-function ManagedZoneCard({ me, zones, onChanged }: { me: Me | null; zones: Zone[]; onChanged: () => void }) {
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  /** 담당 구역을 바꾼다. null이면 담당 구역 없음. */
-  const save = async (zoneId: number | null) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await api('PATCH', '/api/manager/me/zone', { zoneId });
-      onChanged();
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <section className="card">
-      <h2>담당 구역</h2>
-      <p className="muted small">현황·작업자 화면이 처음에 이 구역을 보여 줘요. 알림은 구역과 상관없이 모든 관리자가 받아요.</p>
-      <ErrorBox text={error} />
-      <div className="row">
-        <ZoneSelect
-          zones={zones.filter((z) => z.active || z.zoneId === me?.managedZoneId)}
-          value={me?.managedZoneId ?? null}
-          onChange={(zoneId) => !busy && save(zoneId)}
-          allLabel="담당 구역 없음"
-        />
-      </div>
-    </section>
   );
 }
 
@@ -138,7 +93,7 @@ function ZonesCard({ zones, onChanged }: { zones: Zone[]; onChanged: () => void 
 
   return (
     <section className="card">
-      <h2>근무 구역</h2>
+      <h2>근무 구역 관리</h2>
       <p className="muted small">
         작업자는 근무 시작 설문에서 사용 중인 구역 하나를 골라요. 지난 근무 기록이 구역을 가리키므로 지우지 않고 '사용 안 함'으로 꺼요.
       </p>

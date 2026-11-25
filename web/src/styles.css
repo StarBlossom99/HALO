@@ -67,71 +67,385 @@ a {
   color: var(--primary);
 }
 
-/* 위쪽 막대: 이름, 탭, 사용자 */
-.topbar {
+/* 뼈대(HALO 디자인, 2026-11-25): 왼쪽 메뉴 + 오른쪽(위쪽 줄, 새 알림 띠, 본문) */
+.shell {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  min-height: 100vh;
+}
+.shell-main {
+  min-width: 0;
+}
+.ico {
+  flex: none;
+  width: 19px;
+  height: 19px;
+}
+
+/* 왼쪽 메뉴. 남색은 두 모드에서 같다. */
+.side {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  width: 220px;
+  height: 100vh;
+  padding: 30px 16px 19px;
+  background: #2b3446;
+  color: #e8ecf2;
+  transition: width 0.22s ease;
+}
+.side :focus-visible {
+  outline: 3px solid #8fb6ee;
+  outline-offset: 2px;
+}
+.side-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 46px;
+  padding: 0 4px 0 2px;
+}
+.side-mark {
+  flex: none;
+  border-radius: 10px;
+  box-shadow: 0 2px 10px #2f6bff40;
+}
+.side-name {
+  font-size: 1.32rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #ffffff;
+}
+/* 메뉴 오른쪽 가장자리의 접기 탭 */
+.side-toggle {
+  position: absolute;
+  top: 50px;
+  right: -15px;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 34px;
+  padding: 0 2px 0 0;
+  border: 0;
+  background: #2b3446;
+  color: #ffffff;
+  cursor: pointer;
+  clip-path: polygon(0 0, 62% 0, 100% 28%, 100% 72%, 62% 100%, 0 100%);
+}
+.side-toggle:hover {
+  background: #3a4560;
+}
+.side-toggle .ico {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2.4;
+  transition: transform 0.22s ease;
+}
+/* 메뉴·아래쪽 영역. 창 높이가 낮으면 이 안만 스크롤한다(.side 전체에 주면 가장자리 접기 탭이 잘림).
+   음수 여백 + 안쪽 여백은 스크롤 영역이 버튼의 포커스 테두리를 자르지 않게 하려는 것이다. */
+.side-scroll {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin: -6px;
+  padding: 6px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #46536b transparent;
+}
+.side-nav {
+  display: grid;
+  gap: 9px;
+}
+.side-nav button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-height: 46px;
+  padding: 11px 13px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: #e3e8ef;
+  font: inherit;
+  font-size: 0.92rem;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.side-nav button:hover {
+  background: #36415a;
+  color: #ffffff;
+}
+.side-nav button[aria-current='page'] {
+  background: #46536b;
+  color: #ffffff;
+  font-weight: 800;
+  box-shadow: inset 3px 0 #b8d2f3;
+}
+.side-count {
+  margin-left: auto;
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: #ff8fa5;
+}
+.side-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: auto;
+  padding-top: 15px;
+  border-top: 1px solid #3d4860;
+}
+.side-user,
+.side-logout {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.side-user {
+  gap: 9px;
+  padding: 6px 8px;
+}
+.side-user:hover,
+.side-logout:hover {
+  background: #36415a;
+}
+.side-avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: #dfe6f2;
+  color: #2b3446;
+  font-size: 0.85rem;
+  font-weight: 800;
+}
+.side-user-text {
+  min-width: 0;
+}
+.side-user-text b,
+.side-user-text small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-user-text b {
+  font-size: 0.9rem;
+  color: #ffffff;
+}
+.side-user-text small {
+  margin-top: 2px;
+  font-size: 0.78rem;
+  color: #aab4c5;
+}
+.side-logout {
+  gap: 13px;
+  padding: 9px 13px;
+  color: #c3cad6;
+  font-size: 0.86rem;
+}
+
+/* 접은 메뉴: 아이콘만 */
+.side.collapsed {
+  width: 72px;
+  padding-inline: 14px;
+}
+.side.collapsed .side-brand {
+  justify-content: center;
+  padding: 0;
+}
+.side.collapsed .side-name,
+.side.collapsed .side-label,
+.side.collapsed .side-user-text {
+  display: none;
+}
+.side.collapsed .side-toggle .ico {
+  transform: rotate(180deg);
+}
+.side.collapsed .side-nav button,
+.side.collapsed .side-user,
+.side.collapsed .side-logout {
+  justify-content: center;
+  padding-inline: 0;
+}
+.side.collapsed .side-count {
+  position: absolute;
+  top: 5px;
+  right: 7px;
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1;
+}
+
+/* 위쪽 줄: 소리 켜기, 시계 */
+.top {
   position: sticky;
   top: 0;
   z-index: 10;
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 10px 24px;
+  justify-content: space-between;
+  gap: 8px;
+  height: 65px;
+  padding: 0 24px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
-  flex-wrap: wrap;
 }
-.brand {
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  color: var(--primary);
-}
-.brand-large {
-  font-size: 26px;
-}
-.tabs {
-  display: flex;
-  gap: 4px;
-  flex: 1;
-  flex-wrap: wrap;
-}
-.tab-button {
-  border: 0;
-  background: none;
-  color: var(--muted);
-  padding: 8px 12px;
-  border-radius: 8px;
-  font: inherit;
-  cursor: pointer;
-}
-.tab-button:hover {
-  background: var(--hover);
-}
-.tab-button.active {
-  color: var(--text);
-  font-weight: 700;
-  background: var(--hover);
-}
-.count {
-  display: inline-block;
-  margin-left: 6px;
-  min-width: 20px;
-  padding: 0 6px;
-  border-radius: 10px;
-  background: var(--urgent);
-  color: #fff;
-  font-size: 12px;
-  text-align: center;
-}
-.user {
+.top-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
+.now-clock {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 0.88rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.now-clock b {
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--text);
+  font-size: 0.95rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1130px) {
+  .side {
+    width: 176px;
+    padding-inline: 12px;
+  }
+}
+/* 좁은 화면: 메뉴가 위쪽 막대가 된다. 접기는 쓰지 않는다. */
+@media (max-width: 900px) {
+  .shell {
+    display: block;
+  }
+  .side,
+  .side.collapsed {
+    position: static;
+    width: auto;
+    height: auto;
+    padding: 10px 16px;
+  }
+  .side-brand,
+  .side.collapsed .side-brand {
+    justify-content: flex-start;
+    gap: 10px;
+    margin: 0 0 8px;
+    padding: 0;
+  }
+  .side-mark {
+    width: 33px;
+    height: 33px;
+  }
+  .side-toggle {
+    display: none;
+  }
+  .side-scroll {
+    display: block;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+  }
+  .side.collapsed .side-name,
+  .side.collapsed .side-label,
+  .side.collapsed .side-user-text {
+    display: revert;
+  }
+  .side-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .side-nav button,
+  .side.collapsed .side-nav button {
+    gap: 5px;
+    min-height: 41px;
+    padding: 7px 8px;
+    font-size: 0.8rem;
+  }
+  .side-nav .ico {
+    width: 15px;
+    height: 15px;
+  }
+  .side.collapsed .side-count {
+    position: static;
+    margin-left: 2px;
+    font-size: 0.8rem;
+  }
+  .side-foot {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 8px;
+    padding-top: 8px;
+  }
+  .side.collapsed .side-user,
+  .side.collapsed .side-logout {
+    justify-content: flex-start;
+  }
+  .side-user,
+  .side.collapsed .side-user {
+    padding: 4px 6px;
+  }
+  .side-logout,
+  .side.collapsed .side-logout {
+    gap: 6px;
+    padding: 7px 8px;
+  }
+  .side-avatar {
+    width: 28px;
+    height: 28px;
+  }
+  .top {
+    height: 48px;
+  }
+}
+@media (max-width: 600px) {
+  .now-clock span {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .side,
+  .side-toggle .ico {
+    transition: none;
+  }
+}
+
 /* 브라우저가 알림음을 막고 있을 때의 '소리 켜기' 버튼 */
 .sound-off {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   border-color: var(--warning);
   background: var(--warning-bg);
   color: var(--warning);
+}
+.sound-off .ico {
+  width: 16px;
+  height: 16px;
 }
 
 /* 새 알림 띠 */
@@ -525,7 +839,7 @@ a {
   border-top: 1px solid var(--border);
 }
 
-/* 로그인 */
+/* 로그인 세션을 되살리는 동안의 빈 화면(App.tsx) */
 .login-page {
   min-height: 100vh;
   display: flex;
@@ -533,16 +847,484 @@ a {
   justify-content: center;
   padding: 16px;
 }
-.login-card {
-  width: min(360px, 100%);
+
+/* 로그인(HALO 디자인, 2026-11-25). 왼쪽 남색 소개는 두 모드에서 같고, 오른쪽 폼은 다크 모드를 따른다. */
+.halo-login {
+  --hl-navy: #2b3446;
+  --hl-navy-hover: #46536b;
+  --hl-sky: #b8d2f3;
+  --hl-form-bg: #f6f8fb;
+  --hl-ink: #1d2533;
+  --hl-label: #36405a;
+  --hl-muted: #5d6779;
+  --hl-line: #dfe4ec;
+  --hl-line-hover: #bcc6d6;
+  --hl-input-bg: #ffffff;
+  --hl-placeholder: #a2abba;
+  --hl-icon: #8590a3;
+  --hl-focus: #5b8de0;
+  --hl-ring: #8fb6ee40;
+  --hl-link: #3d6fc4;
+  --hl-red: #c0344f;
+  --hl-alert-bg: #fdecef;
+  --hl-alert-border: #f3c2cc;
+  --hl-alert-ink: #9c2238;
+  --hl-submit: #2b3446;
+  --hl-submit-hover: #46536b;
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(400px, 3fr);
+  min-height: 100vh;
+  min-height: 100dvh;
+  color: var(--hl-ink);
+}
+@media (prefers-color-scheme: dark) {
+  .halo-login {
+    --hl-form-bg: #11151c;
+    --hl-ink: #e6eaf0;
+    --hl-label: #c3cad6;
+    --hl-muted: #97a1b2;
+    --hl-line: #2c3441;
+    --hl-line-hover: #435064;
+    --hl-input-bg: #1a2029;
+    --hl-placeholder: #6c7688;
+    --hl-icon: #8a94a6;
+    --hl-link: #8fb6ee;
+    --hl-red: #f87171;
+    --hl-alert-bg: #3f1616;
+    --hl-alert-border: #6b2a2a;
+    --hl-alert-ink: #fca5a5;
+    --hl-submit: #46536b;
+    --hl-submit-hover: #56657f;
+  }
+}
+.halo-login :focus-visible {
+  outline: 3px solid #8fb6ee;
+  outline-offset: 3px;
+}
+.halo-login button {
+  font: inherit;
+  cursor: pointer;
+}
+
+/* 왼쪽 소개 */
+.halo-login-brand {
+  position: relative;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
+  padding: 44px clamp(52px, 6vw, 96px) 36px;
+  background: var(--hl-navy);
+  color: #e8ecf2;
+}
+.halo-login-brand::before {
+  content: '';
+  position: absolute;
+  right: -30%;
+  bottom: -40%;
+  width: 720px;
+  height: 720px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #2f7dff2e 0%, #2f7dff10 38%, transparent 66%);
+  pointer-events: none;
+}
+.halo-login-rings {
+  position: absolute;
+  right: -180px;
+  bottom: -200px;
+  width: 640px;
+  height: 640px;
+  pointer-events: none;
+}
+.halo-login-rings span {
+  position: absolute;
+  inset: 0;
+  border: 1px solid #6f9cff26;
+  border-radius: 50%;
+}
+.halo-login-rings span:nth-child(2) {
+  inset: 80px;
+  border-color: #6f9cff33;
+}
+.halo-login-rings span:nth-child(3) {
+  inset: 160px;
+  border-color: #6f9cff40;
+}
+.halo-login-rings span:nth-child(4) {
+  inset: 240px;
+  border-color: #8fb6ee55;
+  box-shadow: 0 0 40px #2f7dff30 inset;
+}
+.halo-login-top {
+  position: relative;
+  display: flex;
+  align-items: center;
   gap: 12px;
+}
+.halo-login-top img {
+  border-radius: 10px;
+  box-shadow: 0 2px 10px #2f6bff40;
+}
+.halo-login-top b,
+.halo-login-mobile-brand b {
+  font-size: 1.32rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #ffffff;
+}
+.halo-login-hero {
+  position: relative;
+  max-width: 520px;
+  margin: auto 0;
+  padding: 40px 0;
+}
+.halo-login-icon {
+  display: block;
+  margin-bottom: 30px;
+  border-radius: 26px;
+  box-shadow: 0 0 0 1px #3a5590, 0 14px 50px #2f7dff55;
+}
+.halo-login-title {
+  margin: 0 0 14px;
+  font-size: clamp(2.1rem, 2.6vw, 2.6rem);
+  font-weight: 800;
+  line-height: 1.3;
+  letter-spacing: -0.03em;
+  color: #ffffff;
+  word-break: keep-all;
+}
+.halo-login-title em {
+  font-style: normal;
+  color: var(--hl-sky);
+}
+.halo-login-hero p {
+  margin: 0 0 30px;
+  font-size: 0.98rem;
+  line-height: 1.65;
+  color: #b9c3d3;
+  word-break: keep-all;
+}
+.halo-login-features {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.halo-login-features li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  border: 1px solid #ffffff12;
+  border-radius: 10px;
+  background: #ffffff0a;
+  font-size: 0.92rem;
+  color: #e3e8ef;
+}
+.halo-login-features svg {
+  flex: none;
+  width: 19px;
+  height: 19px;
+  color: var(--hl-sky);
+}
+.halo-login-pulse {
+  position: relative;
+  max-width: 620px;
+  height: 40px;
+  margin-bottom: 14px;
+}
+.halo-login-pulse svg {
+  display: block;
+  width: 100%;
+  height: 40px;
+}
+.halo-login-pulse path {
+  fill: none;
+  stroke: #6fb3ff;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 4px #2f7dff);
+  stroke-dasharray: 900;
+  stroke-dashoffset: 900;
+  animation: halo-login-draw 3.2s ease-in-out infinite;
+}
+@keyframes halo-login-draw {
+  0% {
+    stroke-dashoffset: 900;
+  }
+  55% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: -900;
+  }
+}
+.halo-login-foot {
+  position: relative;
+  font-size: 0.8rem;
+  color: #8e99ad;
+}
+
+/* 오른쪽 폼 */
+.halo-login-form-side {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 36px;
+  background: var(--hl-form-bg);
+}
+.halo-login-card {
+  width: 100%;
+  max-width: 380px;
+}
+.halo-login-card h1 {
+  margin: 0 0 8px;
+  font-size: 1.6rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+.halo-login-lead {
+  margin: 0 0 30px;
+  font-size: 0.93rem;
+  line-height: 1.5;
+  color: var(--hl-muted);
+}
+.halo-login-alert {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 18px;
+  padding: 11px 13px;
+  border: 1px solid var(--hl-alert-border);
+  border-radius: 9px;
+  background: var(--hl-alert-bg);
+  color: var(--hl-alert-ink);
+  font-size: 0.85rem;
+  font-weight: 650;
+}
+.halo-login-alert svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.halo-login-field {
+  margin-bottom: 18px;
+}
+.halo-login-field label {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 0.86rem;
+  font-weight: 750;
+  color: var(--hl-label);
+}
+.halo-login-input {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.halo-login-lead-icon {
+  position: absolute;
+  left: 14px;
+  width: 19px;
+  height: 19px;
+  color: var(--hl-icon);
+  pointer-events: none;
+}
+.halo-login-input input {
+  width: 100%;
+  height: 50px;
+  padding: 0 46px 0 44px;
+  border: 1px solid var(--hl-line);
+  border-radius: 10px;
+  background: var(--hl-input-bg);
+  color: var(--hl-ink);
+  font: inherit;
+  font-size: 0.95rem;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+/* Edge가 비밀번호 칸에 붙이는 기본 보기·지우기 버튼. 직접 만든 보기 버튼과 겹치므로 숨긴다. */
+.halo-login-input input::-ms-reveal,
+.halo-login-input input::-ms-clear {
+  display: none;
+}
+.halo-login-input input::placeholder {
+  color: var(--hl-placeholder);
+}
+.halo-login-input input:hover {
+  border-color: var(--hl-line-hover);
+}
+.halo-login-input input:focus {
+  outline: 0;
+  border-color: var(--hl-focus);
+  box-shadow: 0 0 0 4px var(--hl-ring);
+}
+.halo-login-field.invalid input {
+  border-color: var(--hl-red);
+  box-shadow: 0 0 0 4px #c0344f1f;
+}
+.halo-login-error {
+  margin-top: 7px;
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: var(--hl-red);
+}
+.halo-login-peek {
+  position: absolute;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--hl-icon);
+}
+.halo-login-peek:hover {
+  background: var(--hover);
+  color: var(--hl-ink);
+}
+.halo-login-peek svg {
+  width: 19px;
+  height: 19px;
+}
+.halo-login-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 26px;
+  font-size: 0.87rem;
+}
+.halo-login-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--hl-label);
+  cursor: pointer;
+  user-select: none;
+}
+.halo-login-check input {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: var(--hl-submit);
+}
+.halo-login-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--hl-link);
+  font-weight: 700;
+}
+.halo-login-link:hover {
+  text-decoration: underline;
+}
+.halo-login-submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  width: 100%;
+  height: 52px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--hl-submit);
+  color: #ffffff;
+  font-size: 1rem;
+  font-weight: 800;
+  box-shadow: 0 6px 18px #2b344633;
+  transition: background 0.15s, transform 0.1s;
+}
+.halo-login-submit:hover {
+  background: var(--hl-submit-hover);
+}
+.halo-login-submit:active {
+  transform: translateY(1px);
+}
+.halo-login-submit:disabled {
+  opacity: 0.75;
+  cursor: default;
+}
+.halo-login-spinner {
+  width: 17px;
+  height: 17px;
+  border: 2px solid #ffffff55;
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  animation: halo-login-spin 0.7s linear infinite;
+}
+@keyframes halo-login-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.halo-login-help {
+  margin-top: 26px;
+  padding-top: 20px;
+  border-top: 1px solid var(--hl-line);
+  font-size: 0.84rem;
+  line-height: 1.6;
+  color: var(--hl-muted);
+  text-align: center;
+}
+.halo-login-help p {
+  margin: 0 0 6px;
+}
+.halo-login-mobile-brand {
+  display: none;
+}
+@media (max-width: 900px) {
+  .halo-login {
+    grid-template-columns: 1fr;
+  }
+  .halo-login-brand {
+    display: none;
+  }
+  .halo-login-form-side {
+    align-items: flex-start;
+    padding: 0;
+  }
+  .halo-login-card {
+    max-width: none;
+    padding: 0 16px 40px;
+  }
+  .halo-login-mobile-brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 0 -16px 32px;
+    padding: 22px 16px;
+    background: var(--hl-navy);
+  }
+  .halo-login-mobile-brand img {
+    border-radius: 9px;
+  }
+  .halo-login-mobile-brand b {
+    font-size: 1.25rem;
+  }
+  .halo-login-mobile-brand small {
+    display: block;
+    margin-top: 3px;
+    font-size: 0.78rem;
+    font-weight: 500;
+    color: #aab4c5;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .halo-login-pulse path {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+  .halo-login-spinner {
+    animation-duration: 2s;
+  }
 }
 
 /* 좁은 화면(태블릿·폰 브라우저) */
 @media (max-width: 760px) {
-  .topbar,
+  .top,
   .fresh-bar {
     padding: 8px 16px;
   }
