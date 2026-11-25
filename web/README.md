@@ -28,7 +28,7 @@ React 19 + Vite 6 + TypeScript로 만들고, Node.js 20 이상이 필요하다(�
 | 빌드 → 서버에 넣기 | `cd web; npm run build` |
 
 - **개발 서버**는 `/api` 요청을 `http://localhost:8081`로 넘긴다. 같은 주소처럼 동작하므로 CORS 설정이 필요 없다. 서버를 다른 포트로 켰으면 `SAFESHIFT_API=http://localhost:8082 npm run dev`(PowerShell: `$env:SAFESHIFT_API='http://localhost:8082'; npm run dev`)처럼 쓴다.
-- **빌드** 결과는 `server/src/main/resources/static/`에 생긴다(git 제외). 그 뒤 서버를 켜면 `http://localhost:8081/`에서 열린다. 서버 보안 설정은 `/`, `/index.html`, `/assets/**`, `/favicon.svg`만 로그인 없이 열고, 데이터는 MANAGER 토큰이 있어야 받는다.
+- **빌드** 결과는 `server/src/main/resources/static/`에 생긴다(git 제외). 그 뒤 서버를 켜면 `http://localhost:8081/`에서 열린다. `bootRun`은 켤 때 이 폴더를 `server/build/resources/main/`으로 복사해 두고 거기서 내보내므로, **서버가 켜진 채로 다시 빌드하면 서버를 다시 켜야 새 화면이 보인다**(2026-11-25 확인). 화면만 고치는 동안에는 개발 서버(`npm run dev`)가 바로 반영된다. 서버 보안 설정은 `/`, `/index.html`, `/assets/**`, `/favicon.svg`만 로그인 없이 열고, 데이터는 MANAGER 토큰이 있어야 받는다.
 
 ## 폰 관리자 화면과 다른 점
 
