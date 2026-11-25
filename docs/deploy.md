@@ -13,7 +13,7 @@
 - **옮기는 것은 Spring 서버 하나다.** 공용 DB(MySQL 8.0.26)는 지금 학원 서버에 있고 그대로 쓴다.
 - **관리자 웹도 함께 열린다.** `web/` 빌드 결과는 서버 jar 안(`static/`)에 들어가, API와 같은 주소로 열린다([web/README.md](../web/README.md)).
 - **https가 꼭 필요하다.** 폰 앱은 debug 빌드만 http를 허용한다(`phone/android/app/src/debug/AndroidManifest.xml`의 `usesCleartextTraffic`). release 빌드는 https 서버가 없으면 접속하지 못한다([troubleshooting.md](troubleshooting.md) "남은 한계").
-- **서버는 늘 켜져 있고 한 대만 돈다.** `ops/OpsScheduler`가 30초마다 폰 끊김(`PHONE_OFFLINE`) 판정과 미확인 알림 재푸시를 한다. 서버가 잠들면 판정이 멈추고, 두 대가 같은 DB에 붙으면 알림이 두 번 간다.
+- **서버는 늘 켜져 있어야 한다.** `ops/OpsScheduler`가 30초마다 폰 끊김(`PHONE_OFFLINE`) 판정과 미확인 알림 재푸시를 한다. 서버가 잠들면 판정이 멈춘다. 같은 DB에 서버가 여러 대 붙어도 알림은 한 번만 간다(행을 잠근 뒤 조건을 다시 봄, `WorkerStatusService.markPhoneOffline`·`AlertRepushService.repushIfDue`). 그래도 공용 DB에 붙는 서버는 클라우드 한 대로 둔다([운영 규칙](#운영-규칙)).
 
 ## 왜 VM인가
 
@@ -21,7 +21,7 @@
 | --- | --- |
 | **VM 한 대 + Caddy (추천)** | 늘 켜져 있고 고정 IP가 있다. 학원 DB가 접속 IP를 제한해도 그 IP 하나만 허용받으면 된다. Caddy가 인증서를 자동으로 발급·갱신한다 |
 | PaaS(Render, Railway, Fly.io 등) | https는 쉽지만 무료 요금제는 접속이 없으면 서버를 재워 30초 판정이 멈춘다. 나가는 IP가 고정되지 않아 DB IP 허용이 어렵다 |
-| 서버리스(Cloud Run 등) | 요청이 없으면 꺼지고 여러 대로 늘어날 수 있어 스케줄러와 맞지 않는다 |
+| 서버리스(Cloud Run 등) | 요청이 없으면 꺼지거나 CPU가 멈춰 30초 스케줄러가 돌지 않는다 |
 
 VM은 서울 리전의 AWS Lightsail·EC2, NCP 서버 중 하나를 쓴다. 요금은 고르는 시점에 확인한다.
 
@@ -31,7 +31,7 @@ VM은 서울 리전의 AWS Lightsail·EC2, NCP 서버 중 하나를 쓴다. 요�
 | --- | --- | --- |
 | 클라우드 VM | Ubuntu 24.04, 서울 리전, 메모리 2GB 이상(1GB면 스왑 2GB 추가), 고정 IP | 방화벽은 22, 80, 443만 연다. **8081은 열지 않는다** |
 | 도메인 | VM 고정 IP를 가리키는 주소 | 없으면 DuckDNS 서브도메인이나 `<IP>.sslip.io`(예: `1-2-3-4.sslip.io`) |
-| 학원 DB 접속 허용 | VM 고정 IP에서 공용 DB 포트로 접속 가능해야 함 | **가장 먼저 확인한다.** 막혀 있으면 학원에 IP 허용을 요청한다 |
+| 학원 DB 접속 허용 | VM 고정 IP에서 공용 DB 포트로 접속 가능해야 함 | **가장 먼저 확인한다.** 막혀 있으면 학원에 IP 허용을 요청한다. DB 연결이 인터넷을 지나므로 DB가 TLS를 지원하는지도 함께 확인한다(지금 접속 주소에 `sslMode`가 없어 드라이버 기본값 PREFERRED: DB가 지원할 때만 암호화하고 인증서는 검사하지 않음) |
 | 공용 DB 값 | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | 지금 `server/.env.shared`와 같다. 팀 채널로만 주고받는다 |
 | `JWT_SECRET` | 32바이트 이상 | 지금 공용 서버 키를 그대로 쓰면 폰 로그인이 유지된다 |
 | Firebase 서비스 계정 키 | FCM 발송용 json 파일 | 저장소 밖 `safe_shift_secret/`에 있는 파일. 내용은 어디에도 붙이지 않는다 |
@@ -51,7 +51,7 @@ VM은 서울 리전의 AWS Lightsail·EC2, NCP 서버 중 하나를 쓴다. 요�
 3. **Flyway 시드 기록 처리**
    - 공용 DB에는 시험 계정 시드(`db/seed-local/R__local_seed.sql`)가 이미 적용돼 있다. `local` 프로필 없이 켜면 Flyway 검증에서 멈춘다.
    - 시연에도 시험 계정을 쓰면 `prod`에도 `spring.flyway.locations=classpath:db/migration,classpath:db/seed-local`을 둔다.
-   - 시험 계정 없이 가면 `spring.flyway.ignore-migration-patterns=*:missing`을 둔다(이미 들어간 계정은 남는다).
+   - 시험 계정 없이 가면 `spring.flyway.ignore-migration-patterns=repeatable:missing`을 둔다(이미 들어간 계정은 남는다). `*:missing`은 실수로 지우거나 이름을 바꾼 V 파일까지 검증에서 숨기므로 쓰지 않는다. 빠지는 것은 반복 시드(`R__local_seed`) 하나뿐이다.
 4. **로컬에서 확인**: 로컬 MySQL에 `local`로 한 번 켜서 시드를 넣은 뒤, `prod` 프로필로 다시 켜서 시작되는지 본다.
 
 ## 2. VM 준비 (처음 한 번)
@@ -163,9 +163,9 @@ journalctl -u safeshift -f             # "FCM 발송을 켭니다", Flyway 적�
 | 브라우저 `https://<도메인>/` | 관리자 웹 로그인 화면, 관리자 계정으로 로그인 |
 | 서버 로그 | `FCM 발송을 켭니다(Firebase 프로젝트 safe-shift-78307)` |
 | 폰 앱 로그인 → 근무 시작 → SOS | 관리자 폰 푸시 도착, 웹 '확인 필요'에 보임 |
-| 작업자 폰 Wi-Fi 끄기 3분 이상 | 관리자에게 폰 끊김 알림 1번(두 번 오면 서버가 두 대 돌고 있음) |
+| 작업자 폰 Wi-Fi 끄기 3분 이상 | 관리자에게 폰 끊김 알림 1번 |
 
-서버가 켜진 뒤 3분 동안은 폰 끊김 판정을 하지 않는다(재시작 때 오알림 방지, [guide.md](guide.md)).
+서버가 켜진 뒤 3분 동안은 폰 끊김 판정을 하지 않는다(서버가 꺼져 있던 시간을 폰이 끊긴 시간으로 세지 않게, PR #84 리뷰). 근거는 [`WorkerStatusService.java`](../server/src/main/java/com/safeshift/server/status/WorkerStatusService.java) 62행 주석이다. 배포 직후 폰 끊김 시험은 3분 뒤에 한다.
 
 ## 6. 앱 주소 바꾸기
 
@@ -193,7 +193,7 @@ flutter build apk --debug --dart-define=API_BASE_URL=https://<도메인>
 
 ## 운영 규칙
 
-- **클라우드 서버를 켜면 팀원 PC의 `bootRunShared`는 쓰지 않는다.** 같은 DB에 서버가 두 대 돌면 재알림과 폰 끊김 알림이 두 번 간다. 브랜치 시험은 계속 로컬 DB(`bootRun`)로 한다.
+- **클라우드 서버를 켜면 팀원 PC의 `bootRunShared`는 쓰지 않는다.** 팀원 PC가 더 새로운 `main`으로 켜면 새 V 파일이 공용 DB에 먼저 적용되고, 클라우드에서 도는 옛 jar가 새 스키마에서 멈추거나 오동작할 수 있다. 새 V 파일은 [7. 업데이트](#7-업데이트)로 클라우드 서버를 바꿀 때만 적용한다. 브랜치 시험은 계속 로컬 DB(`bootRun`)로 한다.
 - 비밀 값(`JWT_SECRET`, DB 비밀번호, Firebase 키)은 VM의 `/etc/safeshift/`에만 둔다. 저장소, 문서, 채널 메시지에 값을 붙이지 않는다.
 - VM에 접속할 수 있는 사람과 SSH 키는 팀 채널에 적어 둔다. 비밀번호 로그인은 끈다.
 - 서버 로그는 `journalctl -u safeshift`로 본다. 생체 신호는 서버에 오지 않으므로([guide.md](guide.md)) 로그에도 없어야 한다.
