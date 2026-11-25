@@ -2032,6 +2032,10 @@ a {
   .ov-tab-rest {
     display: none;
   }
+  /* 같은 동에 구역이 둘 이상이면 좁은 화면에서도 구역 이름을 남긴다(모두 'A동'으로만 보이지 않게). */
+  .ov-tab-rest.keep {
+    display: inline;
+  }
   .ov-plan {
     padding: 7px;
   }

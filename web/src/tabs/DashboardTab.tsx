@@ -6,8 +6,8 @@
 // - 탭(구역) 고르기는 App의 구역 필터와 같은 값이라 작업자 탭에도 이어진다. 처음 값은 담당 구역이다(CLAUDE.md).
 // - 알림은 구역과 상관없이 모두 보인다(서버 규칙과 같음). 웹은 푸시가 없어 15초마다 다시 불러온다.
 
-import { useMemo, useState, type CSSProperties } from 'react';
-import { api, query } from '../api';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { allAlerts, api, query } from '../api';
 import factoryMap from '../assets/factory-map.webp';
 import { ErrorBox } from '../components';
 import { BUILDINGS, buildingOfZone, MAP_HEIGHT, MAP_WIDTH, zoneTabLabel, type BuildingKey } from '../factoryMap';
@@ -42,20 +42,29 @@ function onDuty(worker: Worker): boolean {
   return worker.phase === 'WORKING' || worker.phase === 'BREAK';
 }
 
-/** 작업자의 표시 단계와 짧은 문구. 서버가 들고 있는 열린 사유(reasons)로 정한다. */
-function workerTone(worker: Worker): { tone: Tone; label: string } {
-  if (worker.reasons.includes('SOS')) return { tone: 'critical', label: 'SOS' };
+/** 사유 우선순위: SOS → 생체 이상 → 그 밖(기기 등). 우선 알림·작업자 대표 사유·표와 핀 정렬이 같이 쓴다. */
+function reasonRank(code: string): number {
+  return code === 'SOS' ? 0 : code === 'VITAL_ANOMALY' ? 1 : 2;
+}
+
+/**
+ * 작업자의 표시 단계, 짧은 문구, 정렬 순위(0 SOS · 1 생체 이상 · 2 그 밖의 경고 · 3 정상).
+ * reasons는 폰이 사유를 연 순서라 첫 사유가 가장 중요하지 않을 수 있어, 우선순위로 대표 사유를 고른다(PR #165 리뷰).
+ */
+function workerTone(worker: Worker): { tone: Tone; label: string; rank: number } {
   if (worker.reasons.length > 0) {
+    const best = [...worker.reasons].sort((a, b) => reasonRank(a) - reasonRank(b))[0];
+    if (best === 'SOS') return { tone: 'critical', label: 'SOS', rank: 0 };
     const more = worker.reasons.length > 1 ? ` 외 ${worker.reasons.length - 1}` : '';
-    return { tone: 'caution', label: reasonLabel(worker.reasons[0]) + more };
+    return { tone: 'caution', label: reasonLabel(best) + more, rank: reasonRank(best) };
   }
-  if (worker.status === 'WARNING') return { tone: 'caution', label: '경고' };
-  return { tone: 'ok', label: '정상' };
+  if (worker.status === 'WARNING') return { tone: 'caution', label: '경고', rank: 2 };
+  return { tone: 'ok', label: '정상', rank: 3 };
 }
 
 /** 알림 우선순위: SOS → 생체 이상 → 그 밖(기기 등), 같으면 확인 필요 먼저, 그다음 최신. */
 function alertRank(alert: Alert): number {
-  return alert.reasonCode === 'SOS' ? 0 : alert.reasonCode === 'VITAL_ANOMALY' ? 1 : 2;
+  return reasonRank(alert.reasonCode);
 }
 
 /** 알림 카드 아이콘과 색 갈래. */
@@ -80,6 +89,7 @@ export function DashboardTab({
   onOpenWorker,
   onGoAlerts,
   onGoWorkers,
+  onZonesStale,
   refreshKey,
 }: {
   zones: Zone[];
@@ -91,23 +101,26 @@ export function DashboardTab({
   onOpenWorker: (userId: number) => void;
   onGoAlerts: (preset?: AlertsPreset) => void;
   onGoWorkers: () => void;
+  /** 작업자에게 모르는 구역이 보이면 부른다(App이 구역 목록을 다시 받음). 웹을 연 뒤 생긴 구역이다. */
+  onZonesStale: () => void;
   refreshKey: number;
 }) {
   const [showAll, setShowAll] = useState(false);
 
   // 지도와 표는 모든 작업자로 그린다(구역별로 나누는 것은 화면에서). 알림은 구역과 상관없이 받는다.
+  // 확인 필요·대응 중은 끝까지 받는다(한 쪽만 받으면 기기 알림이 쌓였을 때 오래된 SOS가 빠짐, PR #165 리뷰).
   const { data, error, reload } = usePolling(
     async () => {
       const today = todayKst();
       const [workers, open, acknowledged, resolved] = await Promise.all([
         api<Worker[]>('GET', '/api/manager/workers'),
-        api<AlertPage>('GET', `/api/manager/alerts${query({ status: 'OPEN', size: 50 })}`),
-        api<AlertPage>('GET', `/api/manager/alerts${query({ status: 'ACKNOWLEDGED', size: 50 })}`),
+        allAlerts('OPEN'),
+        allAlerts('ACKNOWLEDGED'),
         api<AlertPage>('GET', `/api/manager/alerts${query({ status: 'RESOLVED', from: kstDayStartIso(today), size: MAX_PAGE_SIZE })}`),
       ]);
       return {
         workers,
-        pending: [...open.items, ...acknowledged.items],
+        pending: [...open, ...acknowledged],
         resolvedToday: { count: resolved.items.length, more: resolved.nextCursor !== null },
       };
     },
@@ -116,8 +129,34 @@ export function DashboardTab({
     refreshKey,
   );
 
+  // 웹을 연 뒤 서버에 생긴 구역: 구역 목록을 다시 받기 전까지 작업자가 가진 구역 이름으로 임시 구역을 만들어 보여 준다
+  // (빠지면 그 구역의 SOS가 지도·카드·탭 어디에도 안 보임, PR #165 리뷰). 구역 목록이 오면 진짜 값으로 바뀐다.
+  const allZones = useMemo(() => {
+    if (!data) return zones;
+    const known = new Set(zones.map((z) => z.zoneId));
+    const extra = new Map<number, Zone>();
+    for (const worker of data.workers) {
+      if (worker.zoneId !== null && !known.has(worker.zoneId) && !extra.has(worker.zoneId)) {
+        extra.set(worker.zoneId, {
+          zoneId: worker.zoneId,
+          zoneName: worker.zoneName ?? `구역 ${worker.zoneId}`,
+          sortOrder: Number.MAX_SAFE_INTEGER,
+          active: true,
+        });
+      }
+    }
+    return extra.size ? [...zones, ...extra.values()] : zones;
+  }, [data, zones]);
+  const unknownZones = allZones.length > zones.length ? allZones.slice(zones.length).map((z) => z.zoneId).join(',') : '';
+  useEffect(() => {
+    if (unknownZones) onZonesStale();
+    // 모르는 구역 묶음이 바뀔 때만 다시 받는다(15초마다 같은 요청을 거듭하지 않게).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unknownZones]);
+
   const view = useMemo(() => {
     if (!data) return null;
+    const zones = allZones;
     const zoneById = new Map(zones.map((z) => [z.zoneId, z]));
     const onDutyByZone = new Map<number, Worker[]>();
     const noZone: Worker[] = [];
@@ -140,10 +179,16 @@ export function DashboardTab({
       )
       .slice(0, QUEUE_LIMIT);
     const workerById = new Map(data.workers.map((w) => [w.userId, w]));
-    return { zoneById, onDutyByZone, noZone, tabZones, sosAlertOf, queue, workerById };
-  }, [data, zones]);
+    // 같은 동에 구역이 둘 이상이면 좁은 화면에서도 탭에 구역 이름을 남긴다(모두 'A동'으로만 보이지 않게).
+    const codeCount = new Map<string, number>();
+    for (const zone of tabZones) {
+      const { code } = zoneTabLabel(zone.zoneName);
+      codeCount.set(code, (codeCount.get(code) ?? 0) + 1);
+    }
+    return { zoneById, onDutyByZone, noZone, tabZones, sosAlertOf, queue, workerById, codeCount };
+  }, [data, allZones]);
 
-  const selected = zoneId === null ? null : zones.find((z) => z.zoneId === zoneId) ?? null;
+  const selected = zoneId === null ? null : allZones.find((z) => z.zoneId === zoneId) ?? null;
 
   /** 작업자를 누르면: SOS면 그 알림, 아니면 작업자 상세. */
   const openWorker = (worker: Worker) => {
@@ -202,7 +247,7 @@ export function DashboardTab({
                       title={zone.zoneName}
                     >
                       <strong>{code}</strong>
-                      {rest && <span className="ov-tab-rest">{rest}</span>}
+                      {rest && <span className={`ov-tab-rest${(view.codeCount.get(code) ?? 0) > 1 ? ' keep' : ''}`}>{rest}</span>}
                       {zone.zoneId === managedZoneId && <span className="ov-badge assigned">담당</span>}
                       {tone === 'critical' && <span className="ov-badge sos">SOS</span>}
                       {tone === 'caution' && <span className="ov-badge caution">경고</span>}
@@ -324,7 +369,16 @@ function OverviewMap({
   onSelect: (zoneId: number) => void;
   onOpenWorker: (worker: Worker) => void;
 }) {
-  // 그림 속 동마다 이어진 구역들. 한 동에 구역이 여럿이면 합쳐 세고, 누르면 첫 구역을 고른다.
+  // 그림 속 동마다 이어진 구역들. 한 동에 구역이 여럿이면 합쳐 세고, 누르면 SOS → 경고 → 근무 중인 사람이 많은 구역 순으로
+  // 고른다(첫 구역을 고르면 동에 SOS가 보이는데 SOS 없는 구역이 열릴 수 있음, PR #165 리뷰).
+  const pickZone = (linked: Zone[]): Zone => {
+    const score = (zone: Zone) => {
+      const people = onDutyByZone.get(zone.zoneId) ?? [];
+      const tone = zoneTone(people);
+      return (tone === 'critical' ? 2 : tone === 'caution' ? 1 : 0) * 10_000 + people.length;
+    };
+    return [...linked].sort((a, b) => score(b) - score(a))[0];
+  };
   const byBuilding = new Map<BuildingKey, Zone[]>();
   const unmapped: Zone[] = [];
   for (const zone of zones) {
@@ -354,7 +408,7 @@ function OverviewMap({
               className={`ov-factory-block block-${key} ${tone ?? ''}`}
               style={{ left: `${x}%`, top: `${y}%` }}
               disabled={linked.length === 0}
-              onClick={() => linked.length > 0 && onSelect(linked[0].zoneId)}
+              onClick={() => linked.length > 0 && onSelect(pickZone(linked).zoneId)}
               aria-label={label}
               title={label}
             >
@@ -397,8 +451,8 @@ function OverviewMap({
 /** 고른 구역: 그림에 있는 동이면 떠오른 동 위에 핀, 아니면 작업자 목록만. 핀 자리보다 많으면 넘치는 사람은 목록에만. */
 function ZoneMap({ zone, workers, onOpenWorker }: { zone: Zone; workers: Worker[]; onOpenWorker: (worker: Worker) => void }) {
   const key = buildingOfZone(zone.zoneName);
-  // 위험한 사람부터 앞 번호(핀)를 준다.
-  const ordered = [...workers].sort((a, b) => toneOrder(workerTone(a).tone) - toneOrder(workerTone(b).tone) || a.name.localeCompare(b.name, 'ko'));
+  // 위험한 사람부터 앞 번호(핀)를 준다: SOS → 생체 이상 → 그 밖의 경고 → 정상.
+  const ordered = [...workers].sort((a, b) => workerTone(a).rank - workerTone(b).rank || a.name.localeCompare(b.name, 'ko'));
   const building = key ? BUILDINGS[key] : null;
   const pinned = building ? ordered.slice(0, building.pins.length) : [];
   const overflow = ordered.length - pinned.length;
@@ -439,9 +493,6 @@ function ZoneMap({ zone, workers, onOpenWorker }: { zone: Zone; workers: Worker[
   );
 }
 
-function toneOrder(tone: Tone): number {
-  return tone === 'critical' ? 0 : tone === 'caution' ? 1 : 2;
-}
 
 /** 떠오른 동 그림과 핀. 처음 그릴 때 전체 배치도 자리에서 떠오른다(동이 바뀌면 key로 새로 그림). */
 function LiftedBuilding({
@@ -515,7 +566,7 @@ function WorkerTable({
   const year = Number(yearFormat.format(new Date()));
   const rows = [...workers].sort(
     (a, b) =>
-      toneOrder(workerTone(a).tone) - toneOrder(workerTone(b).tone) ||
+      workerTone(a).rank - workerTone(b).rank ||
       Number(onDuty(b)) - Number(onDuty(a)) ||
       a.name.localeCompare(b.name, 'ko'),
   );
