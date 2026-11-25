@@ -54,7 +54,7 @@ class WatchService : Service() {
                 acquire()
             }
         WatchLink.ensureListening(applicationContext)
-        // 작업자 서비스가 켤 때만 vitals.db를 연다(관리자 폰에는 만들지 않음, 이슈 #157).
+        // 앱 버전 기록·오늘 SpO2 되살리기는 작업자 서비스가 켤 때만 한다(관리자 폰에는 vitals.db를 만들지 않음, 이슈 #157).
         WatchVitals.startStore(applicationContext)
         // 10단계 시험용: debug 빌드에서만 adb로 워치 알림 시험을 보낼 수 있게 한다(release는 아무 일도 없음).
         WatchAlerts.registerDebugTrigger(applicationContext)

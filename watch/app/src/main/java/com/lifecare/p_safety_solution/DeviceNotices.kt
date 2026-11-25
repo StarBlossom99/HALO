@@ -173,11 +173,18 @@ class DeviceNoticeActivity : Activity() {
  *   폰이 시간표를 보내 주거나([onPlanFromPhone]), 근처 폰이 [PLAN_TRUST_NEARBY_MS] 동안 이어서 보이면 믿는다.
  *   폰은 근무 종료 일정을 못 보냈으면 다음 watch_info(1분마다) 때 다시 보내 옛 시간표를 지우므로, 그 시간을 기다리는 것이다.
  *   대신 근무 중 재부팅 뒤 폰도 멀리 있으면 폰 연결 끊김 안내는 뜨지 않는다(관리자 쪽은 서버 PHONE_OFFLINE이 그대로 간다).
+ * - 폰 멀어짐 측정 멈춤(2026-11-25 팀 결정): 하루 시간표가 있는데 근처 폰이 [PHONE_AWAY_PAUSE_MS] 동안 이어서 안 보이면
+ *   [onPhoneAway]로 측정을 멈추게 하고, 다시 보이면 이어 재게 한다. 근무 종료를 폰 없이 맞거나(끊긴 채 종료, 방전·재부팅 뒤
+ *   옛 시간표를 이어 돎) 퇴근 뒤 폰과 떨어져 있으면 최대 근무 시작 + 12시간까지 재며 배터리를 쓰던 것을 막는다.
+ *   근무 중에는 폰과 워치가 가까이 있다는 전제라, 잠깐 끊김(연결 끊김 사유 60초)은 그대로 잰다.
+ *   기준은 `isNearby`뿐이라, 폰 블루투스만 꺼지고 Wi-Fi·클라우드로 데이터가 계속 가는 동안에도 30분 뒤 멈춘다(그때부터 폰에
+ *   연결 끊김 사유가 열림). 폰 메시지를 접촉으로 셀지는 따로 정한다(PR #164 리뷰 1번, ①안으로 둠).
  */
 class DeviceNoticeWatcher(
     private val context: Context,
     private val handler: Handler,
     private val planProvider: () -> WatchDayPlan?,
+    private val onPhoneAway: (paused: Boolean) -> Unit = {},
 ) {
     private var batteryShown = false
     private var phoneShown = false
@@ -194,6 +201,11 @@ class DeviceNoticeWatcher(
     private var nearbySince = 0L
     // 마지막 확인에서 근처 폰이 보였는지(배터리 안내 문구에 쓴다). 아직 모르면 null.
     private var lastNearby: Boolean? = null
+    // 하루 시간표가 있는 동안 근처 폰이 처음 안 보인 시각(elapsedRealtime). 보이거나 시간표가 없으면 0.
+    // 근무 여부([onDuty])와 상관없이 센다. 믿지 못하는 옛 시간표를 이어 도는 때가 바로 멈춰야 하는 경우이기 때문이다.
+    private var awaySince = 0L
+    // 폰 멀어짐으로 측정을 멈추게 했는지.
+    private var awayPaused = false
 
     init {
         // 속성 초기값은 setter를 거치지 않으므로, 이전 서비스가 남긴 '믿지 않음'을 새 감시 시작 때 지운다.
@@ -211,7 +223,9 @@ class DeviceNoticeWatcher(
                 WatchLifecycleLog.log(context, "DEVICE_NOTICE_CHECK_FAILED ${e.javaClass.simpleName}: ${e.message}")
             }
             // 폰이 안 보이는 동안(끊김 의심·안내 표시 중)은 자주 확인해, 다시 연결되면 몇 초 안에 닫고 60초 판정도 덜 늦게 한다.
-            handler.postDelayed(this, if (phoneMissingSince != 0L || phoneShown) PHONE_CHECK_FAST_MS else PHONE_CHECK_MS)
+            // 폰 멀어짐으로 측정을 멈춘 뒤에는 배터리를 아끼려고 평소 간격으로 돌아간다(다시 이어 재기가 최대 20초 늦어짐, PR #164 리뷰).
+            val fast = !awayPaused && (phoneMissingSince != 0L || phoneShown)
+            handler.postDelayed(this, if (fast) PHONE_CHECK_FAST_MS else PHONE_CHECK_MS)
         }
     }
 
@@ -230,6 +244,16 @@ class DeviceNoticeWatcher(
     fun onPlanFromPhone() {
         if (!planTrusted) WatchLifecycleLog.log(context, "DEVICE_NOTICE_PLAN_TRUSTED phone")
         planTrusted = true
+        onPhoneContact()
+    }
+
+    /**
+     * 폰이 일정을 보냈다(하루 시간표·`set_schedule`). 폰과 닿았으므로 멀어짐 시간을 처음부터 다시 센다. 측정 서비스는 이 메시지를
+     * 받으면 멈춤을 스스로 푸므로 [onPhoneAway]는 부르지 않는다.
+     */
+    fun onPhoneContact() {
+        awaySince = 0L
+        awayPaused = false
     }
 
     fun stop() {
@@ -269,6 +293,7 @@ class DeviceNoticeWatcher(
             val now = SystemClock.elapsedRealtime()
             lastNearby = nearby
             updatePlanTrust(nearby, now)
+            updatePhoneAway(nearby, now)
             if (nearby || !onDuty()) {
                 phoneMissingSince = 0L
                 if (phoneShown) {
@@ -296,6 +321,20 @@ class DeviceNoticeWatcher(
             planTrusted = true
             WatchLifecycleLog.log(context, "DEVICE_NOTICE_PLAN_TRUSTED nearby")
         }
+    }
+
+    /** 하루 시간표가 있는데 근처 폰이 [PHONE_AWAY_PAUSE_MS] 동안 이어서 안 보이면 측정을 멈추게 하고, 다시 보이면 풀게 한다. */
+    private fun updatePhoneAway(nearby: Boolean, now: Long) {
+        val paused = if (nearby || planProvider() == null) {
+            awaySince = 0L
+            false
+        } else {
+            if (awaySince == 0L) awaySince = now
+            now - awaySince >= PHONE_AWAY_PAUSE_MS
+        }
+        if (paused == awayPaused) return
+        awayPaused = paused
+        onPhoneAway(paused)
     }
 
     /** 지금 근무 중이라 기기 사유가 열리는 때인지. 저장해 둔 시간표를 아직 못 믿으면 근무 중으로 보지 않는다. */
@@ -329,5 +368,9 @@ class DeviceNoticeWatcher(
         // 저장해 둔 시간표를 믿기 전에 근처 폰이 이어서 보여야 하는 시간. 폰이 watch_info(1분마다)를 받고 근무 종료 일정을
         // 다시 보낼 여유를 둔 값이다.
         const val PLAN_TRUST_NEARBY_MS = 2 * 60_000L
+
+        // 하루 시간표 측정을 멈추기 전에 근처 폰이 이어서 안 보여야 하는 시간(2026-11-25 팀 결정, 임시값).
+        // 근무 중 잠깐 끊김은 견디고, 퇴근 뒤 폰과 오래 떨어진 경우만 멈춘다.
+        const val PHONE_AWAY_PAUSE_MS = 30 * 60_000L
     }
 }
