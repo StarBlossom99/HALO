@@ -177,6 +177,8 @@ class DeviceNoticeActivity : Activity() {
  *   [onPhoneAway]로 측정을 멈추게 하고, 다시 보이면 이어 재게 한다. 근무 종료를 폰 없이 맞거나(끊긴 채 종료, 방전·재부팅 뒤
  *   옛 시간표를 이어 돎) 퇴근 뒤 폰과 떨어져 있으면 최대 근무 시작 + 12시간까지 재며 배터리를 쓰던 것을 막는다.
  *   근무 중에는 폰과 워치가 가까이 있다는 전제라, 잠깐 끊김(연결 끊김 사유 60초)은 그대로 잰다.
+ *   기준은 `isNearby`뿐이라, 폰 블루투스만 꺼지고 Wi-Fi·클라우드로 데이터가 계속 가는 동안에도 30분 뒤 멈춘다(그때부터 폰에
+ *   연결 끊김 사유가 열림). 폰 메시지를 접촉으로 셀지는 따로 정한다(PR #164 리뷰 1번, ①안으로 둠).
  */
 class DeviceNoticeWatcher(
     private val context: Context,
@@ -221,7 +223,9 @@ class DeviceNoticeWatcher(
                 WatchLifecycleLog.log(context, "DEVICE_NOTICE_CHECK_FAILED ${e.javaClass.simpleName}: ${e.message}")
             }
             // 폰이 안 보이는 동안(끊김 의심·안내 표시 중)은 자주 확인해, 다시 연결되면 몇 초 안에 닫고 60초 판정도 덜 늦게 한다.
-            handler.postDelayed(this, if (phoneMissingSince != 0L || phoneShown) PHONE_CHECK_FAST_MS else PHONE_CHECK_MS)
+            // 폰 멀어짐으로 측정을 멈춘 뒤에는 배터리를 아끼려고 평소 간격으로 돌아간다(다시 이어 재기가 최대 20초 늦어짐, PR #164 리뷰).
+            val fast = !awayPaused && (phoneMissingSince != 0L || phoneShown)
+            handler.postDelayed(this, if (fast) PHONE_CHECK_FAST_MS else PHONE_CHECK_MS)
         }
     }
 
