@@ -93,6 +93,7 @@ object WatchAlerts {
     // (remainMs를 빼면 관리자 알림처럼 뜬다.) 결과는 logcat의 WatchAlerts 태그(ALERT_SEND·ALERT_ACK)로 본다.
     private const val ACTION_DEBUG_ALERT = "com.safeshift.app.DEBUG_WATCH_ALERT"
     private const val ACTION_DEBUG_DAY_PLAN = "com.safeshift.app.DEBUG_DAY_PLAN"
+    private const val ACTION_DEBUG_SHIFT_PARAMS = "com.safeshift.app.DEBUG_SHIFT_PARAMS"
     private const val ACTION_DEBUG_ANOMALY = "com.safeshift.app.DEBUG_ANOMALY"
     private var debugTriggerRegistered = false
 
@@ -123,6 +124,34 @@ object WatchAlerts {
         }
         androidx.core.content.ContextCompat.registerReceiver(
             app, planReceiver, android.content.IntentFilter(ACTION_DEBUG_DAY_PLAN), androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
+        )
+        // 13단계 시험: 진행 중인 근무의 시간표 값(분)을 바꿔 점심 유예와 휴식·점심 자동 기록을 짧게 본다. 빼 놓은 값은 지금 값이다.
+        // 폰 판정과 워치 하루 시간표가 함께 바뀐다(워치는 work나 rest가 바뀌어야 새 시간표로 본다). 시험 계정으로만 쓰고,
+        // 그 근무의 분석 기록은 쓰지 않는다.
+        // 예(근무 시작 3분 뒤부터 2분 점심): adb shell am broadcast -a com.safeshift.app.DEBUG_SHIFT_PARAMS --ei lunchStart 3 --ei lunch 2
+        // 결과는 logcat StatusEngine 태그의 PLANNED_BREAK와 상태 보고로 본다.
+        val shiftReceiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: android.content.Intent) {
+                val now = ShiftSchedule.active(app)?.params
+                if (now == null) {
+                    Log.i(TAG, "DEBUG_SHIFT_PARAMS ignored: no active shift")
+                    return
+                }
+                // 휴식 창(T−2 ~ T+7)이 서로 겹치지 않게 작업·휴식은 10분 아래로 내리지 않는다.
+                val params = DayPlan.Params(
+                    workMinutes = intent.getIntExtra("work", now.workMinutes).coerceAtLeast(10),
+                    breakMinutes = intent.getIntExtra("rest", now.breakMinutes).coerceAtLeast(10),
+                    lunchStartMinutes = intent.getIntExtra("lunchStart", now.lunchStartMinutes).coerceAtLeast(1),
+                    lunchMinutes = intent.getIntExtra("lunch", now.lunchMinutes).coerceAtLeast(1),
+                )
+                ShiftSchedule.overrideForDebug(app, params)
+                WatchVitals.resendSchedule()
+                StatusEngine.poke()
+                Log.i(TAG, "DEBUG_SHIFT_PARAMS $params")
+            }
+        }
+        androidx.core.content.ContextCompat.registerReceiver(
+            app, shiftReceiver, android.content.IntentFilter(ACTION_DEBUG_SHIFT_PARAMS), androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
         )
         // 11단계 시험: 생체 이상 후보를 만든다. 반복 시험을 위해 쿨다운을 넘기고(skipCooldown), 열린 VITAL_ANOMALY를 먼저
         // 닫고(closeFirst), 만든 뒤 cancelAfterMs에 취소를 보낼 수 있다(마감 9.9초 무렵 취소 20회 시험).
