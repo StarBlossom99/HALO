@@ -209,9 +209,9 @@ object WatchVitals {
     }
 
     /**
-     * CSV에 넣을 폰 앱 버전을 남기고 오늘 마지막 SpO2를 되살린다. `vitals.db`를 처음 여는 곳이라, 암호화 전 빌드에서
-     * 업데이트한 폰은 여기서 평문 DB를 옮긴다(300MB 약 25초, 그동안 이 스레드의 청크 저장·ACK가 기다림).
-     * 작업자 수신 서비스([WatchService])가 켜질 때만 부른다.
+     * CSV에 넣을 폰 앱 버전을 남기고 오늘 마지막 SpO2를 되살린다. 파일이 없으면 여기서 `vitals.db`를 만든다. 파일이 이미
+     * 있으면 보통 [init]이 먼저 열어 평문 DB를 옮겨 두고(300MB 약 25초, 그동안 이 스레드의 청크 저장·ACK가 기다림), 여기서는
+     * 열린 연결을 쓴다. 작업자 수신 서비스([WatchService])가 켜질 때만 부른다.
      */
     fun startStore(context: Context) {
         appContext = context.applicationContext
