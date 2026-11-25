@@ -120,6 +120,7 @@ export interface Polled<T> {
  * [load]를 처음 한 번, 그 뒤 [intervalMs]마다 다시 부른다. 브라우저 탭이 안 보이면 쉬고, 다시 보이면 바로 부른다.
  * [deps]가 바뀌면(구역 필터 등) 옛 값을 지우고 처음부터 다시 부른다. [refreshKey]가 바뀌면(알림 처리 등) 옛 값을 둔 채
  * 바로 다시 부른다. 그래서 처리할 때마다 목록·배지가 '불러오는 중…'으로 깜박이지 않는다. 늦게 온 옛 응답은 버린다.
+ * [intervalMs]가 0이면 처음 한 번과 [refreshKey]가 바뀔 때만 부른다.
  */
 export function usePolling<T>(
   load: () => Promise<T>,
@@ -162,6 +163,8 @@ export function usePolling<T>(
     setData(null);
     setLoading(true);
     run();
+    // 주기가 0이면 스스로 다시 부르지 않는다(refreshKey가 바뀔 때만, 다른 목록에 맞춰 받을 때).
+    if (intervalMs <= 0) return () => void sequence.current++;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') run();
     }, intervalMs);
