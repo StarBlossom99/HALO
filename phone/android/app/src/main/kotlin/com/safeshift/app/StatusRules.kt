@@ -25,7 +25,11 @@ enum class WorkPhase {
     val collecting: Boolean get() = onDuty
 }
 
-/** 폰 내부 DB `work_events`에 남기는 버튼 기록. 분석기가 휴게 시작을 회복 측정 시작점(t=0)으로 쓴다. */
+/**
+ * 폰 내부 DB `work_events`에 남기는 근무 기록. 근무 시작·종료는 작업자가 누른 시각이고, 휴게 시작·끝은 폰이 시간표대로 자동으로
+ * 남긴 시각이거나([StatusRules.plannedEvents], 2026-11-13 결정) 휴게 버튼을 누른 시각이다. 분석기는 휴게 기록 대신 시간표의
+ * 휴식 예정 시각을 쓴다.
+ */
 enum class WorkEventType(val phaseAfter: WorkPhase) {
     WORK_START(WorkPhase.WORKING),
     BREAK_START(WorkPhase.BREAK),
@@ -86,6 +90,8 @@ data class StatusInputs(
     // 끊김을 재기 시작한 시각(ms). 근무 시작이나 엔진 시작 중 늦은 쪽이다. 그 전의 끊김은 세지 않는다.
     val watchSince: Long,
     val now: Long,
+    // 점심이거나 점심 끝 5분 유예 안인지([DayPlan.inLunchGrace]). 시간표를 모르면 거짓이다.
+    val lunchGrace: Boolean = false,
 )
 
 /**
@@ -127,6 +133,10 @@ object StatusRules {
      * - WATCH_DISCONNECTED: 근무 중에 워치 데이터가 60초 이상 없으면 연다. 데이터가 다시 들어오거나 근무 밖이면 닫는다.
      *
      * 아직 모르는 값(null)이면 그 사유는 지금 상태를 유지한다.
+     *
+     * 점심과 점심 끝 5분 유예([StatusInputs.lunchGrace])에는 세 사유를 새로 열지 않는다(2026-11-13: 점심에는 벗거나 충전해도 됨).
+     * 점심 전에 열린 사유는 그대로 두고 위 조건대로 풀릴 때만 닫는다(점심 시작 때 닫을지는 팀 결정 대기, 체크리스트 C-3). 유예가
+     * 끝났을 때도 그 상태면 다음 판정에서 연다.
      */
     fun evaluate(open: Set<String>, inputs: StatusInputs): Set<String> {
         val next = mutableSetOf<String>()
@@ -153,7 +163,31 @@ object StatusRules {
             val lastData = maxOf(inputs.lastReceivedAt ?: Long.MIN_VALUE, inputs.watchSince)
             if (inputs.now - lastData >= DISCONNECTED_AFTER_MS) next += Reasons.WATCH_DISCONNECTED
         }
-        return next
+        return if (inputs.lunchGrace) next intersect open else next
+    }
+
+    /**
+     * 시간표의 휴식·점심 [breaks] 중 마지막 근무 기록 [since] 뒤부터 지금 [now]까지 지난 시작·끝을 자동으로 남길 기록으로 준다
+     * (종류, 시간표의 시각). 앱이 죽었다 켜졌으면 놓친 것을 한꺼번에 순서대로 준다.
+     *
+     * - 근무 밖이면 없다.
+     * - 지금 단계 [phase]에 맞는 것만 준다. 이미 휴게 중이면 시작을, 이미 작업 중이면 끝을 건너뛴다(휴게 버튼을 먼저 누른 경우).
+     * - 휴식 바로 뒤가 점심이면 그 사이의 끝·시작을 남기지 않고 한 휴게로 잇는다. 휴식 중에 휴게 끝을 누른 작업자는 점심 시작에서
+     *   다시 휴게가 된다.
+     */
+    fun plannedEvents(phase: WorkPhase, since: Long, now: Long, breaks: List<DayPlan.Break>): List<Pair<WorkEventType, Long>> {
+        if (!phase.onDuty) return emptyList()
+        val starts = breaks.map { it.startMs }.toSet()
+        val due = breaks
+            .flatMap { listOf(WorkEventType.BREAK_START to it.startMs, WorkEventType.BREAK_END to it.endMs) }
+            .filter { (type, at) -> at > since && at <= now && !(type == WorkEventType.BREAK_END && at in starts) }
+            .sortedBy { it.second }
+        var current = phase
+        return due.filter { (type, _) ->
+            val fits = if (type == WorkEventType.BREAK_START) current == WorkPhase.WORKING else current == WorkPhase.BREAK
+            if (fits) current = type.phaseAfter
+            fits
+        }
     }
 
     /**
@@ -169,6 +203,31 @@ object StatusRules {
             WorkPhase.BREAK -> listOf(WorkEventType.BREAK_END, WorkEventType.WORK_END)
             else -> null
         }
+    }
+
+    // 자동 기록 바로 뒤 휴게 버튼을 막는 시간. 화면 버튼 이름이 '휴게 시작 기록' ↔ '휴게 끝 기록'으로 바뀐 줄 모르고 누르는 것을 막는다.
+    const val BREAK_BUTTON_GUARD_MS = 60_000L
+
+    /** 휴게 버튼을 눌렀을 때 할 일([breakButton]). */
+    enum class BreakButton { PROCEED, ALREADY, TOO_SOON }
+
+    /**
+     * 휴게 버튼 [action]을 눌렀을 때 시간표 자동 기록과 겹치는지 본다(PR #171 리뷰). [phase]는 지난 자동 기록을 모두 남긴 뒤의 단계,
+     * [sinceAutoMs]는 마지막 자동 기록을 남긴 뒤 지난 시간이다(이 앱 실행에서 남긴 적이 없으면 null).
+     *
+     * - ALREADY: 누르려던 일을 자동 기록이 방금 해 두었다. 오류 대신 성공으로 알린다(화면 갱신 전에 누른 경우).
+     * - TOO_SOON: 자동 기록 [BREAK_BUTTON_GUARD_MS] 안에 반대로 눌렀다. 그대로 두면 휴식 끝 직후 '휴게 시작'이 되어 몇 시간짜리 휴게가
+     *   남거나, 휴식 시작 직후 '휴게 끝'이 되어 그 휴식이 사라진다.
+     * - PROCEED: 겹치지 않는다. 휴게 버튼이 아닌 동작(근무 시작·종료)은 늘 이 값이다.
+     */
+    fun breakButton(action: WorkAction, phase: WorkPhase, sinceAutoMs: Long?): BreakButton {
+        val target = when (action) {
+            WorkAction.START_BREAK -> WorkPhase.BREAK
+            WorkAction.END_BREAK -> WorkPhase.WORKING
+            else -> return BreakButton.PROCEED
+        }
+        if (!phase.onDuty || sinceAutoMs == null || sinceAutoMs >= BREAK_BUTTON_GUARD_MS) return BreakButton.PROCEED
+        return if (phase == target) BreakButton.ALREADY else BreakButton.TOO_SOON
     }
 
     /** 마지막 기록 [last]로 지금 근무 단계를 정한다. 기록이 없으면 근무 전이다. */

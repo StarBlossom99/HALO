@@ -6,6 +6,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,6 +20,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * - 판정: [TICK_MS]마다, 그리고 워치 메시지를 받을 때마다([poke]) [StatusRules]로 규칙 사유 3개를 다시 정한다.
  * - 근무 버튼: [workAction]이 `work_events`에 시각을 남기고 근무 단계를 서버에 보낸다. 근무 시작·종료면 워치 일정을 바꾼다.
+ * - 휴식·점심 자동 기록: [TICK_MS]마다 시간표의 휴식·점심 시작·끝이 지났으면 버튼을 누른 것처럼 남기고 보낸다([recordPlannedBreaks]).
+ *   점심과 점심 끝 5분에는 규칙 사유 3개를 새로 열지 않는다([inLunchGrace]).
  * - 서버 전송: 바뀐 상태와 근무 단계를 먼저 `outbox`에 저장하고, 전송 스레드가 넣은 순서대로 하나씩 보낸다.
  *   실패하면 간격을 늘려 다시 보낸다. 로그인 세션이 없으면(서버가 refresh 토큰을 거절) 다시 로그인할 때까지 멈춘다.
  * - 하트비트: [HEARTBEAT_MS]마다 보낸다. outbox에 넣지 않는다(마지막 시각만 의미가 있다). 7단계부터 워치 배터리와
@@ -108,6 +111,9 @@ object StatusEngine {
     private var dutySince = 0L
     private var lastHeartbeatAt = 0L
 
+    // 휴식·점심을 마지막으로 자동 기록한 때(부팅 뒤 시간). 바로 뒤의 휴게 버튼을 막는 데 쓴다([StatusRules.breakButton]).
+    private var lastPlannedAt: Long? = null
+
     // 네트워크 복구 알림. 앱 프로세스가 사는 동안 한 번만 등록한다(엔진을 멈춰도 running을 보고 무시한다).
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -119,6 +125,7 @@ object StatusEngine {
         override fun run() {
             // 하나가 실패해도 다음 주기가 예약되도록 먼저 예약한다(WatchService와 같은 이유).
             handler.postDelayed(this, TICK_MS)
+            guarded("planned breaks") { recordDueBreaks() }
             guarded("tick") { evaluateNow() }
             guarded("heartbeat") { heartbeatIfDue() }
             flushOutbox()
@@ -381,6 +388,22 @@ object StatusEngine {
         if (action == WorkAction.START_WORK && !WorkerSession.consentOf(appContext, userId)) {
             return "수집 동의 후 근무를 시작할 수 있습니다"
         }
+        // 시간표의 휴식·점심 중 지났는데 아직 안 남긴 것을 먼저 남긴다. 근무 종료를 먼저 남기면 그 휴게를 잃는다. 실패해도 근무
+        // 버튼은 막지 않는다.
+        guarded("planned breaks") { recordPlannedBreaks(userId, System.currentTimeMillis()) }
+        // 자동 기록과 겹친 휴게 버튼(PR #171 리뷰): 이미 그 단계가 됐으면 성공으로, 바로 뒤에 반대로 눌렀으면 안내만 한다.
+        val sinceAuto = lastPlannedAt?.let { SystemClock.elapsedRealtime() - it }
+        when (StatusRules.breakButton(action, phase, sinceAuto)) {
+            StatusRules.BreakButton.ALREADY -> {
+                VitalsLog.write(appContext, "work $action already recorded by schedule")
+                return null
+            }
+            StatusRules.BreakButton.TOO_SOON -> {
+                VitalsLog.write(appContext, "work $action ignored ${sinceAuto}ms after planned event")
+                return "방금 시간표대로 휴게가 ${if (phase == WorkPhase.BREAK) "시작됐어요" else "끝났어요"}. 1분 뒤에 다시 눌러 주세요"
+            }
+            StatusRules.BreakButton.PROCEED -> Unit
+        }
         val events = StatusRules.eventsFor(phase, action) ?: return "지금은 할 수 없는 동작입니다"
         // 10단계 10-6: 근무 시작 때 고른 구역의 오늘 근무 시간표를 받는다(최대 약 3초, 실패하면 마지막 값·기본값).
         // 근무 시작 시각은 받은 뒤로 잡아 워치 하루 시간표의 기준선이 실제 시작과 맞게 한다.
@@ -441,6 +464,58 @@ object StatusEngine {
         return null
     }
 
+    /** 주기마다 지난 휴식·점심을 자동으로 남긴다. 이 객체의 스레드에서 부른다. */
+    private fun recordDueBreaks() {
+        if (!running) return
+        val userId = currentUserId() ?: return
+        loadPhase(userId)
+        recordPlannedBreaks(userId, System.currentTimeMillis())
+    }
+
+    /**
+     * 시간표의 휴식·점심 시작·끝 중 [now]까지 지났는데 아직 남기지 않은 것을 버튼을 누른 것과 같은 기록·보고로 남긴다(2026-11-13 결정,
+     * 휴게 버튼을 없애려는 것). 시각은 지금이 아니라 시간표의 시각이라, 앱이 죽었다 켜져도 서버 휴게 합계가 맞는다. 기록과 보고를
+     * 하나씩 한 트랜잭션으로 남기므로 도중에 앱이 죽어도 다음 주기에 남은 것부터 잇는다. 근무 단계가 작업 중과 휴게 사이에서만
+     * 바뀌어 워치 일정은 다시 보내지 않는다. [loadPhase]를 부른 뒤 이 객체의 스레드에서 부른다.
+     */
+    private fun recordPlannedBreaks(userId: Long, now: Long) {
+        if (!phase.onDuty) return
+        val since = phaseSince ?: return
+        val shift = ShiftSchedule.active(appContext) ?: return
+        val due = StatusRules.plannedEvents(phase, since, now, DayPlan.breaks(shift.startMs, shift.params))
+        if (due.isEmpty() || !isShiftOf(userId, shift)) return
+        due.forEach { (type, at) ->
+            val body = JSONObject()
+                .put("phase", type.phaseAfter.name)
+                .put("workEvent", type.name)
+                .put("changedAt", iso(at))
+                .put("clientEventId", UUID.randomUUID().toString())
+            StatusStore.addWorkEvents(appContext, userId, listOf(type), at, StatusStore.OutboxItem("PUT", PATH_PHASE, body.toString()))
+            phase = type.phaseAfter
+            phaseSince = at
+            lastPlannedAt = SystemClock.elapsedRealtime()
+            Log.i(TAG, "PLANNED_BREAK type=$type at=$at lateMs=${now - at}")
+            VitalsLog.write(appContext, "work planned $type -> ${type.phaseAfter} lateMs=${now - at}")
+        }
+        flushOutbox()
+    }
+
+    /** 점심이거나 점심 끝 5분 유예 안인지([DayPlan.inLunchGrace]). 근무 밖이거나 시간표가 없으면 거짓이다. */
+    private fun inLunchGrace(now: Long): Boolean {
+        if (!phase.onDuty) return false
+        val shift = ShiftSchedule.active(appContext) ?: return false
+        if (!DayPlan.inLunchGrace(shift.startMs, shift.params, now)) return false
+        val userId = currentUserId() ?: return false
+        return isShiftOf(userId, shift)
+    }
+
+    /**
+     * 시간표 [shift]가 [userId] 계정의 지금 근무 것인지. 시간표는 계정을 가리지 않고 폰에 하나만 있어, 한 폰에서 계정을 바꾸면
+     * 다른 사람 것일 수 있다. 마지막 근무 시작 시각으로 맞춰 본다([AnalysisRunner]와 같은 확인).
+     */
+    private fun isShiftOf(userId: Long, shift: ShiftSchedule.Active): Boolean =
+        StatusStore.lastWorkStartAt(appContext, userId) == shift.startMs
+
     /** 규칙으로 다시 판정하고, 열린 사유가 바뀌었으면 저장하고 보낸다. 이 객체의 스레드에서 부른다. */
     private fun evaluateNow() {
         if (!running) return
@@ -464,6 +539,7 @@ object StatusEngine {
             lastReceivedAt = WatchVitals.lastReceivedAt,
             watchSince = maxOf(startedAt, dutySince),
             now = now,
+            lunchGrace = inLunchGrace(now),
         )
         val ruledOpen = current.filter { it.reason in Reasons.RULED }.map { it.reason }.toSet()
         val ruledNext = StatusRules.evaluate(ruledOpen, inputs)
@@ -1404,6 +1480,7 @@ object StatusEngine {
         phase = StatusRules.phaseOf(last?.first)
         phaseSince = last?.second
         dutySince = if (phase.onDuty) last?.second ?: 0L else 0L
+        lastPlannedAt = null
         loadedUserId = userId
         // 계정이나 앱이 다시 켜져 근무 중 여부가 앞 값과 다르면 워치 일정을 다시 보낸다.
         if (wasCollecting != phase.collecting) WatchVitals.resendSchedule()
