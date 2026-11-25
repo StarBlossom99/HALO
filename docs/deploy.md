@@ -86,7 +86,7 @@ Lightsail·EC2·NCP 중 **Lightsail을 골랐다**(2026-11-25). 월 요금이 �
    ```sql
    SELECT login_id, role FROM users WHERE must_change_password = TRUE;
    ```
-   2026-11-25에는 `worker02`, `manager02`~`manager05` 5개였다.
+   2026-11-25에는 `worker02`, `manager02`~`manager05` 5개였고, 11-26까지 모두 바꿨다.
 2. 팀원 PC의 공용 서버(`bootRunShared`)에 폰 앱으로 그 계정에 로그인하면 첫 로그인 화면에서 새 비밀번호를 정한다(관리자 웹에는 비밀번호 변경 화면이 없다). 쓰는 사람이 없는 계정도 한 사람이 바꾸고 새 비밀번호를 팀 채널에 남긴다.
 3. 1번을 다시 실행해 0행인지 본다.
 

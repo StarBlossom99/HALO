@@ -113,7 +113,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **5단계:** '다른 워치 경고' 시험(워치를 한 대 더 구하면).
 - **15단계** 통합 테스트·평가 지표 측정: 시작 전.
 - **시안 v8과 다른 점**(휴게 버튼 임시 유지, 넓은 화면 폭 제한 없음)과 시안에만 있는 기능은 팀 결정 필요: [산출문서 README](docs/산출문서/README.md) "시안과 다르게 구현하는 점".
-- **공용 서버 클라우드 배포:** 2026-11-25 AWS Lightsail 서울 VM에 배포했다(`https://54-116-227-19.sslip.io`, `prod` 프로필, 공용 DB는 학원 DB 그대로, [docs/deploy.md](docs/deploy.md)). 서버 코드가 바뀌면 배포 담당이 `scripts/deploy-server.sh`로 다시 배포한다(자동 배포는 쓰지 않음, V 파일 적용 시각을 사람이 정함). 남은 것: release APK(11-25 첫 빌드, `c3cdb12`) 실기기 확인 뒤 배포, 처음 비밀번호인 시험 계정이 0개인지 확인(deploy.md "배포 전 시험 계정 비밀번호"), 팀원 PC의 `bootRunShared` 끄기. 최종 시연을 이 서버로 할지는 13단계 무렵 정한다.
+- **공용 서버 클라우드 배포:** 2026-11-25 AWS Lightsail 서울 VM에 배포했다(`https://54-116-227-19.sslip.io`, `prod` 프로필, 공용 DB는 학원 DB 그대로, [docs/deploy.md](docs/deploy.md)). 서버 코드가 바뀌면 배포 담당이 `scripts/deploy-server.sh`로 다시 배포한다(자동 배포는 쓰지 않음, V 파일 적용 시각을 사람이 정함). 처음 비밀번호이던 시험 계정은 모두 바꿨고(11-26), 팀원 PC의 `bootRunShared`는 꺼졌다(11-26). 남은 것: release APK(11-25 첫 빌드, `c3cdb12`) 실기기 확인 뒤 배포. 최종 시연을 이 서버로 할지는 13단계 무렵 정한다.
 - 기획서·발표자료·요구사항 정의서에 고칠 점은 [산출문서 README](docs/산출문서/README.md)에 모아 두었다.
 
 ### 지켜야 할 운영 규칙 (단계 기록에서 나온 것)
