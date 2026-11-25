@@ -13,14 +13,14 @@ import { Login } from './Login';
 import { ManagedZoneDialog } from './ManagedZoneDialog';
 import { Sidebar, type NavItem } from './Sidebar';
 import { AlertsTab } from './tabs/AlertsTab';
-import { DashboardTab } from './tabs/DashboardTab';
+import { DashboardTab, type AlertsPreset } from './tabs/DashboardTab';
 import { RecordsTab } from './tabs/RecordsTab';
 import { ScheduleTab } from './tabs/ScheduleTab';
 import { WorkersTab } from './tabs/WorkersTab';
-import type { Alert, AlertPage, Me, Zone } from './types';
+import type { Alert, AlertPage, Me, Worker, Zone } from './types';
 import { reasonLabel } from './types';
 import { WorkerDetail } from './WorkerDetail';
-import { usePolling } from './util';
+import { formatTime, usePolling } from './util';
 
 /** 메뉴(주소 # 값, 이름, 아이콘). 순서는 HALO 시안과 같다. */
 const TABS = [
@@ -179,6 +179,9 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
   const [openAlertId, setOpenAlertId] = useState<number | null>(null);
   const [openWorkerId, setOpenWorkerId] = useState<number | null>(null);
   const [zoneDialogOpen, setZoneDialogOpen] = useState(false);
+  // 현황에서 위험 알림 탭으로 갈 때 넘길 필터. key를 올려 알림 탭을 그 필터로 새로 연다.
+  const [alertsPreset, setAlertsPreset] = useState<AlertsPreset | null>(null);
+  const [alertsKey, setAlertsKey] = useState(0);
   // 알림을 처리하면 올려서 목록들이 바로 다시 불러오게 한다.
   const [refreshKey, setRefreshKey] = useState(0);
   const bumpRefresh = useCallback(() => setRefreshKey((k) => k + 1), []);
@@ -235,13 +238,23 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
   };
 
   // '확인 필요' 알림 감시. 처음 받은 목록은 이미 있던 것으로 보고, 그 뒤 새 번호만 알린다.
+  // 확인 필요 SOS가 있으면 위쪽 SOS 띠에 구역을 보이려고 작업자 목록도 받는다(SOS 위치는 구역 이름만, 팀 결정 A1).
   const seen = useRef<Set<number> | null>(null);
-  const { data: openAlerts } = usePolling(
-    () => api<AlertPage>('GET', `/api/manager/alerts${query({ status: 'OPEN', size: 50 })}`),
+  const { data: watched } = usePolling(
+    async () => {
+      const page = await api<AlertPage>('GET', `/api/manager/alerts${query({ status: 'OPEN', size: 50 })}`);
+      const zoneOf = new Map<number, string | null>();
+      if (page.items.some((a) => a.urgent)) {
+        const workers = await api<Worker[]>('GET', '/api/manager/workers').catch(() => []);
+        for (const worker of workers) zoneOf.set(worker.userId, worker.zoneName);
+      }
+      return { page, zoneOf };
+    },
     ALERT_WATCH_MS,
     [],
     refreshKey,
   );
+  const openAlerts = watched?.page;
   useEffect(() => {
     if (!openAlerts) return;
     const ids = new Set(openAlerts.items.map((a) => a.alertId));
@@ -268,6 +281,15 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
   const zoneReady = zoneId !== undefined;
   const zoneValue = zoneId ?? null;
   const name = me?.name ?? currentSession()?.name ?? session.name;
+  // 확인 필요 SOS(최신 먼저). 모든 탭 위에 띠로 보인다(HALO 시안).
+  const openSos = (openAlerts?.items ?? []).filter((a) => a.urgent).sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
+
+  /** 위험 알림 탭으로 간다. [preset]이 있으면 그 필터로 새로 연다(현황의 '오늘 대응 완료 보기'). */
+  const goAlerts = (preset?: AlertsPreset) => {
+    setAlertsPreset(preset ?? null);
+    setAlertsKey((k) => k + 1);
+    goTab('alerts');
+  };
 
   return (
     <div className="shell">
@@ -310,6 +332,25 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
         )}
 
         <main className="content">
+          {openSos.length > 0 && (
+            <section className="sos-banner" aria-label="긴급 SOS">
+              <div className="sos-message" role="alert">
+                <Icon name="warning" />
+                <div>
+                  <strong>
+                    SOS 요청 수신{openSos.length > 1 ? ` · ${openSos.length}건 미확인` : ''}
+                  </strong>
+                  <p>
+                    {openSos[0].workerName} · {watched?.zoneOf.get(openSos[0].userId) ?? '구역 없음'} ·{' '}
+                    {formatTime(openSos[0].receivedAt)}
+                  </p>
+                </div>
+              </div>
+              <button className="sos-banner-button" onClick={() => setOpenAlertId(openSos[0].alertId)}>
+                SOS 상세 보기
+              </button>
+            </section>
+          )}
           {!zoneReady ? (
             <p className="muted">불러오는 중…</p>
           ) : tab === 'dashboard' ? (
@@ -317,20 +358,26 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
               zones={zones}
               zoneId={zoneValue}
               onZoneChange={setZoneId}
+              managedZoneId={me?.managedZoneId ?? null}
               onOpenAlert={setOpenAlertId}
               onOpenWorker={setOpenWorkerId}
-              onGoAlerts={() => goTab('alerts')}
+              onGoAlerts={goAlerts}
+              onGoWorkers={() => goTab('workers')}
               refreshKey={refreshKey}
             />
           ) : tab === 'workers' ? (
             <WorkersTab zones={zones} zoneId={zoneValue} onZoneChange={setZoneId} onOpenWorker={setOpenWorkerId} refreshKey={refreshKey} />
           ) : tab === 'alerts' ? (
-            <AlertsTab onOpenAlert={setOpenAlertId} refreshKey={refreshKey} />
+            <AlertsTab key={alertsKey} preset={alertsPreset} onOpenAlert={setOpenAlertId} refreshKey={refreshKey} />
           ) : tab === 'records' ? (
             <RecordsTab zones={zones} refreshKey={refreshKey} />
           ) : (
             <ScheduleTab zones={zones} onZonesChanged={loadZones} />
           )}
+          <footer className="privacy-foot">
+            <Icon name="lock" />
+            생체 수치는 작업자 휴대폰에만 저장됩니다.
+          </footer>
         </main>
       </div>
 

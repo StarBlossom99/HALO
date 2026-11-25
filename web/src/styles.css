@@ -471,8 +471,9 @@ a {
   cursor: pointer;
 }
 
+/* 본문 폭은 HALO 시안과 같다(지도가 넓게 보이도록, 2026-11-25 1200 → 1550px). */
 .content {
-  max-width: 1200px;
+  max-width: 1550px;
   margin: 0 auto;
   padding: 20px 24px 48px;
 }
@@ -500,74 +501,6 @@ a {
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 16px 18px;
-}
-
-/* 현황: 큰 카드 */
-.hero-title {
-  font-size: 18px;
-  font-weight: 700;
-}
-.hero-ok {
-  border-left: 6px solid var(--normal);
-}
-.hero-warning {
-  border-left: 6px solid var(--warning);
-  background: var(--warning-bg);
-}
-.hero-urgent {
-  border-left: 6px solid var(--urgent);
-  background: var(--urgent-bg);
-}
-.hero-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 10px;
-}
-.hero-item {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  border-radius: 10px;
-  padding: 6px 10px;
-  font: inherit;
-  cursor: pointer;
-}
-
-/* 현황: 숫자 칸 */
-.stat-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 12px;
-}
-.stat-value {
-  font-size: 28px;
-  font-weight: 800;
-}
-.stat-label {
-  color: var(--muted);
-}
-.stat-warning .stat-value {
-  color: var(--warning);
-}
-.phase-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
-  margin: 8px 0;
-}
-.phase-cell {
-  text-align: center;
-  padding: 10px;
-  border-radius: 8px;
-  background: var(--hover);
-}
-.phase-value {
-  font-size: 22px;
-  font-weight: 700;
 }
 
 /* 표 */
@@ -724,13 +657,6 @@ a {
 .icon-button:disabled {
   opacity: 0.3;
   cursor: default;
-}
-.link-button {
-  border: 0;
-  background: none;
-  color: var(--primary);
-  font: inherit;
-  cursor: pointer;
 }
 .more-button {
   align-self: center;
@@ -1331,11 +1257,824 @@ a {
   .content {
     padding: 16px 16px 40px;
   }
-  .stat-grid,
-  .phase-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
   .detail-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* SOS 띠(모든 탭 위, HALO 시안). 확인 필요 SOS가 있을 때만 보인다. */
+.sos-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 15px;
+  padding: 11px 14px;
+  border: 2px solid #c3304c;
+  border-radius: 10px;
+  background: #fff1f3;
+  color: #961e37;
+}
+.sos-message {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.sos-message .ico {
+  width: 23px;
+  height: 23px;
+}
+.sos-message strong {
+  font-size: 1rem;
+}
+.sos-message p {
+  margin: 3px 0 0;
+  font-size: 0.82rem;
+  word-break: keep-all;
+}
+.sos-banner-button {
+  flex: none;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid #a42138;
+  border-radius: 8px;
+  background: #a42138;
+  color: #ffffff;
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 750;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.sos-banner-button:hover {
+  background: #82172c;
+}
+@media (prefers-color-scheme: dark) {
+  .sos-banner {
+    border-color: #e0566f;
+    background: #3a1219;
+    color: #ffc2cc;
+  }
+}
+
+/* 모든 탭 아래 '생체 수치는 작업자 휴대폰에만' 문구(HALO 시안) */
+.privacy-foot {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 14px;
+  font-size: 0.79rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.privacy-foot .ico {
+  width: 16px;
+  height: 16px;
+}
+
+/* 현장 현황(HALO 시안 `HALO-map-animated-zoom (1).html`, 2026-11-25). 시안의 초록 계열을 따르고 다크 모드 색을 더했다.
+   지도 칸은 두 모드 모두 어두운 초록이다. */
+.ov {
+  --ov-green: #14624e;
+  --ov-line: #e0e8e4;
+  --ov-card: #fbfdfc;
+  --ov-th: #f3f7f5;
+  --ov-row-hover: #f6faf8;
+  --ov-btn-border: #ccdcd4;
+  --ov-btn-hover: #eff7f2;
+  --ov-pill-bg: #eaf3ee;
+  --ov-pill-ink: #1e6249;
+  --ov-red-bg: #f9e3e7;
+  --ov-red-ink: #a02138;
+  --ov-amber-bg: #fff0d6;
+  --ov-amber-ink: #784a0d;
+  --ov-gray-bg: #edf1ef;
+  --ov-gray-ink: #4c6259;
+  --ov-sos-card: #fff3f4;
+  --ov-sos-border: #f1d4d9;
+  --ov-icon-bg: #e5f1eb;
+  --ov-icon-ink: #265e4b;
+  --ov-sos-icon-bg: #f8dce1;
+  --ov-warn-icon-bg: #fff1d7;
+  --ov-warn-icon-ink: #80500e;
+}
+@media (prefers-color-scheme: dark) {
+  .ov {
+    --ov-green: #6fd3a8;
+    --ov-line: var(--border);
+    --ov-card: #1f2630;
+    --ov-th: #222a35;
+    --ov-row-hover: #222a35;
+    --ov-btn-border: var(--border);
+    --ov-btn-hover: var(--hover);
+    --ov-pill-bg: #133222;
+    --ov-pill-ink: #6fd3a8;
+    --ov-red-bg: #3f1616;
+    --ov-red-ink: #fca5a5;
+    --ov-amber-bg: #3a2a0c;
+    --ov-amber-ink: #fbbf24;
+    --ov-gray-bg: #2a313b;
+    --ov-gray-ink: #aab4c5;
+    --ov-sos-card: #2e1a1d;
+    --ov-sos-border: #5a2a33;
+    --ov-icon-bg: #173328;
+    --ov-icon-ink: #6fd3a8;
+    --ov-sos-icon-bg: #4a1d25;
+    --ov-warn-icon-bg: #3a2a0c;
+    --ov-warn-icon-ink: #fbbf24;
+  }
+}
+.ov button {
+  font: inherit;
+  cursor: pointer;
+}
+.ov-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+  margin-bottom: 19px;
+}
+.ov-overline {
+  margin-bottom: 6px;
+  font-size: 0.81rem;
+  font-weight: 800;
+  color: var(--ov-green);
+}
+.ov-heading h1 {
+  font-size: clamp(1.65rem, 3vw, 2.2rem);
+  line-height: 1.15;
+  letter-spacing: -0.065em;
+}
+.ov-heading p {
+  margin: 7px 0 0;
+  font-size: 0.88rem;
+  color: var(--muted);
+  word-break: keep-all;
+}
+.ov-btn {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid var(--ov-btn-border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.88rem;
+  font-weight: 750;
+  white-space: nowrap;
+}
+.ov-btn:hover {
+  background: var(--ov-btn-hover);
+}
+.ov-textbtn {
+  padding: 7px 0;
+  border: 0;
+  background: none;
+  color: var(--ov-green);
+  font-size: 0.83rem;
+  font-weight: 750;
+  white-space: nowrap;
+}
+.ov-textbtn:hover {
+  text-decoration: underline;
+}
+.ov-main-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(300px, 1fr);
+  gap: 14px;
+  align-items: stretch;
+  margin-bottom: 14px;
+}
+.ov-panel {
+  min-width: 0;
+  padding: 16px 17px;
+  border: 1px solid var(--ov-line);
+  border-radius: 13px;
+  background: var(--surface);
+}
+.ov-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 13px;
+}
+.ov-panel h2 {
+  margin: 0;
+  font-size: 1.08rem;
+  letter-spacing: -0.035em;
+}
+.ov-panel-head p {
+  margin: 4px 0 0;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--muted);
+  word-break: keep-all;
+}
+.ov-empty {
+  padding: 23px 10px;
+  text-align: center;
+  color: var(--muted);
+}
+
+/* 지도 칸 */
+.ov-map-panel {
+  position: relative;
+  overflow: hidden;
+  background: #102e26;
+  border-color: #203c34;
+  color: #effbf6;
+}
+.ov-map-panel .ov-panel-head p {
+  color: #b7d2c5;
+}
+.ov-map-panel :focus-visible {
+  outline: 3px solid #9cf0c8;
+  outline-offset: 2px;
+}
+.ov-building-tabs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.ov-building-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-height: 44px;
+  padding: 7px 4px;
+  border: 1px solid #50786a;
+  border-radius: 7px;
+  background: none;
+  color: #d5e8df;
+  font-size: 0.78rem;
+}
+.ov-building-tab:hover {
+  background: #244c3e;
+}
+.ov-building-tab[aria-pressed='true'] {
+  border-color: #a9edcb;
+  background: #a9edcb;
+  color: #143c2f;
+}
+.ov-badge {
+  padding: 2px 4px;
+  border-radius: 3px;
+  font-size: 0.68rem;
+  font-weight: 800;
+}
+.ov-badge.assigned {
+  background: #dff7eb;
+  color: #205543;
+}
+.ov-badge.sos {
+  background: #fbc1cc;
+  color: #811831;
+}
+.ov-badge.caution {
+  background: #fce1a4;
+  color: #6b4309;
+}
+.ov-plan {
+  min-width: 0;
+  padding: 11px;
+  border-radius: 9px;
+  background-color: #eaf1ed;
+  background-image: linear-gradient(#b8cfc43d 1px, transparent 1px), linear-gradient(90deg, #b8cfc43d 1px, transparent 1px);
+  background-size: 16px 16px;
+  color: #163d31;
+}
+.ov-plan :focus-visible {
+  outline-color: #173b31;
+}
+.ov-plan-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+.ov-plan-title h3 {
+  margin: 0;
+  font-size: 0.96rem;
+}
+.ov-plan-title span {
+  font-size: 0.78rem;
+  font-weight: 750;
+  color: #345d4f;
+  white-space: nowrap;
+}
+.ov-plan-note {
+  margin: 8px 0 0;
+  font-size: 0.78rem;
+  color: #4d685e;
+}
+.ov-image-map {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  width: 100%;
+  border: 1px solid #8faea1;
+  border-radius: 8px;
+  background: #f0f1ee;
+}
+.ov-image-map img {
+  position: absolute;
+  max-width: none;
+  height: auto;
+  pointer-events: none;
+}
+.ov-factory-overview {
+  aspect-ratio: 1376 / 768;
+}
+.ov-factory-overview img {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.ov-factory-block {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  min-height: 44px;
+  padding: 4px 8px;
+  border: 2px solid #ffffff;
+  border-radius: 8px;
+  background: #245677;
+  color: #ffffff;
+  line-height: 1.1;
+  box-shadow: 0 2px 8px #19382e65;
+}
+.ov-factory-block strong {
+  font-size: 0.82rem;
+}
+.ov-factory-block small {
+  margin-top: 3px;
+  font-size: 0.72rem;
+}
+.ov-factory-block.block-B {
+  background: #27624d;
+}
+.ov-factory-block.block-C {
+  background: #775310;
+}
+.ov-factory-block.block-D {
+  background: #794355;
+}
+.ov-factory-block.caution {
+  background: #8b550f;
+  outline: 2px solid #e0a030;
+  outline-offset: 1px;
+}
+.ov-factory-block.critical {
+  background: #ad2342;
+  outline: 2px solid #ad2342;
+  outline-offset: 1px;
+}
+.ov-factory-block:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.ov-factory-block:hover:not(:disabled),
+.ov-factory-block:focus-visible {
+  z-index: 1;
+  outline: 2px solid #173b31;
+  outline-offset: 2px;
+}
+/* 배치도에 없는 구역·구역 없이 근무 중인 사람 */
+.ov-zone-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+.ov-zone-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 48px;
+  padding: 7px 9px;
+  border: 1px solid #9fb9ac;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #163d31;
+  text-align: left;
+}
+.ov-zone-card small {
+  font-size: 0.74rem;
+  color: #4d685e;
+}
+.ov-zone-card.caution {
+  border-color: #cd9d54;
+  background: #fff1d8;
+}
+.ov-zone-card.critical {
+  border-color: #bd3652;
+  background: #fde2e8;
+}
+.ov-no-zone-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ov-no-zone-list button {
+  min-height: 30px;
+  padding: 3px 7px;
+  border: 1px solid #adbfb5;
+  border-radius: 5px;
+  background: #ffffff;
+  color: #344f45;
+  font-size: 0.75rem;
+}
+/* 고른 동: 전체 배치도 위로 떠오른다 */
+.ov-lift-stage {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  width: min(100%, 100dvh);
+  margin-inline: auto;
+  aspect-ratio: 1376 / 768;
+  border: 1px solid #8faea1;
+  border-radius: 8px;
+  background: #d6e4dd;
+}
+.ov-lift-stage::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: #113b2b36;
+  pointer-events: none;
+}
+.ov-lift-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+.ov-lifted-map {
+  width: min(76%, calc(50dvh * var(--map-ratio)));
+  border: 2px solid #e9fff2;
+  box-shadow: 0 10px 26px #0e322d72;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ov-lifted-map {
+    animation: ov-lift 0.34s cubic-bezier(0.22, 0.8, 0.28, 1) both;
+  }
+  @keyframes ov-lift {
+    from {
+      transform: translate(var(--lift-x), var(--lift-y)) scale(0.55);
+      opacity: 0.45;
+    }
+    to {
+      transform: translate(0, 0) scale(1);
+      opacity: 1;
+    }
+  }
+}
+.ov-image-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: clamp(23px, 3vw, 33px);
+  aspect-ratio: 1;
+  padding: 0;
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  background: #176751;
+  color: #ffffff;
+  font-size: 0.76rem;
+  font-weight: 850;
+  box-shadow: 0 2px 6px #082e27a8;
+}
+.ov-image-pin:hover,
+.ov-image-pin:focus-visible {
+  z-index: 2;
+  outline: 2px solid #173b31;
+  outline-offset: 2px;
+}
+.ov-image-pin.caution {
+  background: #87520d;
+}
+.ov-image-pin.critical {
+  z-index: 1;
+  background: #ad2342;
+  outline: 2px solid #ae2342;
+  outline-offset: 2px;
+}
+.ov-overflow {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: #143c2fdd;
+  color: #ffffff;
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+.ov-roster {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 5px;
+  margin-top: 8px;
+}
+.ov-roster-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ov-roster-item > span {
+  min-width: 15px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #365e51;
+  text-align: center;
+}
+.ov-map-worker {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  min-width: 0;
+  min-height: 38px;
+  padding: 4px 6px;
+  border: 1px solid #9ac6af;
+  border-radius: 6px;
+  background: #e6f4eb;
+  color: #1b4938;
+  line-height: 1.14;
+  text-align: left;
+}
+.ov-map-worker:hover {
+  border-color: #276650;
+}
+.ov-map-worker strong {
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+.ov-map-worker small {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 0.69rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ov-map-worker.caution {
+  border-color: #cd9d54;
+  background: #fff1d8;
+  color: #73470d;
+}
+.ov-map-worker.critical {
+  border-color: #bd3652;
+  background: #fde2e8;
+  color: #90213b;
+}
+.ov-map-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px 10px;
+  margin-top: 10px;
+  font-size: 0.76rem;
+  color: #c6ded3;
+}
+.ov-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.ov-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.ov-legend .sos {
+  color: #ffbac5;
+}
+.ov-legend .caution {
+  color: #fce1a4;
+}
+.ov-legend .ok {
+  color: #a9eccb;
+}
+.ov-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* 우선 확인할 알림 */
+.ov-queue-panel {
+  display: flex;
+  flex-direction: column;
+}
+.ov-queue {
+  display: grid;
+  gap: 7px;
+}
+.ov-alert-card {
+  display: grid;
+  grid-template-columns: 29px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  min-height: 55px;
+  padding: 8px;
+  border: 1px solid var(--ov-line);
+  border-radius: 8px;
+  background: var(--ov-card);
+  color: var(--text);
+  text-align: left;
+}
+.ov-alert-card:hover {
+  border-color: #80ab98;
+}
+.ov-alert-card.sos {
+  border-color: var(--ov-sos-border);
+  background: var(--ov-sos-card);
+}
+.ov-alert-card .ico {
+  width: 29px;
+  height: 29px;
+  padding: 5px;
+  border-radius: 7px;
+  background: var(--ov-icon-bg);
+  color: var(--ov-icon-ink);
+}
+.ov-alert-card.sos .ico {
+  background: var(--ov-sos-icon-bg);
+  color: var(--ov-red-ink);
+}
+.ov-alert-card.health .ico,
+.ov-alert-card.device .ico {
+  background: var(--ov-warn-icon-bg);
+  color: var(--ov-warn-icon-ink);
+}
+.ov-alert-card strong {
+  display: block;
+  font-size: 0.89rem;
+  line-height: 1.2;
+}
+.ov-alert-card small {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.ov-queue-foot {
+  margin-top: auto;
+  padding-top: 13px;
+}
+.ov-queue-foot .ov-btn {
+  width: 100%;
+}
+.ov-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border-radius: 999px;
+  background: var(--ov-pill-bg);
+  color: var(--ov-pill-ink);
+  font-size: 0.75rem;
+  font-weight: 750;
+  white-space: nowrap;
+}
+.ov-pill.red {
+  background: var(--ov-red-bg);
+  color: var(--ov-red-ink);
+}
+.ov-pill.amber {
+  background: var(--ov-amber-bg);
+  color: var(--ov-amber-ink);
+}
+.ov-pill.gray {
+  background: var(--ov-gray-bg);
+  color: var(--ov-gray-ink);
+}
+
+/* 작업자 표 */
+.ov-table-wrap {
+  overflow: auto;
+}
+.ov-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  white-space: nowrap;
+}
+.ov-table th,
+.ov-table td {
+  padding: 10px 9px;
+  border-bottom: 1px solid var(--ov-line);
+  font-size: 0.85rem;
+}
+.ov-table th {
+  background: var(--ov-th);
+  color: var(--muted);
+  font-weight: 750;
+}
+.ov-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.ov-table tbody tr:hover {
+  background: var(--ov-row-hover);
+}
+.ov-table small {
+  color: var(--muted);
+}
+.ov-namebtn {
+  padding: 5px 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-weight: 800;
+  text-align: left;
+}
+.ov-namebtn:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 740px) {
+  .ov-building-tabs {
+    grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+    gap: 4px;
+  }
+  .ov-building-tab {
+    gap: 3px;
+    font-size: 0.73rem;
+  }
+  .ov-tab-rest {
+    display: none;
+  }
+  .ov-plan {
+    padding: 7px;
+  }
+  .ov-factory-block {
+    min-width: 36px;
+    min-height: 36px;
+    padding: 3px 5px;
+  }
+  .ov-factory-block strong {
+    font-size: 0.73rem;
+  }
+  .ov-factory-block small {
+    font-size: 0.66rem;
+  }
+  .ov-image-pin {
+    width: 23px;
+    font-size: 0.66rem;
+  }
+  .ov-roster {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .sos-banner {
+    padding: 9px;
+  }
+}
+@media (max-width: 710px) {
+  .ov-main-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* 좁은 화면에서는 알림을 지도보다 먼저 보인다(시안과 같음). */
+  .ov-main-grid .ov-queue-panel {
+    order: -1;
+  }
+  .ov-heading {
+    align-items: flex-start;
+  }
+  .ov-panel {
+    padding: 12px;
+  }
+  .ov-lift-stage {
+    aspect-ratio: 1.5;
+  }
+  .ov-lifted-map {
+    width: min(86%, calc(50dvh * var(--map-ratio)));
   }
 }
