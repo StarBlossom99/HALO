@@ -130,6 +130,14 @@ object WatchVitals {
     // 워치별로 아직 보내지 않은 ACK 청크 번호.
     private val pendingAcks = mutableMapOf<String, MutableList<Long>>()
 
+    // 디버그 빌드 ACK 시각 기록(14단계 DB 옮기기 시험): 워치별로 아직 보내지 않은 ACK 청크들의 가장 이른·늦은 도착
+    // 시각(elapsedRealtime ms). 도착은 수신 스레드가 아니라 메시지를 받은 순간이라, watch-vitals 스레드가
+    // 막혀 있던 시간이 대기 시간에 들어간다. 출시 빌드에서는 비어 있다.
+    private val pendingAckArrivals = mutableMapOf<String, LongArray>()
+    private val ackTiming by lazy {
+        (appContext.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    }
+
     // 근무 종료 뒤 구간([DutyWindows]) 캐시. 청크마다 DB를 읽지 않으려고 [DUTY_CACHE_MS] 동안 쓴다. 근무 시작·종료 직후
     // 몇 초 늦게 반영돼도 DutyWindows.CLOCK_SLACK_MS(1분) 여유 안이라 결과가 같다.
     private var dutyWindows: List<DutyWindows.Window> = emptyList()
@@ -272,6 +280,7 @@ object WatchVitals {
 
     /** 워치 메시지를 전용 스레드로 넘긴다. 잘못된 메시지 하나가 앱을 멈추면 안 되므로 버린다. */
     fun onMessage(path: String, nodeId: String, data: ByteArray) {
+        val arrivedAt = android.os.SystemClock.elapsedRealtime()
         worker.post {
             // 동의하지 않았거나 등록되지 않은 워치면 저장도 ACK도 하지 않는다. 워치가 보관했다가 다시 보낸다.
             if (!WorkerSession.accepts(appContext, nodeId)) {
@@ -282,7 +291,7 @@ object WatchVitals {
             try {
                 if (nodeId != knownNodeId) rememberWatch(nodeId)
                 val json = String(data, Charsets.UTF_8)
-                if (path == PATH_CHUNK) onChunk(json, nodeId) else dispatch(path, json)
+                if (path == PATH_CHUNK) onChunk(json, nodeId, arrivedAt) else dispatch(path, json)
                 schedulePublish()
                 // 착용·배터리가 바뀌었거나 끊겼던 연결이 돌아왔을 수 있으므로 상태 엔진이 바로 다시 판정하게 한다.
                 StatusEngine.poke()
@@ -329,7 +338,7 @@ object WatchVitals {
      * 않아 워치가 다시 보내게 한다. 내용이 잘못된 청크는 값 없이 번호만 남기고 ACK한다. 안 그러면 워치가
      * 영원히 다시 보낸다.
      */
-    private fun onChunk(json: String, nodeId: String) {
+    private fun onChunk(json: String, nodeId: String, arrivedAt: Long) {
         val chunk = JSONObject(json)
         val id = chunk.getLong("id")
         val key = chunk.getString("e") + ":" + id
@@ -343,6 +352,11 @@ object WatchVitals {
             return
         }
         pendingAcks.getOrPut(nodeId) { mutableListOf() } += id
+        if (ackTiming) {
+            val span = pendingAckArrivals.getOrPut(nodeId) { longArrayOf(arrivedAt, arrivedAt) }
+            span[0] = minOf(span[0], arrivedAt)
+            span[1] = maxOf(span[1], arrivedAt)
+        }
         worker.removeCallbacks(flushAcks)
         worker.postDelayed(flushAcks, ACK_DELAY_MS)
     }
@@ -351,10 +365,21 @@ object WatchVitals {
     private fun sendAcks() {
         val acks = pendingAcks.toMap()
         pendingAcks.clear()
+        val arrivals = pendingAckArrivals.toMap()
+        pendingAckArrivals.clear()
         acks.forEach { (nodeId, ids) ->
-            Wearable.getMessageClient(appContext)
+            val sentAt = android.os.SystemClock.elapsedRealtime()
+            val task = Wearable.getMessageClient(appContext)
                 .sendMessage(nodeId, PATH_ACK, JSONArray(ids).toString().toByteArray())
                 .addOnFailureListener { e -> Log.w(TAG, "ack send failed", e) }
+            val span = arrivals[nodeId] ?: return@forEach
+            // 도착 → ACK 보냄 대기(가장 이른 청크 기준이 최대 대기)와, 보냄 → 전송 완료(Data Layer)를 나눠 적는다.
+            // 옮기기 시간은 logcat `PhoneDb ... encrypted in N ms` 줄과 시각으로 맞춘다.
+            val line = "ACK_TIMING node=$nodeId n=${ids.size} ids=${ids.min()}..${ids.max()} " +
+                "maxWaitMs=${sentAt - span[0]} minWaitMs=${sentAt - span[1]} wall=${System.currentTimeMillis()}"
+            task.addOnCompleteListener { t ->
+                Log.i(TAG, "$line sendMs=${android.os.SystemClock.elapsedRealtime() - sentAt} ok=${t.isSuccessful}")
+            }
         }
     }
 
