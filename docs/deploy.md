@@ -39,14 +39,34 @@ VM은 서울 리전의 AWS Lightsail·EC2, NCP 서버 중 하나를 쓴다. 요�
 
 ## 1. 코드 준비 (끝남)
 
-`prod` 프로필(`server/src/main/resources/application-prod.properties`)로 켠다. 클라우드 VM에서 jar로만 켜고, 팀원 PC의 `bootRun`에 `prod`를 넘기면 거부한다.
+`prod` 프로필(`server/src/main/resources/application-prod.properties`)로 켠다. 클라우드 VM에서 systemd로만 켜고(아래 `safeshift.service`), 팀원 PC의 `bootRun`에 `prod`를 넘기면 거부한다.
 
-- **환경 변수만 읽는다.** `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `JWT_SECRET`에 기본값이 없어 하나라도 빠지면 시작을 멈춘다. `local` 프로필(개발용 키, 공개됨)은 켜지 않는다.
-- **`SharedDbGuard` 예외:** `prod` 프로필이면 공용 DB에 붙어도 된다. `prod`를 `local`이나 `shared`와 함께 켜면 주소와 상관없이 시작을 멈춘다(`local`의 개발용 JWT 키가 섞이지 않게). `-Dsafeshift.shared-db-approved=true`로 우회하지 않는다. 최신 `main` 검사를 건너뛰는 표시라 뜻이 맞지 않는다.
+- **환경 변수만 읽는다.** `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `JWT_SECRET`에 기본값이 없어 하나라도 빠지면 시작을 멈춘다. `local` 프로필(개발용 키, 공개됨)은 켜지 않는다. 기본 설정은 작업 폴더의 `.env`도 읽으므로, `prod`는 작업 폴더에 `.env`가 있으면 시작을 멈춘다(빠진 값이 그 파일로 조용히 채워지지 않게, PR #169 리뷰). systemd의 작업 폴더는 `/`다.
+- **`SharedDbGuard`의 `prod` 조건:** 아래가 모두 맞을 때만 공용 DB에 붙는다.
+  - systemd 실행 명령에만 있는 시스템 속성 `-Dsafeshift.cloud-vm=true`가 있다. 팀원 PC에서 IDE나 `java -jar`로 `prod`를 켜 최신 `main` 검사 없이 공용 DB에 붙지 못하게 한다(PR #169 리뷰). 이 속성을 팀원 PC에서 쓰지 않는다.
+  - `local`·`shared`와 함께 켜지 않았다(`local`의 개발용 JWT 키가 섞이지 않게).
+  - 작업 폴더에 `.env`가 없다.
+  - 최종 DB 접속 주소의 `sslMode`가 `REQUIRED`·`VERIFY_CA`·`VERIFY_IDENTITY` 중 하나다. `SPRING_DATASOURCE_URL` 환경 변수가 주소를 덮어써 TLS 강제가 빠지는 것을 막는다.
+  - `-Dsafeshift.shared-db-approved=true`로 우회하지 않는다. 최신 `main` 검사를 건너뛰는 표시라 뜻이 맞지 않는다.
 - **시험 계정을 그대로 쓴다**(2026-11-25 팀 결정). `prod`도 `spring.flyway.locations`에 `db/seed-local`을 넣어, 공용 DB에 이미 적용된 시드(`R__local_seed`)를 Flyway가 검증하고 시드 파일이 바뀌면 다시 실행한다(`bootRunShared`와 같음). 시드 파일 첫 줄 주석의 "운영 DB에는 들어가지 않는다"는 이 결정 전 문구다. 주석만 고쳐도 모든 DB에서 시드가 다시 실행되므로 다음에 시드를 고칠 때 함께 고친다.
 - **DB 연결은 TLS를 강제한다**(`sslMode=REQUIRED`). 학원 DB가 TLS를 지원하지 않게 바뀌면 시작을 멈춘다.
 - Caddy 뒤에서 돌므로 `server.forward-headers-strategy=framework`를 둔다.
-- 로컬 확인(2026-11-25): 로컬 MySQL에 `local`로 켜 V12와 시드를 넣은 뒤, `prod`로 다시 켜자 Flyway 검증 15개 통과, `/api/health` 200, 접속 주소에 `sslMode=REQUIRED`. `prod,local`은 시작을 멈췄고, `prod`로 원격 주소를 주면 guard를 지나 DB 연결 단계까지 갔다.
+- 로컬 확인(2026-11-25): 로컬 MySQL에 `local`로 켜 V12와 시드를 넣은 뒤, `prod`로 다시 켜자 Flyway 검증 15개 통과, `/api/health` 200, 접속 주소에 `sslMode=REQUIRED`. 시스템 속성이 없을 때, `prod,local`, `.env`가 있는 폴더, `SPRING_DATASOURCE_URL`로 `sslMode`를 뺐을 때는 시작을 멈췄고, `prod`로 원격 주소를 주면 guard를 지나 DB 연결 단계까지 갔다.
+
+## 배포 전 시험 계정 비밀번호
+
+시험 계정 10개는 처음 비밀번호가 모두 같고, 그 비밀번호는 팀 채널에 있다. **서버는 비밀번호 변경을 강제하지 않는다.** `must_change_password`는 `/api/me`로 폰 앱에 알려 줄 뿐이라, 처음 비밀번호 그대로인 계정도 모든 API를 쓸 수 있다. 서버가 인터넷에 열리면 이 비밀번호를 아는 사람은 누구나 관리자로 로그인해 작업자 현황·위치·SOS를 보고 알림을 처리할 수 있으므로, **배포 전에 처음 비밀번호인 계정을 모두 바꾼다**(PR #169 리뷰).
+
+1. 공용 DB에서 아직 바꾸지 않은 계정을 본다(조회만 함).
+   ```sql
+   SELECT login_id, role FROM users WHERE must_change_password = TRUE;
+   ```
+   2026-11-25에는 `worker02`, `manager02`~`manager05` 5개였다.
+2. 팀원 PC의 공용 서버(`bootRunShared`)에 폰 앱으로 그 계정에 로그인하면 첫 로그인 화면에서 새 비밀번호를 정한다(관리자 웹에는 비밀번호 변경 화면이 없다). 쓰는 사람이 없는 계정도 한 사람이 바꾸고 새 비밀번호를 팀 채널에 남긴다.
+3. 1번을 다시 실행해 0행인지 본다.
+
+이 확인은 시드가 다시 실행돼도 바뀌지 않는다(시드는 이미 있는 계정의 비밀번호를 덮어쓰지 않음). 새 시험 계정을 시드에 더하면 다시 확인한다.
+
 
 ## 2. VM 준비 (처음 한 번)
 
@@ -121,7 +141,7 @@ Wants=network-online.target
 [Service]
 User=safeshift
 EnvironmentFile=/etc/safeshift/env
-ExecStart=/usr/bin/java -Xmx768m -Duser.timezone=Asia/Seoul -jar /opt/safeshift/server.jar
+ExecStart=/usr/bin/java -Xmx768m -Duser.timezone=Asia/Seoul -Dsafeshift.cloud-vm=true -jar /opt/safeshift/server.jar
 Restart=always
 RestartSec=5
 
@@ -129,7 +149,7 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-`-Xmx`는 VM 메모리에 맞춘다(2GB VM 기준 768m~1g). DB 시각은 시간대 설정과 상관없이 UTC로 저장된다([guide.md](guide.md) "DB 시각은 UTC다").
+`-Xmx`는 VM 메모리에 맞춘다(2GB VM 기준 768m~1g). `-Dsafeshift.cloud-vm=true`가 없으면 `prod`가 시작을 멈춘다([1. 코드 준비](#1-코드-준비-끝남)). `WorkingDirectory`는 두지 않는다(기본값 `/`, `.env`가 없는 폴더). DB 시각은 시간대 설정과 상관없이 UTC로 저장된다([guide.md](guide.md) "DB 시각은 UTC다").
 
 `/etc/caddy/Caddyfile`:
 
@@ -194,6 +214,7 @@ flutter build apk --debug --dart-define=API_BASE_URL=https://<도메인>
 
 ## 남은 한계
 
+- **시험 계정이 인터넷에 열린다.** 팀 결정으로 시연에도 시험 계정을 쓴다. 처음 비밀번호는 [배포 전](#배포-전-시험-계정-비밀번호)에 모두 바꾸지만, 로그인 시도 횟수 제한은 없다. 바꾼 비밀번호는 짐작하기 어려운 값으로 한다.
 - **DB 인증서를 검사하지 않는다.** 학원 DB 인증서는 MySQL이 자동으로 만든 자체 서명(`MySQL_Server_8.0.26_Auto_Generated_Server_Certificate`, 2033년까지)이라, 검사하려면 학원 DB 서버의 CA 파일(`ca.pem`)을 받아야 한다. 지금은 암호화만 하므로 지나가는 통신을 엿보는 것은 막지만, VM과 학원 DB 사이 경로에서 DB인 척하는 공격(중간자)은 막지 못한다. CA 파일을 받으면 `sslMode=VERIFY_CA`와 `trustCertificateKeyStoreUrl`로 바꾼다.
 
 ## 팀이 정할 것

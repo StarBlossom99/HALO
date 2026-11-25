@@ -53,8 +53,8 @@ FIREBASE_CREDENTIALS=../../safe_shift_secret/safe-shift-78307-firebase-adminsdk-
   - 커밋하지 않은 변경과 git에 추가하지 않은 새 파일이 없다(예: 커밋 전 `V3__test.sql`).
   - `server/src` 안에 `.gitignore`에 걸린 파일이 없다.
   - `server/.env.shared`가 있고, 그 안에 `JWT_SECRET`(32바이트 이상, 개발용 키가 아닌 값)이 있다.
-- **`bootRun` 거부:** `bootRun`에 `--args`나 `SPRING_PROFILES_ACTIVE`로 `shared` 프로필을 넘기면 거부한다.
-- **서버 쪽 검사:** 서버는 시작할 때 최종 DB 주소를 확인해, `localhost`가 아닌 주소는 `bootRunShared`로 켰을 때만 붙는다(`SharedDbGuard`). 환경 변수(`DB_HOST`, `SPRING_DATASOURCE_URL`)나 IDE에서 `ServerApplication`을 바로 실행해 공용 DB 주소가 들어가도 시작을 멈춘다. 예외로 클라우드 VM의 `prod` 프로필은 공용 DB에 붙을 수 있고, `prod`를 `local`·`shared`와 함께 켜면 멈춘다([docs/deploy.md](../docs/deploy.md) "1. 코드 준비"). `bootRun`에 `prod`를 넘겨도 거부한다.
+- **`bootRun` 거부:** `bootRun`에 `--args`(`--spring.profiles.active`·`include`)나 `SPRING_PROFILES_ACTIVE`·`INCLUDE`로 `shared`나 `prod` 프로필을 넘기면 거부한다. 쉼표로 나눈 프로필 이름 전체로 비교한다(`production_copy` 같은 값에는 걸리지 않음).
+- **서버 쪽 검사:** 서버는 시작할 때 최종 DB 주소를 확인해, `localhost`가 아닌 주소는 `bootRunShared`로 켰을 때만 붙는다(`SharedDbGuard`). 환경 변수(`DB_HOST`, `SPRING_DATASOURCE_URL`)나 IDE에서 `ServerApplication`을 바로 실행해 공용 DB 주소가 들어가도 시작을 멈춘다. 예외로 클라우드 VM의 `prod` 프로필은 공용 DB에 붙을 수 있다. 단 systemd가 넘기는 `-Dsafeshift.cloud-vm=true`가 있어야 하고, `local`·`shared`와 함께 켜거나 작업 폴더에 `.env`가 있거나 DB 주소에 TLS 강제(`sslMode=REQUIRED` 이상)가 없으면 멈춘다([docs/deploy.md](../docs/deploy.md) "1. 코드 준비"). `bootRun`에 `prod`를 넘겨도 거부한다.
 
 **공용 DB 규칙**
 
