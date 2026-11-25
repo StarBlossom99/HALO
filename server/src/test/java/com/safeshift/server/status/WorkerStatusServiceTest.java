@@ -18,8 +18,10 @@ import com.safeshift.server.user.Role;
 import com.safeshift.server.user.User;
 import com.safeshift.server.zone.ZoneRepository;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -533,7 +535,7 @@ class WorkerStatusServiceTest {
     // ---- 14단계 폰 끊김(PHONE_OFFLINE): 근무 중 하트비트 3분 없음 → 서버가 열고, 하트비트가 오면 닫는다 ----
 
     /** 작업자를 근무 중으로 두고 마지막 하트비트를 [ago] 전으로 둔다. */
-    private void onDutyWithHeartbeat(java.time.Duration ago) {
+    private void onDutyWithHeartbeat(Duration ago) {
         row.applyPhase(WorkPhase.WORKING, T1, id(90));
         row.heartbeat(NOW.minus(ago), true);
     }
@@ -545,7 +547,7 @@ class WorkerStatusServiceTest {
             ReflectionTestUtils.setField(a, "id", 60L);
             return a;
         });
-        onDutyWithHeartbeat(java.time.Duration.ofMinutes(3).plusSeconds(1));
+        onDutyWithHeartbeat(Duration.ofMinutes(3).plusSeconds(1));
 
         assertThat(service.markPhoneOffline(7L)).isEqualTo(60L);
         assertThat(row.openReasons()).containsExactly(ReasonCode.PHONE_OFFLINE);
@@ -559,14 +561,14 @@ class WorkerStatusServiceTest {
     @Test
     void phoneOfflineSkipsRecentAncientOrOffDuty() {
         // 3분이 안 됨.
-        onDutyWithHeartbeat(java.time.Duration.ofMinutes(2));
+        onDutyWithHeartbeat(Duration.ofMinutes(2));
         assertThat(service.markPhoneOffline(7L)).isNull();
         // 12시간 넘게 없음: 근무 종료를 잊은 행으로 보고 알리지 않는다.
-        row.heartbeat(NOW.minus(java.time.Duration.ofHours(13)), true);
+        row.heartbeat(NOW.minus(Duration.ofHours(13)), true);
         assertThat(service.markPhoneOffline(7L)).isNull();
         // 근무 밖.
         row.applyPhase(WorkPhase.OFF_WORK, T2, id(91));
-        row.heartbeat(NOW.minus(java.time.Duration.ofMinutes(10)), true);
+        row.heartbeat(NOW.minus(Duration.ofMinutes(10)), true);
         assertThat(service.markPhoneOffline(7L)).isNull();
         assertThat(row.openReasons()).isEmpty();
         verify(alerts, never()).save(any(Alert.class));
@@ -576,7 +578,7 @@ class WorkerStatusServiceTest {
     void heartbeatClosesPhoneOfflineAndKeepsPhoneReasons() {
         given(alerts.save(any(Alert.class))).willAnswer(call -> call.getArgument(0));
         service.reportStatus(7L, Status.WARNING, List.of("OFF_WRIST"), T1, id(1));
-        onDutyWithHeartbeat(java.time.Duration.ofMinutes(4));
+        onDutyWithHeartbeat(Duration.ofMinutes(4));
         service.markPhoneOffline(7L);
         assertThat(row.openReasons()).containsExactly(ReasonCode.OFF_WRIST, ReasonCode.PHONE_OFFLINE);
 
@@ -591,7 +593,7 @@ class WorkerStatusServiceTest {
         // 서버가 연 폰 끊김은 보고 순서 판정 값을 바꾸지 않는다. 끊긴 동안 쌓인(그 전 시각) 보고가 버려지면 안 된다.
         given(alerts.save(any(Alert.class))).willAnswer(call -> call.getArgument(0));
         service.reportStatus(7L, Status.NORMAL, List.of(), T1, id(1));
-        onDutyWithHeartbeat(java.time.Duration.ofMinutes(4));
+        onDutyWithHeartbeat(Duration.ofMinutes(4));
         service.markPhoneOffline(7L);
 
         var result = service.reportStatus(7L, Status.WARNING, List.of("VITAL_ANOMALY"), T2, id(2));
@@ -604,7 +606,7 @@ class WorkerStatusServiceTest {
     @Test
     void phoneOfflineIsNotJudgedWithinThreeMinutesOfServerStart() {
         // PR #84 리뷰 1: 배포로 서버가 꺼졌다 켜지면 서버가 꺼져 있던 시간을 폰 끊김으로 세지 않는다.
-        onDutyWithHeartbeat(java.time.Duration.ofMinutes(5));
+        onDutyWithHeartbeat(Duration.ofMinutes(5));
         service.serverStartedAt(NOW.minusSeconds(170));
         assertThat(service.phoneOfflineCandidates()).isEmpty();
         assertThat(service.markPhoneOffline(7L)).isNull();
@@ -631,7 +633,7 @@ class WorkerStatusServiceTest {
     private WorkerStatusService serviceAt(Instant now) {
         WorkerStatusService at = new WorkerStatusService(statuses, alerts, shifts, zones, schedules, meService, events,
                 Clock.fixed(now, ZoneOffset.UTC));
-        at.serverStartedAt(now.minus(java.time.Duration.ofHours(1)));
+        at.serverStartedAt(now.minus(Duration.ofHours(1)));
         return at;
     }
 
@@ -639,12 +641,12 @@ class WorkerStatusServiceTest {
     void queuedReportBeforeTheHeartbeatDoesNotAlertTheSameOutageAgain() {
         // 2026-11-25 실기기: 15:01 마지막 하트비트 → 15:05 폰 끊김 알림 → 15:28 쌓인 상태 보고가 먼저 와 닫힘 → 하트비트 전에
         // 30초 점검이 다시 열며 두 번째 알림을 보냈다.
-        List<Alert> saved = new java.util.ArrayList<>();
+        List<Alert> saved = new ArrayList<>();
         rememberAlerts(saved);
-        onDutyWithHeartbeat(java.time.Duration.ofSeconds(187));
+        onDutyWithHeartbeat(Duration.ofSeconds(187));
         assertThat(serviceAt(NOW).markPhoneOffline(7L)).isNotNull();
 
-        Instant back = NOW.plus(java.time.Duration.ofMinutes(23));
+        Instant back = NOW.plus(Duration.ofMinutes(23));
         serviceAt(back).reportStatus(7L, Status.WARNING, List.of("WATCH_DISCONNECTED"), back, id(1));
         assertThat(row.openReasons()).containsExactly(ReasonCode.WATCH_DISCONNECTED);
 
@@ -657,12 +659,12 @@ class WorkerStatusServiceTest {
     @Test
     void newOutageAfterAHeartbeatAlertsAgain() {
         // 하트비트가 한 번이라도 온 뒤의 끊김은 새 끊김이라 다시 알린다(앞 알림에서 5분이 지났으면).
-        List<Alert> saved = new java.util.ArrayList<>();
+        List<Alert> saved = new ArrayList<>();
         rememberAlerts(saved);
-        onDutyWithHeartbeat(java.time.Duration.ofSeconds(187));
+        onDutyWithHeartbeat(Duration.ofSeconds(187));
         serviceAt(NOW).markPhoneOffline(7L);
 
-        Instant back = NOW.plus(java.time.Duration.ofMinutes(10));
+        Instant back = NOW.plus(Duration.ofMinutes(10));
         serviceAt(back).heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, null, null, null, null, null));
         assertThat(row.openReasons()).isEmpty();
 
@@ -673,9 +675,9 @@ class WorkerStatusServiceTest {
     @Test
     void shortReconnectStillUsesTheFiveMinuteSuppression() {
         // 다시 연결됐다가 곧 또 끊긴 경우는 예전과 같다: 앞 알림에서 5분 안이면 상태만 바꾸고 알리지 않는다.
-        List<Alert> saved = new java.util.ArrayList<>();
+        List<Alert> saved = new ArrayList<>();
         rememberAlerts(saved);
-        onDutyWithHeartbeat(java.time.Duration.ofSeconds(187));
+        onDutyWithHeartbeat(Duration.ofSeconds(187));
         serviceAt(NOW).markPhoneOffline(7L);
         Instant back = NOW.plusSeconds(60);
         serviceAt(back).heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, null, null, null, null, null));
