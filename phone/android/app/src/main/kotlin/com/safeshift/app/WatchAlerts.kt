@@ -126,8 +126,8 @@ object WatchAlerts {
             app, planReceiver, android.content.IntentFilter(ACTION_DEBUG_DAY_PLAN), androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
         )
         // 13단계 시험: 진행 중인 근무의 시간표 값(분)을 바꿔 점심 유예와 휴식·점심 자동 기록을 짧게 본다. 빼 놓은 값은 지금 값이다.
-        // 폰 판정과 워치 하루 시간표가 함께 바뀐다(워치는 work나 rest가 바뀌어야 새 시간표로 본다). 시험 계정으로만 쓰고,
-        // 그 근무의 분석 기록은 쓰지 않는다.
+        // 폰 판정과 워치 하루 시간표가 함께 바뀐다(점심만 바꿔도 [DayPlan.id]가 달라진다). 시험 계정으로만 쓰고, 그 근무의 분석 기록은
+        // 쓰지 않는다.
         // 예(근무 시작 3분 뒤부터 2분 점심): adb shell am broadcast -a com.safeshift.app.DEBUG_SHIFT_PARAMS --ei lunchStart 3 --ei lunch 2
         // 결과는 logcat StatusEngine 태그의 PLANNED_BREAK와 상태 보고로 본다.
         val shiftReceiver = object : android.content.BroadcastReceiver() {

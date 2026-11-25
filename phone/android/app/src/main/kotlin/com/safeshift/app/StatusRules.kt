@@ -205,6 +205,31 @@ object StatusRules {
         }
     }
 
+    // 자동 기록 바로 뒤 휴게 버튼을 막는 시간. 화면 버튼 이름이 '휴게 시작 기록' ↔ '휴게 끝 기록'으로 바뀐 줄 모르고 누르는 것을 막는다.
+    const val BREAK_BUTTON_GUARD_MS = 60_000L
+
+    /** 휴게 버튼을 눌렀을 때 할 일([breakButton]). */
+    enum class BreakButton { PROCEED, ALREADY, TOO_SOON }
+
+    /**
+     * 휴게 버튼 [action]을 눌렀을 때 시간표 자동 기록과 겹치는지 본다(PR #171 리뷰). [phase]는 지난 자동 기록을 모두 남긴 뒤의 단계,
+     * [sinceAutoMs]는 마지막 자동 기록을 남긴 뒤 지난 시간이다(이 앱 실행에서 남긴 적이 없으면 null).
+     *
+     * - ALREADY: 누르려던 일을 자동 기록이 방금 해 두었다. 오류 대신 성공으로 알린다(화면 갱신 전에 누른 경우).
+     * - TOO_SOON: 자동 기록 [BREAK_BUTTON_GUARD_MS] 안에 반대로 눌렀다. 그대로 두면 휴식 끝 직후 '휴게 시작'이 되어 몇 시간짜리 휴게가
+     *   남거나, 휴식 시작 직후 '휴게 끝'이 되어 그 휴식이 사라진다.
+     * - PROCEED: 겹치지 않는다. 휴게 버튼이 아닌 동작(근무 시작·종료)은 늘 이 값이다.
+     */
+    fun breakButton(action: WorkAction, phase: WorkPhase, sinceAutoMs: Long?): BreakButton {
+        val target = when (action) {
+            WorkAction.START_BREAK -> WorkPhase.BREAK
+            WorkAction.END_BREAK -> WorkPhase.WORKING
+            else -> return BreakButton.PROCEED
+        }
+        if (!phase.onDuty || sinceAutoMs == null || sinceAutoMs >= BREAK_BUTTON_GUARD_MS) return BreakButton.PROCEED
+        return if (phase == target) BreakButton.ALREADY else BreakButton.TOO_SOON
+    }
+
     /** 마지막 기록 [last]로 지금 근무 단계를 정한다. 기록이 없으면 근무 전이다. */
     fun phaseOf(last: WorkEventType?): WorkPhase = last?.phaseAfter ?: WorkPhase.BEFORE_WORK
 

@@ -144,4 +144,15 @@ class DayPlanTest {
         // 휴식은 점심이 아니다. 휴식 중에는 미착용·연결 끊김을 그대로 낸다.
         assertEquals(false, grace(110))
     }
+
+    @Test
+    fun idChangesOnlyWhenTheScheduleOrANonDefaultLunchChanges() {
+        val p = DayPlan.Params(100, 20)
+        // 점심이 기본값이면 예전 형식 그대로다(앱을 업데이트해도 워치가 같은 시간표로 본다).
+        assertEquals("$start-100-20", DayPlan.id(start, p))
+        // PR #171 리뷰: 점심만 바뀌어도 다른 시간표로 보아 워치가 새로 받는다.
+        val ids = listOf(p, p.copy(lunchStartMinutes = 3), p.copy(lunchMinutes = 3), p.copy(lunchStartMinutes = 3, lunchMinutes = 3))
+            .map { DayPlan.id(start, it) }
+        assertEquals(ids.size, ids.toSet().size)
+    }
 }

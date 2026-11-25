@@ -269,4 +269,37 @@ class StatusRulesTest {
         val total = all.chunked(2).sumOf { (from, to) -> to.second - from.second }
         assertEquals(140 * 60_000L, total)
     }
+
+    /** 자동 기록 [sinceMs] 뒤 [action]을 눌렀을 때의 결과. */
+    private fun press(action: WorkAction, phase: WorkPhase, sinceMs: Long?) = StatusRules.breakButton(action, phase, sinceMs)
+
+    @Test
+    fun breakButtonPressedJustBeforeTheScreenRefreshCountsAsDone() {
+        // PR #171 리뷰 1: 1:40:02에 누르면 자동 기록이 먼저 휴게로 바꾼다. 같은 동작은 거절하지 않고 성공이다.
+        assertEquals(StatusRules.BreakButton.ALREADY, press(WorkAction.START_BREAK, WorkPhase.BREAK, 0))
+        assertEquals(StatusRules.BreakButton.ALREADY, press(WorkAction.END_BREAK, WorkPhase.WORKING, 2_000))
+    }
+
+    @Test
+    fun oppositeBreakButtonIsBlockedForAMinuteAfterAPlannedEvent() {
+        // PR #171 리뷰 2: 2:00 자동 끝 직후 '휴게 시작'이 되면 점심 끝(5:00)까지 3시간 휴게가 남는다.
+        assertEquals(StatusRules.BreakButton.TOO_SOON, press(WorkAction.START_BREAK, WorkPhase.WORKING, 3_000))
+        // 반대: 1:40 자동 시작 직후 '휴게 끝'이 되면 그 휴식이 사라진다.
+        assertEquals(StatusRules.BreakButton.TOO_SOON, press(WorkAction.END_BREAK, WorkPhase.BREAK, 59_999))
+        // 1분이 지나면 평소처럼 받는다.
+        assertEquals(StatusRules.BreakButton.PROCEED, press(WorkAction.START_BREAK, WorkPhase.WORKING, 60_000))
+        assertEquals(StatusRules.BreakButton.PROCEED, press(WorkAction.END_BREAK, WorkPhase.BREAK, 60_000))
+    }
+
+    @Test
+    fun breakButtonGuardDoesNotTouchOtherActions() {
+        // 자동 기록이 없었으면 버튼은 예전과 같다(맞지 않는 동작은 eventsFor가 거절한다).
+        assertEquals(StatusRules.BreakButton.PROCEED, press(WorkAction.START_BREAK, WorkPhase.BREAK, null))
+        assertEquals(StatusRules.BreakButton.PROCEED, press(WorkAction.START_BREAK, WorkPhase.WORKING, null))
+        // 근무 종료는 자동 기록 직후에도 막지 않는다.
+        assertEquals(StatusRules.BreakButton.PROCEED, press(WorkAction.END_WORK, WorkPhase.BREAK, 0))
+        assertEquals(StatusRules.BreakButton.PROCEED, press(WorkAction.START_WORK, WorkPhase.OFF_WORK, 0))
+        // 근무 밖의 휴게 버튼은 성공으로 돌려주지 않는다.
+        assertEquals(StatusRules.BreakButton.PROCEED, press(WorkAction.START_BREAK, WorkPhase.OFF_WORK, 0))
+    }
 }

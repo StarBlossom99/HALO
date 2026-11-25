@@ -6,6 +6,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
@@ -109,6 +110,9 @@ object StatusEngine {
     private var startedAt = 0L
     private var dutySince = 0L
     private var lastHeartbeatAt = 0L
+
+    // 휴식·점심을 마지막으로 자동 기록한 때(부팅 뒤 시간). 바로 뒤의 휴게 버튼을 막는 데 쓴다([StatusRules.breakButton]).
+    private var lastPlannedAt: Long? = null
 
     // 네트워크 복구 알림. 앱 프로세스가 사는 동안 한 번만 등록한다(엔진을 멈춰도 running을 보고 무시한다).
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -387,6 +391,19 @@ object StatusEngine {
         // 시간표의 휴식·점심 중 지났는데 아직 안 남긴 것을 먼저 남긴다. 근무 종료를 먼저 남기면 그 휴게를 잃는다. 실패해도 근무
         // 버튼은 막지 않는다.
         guarded("planned breaks") { recordPlannedBreaks(userId, System.currentTimeMillis()) }
+        // 자동 기록과 겹친 휴게 버튼(PR #171 리뷰): 이미 그 단계가 됐으면 성공으로, 바로 뒤에 반대로 눌렀으면 안내만 한다.
+        val sinceAuto = lastPlannedAt?.let { SystemClock.elapsedRealtime() - it }
+        when (StatusRules.breakButton(action, phase, sinceAuto)) {
+            StatusRules.BreakButton.ALREADY -> {
+                VitalsLog.write(appContext, "work $action already recorded by schedule")
+                return null
+            }
+            StatusRules.BreakButton.TOO_SOON -> {
+                VitalsLog.write(appContext, "work $action ignored ${sinceAuto}ms after planned event")
+                return "방금 시간표대로 휴게가 ${if (phase == WorkPhase.BREAK) "시작됐어요" else "끝났어요"}. 1분 뒤에 다시 눌러 주세요"
+            }
+            StatusRules.BreakButton.PROCEED -> Unit
+        }
         val events = StatusRules.eventsFor(phase, action) ?: return "지금은 할 수 없는 동작입니다"
         // 10단계 10-6: 근무 시작 때 고른 구역의 오늘 근무 시간표를 받는다(최대 약 3초, 실패하면 마지막 값·기본값).
         // 근무 시작 시각은 받은 뒤로 잡아 워치 하루 시간표의 기준선이 실제 시작과 맞게 한다.
@@ -476,6 +493,7 @@ object StatusEngine {
             StatusStore.addWorkEvents(appContext, userId, listOf(type), at, StatusStore.OutboxItem("PUT", PATH_PHASE, body.toString()))
             phase = type.phaseAfter
             phaseSince = at
+            lastPlannedAt = SystemClock.elapsedRealtime()
             Log.i(TAG, "PLANNED_BREAK type=$type at=$at lateMs=${now - at}")
             VitalsLog.write(appContext, "work planned $type -> ${type.phaseAfter} lateMs=${now - at}")
         }
@@ -1462,6 +1480,7 @@ object StatusEngine {
         phase = StatusRules.phaseOf(last?.first)
         phaseSince = last?.second
         dutySince = if (phase.onDuty) last?.second ?: 0L else 0L
+        lastPlannedAt = null
         loadedUserId = userId
         // 계정이나 앱이 다시 켜져 근무 중 여부가 앞 값과 다르면 워치 일정을 다시 보낸다.
         if (wasCollecting != phase.collecting) WatchVitals.resendSchedule()

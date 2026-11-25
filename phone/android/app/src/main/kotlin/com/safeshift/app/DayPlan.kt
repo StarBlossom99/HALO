@@ -48,12 +48,16 @@ object DayPlan {
     /** 시간표의 휴식이나 점심([lunch]) 하나. [startMs] 이상 [endMs] 미만이다(epoch ms). */
     data class Break(val startMs: Long, val endMs: Long, val lunch: Boolean)
 
+    // 점심 기본값(분). 서버 ScheduleService의 고정값과 같다.
+    private const val DEFAULT_LUNCH_START_MIN = 240
+    private const val DEFAULT_LUNCH_MIN = 60
+
     /** 근무 시간표 값. 서버 `GET /api/worker/schedule` 응답에서 온다. */
     data class Params(
         val workMinutes: Int,
         val breakMinutes: Int,
-        val lunchStartMinutes: Int = 240,
-        val lunchMinutes: Int = 60,
+        val lunchStartMinutes: Int = DEFAULT_LUNCH_START_MIN,
+        val lunchMinutes: Int = DEFAULT_LUNCH_MIN,
     )
 
     /**
@@ -132,8 +136,16 @@ object DayPlan {
         return now in from until to
     }
 
-    /** 같은 근무·같은 시간표면 같은 값. 워치는 같은 id를 다시 받으면 이어서 돈다(재연결·재부팅 때 폰이 다시 보냄). */
-    fun id(startMs: Long, params: Params): String = "$startMs-${params.workMinutes}-${params.breakMinutes}"
+    /**
+     * 같은 근무·같은 시간표면 같은 값. 워치는 같은 id를 다시 받으면 이어서 돈다(재연결·재부팅 때 폰이 다시 보냄).
+     * 점심이 기본값이 아니면 점심도 넣는다. 점심만 바뀌었을 때 워치가 옛 시간표를 계속 쓰지 않게 한다(PR #171 리뷰). 기본값이면 예전과
+     * 같은 값이라 진행 중인 근무에서 앱을 업데이트해도 워치가 시간표를 다시 시작하지 않는다.
+     */
+    fun id(startMs: Long, params: Params): String {
+        val lunch = if (params.lunchStartMinutes == DEFAULT_LUNCH_START_MIN && params.lunchMinutes == DEFAULT_LUNCH_MIN) ""
+        else "-l${params.lunchStartMinutes}-${params.lunchMinutes}"
+        return "$startMs-${params.workMinutes}-${params.breakMinutes}$lunch"
+    }
 
     /** 워치에 보낼 `set_day_plan` JSON. 측정 방식(modes)은 한 번만 적고 구간은 이름으로 가리킨다. */
     fun json(startMs: Long, params: Params, minuteMs: Long = MINUTE): String {
