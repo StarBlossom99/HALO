@@ -5,8 +5,15 @@
 담당 구역은 왼쪽 메뉴 아래쪽 관리자 이름을 눌러 바꾼다.
 기존 `/api/manager/**` API를 그대로 쓰고, 빌드 결과는 서버가 같은 주소(`http://localhost:8081/`)로 내보낸다.
 
-화면은 HALO 디자인으로 바꾸는 중이다(2026-11-25~). 로그인 화면과 왼쪽 메뉴·위쪽 줄(시계)은 바꿨고, 각 탭 안은 아직 예전 화면이다.
+화면은 HALO 디자인으로 바꾸는 중이다(2026-11-25~). 로그인 화면, 왼쪽 메뉴·위쪽 줄(시계), 현장 현황은 바꿨고, 나머지 탭 안은 아직 예전 화면이다.
+모든 탭 위에는 확인 필요 SOS가 있을 때 SOS 띠가, 아래에는 "생체 수치는 작업자 휴대폰에만 저장됩니다" 문구가 보인다.
 시안 HTML은 저장소 밖에 있고, 시안과 다르게 만든 점과 보류한 점은 [진행 기록](../docs/progress-log.md) "HALO 웹 디자인"에 있다.
+
+### 현장 현황 지도
+
+- 공장 배치도 그림(`src/assets/factory-map.webp`, 시연용)의 A~D동에 서버 구역을 잇는다. 구역 이름이 'A동'~'D동'으로 시작하면 그 동이고, 그 밖의 이름을 그림에 올리려면 `src/factoryMap.ts`의 `ZONE_BUILDING_OVERRIDES`에 적는다. 서버·DB에는 지도 정보를 두지 않는다.
+- 그림에 없는 구역은 전체 배치도 아래 카드로, 구역 없이 근무 중인 작업자도 따로 보인다. 지도에는 근무 중(작업·휴식)인 작업자만 올린다. 근무 전 작업자는 서버에 구역이 없기 때문이다.
+- 핀은 실제 위치가 아니고 자리 순서다(위험한 사람부터). 동마다 핀 자리(10~11개)보다 많으면 넘치는 사람은 목록에만 보인다.
 
 React 19 + Vite 6 + TypeScript로 만들고, Node.js 20 이상이 필요하다(설치: Windows `winget install OpenJS.NodeJS.LTS`, macOS `brew install node`).
 서버만 빌드하는 팀원은 Node.js가 없어도 된다. 웹 빌드 결과가 없으면 서버는 API만 내보낸다.
@@ -21,7 +28,7 @@ React 19 + Vite 6 + TypeScript로 만들고, Node.js 20 이상이 필요하다(�
 | 빌드 → 서버에 넣기 | `cd web; npm run build` |
 
 - **개발 서버**는 `/api` 요청을 `http://localhost:8081`로 넘긴다. 같은 주소처럼 동작하므로 CORS 설정이 필요 없다. 서버를 다른 포트로 켰으면 `SAFESHIFT_API=http://localhost:8082 npm run dev`(PowerShell: `$env:SAFESHIFT_API='http://localhost:8082'; npm run dev`)처럼 쓴다.
-- **빌드** 결과는 `server/src/main/resources/static/`에 생긴다(git 제외). 그 뒤 서버를 켜면 `http://localhost:8081/`에서 열린다. 서버 보안 설정은 `/`, `/index.html`, `/assets/**`, `/favicon.svg`만 로그인 없이 열고, 데이터는 MANAGER 토큰이 있어야 받는다.
+- **빌드** 결과는 `server/src/main/resources/static/`에 생긴다(git 제외). 그 뒤 서버를 켜면 `http://localhost:8081/`에서 열린다. `bootRun`은 켤 때 이 폴더를 `server/build/resources/main/`으로 복사해 두고 거기서 내보내므로, **서버가 켜진 채로 다시 빌드하면 서버를 다시 켜야 새 화면이 보인다**(2026-11-25 확인). 화면만 고치는 동안에는 개발 서버(`npm run dev`)가 바로 반영된다. 서버 보안 설정은 `/`, `/index.html`, `/assets/**`, `/favicon.svg`만 로그인 없이 열고, 데이터는 MANAGER 토큰이 있어야 받는다.
 
 ## 폰 관리자 화면과 다른 점
 
@@ -46,6 +53,7 @@ React 19 + Vite 6 + TypeScript로 만들고, Node.js 20 이상이 필요하다(�
 | `src/Sidebar.tsx` | 왼쪽 메뉴: 메뉴·알림 건수, 접기, 아래쪽 관리자 이름·담당 구역·로그아웃 |
 | `src/ManagedZoneDialog.tsx` | 담당 구역 고르기 창 |
 | `src/icons.tsx`, `src/assets/halo-logo.png` | 메뉴 아이콘, HALO 로고(로그인·메뉴·탭 아이콘) |
+| `src/factoryMap.ts`, `src/assets/factory-map.webp` | 현장 현황 지도: 그림 속 A~D동 위치·핀 자리, 서버 구역 → 동 잇는 규칙, 배치도 그림(1376×768) |
 | `src/tabs/*.tsx` | 탭 5개(`ScheduleTab`은 시간표와 근무 구역 관리) |
 | `src/AlertDetail.tsx`, `src/WorkerDetail.tsx` | 알림 처리 창, 작업자 상세 창 |
 

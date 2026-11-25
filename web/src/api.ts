@@ -8,7 +8,8 @@
 //   오류만 알린다(다음 15초 새로고침에서 다시 시도하므로 관리자 모니터링이 끊기지 않는다, PR #142 리뷰).
 // - 로그아웃은 POST /api/auth/logout/session(이 세션만)을 쓴다. /api/auth/logout은 같은 관리자의 폰 FCM 토큰까지 지운다.
 
-import type { TokenResponse } from './types';
+import type { Alert, AlertPage, AlertStatus, TokenResponse } from './types';
+import { MAX_PAGE_SIZE } from './types';
 
 /** sessionStorage에 refresh 토큰을 둘 때 쓰는 키. */
 const REFRESH_KEY = 'safeshift.refreshToken';
@@ -100,6 +101,10 @@ async function send<T>(method: string, path: string, body: unknown, headers: Rec
       method,
       headers: body === undefined ? headers : { ...headers, 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
+      // 브라우저 캐시를 거치지 않는다. 거치면 Chrome·Edge가 같은 주소 GET을 앞 요청이 끝날 때까지 줄 세워(캐시 잠금),
+      // 서버가 느릴 때 화면 여러 곳이 같은 목록을 부르면 늦은 요청이 계속 뒤로 밀린다(PR #165 리뷰 확인 중 발견).
+      // 서버도 no-store로 답하므로 캐시로 얻는 것은 없다.
+      cache: 'no-store',
     });
   } catch {
     throw new ApiError(0, '서버에 연결할 수 없습니다');
@@ -224,4 +229,30 @@ export function query(params: Record<string, string | number | null | undefined>
   }
   const text = search.toString();
   return text ? `?${text}` : '';
+}
+
+/** 처리 단계 하나의 알림을 끝까지 받을 때 최대 쪽 수(200건 × 10쪽). 그 이상 쌓이는 일은 없다고 보고 멈춘다. */
+const ALL_ALERT_MAX_PAGES = 10;
+
+/**
+ * 처리 단계([status]) 하나의 알림을 서버가 주는 다음 쪽까지 이어 받아 모두 돌려준다(최신순).
+ * 확인 필요·대응 중 알림을 한 쪽(50건)만 받으면 기기 알림이 쌓였을 때 오래된 SOS·생체 이상이 빠지기 때문이다(PR #165 리뷰).
+ */
+export async function allAlerts(status: AlertStatus): Promise<Alert[]> {
+  const items: Alert[] = [];
+  const seen = new Set<number>();
+  let cursor: number | null = null;
+  for (let page = 0; page < ALL_ALERT_MAX_PAGES; page++) {
+    const result: AlertPage = await api<AlertPage>('GET', `/api/manager/alerts${query({ status, size: MAX_PAGE_SIZE, cursor })}`);
+    // 받는 사이 새 알림이 와서 쪽 경계가 밀려도 같은 알림이 두 번 들어가지 않게 번호로 거른다.
+    for (const alert of result.items) {
+      if (!seen.has(alert.alertId)) {
+        seen.add(alert.alertId);
+        items.push(alert);
+      }
+    }
+    if (result.nextCursor === null) break;
+    cursor = result.nextCursor;
+  }
+  return items;
 }
