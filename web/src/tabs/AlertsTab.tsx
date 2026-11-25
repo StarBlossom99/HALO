@@ -41,8 +41,17 @@ interface LoadedAlerts {
   pages: number;
 }
 
-export function AlertsTab({ onOpenAlert, refreshKey }: { onOpenAlert: (alertId: number) => void; refreshKey: number }) {
-  const [filter, setFilterState] = useState<Filter>({ status: '', from: '', to: '' });
+export function AlertsTab({
+  preset,
+  onOpenAlert,
+  refreshKey,
+}: {
+  /** 처음 필터(현황의 '오늘 대응 완료 보기' 등). App이 key를 바꿔 새로 연다. */
+  preset?: { status: AlertStatus | ''; from: string } | null;
+  onOpenAlert: (alertId: number) => void;
+  refreshKey: number;
+}) {
+  const [filter, setFilterState] = useState<Filter>(() => ({ status: preset?.status ?? '', from: preset?.from ?? '', to: '' }));
   // 펼쳐 보는 쪽 수('더 보기'를 누를 때마다 1씩 는다).
   const [pages, setPages] = useState(1);
   const [busy, setBusy] = useState(false);
