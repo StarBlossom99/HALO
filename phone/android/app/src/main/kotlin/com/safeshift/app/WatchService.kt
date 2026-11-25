@@ -18,8 +18,8 @@ import android.util.Log
 /**
  * 화면이 꺼져도 워치 수신을 이어 가는 포그라운드 서비스. 작업자로 로그인했을 때만 켠다.
  *
- * 수신 자체는 [WatchLink]의 리스너가 한다. 이 서비스는 앱 프로세스를 살려 두고, 주기적으로 워치에
- * 상태를 물어 연결이 돌아왔을 때 배터리·착용 값과 운영 일정이 다시 맞춰지게 한다.
+ * 수신 자체는 [WatchLink]의 리스너가 한다. 이 서비스는 앱 프로세스를 살려 두고, 근무 중에는 주기적으로 워치에
+ * 상태를 물어 연결이 돌아왔을 때 배터리·착용 값과 일정이 다시 맞춰지게 한다. 근무 밖에는 센서 없는 일정만 다시 보낸다.
  */
 class WatchService : Service() {
     private val handler = Handler(Looper.getMainLooper())
@@ -31,7 +31,15 @@ class WatchService : Service() {
     private val heartbeat = object : Runnable {
         override fun run() {
             handler.postDelayed(this, HEARTBEAT_INTERVAL_MS)
-            WatchLink.requestWatchState(applicationContext)
+            // 근무 중에만 워치에 상태(배터리·착용·앱 정보)를 묻는다. 근무 밖에는 묻지 않고 센서 없는 일정만 다시 알린다(2026-11-25).
+            // 세션·근무 기록을 읽다 실패해도 아래 기록은 남긴다.
+            runCatching {
+                if (StatusEngine.phaseNow(applicationContext)?.onDuty == true) {
+                    WatchLink.requestWatchState(applicationContext)
+                } else {
+                    WatchVitals.remindOffDuty()
+                }
+            }.onFailure { Log.w(TAG, "watch heartbeat failed", it) }
             WatchVitals.writeSummary()
         }
     }

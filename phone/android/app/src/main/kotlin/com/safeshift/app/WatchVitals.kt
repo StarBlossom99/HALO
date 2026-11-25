@@ -152,6 +152,10 @@ object WatchVitals {
     internal var worn: Boolean? = null
         private set
 
+    // 착용 값을 마지막으로 받은 폰 시각(ms). 근무 밖에는 착용 변화가 오지 않아 옛 값일 수 있으므로 [freshWorn]이 본다.
+    @Volatile
+    private var wornReceivedAt: Long? = null
+
     // 폰이 워치 배터리 값을 마지막으로 받은 폰 시각(ms). 하트비트에 배터리 값과 함께 보낸다(7단계, watchBatteryAt).
     @Volatile
     internal var batteryReceivedAt: Long? = null
@@ -217,6 +221,15 @@ object WatchVitals {
         sink = null
     }
 
+    /**
+     * [now] 기준 [StatusRules.WATCH_READY_WITHIN_MS] 안에 받은 착용 값. 더 오래됐으면 null이다. 근무 시작 확인이 근무 밖의 옛 착용
+     * 값으로 통과하지 않게 한다(2026-11-25).
+     */
+    internal fun freshWorn(now: Long): Boolean? {
+        val at = wornReceivedAt ?: return null
+        return if (now - at <= StatusRules.WATCH_READY_WITHIN_MS) worn else null
+    }
+
     /** 로그아웃하면 이전 작업자의 값이 남지 않게 지운다. */
     fun clear() {
         worker.post {
@@ -228,6 +241,7 @@ object WatchVitals {
             charging = null
             batteryReceivedAt = null
             worn = null
+            wornReceivedAt = null
             watchVersion = null
             lastReceivedAt = null
             scheduleSent = false
@@ -408,6 +422,7 @@ object WatchVitals {
             PATH_WEAR -> {
                 val status = JSONObject(json)
                 worn = status.getBoolean("worn")
+                wornReceivedAt = now
                 val row = VitalsStore.Row(status.optLong("t", now), "wear", v1 = if (status.getBoolean("worn")) 1.0 else 0.0)
                 save(rows, listOf(row))
             }
@@ -529,7 +544,7 @@ object WatchVitals {
         }
     }
 
-    /** 워치 앱 정보를 기억한다. 이 메시지는 측정 서비스가 돌 때만 오므로 이때 운영 일정을 보낸다. */
+    /** 워치 앱 정보를 기억한다. 이 메시지는 측정 서비스가 돌 때만 오므로, 아직 못 보낸 일정이 있으면 이때 보낸다. */
     private fun onWatchInfo(info: JSONObject) {
         watchVersion = info.optString("version")
         val knewDayPlan = watchDayPlan
@@ -538,7 +553,7 @@ object WatchVitals {
         watchVersion?.takeIf { it.isNotEmpty() }?.let { VitalsStore.logMeta(appContext, VitalsStore.KEY_WATCH_APP_VERSION, it) }
         // 10단계: 근무 중에 옛 운영 일정을 보낸 뒤에야 워치가 하루 시간표를 안다는 것을 알았으면(앱이 막 켜진 직후 근무 시작)
         // 하루 시간표로 다시 보낸다. 그러지 않으면 그 근무 내내 휴식 창 측정이 빠진다.
-        if (scheduleSent && !(watchDayPlan && !knewDayPlan && StatusEngine.phase.collecting)) return
+        if (scheduleSent && !(watchDayPlan && !knewDayPlan && StatusEngine.phaseNow(appContext)?.collecting == true)) return
         sendSchedule()
     }
 
@@ -548,20 +563,34 @@ object WatchVitals {
      * 뒤에도 워치가 잰 것을 확인). 내용은 저장하지 않고 일정만 보낸다.
      */
     private fun stopUnconsentedWatch(nodeId: String) {
-        if (scheduleSent || StatusEngine.phase.collecting || !WorkerSession.ownWatch(appContext, nodeId)) return
+        if (scheduleSent || StatusEngine.phaseNow(appContext)?.collecting == true || !WorkerSession.ownWatch(appContext, nodeId)) return
         sendSchedule()
     }
 
     /**
-     * 근무 단계에 맞는 일정을 보낸다. 근무 종료 뒤면 센서 없는 일정, 아니면 운영 일정이다(6단계). 실패하면 다음
-     * `watch_info`(워치 상태 요청에 1분마다 답함) 때 다시 보낸다. 이 객체의 스레드에서 부른다.
+     * 근무 단계에 맞는 일정을 보낸다. 근무 중이 아니면 센서 없는 일정, 근무 중이면 하루 시간표나 운영 일정이다([WatchSchedule]).
+     * 실패하면 근무 중에는 다음 `watch_info`(1분마다 물어봄), 근무 밖에는 [remindOffDuty](1분마다) 때 다시 보낸다.
+     * 이 객체의 스레드에서 부른다.
      */
     private fun sendSchedule() {
+        // 작업자로 로그인하지 않았으면 근무 여부를 알 수 없으므로 보내지 않는다.
+        val phase = StatusEngine.phaseNow(appContext)
+        if (phase == null) {
+            scheduleSent = false
+            return
+        }
+        val collecting = phase.collecting
+        val active = if (collecting) ShiftSchedule.active(appContext) else null
+        val choice = WatchSchedule.choose(collecting, active != null, watchVersion != null, watchDayPlan)
+        if (choice == WatchSchedule.Choice.WAIT_FOR_INFO) {
+            // 워치 정보가 오면 onWatchInfo가 다시 부른다.
+            scheduleSent = false
+            VitalsLog.write(appContext, "schedule waits for watchInfo")
+            WatchLink.requestWatchState(appContext)
+            return
+        }
         scheduleSent = true
-        val collecting = StatusEngine.phase.collecting
-        // 10단계: 근무 중이고 워치가 하루 시간표를 알면 하루 시간표를 보낸다. 모르는 옛 워치나 이 기능 전에 시작한 근무는
-        // 지금처럼 운영 일정(105초/15초 반복)이다.
-        val plan = if (collecting && watchDayPlan) ShiftSchedule.active(appContext) else null
+        val plan = if (choice == WatchSchedule.Choice.DAY_PLAN) active else null
         val done: (Boolean) -> Unit = { sent ->
             VitalsLog.write(appContext, "schedule sent=$sent collecting=$collecting")
             worker.post {
@@ -584,7 +613,22 @@ object WatchVitals {
         }
     }
 
-    /** 근무 시작·종료로 일정이 바뀌었을 때 [StatusEngine]이 부른다. 바로 보내고, 실패하면 다음 `watch_info` 때 보낸다. */
+    /**
+     * 근무 중이 아니면 센서 없는 일정을 워치에 다시 보낸다. [WatchService]가 1분마다 부른다(2026-11-25).
+     *
+     * 근무 밖에는 워치에 상태를 묻지 않아 `watch_info`로 재시도할 수 없다. 종료 때 끊겨 있었거나, 워치 서비스가 죽어 있다가 옛 하루
+     * 시간표를 이어 돌거나, 워치가 재부팅해도 다시 연결되면 1분 안에 멈추게 한다. 같은 내용이면 워치는 아무것도 하지 않고 답도 하지 않는다.
+     */
+    fun remindOffDuty() {
+        worker.post {
+            val phase = StatusEngine.phaseNow(appContext) ?: return@post
+            if (phase.collecting) return@post
+            // 아직 한 번도 못 보냈으면 성공 여부를 기록하며 보내고, 보낸 뒤에는 기록 없이 되풀이한다.
+            if (!scheduleSent) sendSchedule() else WatchLink.sendIdleSchedule(appContext) {}
+        }
+    }
+
+    /** 근무 시작·종료로 일정이 바뀌었을 때 [StatusEngine]이 부른다. 바로 보내고, 실패하면 [sendSchedule] 설명대로 다시 보낸다. */
     fun resendSchedule() {
         worker.post { sendSchedule() }
     }

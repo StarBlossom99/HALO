@@ -376,7 +376,13 @@ class _HomeHeader extends StatelessWidget {
   }
 }
 
-/// 워치 연결·배터리 표시(시안 .watch-indicator). 끊기면 회색, 배터리 10% 이하면 빨강.
+/// 지금 근무 중(휴게 포함)인지. 근무 밖에는 워치가 아무것도 보내지 않아 '연결 끊김'을 보이지 않는다(2026-11-25).
+bool get _onDuty {
+  final phase = WorkController.instance.state.phase;
+  return phase == WorkPhase.working || phase == WorkPhase.onBreak;
+}
+
+/// 워치 연결·배터리 표시(시안 .watch-indicator). 끊기면 회색, 배터리 10% 이하면 빨강. 근무 밖이면 값 없이 회색이다.
 class WatchIndicator extends StatelessWidget {
   const WatchIndicator({super.key, required this.vitals, required this.now});
 
@@ -386,7 +392,8 @@ class WatchIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final received = vitals.lastReceivedAt;
-    final connected = received != null && now.difference(received) <= disconnectedAfter;
+    final onDuty = _onDuty;
+    final connected = onDuty && received != null && now.difference(received) <= disconnectedAfter;
     final battery = vitals.batteryPercent;
     final charging = vitals.charging == true;
     final low = connected && battery != null && battery <= 10 && !charging;
@@ -400,7 +407,7 @@ class WatchIndicator extends StatelessWidget {
                 : (const Color(0xFFEEFBF7), const Color(0xFF71CDC0), const Color(0xFF123F4B), const Color(0xFF00B881));
     final text = connected && battery != null ? '$battery%${charging ? ' ⚡' : ''}' : '—%';
     return Semantics(
-      label: connected ? '워치 연결됨, 배터리 $text' : '워치 연결 끊김',
+      label: !onDuty ? '근무 중에만 워치 수신' : (connected ? '워치 연결됨, 배터리 $text' : '워치 연결 끊김'),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
         decoration: BoxDecoration(color: bg, border: Border.all(color: border), borderRadius: BorderRadius.circular(999)),
@@ -430,7 +437,9 @@ class _SignalsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final problem = problemOf(vitals, now);
+    final onDuty = _onDuty;
+    // 근무 밖에는 지난 값과 '연결 끊김'을 보이지 않고 '근무 중에만 측정해요'만 보인다.
+    final problem = onDuty ? problemOf(vitals, now) : null;
     final received = vitals.lastReceivedAt;
     final connected = received != null && now.difference(received) <= disconnectedAfter;
     final battery = vitals.batteryPercent;
@@ -464,22 +473,26 @@ class _SignalsCard extends StatelessWidget {
             spacing: 8,
             runSpacing: 8,
             children: [
-              SsPill(
-                received == null ? '연결 확인 중' : (connected ? '연결됨' : '연결 끊김'),
-                tone: connected ? SsTone.ok : SsTone.warn,
-              ),
-              SsPill(
-                switch (vitals.worn) {
-                  true => '착용',
-                  false => '미착용',
-                  null => '착용 확인 중',
-                },
-                tone: vitals.worn == false ? SsTone.warn : (vitals.worn == true ? SsTone.ok : SsTone.mute),
-              ),
-              SsPill(
-                battery == null ? '배터리 확인 중' : '배터리 $battery%${vitals.charging == true ? ' · 충전 중' : ''}',
-                tone: battery != null && battery <= 10 && vitals.charging != true ? SsTone.warn : SsTone.mute,
-              ),
+              if (!onDuty)
+                const SsPill('근무 중에만 측정해요', tone: SsTone.mute)
+              else ...[
+                SsPill(
+                  received == null ? '연결 확인 중' : (connected ? '연결됨' : '연결 끊김'),
+                  tone: connected ? SsTone.ok : SsTone.warn,
+                ),
+                SsPill(
+                  switch (vitals.worn) {
+                    true => '착용',
+                    false => '미착용',
+                    null => '착용 확인 중',
+                  },
+                  tone: vitals.worn == false ? SsTone.warn : (vitals.worn == true ? SsTone.ok : SsTone.mute),
+                ),
+                SsPill(
+                  battery == null ? '배터리 확인 중' : '배터리 $battery%${vitals.charging == true ? ' · 충전 중' : ''}',
+                  tone: battery != null && battery <= 10 && vitals.charging != true ? SsTone.warn : SsTone.mute,
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 14),
@@ -489,7 +502,7 @@ class _SignalsCard extends StatelessWidget {
                 child: _Signal(
                   icon: Icons.favorite_border,
                   label: '심박',
-                  text: readingCard(vitals.hr, unit: 'bpm', decimals: 0, problem: problem),
+                  text: readingCard(onDuty ? vitals.hr : null, unit: 'bpm', decimals: 0, problem: problem),
                 ),
               ),
               const SizedBox(width: 10),
@@ -497,7 +510,7 @@ class _SignalsCard extends StatelessWidget {
                 child: _Signal(
                   icon: Icons.monitor_heart_outlined,
                   label: '박동 간격',
-                  text: readingCard(vitals.ibi, unit: 'ms', decimals: 0, problem: problem),
+                  text: readingCard(onDuty ? vitals.ibi : null, unit: 'ms', decimals: 0, problem: problem),
                 ),
               ),
             ],
@@ -509,7 +522,7 @@ class _SignalsCard extends StatelessWidget {
                 child: _Signal(
                   icon: Icons.thermostat_outlined,
                   label: '피부 온도',
-                  text: readingCard(vitals.temperature, unit: '°C', decimals: 1, problem: problem),
+                  text: readingCard(onDuty ? vitals.temperature : null, unit: '°C', decimals: 1, problem: problem),
                 ),
               ),
               const SizedBox(width: 10),

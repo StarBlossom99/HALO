@@ -18,10 +18,11 @@ enum class WorkPhase {
     val onDuty: Boolean get() = this == WORKING || this == BREAK
 
     /**
-     * 워치가 센서를 켜야 하는지. 근무 종료 뒤에만 센서 없는 일정을 보낸다. 처음 설치한 뒤 근무를 한 번도 시작하지
-     * 않은 때(BEFORE_WORK)는 지금까지처럼 수집한다.
+     * 워치가 센서를 켜고 착용·배터리·앱 정보를 보내야 하는지. 근무 중(휴게 포함)에만 참이다(2026-11-25, 그 전에는 근무를 한 번도
+     * 시작하지 않은 BEFORE_WORK에도 수집했다). 바뀔 때 [StatusEngine]이 워치 일정을 다시 보내므로, 첫 근무 시작에서도 값이
+     * 바뀌어야 하루 시간표가 간다.
      */
-    val collecting: Boolean get() = this != OFF_WORK
+    val collecting: Boolean get() = onDuty
 }
 
 /** 폰 내부 DB `work_events`에 남기는 버튼 기록. 분석기가 휴게 시작을 회복 측정 시작점(t=0)으로 쓴다. */
