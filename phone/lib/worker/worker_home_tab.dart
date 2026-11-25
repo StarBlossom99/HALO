@@ -24,7 +24,7 @@ import 'worker_vitals_controller.dart';
 // - 근무 시작 체크인 버튼(근무 전), 내 몸의 신호 카드, 기준선 학습 카드(13단계), 근무 종료 버튼
 // - 아래: SOS 줄(근무 전·근무 중)
 //
-// 시안과 다른 점: 휴게 버튼은 13단계에서 폰이 시간표대로 자동 기록할 때까지 '휴게 기록' 작은 버튼으로 남긴다(계획: 휴게 버튼 없앰).
+// 시안과 다른 점: 폰이 시간표대로 휴게를 자동 기록하지만(2026-11-25) 휴게 버튼은 당분간 '휴게 기록' 작은 버튼으로 남긴다(계획: 휴게 버튼 없앰).
 // 시안의 홈 반응 검사 카드는 팀 결정 전이라 넣지 않았다(산출문서 README "시안과 다르게 구현하는 점").
 
 /// 요일 이름(월요일 = 1).
@@ -189,7 +189,7 @@ class _WorkerHomeTabState extends State<WorkerHomeTab> {
                   if (onDuty) ...[
                     SsButton('근무 종료', onPressed: WorkController.instance.busy ? null : _endWork),
                     const SizedBox(height: 8),
-                    // 13단계 자동 기록 전까지 남기는 휴게 버튼. 시안은 휴게 버튼이 없다(폰이 시간표대로 자동 기록).
+                    // 당분간 남기는 휴게 버튼. 시안은 휴게 버튼이 없고, 폰이 시간표대로 자동 기록한다(2026-11-25).
                     SsButton(
                       work.phase == WorkPhase.onBreak ? '휴게 끝 기록' : '휴게 시작 기록',
                       kind: SsButtonKind.ghost,
@@ -211,8 +211,9 @@ class _WorkerHomeTabState extends State<WorkerHomeTab> {
   /// 큰 상태 카드(시안 wHome의 hero).
   Widget _hero(WorkState work) {
     final segment = _segmentNow();
+    // 폰이 점심을 휴게(BREAK)로 자동 기록하므로, 휴게 중이어도 시간표가 점심이면 점심으로 보인다.
     final phaseText = switch (work.phase) {
-      WorkPhase.onBreak => '휴식 중',
+      WorkPhase.onBreak => segment == DaySegmentType.lunch ? '점심' : '휴식 중',
       WorkPhase.working => segment == DaySegmentType.lunch
           ? '점심'
           : segment == DaySegmentType.rest
@@ -261,7 +262,7 @@ class _WorkerHomeTabState extends State<WorkerHomeTab> {
         );
       case WorkPhase.working:
       case WorkPhase.onBreak:
-        if (segment == DaySegmentType.lunch && work.phase == WorkPhase.working) {
+        if (segment == DaySegmentType.lunch) {
           return const SsHero(
             tone: SsTone.mute,
             icon: Icons.coffee_outlined,

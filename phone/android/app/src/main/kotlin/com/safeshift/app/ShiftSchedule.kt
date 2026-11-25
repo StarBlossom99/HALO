@@ -114,6 +114,16 @@ object ShiftSchedule {
         )
     }
 
+    /**
+     * 디버그 시험용: 진행 중인 근무의 시간표 값만 [params]로 바꾼다(근무 시작 시각·번호는 그대로). 점심까지 4시간을 기다리지 않고
+     * 점심 유예와 휴식 자동 기록을 보려는 것이다. 근무 중이 아니면 거짓이다. [WatchAlerts]의 디버그 방송만 부른다.
+     */
+    fun overrideForDebug(context: Context, params: DayPlan.Params): Boolean {
+        val active = active(context) ?: return false
+        start(context, active.startMs, Fetched(active.scheduleId, params, "DEBUG"))
+        return true
+    }
+
     /** 근무가 끝났다. */
     fun clear(context: Context) {
         prefs(context).edit().remove(KEY_ACTIVE).apply()

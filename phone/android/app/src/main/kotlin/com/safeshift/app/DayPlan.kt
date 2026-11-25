@@ -41,12 +41,23 @@ object DayPlan {
     /** 구간 하나. [at]은 시작 시각(epoch ms), [mode]는 [modesJson]의 이름이다. */
     data class Segment(val at: Long, val name: String, val mode: String, val rawPpg: Boolean)
 
+    // 점심 끝 유예(분). 점심이 끝나고 이만큼 지나도 벗고 있거나 끊겨 있거나 배터리가 낮으면 그때 사유를 연다(2026-11-13).
+    // 워치 DeviceNotices.LUNCH_GRACE_MS와 같은 값이어야 한다.
+    const val LUNCH_GRACE_MIN = 5
+
+    /** 시간표의 휴식이나 점심([lunch]) 하나. [startMs] 이상 [endMs] 미만이다(epoch ms). */
+    data class Break(val startMs: Long, val endMs: Long, val lunch: Boolean)
+
+    // 점심 기본값(분). 서버 ScheduleService의 고정값과 같다.
+    private const val DEFAULT_LUNCH_START_MIN = 240
+    private const val DEFAULT_LUNCH_MIN = 60
+
     /** 근무 시간표 값. 서버 `GET /api/worker/schedule` 응답에서 온다. */
     data class Params(
         val workMinutes: Int,
         val breakMinutes: Int,
-        val lunchStartMinutes: Int = 240,
-        val lunchMinutes: Int = 60,
+        val lunchStartMinutes: Int = DEFAULT_LUNCH_START_MIN,
+        val lunchMinutes: Int = DEFAULT_LUNCH_MIN,
     )
 
     /**
@@ -99,8 +110,42 @@ object DayPlan {
         return kept + Segment(startMs + HORIZON_MIN * minuteMs, "end", "idle", false)
     }
 
-    /** 같은 근무·같은 시간표면 같은 값. 워치는 같은 id를 다시 받으면 이어서 돈다(재연결·재부팅 때 폰이 다시 보냄). */
-    fun id(startMs: Long, params: Params): String = "$startMs-${params.workMinutes}-${params.breakMinutes}"
+    /**
+     * 시간표의 휴식·점심 목록(시각 순서). 폰이 휴식·점심의 시작과 끝을 자동으로 남길 때 쓴다([StatusRules.plannedEvents]).
+     * 워치가 실제로 도는 [segments]에서 뽑아, 워치가 건너뛴 휴식(휴식 창이 점심을 넘음)은 여기에도 없다. 휴식은 휴식 창 시작 + 2분(T)부터
+     * 다음 작업·점심·끝까지다. 휴식 바로 뒤가 점심이면 앞 휴식의 끝과 점심의 시작이 같은 시각이다.
+     */
+    fun breaks(startMs: Long, params: Params, minuteMs: Long = MINUTE): List<Break> {
+        val segs = segments(startMs, params, minuteMs)
+        return segs.mapIndexedNotNull { i, s ->
+            val lunch = s.name == "lunch"
+            if (!lunch && s.name != "restWindow") return@mapIndexedNotNull null
+            val from = if (lunch) s.at else s.at + WINDOW_BEFORE_MIN * minuteMs
+            val to = segs.drop(i + 1).firstOrNull { it.name == "work" || it.name == "lunch" || it.name == "end" }?.at
+            if (to == null || to <= from) null else Break(from, to, lunch)
+        }
+    }
+
+    /**
+     * 지금([now])이 점심이거나 점심 끝 [LUNCH_GRACE_MIN]분 안이면 참. 이때는 미착용·연결 끊김·배터리 사유를 새로 열지 않는다
+     * ([StatusRules.evaluate]).
+     */
+    fun inLunchGrace(startMs: Long, params: Params, now: Long, minuteMs: Long = MINUTE): Boolean {
+        val from = startMs + params.lunchStartMinutes * minuteMs
+        val to = from + (params.lunchMinutes + LUNCH_GRACE_MIN) * minuteMs
+        return now in from until to
+    }
+
+    /**
+     * 같은 근무·같은 시간표면 같은 값. 워치는 같은 id를 다시 받으면 이어서 돈다(재연결·재부팅 때 폰이 다시 보냄).
+     * 점심이 기본값이 아니면 점심도 넣는다. 점심만 바뀌었을 때 워치가 옛 시간표를 계속 쓰지 않게 한다(PR #171 리뷰). 기본값이면 예전과
+     * 같은 값이라 진행 중인 근무에서 앱을 업데이트해도 워치가 시간표를 다시 시작하지 않는다.
+     */
+    fun id(startMs: Long, params: Params): String {
+        val lunch = if (params.lunchStartMinutes == DEFAULT_LUNCH_START_MIN && params.lunchMinutes == DEFAULT_LUNCH_MIN) ""
+        else "-l${params.lunchStartMinutes}-${params.lunchMinutes}"
+        return "$startMs-${params.workMinutes}-${params.breakMinutes}$lunch"
+    }
 
     /** 워치에 보낼 `set_day_plan` JSON. 측정 방식(modes)은 한 번만 적고 구간은 이름으로 가리킨다. */
     fun json(startMs: Long, params: Params, minuteMs: Long = MINUTE): String {
