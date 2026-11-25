@@ -26,6 +26,7 @@ import java.util.TimeZone
  * - 한 HR 표본의 IBI는 `;`로 이어 `ibi_list`, `ibi_status_list`에 넣는다.
  *
  * 하루치를 메모리에 올리지 않고 커서로 한 줄씩 쓴다. 기존 앱은 하루치를 한 번에 읽다가 메모리 부족으로 꺼졌다.
+ * 커서는 측정 시각 2분씩 잘라 연다([VitalsStore.forEachRow]). 한 커서로 하루치를 읽으면 줄 수의 제곱으로 느려진다(2026-11-25).
  */
 object CsvExport {
     /** 저장 결과. 그날 데이터가 없으면 [path]가 null이다. */
@@ -75,6 +76,7 @@ object CsvExport {
                 put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
             },
         ) ?: throw IOException("Download 폴더에 파일을 만들지 못했습니다")
+        val t0 = System.nanoTime()
         try {
             val stream = resolver.openOutputStream(uri) ?: throw IOException("파일을 열지 못했습니다")
             val lines = BufferedWriter(OutputStreamWriter(stream, Charsets.UTF_8), 1 shl 16).use { out ->
@@ -84,6 +86,8 @@ object CsvExport {
                 writeHeader(out, db, participant, first, last, end, labels)
                 writeRows(out, db, start, end, labels)
             }
+            // 걸린 시간만 남긴다(생체 값은 적지 않음). 내보내기가 느리다는 보고를 기기 기록으로 확인할 수 있게 한다.
+            VitalsLog.write(context, "csv export $day: lines $lines, ${(System.nanoTime() - t0) / 1_000_000}ms")
             return Result("${Environment.DIRECTORY_DOWNLOADS}/$fileName", lines)
         } catch (e: Exception) {
             // 반쯤 쓴 파일이 Download에 남지 않게 지운다.
@@ -200,21 +204,15 @@ object CsvExport {
             latestReceived = Long.MIN_VALUE
         }
 
-        // 같은 시각의 IBI가 목록 순서대로 나오도록 id 순으로도 정렬한다.
-        db.rawQuery(
-            "SELECT measured_at, type, v1, v2, v3, status, received_at FROM ${VitalsStore.TABLE} " +
-                "WHERE measured_at >= ? AND measured_at < ? ORDER BY measured_at, id",
-            arrayOf(start.toString(), end.toString()),
-        ).use { c ->
-            while (c.moveToNext()) {
-                val at = c.getLong(0)
-                if (at != currentAt) {
-                    flush()
-                    currentAt = at
-                }
-                latestReceived = maxOf(latestReceived, c.getLong(6))
-                putSample(line, c.getString(1), c.doubleOrNull(2), c.doubleOrNull(3), c.doubleOrNull(4), if (c.isNull(5)) null else c.getInt(5))
+        // 측정 시각·id 순으로 읽는다(같은 시각의 IBI가 목록 순서대로 나옴). 하루치를 한 쿼리로 읽으면 매우 느려 잘라 읽는다([VitalsStore.forEachRow]).
+        VitalsStore.forEachRow(db, "measured_at, type, v1, v2, v3, status, received_at", start, end) { c ->
+            val at = c.getLong(0)
+            if (at != currentAt) {
+                flush()
+                currentAt = at
             }
+            latestReceived = maxOf(latestReceived, c.getLong(6))
+            putSample(line, c.getString(1), c.doubleOrNull(2), c.doubleOrNull(3), c.doubleOrNull(4), if (c.isNull(5)) null else c.getInt(5))
         }
         flush()
         // 마지막 측정 줄 뒤에 남은 메모·손목은 기록 시각마다 라벨만 있는 줄로 쓴다. 블록 라벨은 넣지 않는다.
