@@ -76,6 +76,12 @@ object PhoneDb {
         return db
     }
 
+    /** DB 파일 [name]이 이미 있는지. 옮기다 멈춘 임시 파일만 남은 경우도 있는 것으로 본다. 파일을 만들지 않는다. */
+    fun exists(context: Context, name: String): Boolean {
+        val file = context.applicationContext.getDatabasePath(name)
+        return file.exists() || File(file.path + MIGRATING_SUFFIX).exists()
+    }
+
     private fun loadLibrary() = synchronized(LOCK) {
         if (!libraryLoaded) {
             System.loadLibrary("sqlcipher")

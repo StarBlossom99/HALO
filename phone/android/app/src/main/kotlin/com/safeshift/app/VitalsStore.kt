@@ -81,6 +81,14 @@ object VitalsStore {
     private var db: SQLiteDatabase? = null
     private var lastPruneAt = 0L
 
+    /**
+     * 파일이 이미 있을 때만 연다(PR #159 리뷰). 암호화 전 빌드에서 업데이트한 관리자·로그아웃 폰에서도 남은 평문 파일을 여기서 옮긴다.
+     * 파일이 없으면 만들지 않는다(관리자 폰에 측정값 DB를 만들지 않음, 이슈 #157).
+     */
+    fun openIfPresent(context: Context) {
+        if (PhoneDb.exists(context, DB_NAME)) database(context)
+    }
+
     /** DB 연결을 연다. 처음 열 때 테이블과 인덱스를 만든다. */
     @Synchronized
     fun database(context: Context): SQLiteDatabase {

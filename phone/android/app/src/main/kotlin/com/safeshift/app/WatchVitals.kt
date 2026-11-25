@@ -200,10 +200,12 @@ object WatchVitals {
 
     /**
      * 앱 컨텍스트를 기억한다. [WatchLink.ensureListening]이 메시지를 받기 전에 부른다.
-     * 관리자 폰에서도 불리므로 여기서는 `vitals.db`를 열지 않는다(이슈 #157). DB를 여는 일은 [startStore]가 한다.
+     * 관리자 폰에서도 불리므로 `vitals.db`를 새로 만들지 않는다(이슈 #157). 앱 버전 기록·SpO2 되살리기는 [startStore]가 한다.
+     * 다만 파일이 이미 있으면 열어서, 암호화 전 빌드가 남긴 평문 파일을 역할과 상관없이 옮긴다(PR #159 리뷰).
      */
     fun init(context: Context) {
         appContext = context.applicationContext
+        worker.post { guarded("open existing vitals.db") { VitalsStore.openIfPresent(appContext) } }
     }
 
     /**
