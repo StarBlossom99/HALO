@@ -5,8 +5,10 @@
 //   서버 구역 ↔ 그림 속 동은 factoryMap.ts가 잇고, 그림에 없는 구역은 지도 아래 카드로 보인다.
 // - 탭(구역) 고르기는 App의 구역 필터와 같은 값이라 작업자 탭에도 이어진다. 처음 값은 담당 구역이다(CLAUDE.md).
 // - 알림은 구역과 상관없이 모두 보인다(서버 규칙과 같음). 웹은 푸시가 없어 15초마다 다시 불러온다.
+// - 확인 필요 알림은 App이 SOS 띠 감시로 받은 것을 넘겨받고, 받은 작업자 목록은 App에 돌려줘 띠의 구역 이름에 쓴다.
+//   같은 목록을 15초마다 두 번씩 받지 않기 위해서다(PR #165 2차 리뷰).
 
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { allAlerts, api, query } from '../api';
 import factoryMap from '../assets/factory-map.webp';
 import { ErrorBox } from '../components';
@@ -90,6 +92,10 @@ export function DashboardTab({
   onGoAlerts,
   onGoWorkers,
   onZonesStale,
+  openAlerts,
+  openError,
+  onWorkers,
+  onRefresh,
   refreshKey,
 }: {
   zones: Zone[];
@@ -101,33 +107,56 @@ export function DashboardTab({
   onOpenWorker: (userId: number) => void;
   onGoAlerts: (preset?: AlertsPreset) => void;
   onGoWorkers: () => void;
-  /** 작업자에게 모르는 구역이 보이면 부른다(App이 구역 목록을 다시 받음). 웹을 연 뒤 생긴 구역이다. */
-  onZonesStale: () => void;
+  /**
+   * 작업자에게 모르는 구역이 보이면 부른다(App이 구역 목록을 다시 받음). 웹을 연 뒤 생긴 구역이다.
+   * 받았으면 true, 실패하면 false.
+   */
+  onZonesStale: () => Promise<boolean>;
+  /** App이 받은 확인 필요 알림(전부). 아직 못 받았으면 null. */
+  openAlerts: Alert[] | null;
+  openError: string | null;
+  /** 받은 작업자 목록을 App에 알린다(SOS 띠의 구역 이름). 탭을 떠나면 null. */
+  onWorkers: (workers: Worker[] | null) => void;
+  /** '새로고침': 확인 필요 알림(App)과 현황을 함께 다시 받는다. */
+  onRefresh: () => void;
   refreshKey: number;
 }) {
   const [showAll, setShowAll] = useState(false);
 
   // 지도와 표는 모든 작업자로 그린다(구역별로 나누는 것은 화면에서). 알림은 구역과 상관없이 받는다.
-  // 확인 필요·대응 중은 끝까지 받는다(한 쪽만 받으면 기기 알림이 쌓였을 때 오래된 SOS가 빠짐, PR #165 리뷰).
-  const { data, error, reload } = usePolling(
+  // 대응 중은 끝까지 받는다(한 쪽만 받으면 기기 알림이 쌓였을 때 오래된 알림이 빠짐, PR #165 리뷰). 확인 필요는 App이 넘긴다.
+  const { data: polled, error } = usePolling(
     async () => {
       const today = todayKst();
-      const [workers, open, acknowledged, resolved] = await Promise.all([
+      const [workers, acknowledged, resolved] = await Promise.all([
         api<Worker[]>('GET', '/api/manager/workers'),
-        allAlerts('OPEN'),
         allAlerts('ACKNOWLEDGED'),
         api<AlertPage>('GET', `/api/manager/alerts${query({ status: 'RESOLVED', from: kstDayStartIso(today), size: MAX_PAGE_SIZE })}`),
       ]);
-      return {
-        workers,
-        pending: [...open, ...acknowledged],
-        resolvedToday: { count: resolved.items.length, more: resolved.nextCursor !== null },
-      };
+      return { workers, acknowledged, resolvedToday: { count: resolved.items.length, more: resolved.nextCursor !== null } };
     },
     REFRESH_MS,
     [],
     refreshKey,
   );
+
+  // 받은 작업자 목록을 App에 돌려준다(SOS 띠가 따로 받지 않게). 탭을 떠나면 App이 다시 직접 받는다.
+  useEffect(() => {
+    onWorkers(polled?.workers ?? null);
+  }, [polled, onWorkers]);
+  useEffect(() => () => onWorkers(null), [onWorkers]);
+
+  // 확인 필요(App)와 대응 중(여기)은 받은 때가 달라, 그사이 확인된 알림이 두 목록에 다 있을 수 있다. 번호로 한 번만 두고
+  // 대응 중 쪽을 남긴다(처리 단계는 확인 필요 → 대응 중으로만 넘어감).
+  const data = useMemo(() => {
+    if (!polled || !openAlerts) return null;
+    const acknowledgedIds = new Set(polled.acknowledged.map((a) => a.alertId));
+    return {
+      workers: polled.workers,
+      pending: [...openAlerts.filter((a) => !acknowledgedIds.has(a.alertId)), ...polled.acknowledged],
+      resolvedToday: polled.resolvedToday,
+    };
+  }, [polled, openAlerts]);
 
   // 웹을 연 뒤 서버에 생긴 구역: 구역 목록을 다시 받기 전까지 작업자가 가진 구역 이름으로 임시 구역을 만들어 보여 준다
   // (빠지면 그 구역의 SOS가 지도·카드·탭 어디에도 안 보임, PR #165 리뷰). 구역 목록이 오면 진짜 값으로 바뀐다.
@@ -148,11 +177,19 @@ export function DashboardTab({
     return extra.size ? [...zones, ...extra.values()] : zones;
   }, [data, zones]);
   const unknownZones = allZones.length > zones.length ? allZones.slice(zones.length).map((z) => z.zoneId).join(',') : '';
+  // 모르는 구역 묶음마다 한 번 받는다(15초마다 같은 요청을 거듭하지 않게). 실패하면 기록을 지워 다음 새로고침에서
+  // 다시 받는다(전에는 묶음이 바뀔 때까지 다시 시도하지 않음, PR #165 2차 리뷰).
+  const zonesFetch = useRef<{ key: string } | null>(null);
   useEffect(() => {
-    if (unknownZones) onZonesStale();
-    // 모르는 구역 묶음이 바뀔 때만 다시 받는다(15초마다 같은 요청을 거듭하지 않게).
+    if (!unknownZones || zonesFetch.current?.key === unknownZones) return;
+    const mine = { key: unknownZones };
+    zonesFetch.current = mine;
+    void onZonesStale().then((ok) => {
+      if (!ok && zonesFetch.current === mine) zonesFetch.current = null;
+    });
+    // polled: 새로고침마다 실패한 묶음을 다시 시도한다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [unknownZones]);
+  }, [unknownZones, polled]);
 
   const view = useMemo(() => {
     if (!data) return null;
@@ -211,15 +248,15 @@ export function DashboardTab({
           <h1>현장 안전 현황</h1>
           <p>오늘 현장의 안전 상태와 대응 상황을 확인합니다.</p>
         </div>
-        <button className="ov-btn" onClick={reload}>
+        <button className="ov-btn" onClick={onRefresh}>
           <Icon name="refresh" />
           새로고침
         </button>
       </div>
-      <ErrorBox text={error} />
+      <ErrorBox text={error ?? openError} />
 
       {!data || !view ? (
-        !error && <p className="muted">불러오는 중…</p>
+        !error && !openError && <p className="muted">불러오는 중…</p>
       ) : (
         <>
           <div className="ov-main-grid">
