@@ -191,7 +191,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 수집 생체 신호와 CSV 형식
 
-기존 워치 앱이 수집하고 기존 폰 앱이 CSV로 내보내는 데이터 기준이다. 4단계에서 같은 형식의 디버그용 CSV 내보내기를 유지하고, 13단계 분석기 설계(Python)의 입력으로 쓴다. 파일 이름은 `galaxy_watch_full_yyyy-MM-dd_<워치>_<HHmm>-<HHmm>.csv`이다. 코드에서 정리하고 `bio_data/`의 실측 CSV로 확인한 내용이다.
+기존 워치 앱이 수집하고 기존 폰 앱이 CSV로 내보내는 데이터 기준이다. 4단계에서 같은 형식의 디버그용 CSV 내보내기를 유지하고, 13단계 분석기 설계(Python)의 입력으로 쓴다. 파일 이름은 `HALO_<계정>_yyyy-MM-dd_<HHmm>-<HHmm>.csv`이다(2026-11-26부터. 시각은 그날 첫·마지막 측정, 폰 시간대. 워치 이름은 첫 줄 `device_id`). 그 전 파일은 `galaxy_watch_full_yyyy-MM-dd_<워치>_<HHmm>-<HHmm>.csv`이고 분석 스크립트는 둘 다 읽는다. 코드에서 정리하고 `bio_data/`의 실측 CSV로 확인한 내용이다.
 
 | 신호 | CSV 열 | 출처 | 주기 | 유효 조건 |
 |---|---|---|---|---|

@@ -64,9 +64,9 @@ object CsvExport {
             arrayOf(start.toString(), end.toString()),
         ).use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) to it.getLong(1) else return Result(null, 0) }
 
-        val watch = meta(db, VitalsStore.KEY_WATCH_NODE, end)
+        // `HALO_<계정>_<날짜>_<첫 측정 HHmm>-<마지막 측정 HHmm>.csv`(폰 시간대). 워치 이름은 CSV 첫 줄 `device_id`에 있다.
         val hm = SimpleDateFormat("HHmm", Locale.US)
-        val fileName = "galaxy_watch_full_${day}_${fileSafe(watch)}_${hm.format(first)}-${hm.format(last)}.csv"
+        val fileName = "HALO_${fileSafe(participant)}_${day}_${hm.format(first)}-${hm.format(last)}.csv"
         val resolver = context.contentResolver
         val uri = resolver.insert(
             MediaStore.Downloads.EXTERNAL_CONTENT_URI,
@@ -243,11 +243,9 @@ object CsvExport {
     private fun clean(text: String): String = text.replace(Regex("[|,\\r\\n]"), " ").trim().ifEmpty { "unknown" }
 
     /** 파일 이름에 쓸 수 있게 워치 이름을 줄인다. `Galaxy Watch7 (ABCD) (id)` → `GalaxyWatch7-ABCD` */
-    private fun fileSafe(watch: String): String =
-        watch.let { if (it.count { ch -> ch == '(' } >= 2) it.substringBeforeLast(" (") else it }
-            .replace(" (", "-")
-            .replace(Regex("[^A-Za-z0-9_-]"), "")
-            .ifEmpty { "unknown" }
+    /** 파일 이름에 넣을 계정명. 파일 이름에 쓸 수 없는 글자와 공백·밑줄을 뺀다(밑줄은 이름 칸 구분에 쓴다). */
+    private fun fileSafe(account: String): String =
+        account.replace(Regex("[\\\\/:*?\"<>|_\\s]"), "").ifEmpty { "unknown" }
 
     /** `yyyy-MM-dd`의 0시부터 다음 날 0시 전까지(폰 시간대). */
     private fun dayRange(day: String): Pair<Long, Long> {
