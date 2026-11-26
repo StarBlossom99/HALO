@@ -191,7 +191,8 @@ if [[ "$MODE" == "dry-run" ]]; then
 fi
 
 echo
-confirm "$(git rev-parse --short HEAD)를 $DOMAIN에 배포하고 서버를 다시 켤까요? (켜지는 동안 30초쯤 접속이 끊깁니다)"
+# 변수 바로 뒤에 한글이 오면 bash가 이름의 일부로 읽으므로(UTF-8 로케일, "DOMAIN에: unbound variable") 중괄호로 감싼다.
+confirm "$(git rev-parse --short HEAD)를 ${DOMAIN}에 배포하고 서버를 다시 켤까요? (켜지는 동안 30초쯤 접속이 끊깁니다)"
 
 step "올리기"
 scp "${SSH_OPTS[@]}" -q "$JAR" "$SSH_TARGET:/tmp/server.jar"
