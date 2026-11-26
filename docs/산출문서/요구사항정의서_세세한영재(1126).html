@@ -1,0 +1,511 @@
+<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>요구사항 정의서</title><style>
+@page { size: A4; margin: 12mm 17mm 14mm 17mm; }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body { font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+       font-size: 10.5pt; line-height: 1.55; color: #000; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+table.doc { width: 100%; border-collapse: collapse; break-before: page; }
+table.doc.first { break-before: auto; }
+table.doc > thead > tr > td, table.doc > tbody > tr > td { padding: 0; border: none; vertical-align: top; }
+.runhead { text-align: right; font-size: 9pt; padding: 4mm 0 1.5mm; }
+.bar { height: 2.2mm; background: #404040; margin-bottom: 7mm; }
+h2 { font-size: 15pt; margin: 0 0 3mm; font-weight: 700; }
+h3 { font-size: 11pt; margin: 5mm 0 2mm; font-weight: 700; break-after: avoid; }
+p { margin: 0 0 2mm; }
+.small { font-size: 9pt; }
+.muted { color: #555; }
+.cover-box { border: 1.5px solid #000; margin: 50mm 0 0; padding: 6mm 0; text-align: center;
+             font-size: 34pt; font-weight: 700; line-height: 1.25; letter-spacing: 1px; }
+.cover-project { margin: 52mm 0 0 2mm; display: flex; align-items: center; gap: 6mm; }
+.cover-project .lbl { font-size: 15pt; font-weight: 700; }
+.cover-project .val { font-size: 14pt; font-weight: 700; line-height: 1.5; }
+.cover-date { text-align: center; font-size: 15pt; font-weight: 700; margin-top: 58mm; }
+table.grid { width: 100%; border-collapse: collapse; margin: 1mm 0 3mm; }
+table.grid th, table.grid td { border: 1px solid #000; padding: 1.1mm 2mm; vertical-align: middle; font-size: 9.6pt; }
+table.grid th { background: #d9d9d9; font-weight: 700; text-align: center; }
+table.grid tr { break-inside: avoid; }
+table.grid td.c { text-align: center; }
+table.grid td.grp { background: #efefef; font-weight: 700; }
+table.uc { width: 100%; border-collapse: collapse; margin: 0 0 5mm; table-layout: fixed; }
+table.uc th, table.uc td { border: 1px solid #000; padding: 1.1mm 2mm; vertical-align: middle; font-size: 9.6pt; }
+table.uc th { background: #d9d9d9; font-weight: 700; text-align: center; width: 19%; }
+table.uc tr { break-inside: avoid; }
+table.uc ol { margin: 0; padding-left: 5mm; }
+table.uc ol li { margin: 0 0 0.6mm; }
+.note { border-left: 3px solid #404040; background: #f2f2f2; padding: 2mm 3mm; margin: 2mm 0 3mm; font-size: 9.5pt; }
+.body p { text-indent: 0; }
+ul.ref { margin: 1mm 0 3mm; padding-left: 0; list-style: none; }
+ul.ref li { margin: 0 0 1.2mm; padding-left: 4mm; text-indent: -4mm; }
+figure { margin: 2mm 0 2mm; }
+figcaption { font-size: 9.5pt; margin-top: 2mm; }
+.new { display: inline-block; font-size: 7.5pt; border: 1px solid #555; border-radius: 2px; padding: 0 1mm; margin-left: 1mm; vertical-align: 1px; }
+</style></head><body>
+
+<table class="doc first"><thead><tr><td><div class="runhead">요구사항 정의서</div><div class="bar"></div></td></tr></thead><tbody><tr><td>
+<div class="cover-box">요구사항 정의서</div>
+<div class="cover-project"><div class="lbl">과제명 :</div><div class="val">갤럭시 워치 PPG 기반<br>산업근로자 안전 모니터링 서비스</div></div>
+<div class="cover-date">2026. 11. 26.</div>
+</td></tr></tbody></table>
+
+<table class="doc"><thead><tr><td><div class="runhead">요구사항 정의서</div><div class="bar"></div></td></tr></thead><tbody><tr><td>
+<h2>개정 이력</h2>
+<table class="grid"><colgroup><col style="width:9%"><col style="width:15%"><col style="width:76%"></colgroup>
+<thead><tr><th>버전</th><th>일자</th><th>내용</th></tr></thead><tbody>
+<tr><td class="c">1.0</td><td class="c">2026.11.02</td><td>최초 작성(표지 일자 11.04). 유스케이스 13개, 기능 요구사항 63개, 비기능 요구사항 16개</td></tr>
+<tr><td class="c">2.0</td><td class="c">2026.11.16</td><td>11-13까지의 설계 결정과 0~9단계 구현을 반영해 전면 개정. 생체 신호는 서버로 보내지 않고 작업자 폰 안에서 저장·분석, 작업자 상태 정상·경고 2단계, 관리자 웹 대시보드 대신 같은 폰 앱의 관리자 화면과 FCM 푸시, 회원가입·가입 승인 삭제, 휴식마다 회복으로 판정하는 직업군·개인 기준선 분석기, SOS·근무 구역·근무 시간표·근무 기록 추가, 낙상·EDA 제외. 유스케이스 19개, 기능 요구사항 68개, 비기능 요구사항 19개</td></tr>
+<tr><td class="c">3.0</td><td class="c">2026.11.26</td><td>11-26까지의 팀 결정과 구현(0~11단계 완료, 13단계 분석기 앱 연결, 14단계 운영 안정성)을 반영. 관리자 웹 대시보드를 다시 넣음(2026-11-23), 기준선 학습 기간(학습 전에는 회복 판정을 기록만 하고 상시 감시만 알림, 직업군 기준선은 기업 적용 뒤), 최소 안전선 10분, 근무 시간표 입력 단위 10분·초기값 50분 / 10분, SOS 1.5초 누르기·워치 SOS·SOS 알람 소리, 미확인 재알림(SOS·생체 이상 3분마다 최대 3번), 워치는 근무 중에만 측정, 동의 철회와 폰 DB 암호화, 휴식·점심 자동 기록, 시안 v8 화면 구성과 앱 이름 HALO. 2.0판의 편집 원본(Word)을 이 HTML 편집 원본으로 옮김. 유스케이스 19개, 기능 요구사항 72개, 비기능 요구사항 19개</td></tr>
+</tbody></table>
+
+<h3>□ 2.0판 대비 주요 변경</h3>
+<table class="grid"><colgroup><col style="width:15%"><col style="width:33%"><col style="width:52%"></colgroup>
+<thead><tr><th>항목</th><th>2.0판</th><th>3.0판</th></tr></thead><tbody>
+<tr><td>관리자 화면</td><td>같은 폰 앱의 관리자 화면만. 관리자 웹은 범위 제외</td><td>폰 관리자 화면과 같은 기능의 관리자 웹 대시보드를 더한다(2026-11-23 팀 결정). 알림 푸시는 관리자 폰 FCM으로만 가고 웹은 15초마다 다시 불러온다. 웹 로그아웃은 그 세션만 끝낸다(FR-MG-010, FR-SV-013)</td></tr>
+<tr><td>학습 전 판정</td><td>개인 기준선 학습 전에는 직업군 기준선과 비교해 후보를 만들고, 개인 값과 가중치로 섞음</td><td>학습 기간(판정 가능한 휴식 12번, 임시)에는 회복 판정을 '학습 중'으로 기록만 하고 알리지 않는다. 알림은 상시 감시·SOS·기기 사유만 낸다. 직업군 기준선은 기업 적용 뒤 넣고, 섞기는 없앴다(2026-11-16, SM_400·SM_410, FR-AI-004·007, FR-MB-020)</td></tr>
+<tr><td>최소 안전선</td><td>(180 − 나이)bpm 5분 이상</td><td>작업 중 10분 이상, 정지·가벼움 상태에서는 1분 이상(2026-11-17·18, FR-AI-005)</td></tr>
+<tr><td>근무 시간표</td><td>작업 30~105분(15분 단위), 기본값 1시간 45분 / 15분</td><td>작업 30~110분(10분 단위), 아무것도 입력하지 않은 초기값 50분 / 10분. 이 과제의 현장 시간표 1시간 40분 / 20분은 관리자가 입력한다(2026-11-16, SM_750, FR-MG-009)</td></tr>
+<tr><td>SOS</td><td>폰 SOS 버튼 3초 누르기</td><td>폰·워치 1.5초 누르기, 워치는 3번 연속 탭도(2026-11-20). 워치 첫 화면 SOS와 워치 → 폰 SOS 경로, 작업자·관리자 폰·워치 SOS 알람 소리, 한 관리자가 처리하면 다른 관리자 알람도 멈춤(2026-11-23, SM_510, FR-WT-010, FR-MG-004)</td></tr>
+<tr><td>미확인 재알림</td><td>정해진 시간 안에 확인하지 않은 알림을 다시 보내고 다른 관리자에게도 보냄</td><td>아무도 확인하지 않은 SOS·생체 이상만 3분마다 최대 3번 모든 관리자에게 다시 보낸다(첫 발송 15분 안, 2026-11-17, FR-SV-012)</td></tr>
+<tr><td>생체 이상 닫힘</td><td>SOS만 관리자 대응 완료를 작업자 폰에 알림</td><td>생체 이상도 관리자 대응 완료를 작업자 폰에 알려 닫는다. 자동 정상 복귀는 두지 않는다(관리자 대응 완료나 근무 종료로만, 2026-11-19, SM_720)</td></tr>
+<tr><td>워치 측정 범위</td><td>근무 전에도 수집, 근무 종료 때 센서를 끔</td><td>근무 중(휴게·점심 포함)에만 측정·전송한다. 근무 밖에는 근무 시작을 누를 때만 착용을 묻는다. 폰 없이 근무 종료를 맞은 워치는 근처 폰이 30분(임시) 안 보이면 멈춘다(2026-11-25, FR-WT-003)</td></tr>
+<tr><td>화면 구성</td><td>작업자 '내 상태'·'내 기록' 탭과 하단 가운데 SOS 버튼, 관리자 설정 탭</td><td>시안 v8(2026-11-17): 작업자 홈·기록·내 정보 탭과 모든 탭 아래의 SOS 줄, 관리자 현황·알림·작업자·시간표·더보기 탭. 앱 표시 이름 HALO(2026-11-19)</td></tr>
+<tr><td>진행 상황</td><td>0~9단계 완료</td><td>0~11단계 완료(10단계 배터리·SpO2 시험 제외). 13단계 분석기 Kotlin 이식과 앱 연결(2026-11-20), 14단계 폰 끊김·미확인 재알림·동의 철회·폰 DB 암호화·클라우드 공용 서버(2026-11-25) 완료</td></tr>
+</tbody></table>
+<div class="note">기준: 저장소 safe_shift main(2026-11-26)의 CLAUDE.md "확정된 설계 결정"·"진행 상황", docs/step-plan.md(0~15단계), docs/guide.md, docs/분석관련문서/분석설계_결정사항.md 8-3~8-7, docs/산출문서/README.md "시안과 다르게 구현하는 점". 단계는 step-plan.md의 개발 단계 번호다. 데이터 구조는 같은 날짜의 데이터베이스 요구사항 분석서(1.12판)와 테이블 명세서(1126판)를 따른다.</div>
+
+<h3>□ 1.0판 대비 주요 변경 (2.0판에서 정리, 3.0판 기준으로 고침)</h3>
+<table class="grid"><colgroup><col style="width:15%"><col style="width:33%"><col style="width:52%"></colgroup>
+<thead><tr><th>항목</th><th>1.0판</th><th>3.0판</th></tr></thead><tbody>
+<tr><td>생체 데이터 위치</td><td>워치 → 폰 → 서버로 원시·분석 데이터를 보내 서버가 저장하고 AI 분석 툴에 전달</td><td>서버로 보내지 않는다. 수집·저장·분석은 작업자 폰 안에서 끝나고, 서버에는 상태(정상/경고)·알림 기록·근무 이력만 간다(SM_310, FR-SV-002)</td></tr>
+<tr><td>판정 단계</td><td>정상·주의·위험 3단계</td><td>작업자 상태는 정상·경고 2단계. 열린 사유가 하나라도 있으면 경고이고, 긴급도는 사유 코드로 구분한다(SOS만 긴급)</td></tr>
+<tr><td>관리자 화면</td><td>관리자 웹(앱) 대시보드, WebSocket/SSE 실시간 반영</td><td>작업자와 같은 폰 앱을 관리자 계정으로 쓰고, 같은 기능을 관리자 웹 대시보드로도 본다. 새 알림은 FCM 푸시로 관리자 폰을 진동시키고 관리자 워치로 전달한다. 웹은 주기적으로 다시 불러온다. 업무 구분 코드 WB → MG</td></tr>
+<tr><td>계정</td><td>회원가입, 관리자 가입 승인·반려(SM_800), 소속 현장·직종</td><td>회원가입 없이 미리 만든 계정을 배포하고, 첫 로그인 때 비밀번호를 바꾼다. 소속 현장·직종·근무조는 두지 않고 근무 구역 하나만 둔다. SM_800 삭제</td></tr>
+<tr><td>분석 방식</td><td>SQI 0.6 미만 제외, PPI 기반 12개 생체지표, 움직임 강도 교차 검증으로 실시간 판정</td><td>작업 중에는 알리지 않고, 휴식마다 쉬는 동안의 심박 회복을 개인 기준선과 비교해 판정한다(학습 기간에는 기록만). 최소 안전선(180 − 나이)과 맥박 신호 소실은 항상 감시한다. 품질은 상태 코드·유효 IBI 70%로 본다(SM_400)</td></tr>
+<tr><td>작업 세션</td><td>작업 시작·일시 중지·재개·종료 버튼</td><td>근무 시작·종료 버튼만 둔다. 휴식·점심은 관리자가 날짜·구역마다 입력한 근무 시간표대로 폰이 자동 기록한다(SM_300, SM_750)</td></tr>
+<tr><td>설문·라벨</td><td>작업 전·후·정해진 시점 피로·스트레스 설문, 활동 라벨을 기준선 학습 정답으로 사용</td><td>근무 시작마다 짧은 설문(구역·수면·피로·스트레스·증상)만 받고 폰에만 둔다. 판정·분석에 쓰지 않고 관리자는 보지 않는다. 활동 라벨은 디버그용 '수집 기록'으로 남긴다</td></tr>
+<tr><td>반응 검사(PVT-B)</td><td>건강 체크 화면, 결과를 서버 DB에 저장해 이력 조회</td><td>근무 시작 화면의 선택 검사. 결과는 폰에만 둔다(SM_900)</td></tr>
+<tr><td>알림·취소</td><td>주의·위험 판정마다 워치·폰 경보와 10초 취소, 이어폰 음성 안내</td><td>10초 취소는 생체 이상에만 있다. SOS·배터리·미착용·연결 끊김·측정 불량·폰 끊김은 바로 관리자에게 간다. 음성 안내 삭제</td></tr>
+<tr><td>새 기능</td><td>-</td><td>SOS(SM_510), 기기·측정 상태 경고(SM_520), 데이터·개인정보·동의 철회(SM_610), 근무 기록·CSV 저장(SM_730), 구역·담당 구역(SM_740), 근무 시간표 입력(SM_750)</td></tr>
+<tr><td>수집 범위</td><td>PPG(Green·IR·Red), 가속도, 심박·IBI, 피부 온도, EDA. 가속도 급변 시 연속 측정 전환</td><td>EDA·IR·Red 제외. SpO2는 휴식마다 한 번 재서 화면에만 보인다. 근무 중에만, 측정 105초 + 휴식 15초에 휴식 창 연속 측정을 더한 하루 시간표로 잰다. 폰의 원시 측정값은 3일 보관</td></tr>
+<tr><td>범위 제외</td><td>-</td><td>낙상 감지(2026-11-12), 작업 후 설문, SMS 대체 발송, 자정을 넘는 야간 근무</td></tr>
+<tr><td>비기능</td><td>현장 경보 0.5초, 대시보드 3초, AES-256, 동시 접속 부하 테스트</td><td>통보 지연은 관리자 폰 진동까지 3초(관리자 워치는 따로 측정). 폰 DB는 SQLCipher 암호화. 부하 테스트 대신 통합 시나리오 시험</td></tr>
+</tbody></table>
+</td></tr></tbody></table>
+
+<table class="doc"><thead><tr><td><div class="runhead">요구사항 정의서</div><div class="bar"></div></td></tr></thead><tbody><tr><td>
+<h2>1. 개요</h2>
+<h3 style="margin-top:2mm">□ 문서의 목적</h3>
+<p>본 문서는 "갤럭시 워치 PPG 기반 산업근로자 안전 모니터링 서비스(SAFE SHIFT)" 개발의 요구사항을 정의한 문서이다.</p>
+<p>상기 서비스는 산업근로자가 착용한 갤럭시 워치에서 PPG, 3축 가속도, 심박·박동 간격(IBI), 피부 온도를 수집해 작업자 스마트폰 안에서 저장·분석하고, 이상이 생기면 현장관리자에게 알린다. 획일적인 고정 임계치 대신 휴식마다 쉬는 동안의 심박 회복(회복탄력성)을 작업자 개인 기준선과 비교해 판정하므로, 무거운 짐을 드는 등 정상적인 고강도 작업을 이상으로 오판하지 않는다. 개인 기준선이 쌓이기 전(학습 기간)에는 회복 판정을 기록만 하고, 최소 안전선(심박 180 − 나이)과 맥박 신호 소실을 항상 감시해 알린다. 작업자 상태는 정상·경고 2단계이며, 생체 이상은 작업자가 워치에서 10초 안에 취소할 수 있고, SOS와 워치 배터리·미착용·연결 끊김 등 기기 상태 경고는 바로 관리자 폰에 푸시로 전달한다. 알림이 생긴 뒤 관리자 폰이 진동하기까지 3초 이내를 목표로 한다.</p>
+<p>이 요구사항 정의서는 서비스 개발을 위한 설계문서를 작성하는 데 기초가 되며, 사용자 유스케이스를 기반으로 SW가 제공해야 할 기능 및 화면에서 필수적으로 구현되어야 할 요구사항을 기술하고 정의한다.</p>
+<p>본 문서를 사용하는 대상은 본 과제를 기획하는 기획자와 SW를 개발하는 개발자이므로, 과제의 요구사항 도출 및 개발 과정 전반에서 활용하기 위해 가능한 구체적이고 간결하게 표현되어야 하고 추후 시험이 가능해야 한다.</p>
+<h3>□ 요구사항 및 문서의 범위</h3>
+<p>본 문서에서는 유스케이스 및 기능·비기능 요구사항의 기술을 그 범위로 한다. 데이터 구조는 데이터베이스 요구사항 분석서와 테이블 명세서를 따른다.</p>
+<ul class="ref">
+<li>※ 서비스는 작업자용 갤럭시 워치 앱(Wear OS, Galaxy Watch4 이상, Samsung Health Sensor SDK 1.4.1), 작업자·관리자가 함께 쓰는 스마트폰 앱(Android, Flutter + 네이티브 Kotlin, 표시 이름 HALO), 관리자 웹 대시보드(React, 2026-11-23), 백엔드 서버(Spring Boot, MySQL), 분석기(Python으로 설계·검증한 뒤 폰 네이티브 Kotlin으로 이식)로 구성한다. 로그인한 계정의 역할(작업자/관리자)에 따라 화면과 켜지는 기능이 달라진다. 관리자 웹 대시보드는 폰 관리자 화면과 같은 기능을 웹 브라우저로 보여 주고, 알림 푸시는 관리자 폰으로만 간다.</li>
+<li>※ 워치와 스마트폰은 Wear OS Data Layer로 1:1 연동한다(1인 1폰·1인 1워치). 작업자 폰과 서버는 HTTPS, 서버에서 관리자 폰으로는 FCM 푸시를 쓰고, 관리자 폰은 받은 알림을 관리자 워치로 전달한다. 공용 서버는 클라우드 VM에서 돈다(2026-11-25).</li>
+<li>※ 생체 신호는 작업자 폰을 벗어나지 않는다. 서버에는 측정값·요약값·기준선을 저장하지 않고, 폰이 정한 작업자 상태와 사유, 관리자 알림 기록, 근무 이력만 올린다.</li>
+<li>※ 생체 데이터는 건강 관련 민감정보이므로 수집 전에 동의를 받아야 근무할 수 있고, 폰 내부 DB는 암호화해 저장한다. 원시 측정값은 3일 뒤 지우고, 동의를 철회하면 폰의 생체 데이터를 지운다.</li>
+<li>※ 본 서비스는 의료 진단을 대체하지 않으며, 알림은 휴식·조치 판단을 돕는 참고 정보로 제공한다.</li>
+<li>※ 낙상 감지, 피부 전도도(EDA), 작업 후 설문, 문자(SMS) 대체 발송, 자정을 넘는 야간 근무는 범위에서 제외한다.</li>
+</ul>
+</td></tr></tbody></table>
+
+<table class="doc"><thead><tr><td><div class="runhead">요구사항 정의서</div><div class="bar"></div></td></tr></thead><tbody><tr><td>
+<h2>2. 유스케이스</h2>
+<h3 style="margin-top:2mm">□ 유스케이스 다이어그램</h3>
+<figure><svg viewBox="0 0 1000 770" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="Malgun Gothic, Apple SD Gothic Neo, sans-serif">
+<defs><marker id="oa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10" fill="none" stroke="#555" stroke-width="1.4"/></marker></defs>
+<style>.id{font-size:12px;fill:#444}.nm{font-size:15px;font-weight:700}.core{fill:#dbe6f6;stroke:#2f4f8f;stroke-width:1.5}.sub{fill:#fff;stroke:#555;stroke-width:1.3}.as{stroke:#555;stroke-width:1.2;fill:none}.dep{stroke:#666;stroke-width:1.2;fill:none;stroke-dasharray:5 4}.st{font-size:11px;font-style:italic;fill:#555}.act{fill:none;stroke:#000;stroke-width:2}.an{font-size:15px;font-weight:700}.ac{font-size:12px;fill:#555}</style>
+<rect x="155" y="8" width="690" height="655" rx="5" fill="#fff" stroke="#222" stroke-width="1.6"/>
+<text x="168" y="28" font-size="14" font-weight="700">SAFE SHIFT (HALO 앱 · 관리자 웹)</text>
+<!-- 작업자 -->
+<circle cx="82" cy="180" r="12" class="act"/><path d="M82,192 V232 M58,206 H106 M82,232 L62,268 M82,232 L102,268" class="act"/>
+<text x="82" y="290" text-anchor="middle" class="an">산업근로자</text><text x="82" y="306" text-anchor="middle" class="ac">(작업자)</text>
+<!-- 관리자 -->
+<circle cx="918" cy="180" r="12" class="act"/><path d="M918,192 V232 M894,206 H942 M918,232 L898,268 M918,232 L938,268" class="act"/>
+<text x="918" y="290" text-anchor="middle" class="an">현장관리자</text><text x="918" y="306" text-anchor="middle" class="ac">(관리자 폰 앱·웹)</text>
+<!-- 유스케이스 -->
+<g><ellipse cx="500" cy="52" rx="100" ry="28" class="core"/><text x="500" y="45" text-anchor="middle" class="id">SM_100</text><text x="500" y="64" text-anchor="middle" class="nm">로그인·첫 설정</text></g>
+<g><ellipse cx="285" cy="140" rx="100" ry="28" class="core"/><text x="285" y="133" text-anchor="middle" class="id">SM_200</text><text x="285" y="152" text-anchor="middle" class="nm">내 상태·워치 연동</text></g>
+<g><ellipse cx="285" cy="212" rx="100" ry="28" class="core"/><text x="285" y="205" text-anchor="middle" class="id">SM_300</text><text x="285" y="224" text-anchor="middle" class="nm">근무 관리</text></g>
+<g><ellipse cx="285" cy="286" rx="100" ry="28" class="core"/><text x="285" y="279" text-anchor="middle" class="id">SM_510</text><text x="285" y="298" text-anchor="middle" class="nm">SOS 요청</text></g>
+<g><ellipse cx="285" cy="360" rx="100" ry="28" class="core"/><text x="285" y="353" text-anchor="middle" class="id">SM_500</text><text x="285" y="372" text-anchor="middle" class="nm">생체 이상 10초 취소</text></g>
+<g><ellipse cx="285" cy="434" rx="100" ry="28" class="core"/><text x="285" y="427" text-anchor="middle" class="id">SM_600</text><text x="285" y="446" text-anchor="middle" class="nm">내 기록 조회</text></g>
+<g><ellipse cx="285" cy="508" rx="100" ry="28" class="core"/><text x="285" y="501" text-anchor="middle" class="id">SM_610</text><text x="285" y="520" text-anchor="middle" class="nm">개인정보·동의 철회</text></g>
+<g><ellipse cx="500" cy="176" rx="90" ry="26" class="sub"/><text x="500" y="170" text-anchor="middle" class="id">SM_320</text><text x="500" y="188" text-anchor="middle" class="nm">근무 시작 설문</text></g>
+<g><ellipse cx="500" cy="250" rx="90" ry="26" class="sub"/><text x="500" y="244" text-anchor="middle" class="id">SM_310</text><text x="500" y="262" text-anchor="middle" class="nm">생체신호 수집·저장</text></g>
+<g><ellipse cx="500" cy="324" rx="90" ry="26" class="sub"/><text x="500" y="318" text-anchor="middle" class="id">SM_900</text><text x="500" y="336" text-anchor="middle" class="nm">반응 검사(PVT-B)</text></g>
+<g><ellipse cx="715" cy="140" rx="100" ry="28" class="core"/><text x="715" y="133" text-anchor="middle" class="id">SM_700</text><text x="715" y="152" text-anchor="middle" class="nm">현장 현황</text></g>
+<g><ellipse cx="715" cy="212" rx="100" ry="28" class="core"/><text x="715" y="205" text-anchor="middle" class="id">SM_710</text><text x="715" y="224" text-anchor="middle" class="nm">작업자 목록·상세</text></g>
+<g><ellipse cx="715" cy="286" rx="100" ry="28" class="core"/><text x="715" y="279" text-anchor="middle" class="id">SM_720</text><text x="715" y="298" text-anchor="middle" class="nm">위험 알림 수신·처리</text></g>
+<g><ellipse cx="715" cy="360" rx="100" ry="28" class="core"/><text x="715" y="353" text-anchor="middle" class="id">SM_730</text><text x="715" y="372" text-anchor="middle" class="nm">근무 기록·CSV 저장</text></g>
+<g><ellipse cx="715" cy="434" rx="100" ry="28" class="core"/><text x="715" y="427" text-anchor="middle" class="id">SM_740</text><text x="715" y="446" text-anchor="middle" class="nm">구역·담당 구역 관리</text></g>
+<g><ellipse cx="715" cy="508" rx="100" ry="28" class="core"/><text x="715" y="501" text-anchor="middle" class="id">SM_750</text><text x="715" y="520" text-anchor="middle" class="nm">근무 시간표 입력</text></g>
+<g><ellipse cx="285" cy="612" rx="100" ry="28" class="core"/><text x="285" y="605" text-anchor="middle" class="id">SM_520</text><text x="285" y="624" text-anchor="middle" class="nm">기기·측정 상태 경고</text></g>
+<g><ellipse cx="500" cy="612" rx="100" ry="28" class="core"/><text x="500" y="605" text-anchor="middle" class="id">SM_400</text><text x="500" y="624" text-anchor="middle" class="nm">분석·생체 이상 판정</text></g>
+<g><ellipse cx="715" cy="612" rx="100" ry="28" class="core"/><text x="715" y="605" text-anchor="middle" class="id">SM_410</text><text x="715" y="624" text-anchor="middle" class="nm">개인 기준선 학습</text></g>
+<!-- 작업자 연관 -->
+<path class="as" d="M104,200 L170,100 L400,55"/>
+<path class="as" d="M104,205 L185,140"/><path class="as" d="M104,208 L185,212"/><path class="as" d="M104,211 L189,280"/>
+<path class="as" d="M104,214 L193,350"/><path class="as" d="M104,217 L195,422"/><path class="as" d="M104,220 L196,495"/>
+<!-- 관리자 연관 -->
+<path class="as" d="M896,200 L830,100 L600,55"/>
+<path class="as" d="M896,205 L815,140"/><path class="as" d="M896,208 L815,212"/><path class="as" d="M896,211 L811,280"/>
+<path class="as" d="M896,214 L807,350"/><path class="as" d="M896,217 L805,422"/><path class="as" d="M896,220 L804,495"/>
+<!-- 포함·확장 -->
+<path class="dep" d="M370,197 L414,184" marker-end="url(#oa)"/><text x="364" y="182" class="st">«include»</text>
+<path class="dep" d="M380,222 L412,240" marker-end="url(#oa)"/><text x="398" y="224" class="st">«include»</text>
+<path class="dep" d="M430,310 L355,232" marker-end="url(#oa)"/><text x="410" y="292" class="st">«extend»</text>
+<path class="dep" d="M478,584 L340,387" marker-end="url(#oa)"/><text x="418" y="500" class="st">«include»</text>
+<path class="dep" d="M590,598 L640,312" marker-end="url(#oa)"/><text x="602" y="545" class="st">«include»</text>
+<!-- 분석기 -->
+<rect x="410" y="698" width="180" height="58" fill="#fff" stroke="#222" stroke-width="1.6"/>
+<text x="500" y="717" text-anchor="middle" class="st">«system»</text><text x="500" y="740" text-anchor="middle" class="nm">분석기(작업자 폰)</text>
+<path class="as" d="M300,640 L440,698"/><path class="as" d="M500,640 V698"/><path class="as" d="M700,640 L560,698"/>
+</svg>
+<figcaption>※ 파란색: 액터가 직접 수행하는 핵심 유스케이스 / 흰색: «include»(필수 포함)·«extend»(선택 확장) 부가 유스케이스. SM_520·SM_400의 결과(경고 사유)는 서버를 거쳐 SM_720으로 관리자에게 전달된다. 관리자 유스케이스(SM_700~SM_750)는 관리자 폰 앱과 관리자 웹 대시보드 양쪽에서 쓰고, 푸시 수신과 관리자 워치 전달(SM_720)·CSV 저장(SM_730)은 폰 앱에서만 한다.</figcaption></figure>
+
+<h3>□ 액터 정의</h3>
+<table class="grid"><colgroup><col style="width:20%"><col style="width:80%"></colgroup>
+<thead><tr><th>액터</th><th>설명</th></tr></thead><tbody>
+<tr><td>산업근로자<br>(작업자)</td><td>갤럭시 워치를 차고 일하는 현장 근로자. 폰 앱으로 근무를 시작·종료하고 근무 시작 설문에 답하며, 생체 이상 알림을 워치에서 확인하거나 10초 안에 취소하고, 위급할 때 폰이나 워치로 SOS를 요청한다.</td></tr>
+<tr><td>현장관리자<br>(관리자)</td><td>같은 폰 앱을 관리자 계정으로 쓰고 관리자 워치를 찬다. 같은 계정으로 관리자 웹 대시보드도 쓸 수 있다. 작업자 현황과 알림을 푸시로 받아 확인·대응 완료를 기록하고, 근무 구역과 날짜별 근무 시간표를 입력한다.</td></tr>
+<tr><td>분석기<br>(시스템 액터)</td><td>작업자 폰의 네이티브 서비스 안에서 도는 상태 엔진과 분석기. 기기 상태 규칙(배터리·미착용·연결 끊김)과 측정 품질을 확인하고, 상시 감시(최소 안전선·맥박 신호 소실)를 하며, 휴식마다 회복을 채점해 생체 이상을 판정하고 개인 기준선을 학습한다.</td></tr>
+</tbody></table>
+</td></tr></tbody></table>
+
+<table class="doc"><thead><tr><td><div class="runhead">요구사항 정의서</div><div class="bar"></div></td></tr></thead><tbody><tr><td>
+<h2>2. 유스케이스 (계속)</h2>
+<h3 style="margin-top:2mm">□ 유스케이스 명세</h3>
+<table class="grid"><colgroup><col style="width:11%"><col style="width:27%"><col style="width:62%"></colgroup>
+<thead><tr><th>ID</th><th>유스케이스 이름</th><th>개요</th></tr></thead><tbody>
+<tr><td class="c">SM_100</td><td>로그인 및 첫 설정</td><td>미리 발급한 계정으로 로그인해 역할별 화면으로 가고, 첫 로그인 때 비밀번호를 바꾸며, 작업자는 수집 동의·앱 권한·워치 등록을 마친다.</td></tr>
+<tr><td class="c">SM_200</td><td>내 상태 및 워치 연동</td><td>작업자 홈에 현재 상태와 사유, 근무 카드, 생체 카드 4개, 워치 연결·착용·배터리, 기준선 학습 진행을 보이고, 계정과 워치를 1:1로 등록·확인한다.</td></tr>
+<tr><td class="c">SM_300</td><td>근무 관리</td><td>근무 시작(설문·시간표 조회·시작 기준선)과 근무 종료를 기록하고, 휴식·점심은 근무 시간표대로 자동 기록해 서버에 근무 단계를 보고한다.</td></tr>
+<tr><td class="c">SM_310</td><td>생체신호 수집 및 저장</td><td>워치가 근무 중 하루 시간표대로 PPG·가속도·심박·IBI·피부 온도를 측정해 폰으로 보내고, 폰이 암호화한 내부 DB에 저장한다(서버로 보내지 않음). (SM_300 포함)</td></tr>
+<tr><td class="c">SM_320</td><td>근무 시작 설문</td><td>근무를 시작할 때마다 구역·수면·피로·스트레스·증상을 받아 폰에만 저장하고, 서버에는 구역만 보낸다. (SM_300 포함)</td></tr>
+<tr><td class="c">SM_400</td><td>생체신호 분석 및 생체 이상 판정</td><td>측정 품질을 확인하고, 최소 안전선과 맥박 신호 소실을 항상 감시하며, 휴식마다 회복을 채점해 개인 기준선과 비교해 생체 이상 후보를 만든다(학습 기간에는 기록만).</td></tr>
+<tr><td class="c">SM_410</td><td>개인 기준선 학습 및 갱신</td><td>정상 판정된 휴식 기록으로 회복 지표의 평소 값·시간대 보정·이상 탐지 모델을 학습하고, 학습 기간이 끝나면 개인 기준선으로 판정하게 한다.</td></tr>
+<tr><td class="c">SM_500</td><td>생체 이상 알림 및 10초 취소</td><td>생체 이상 후보를 작업자 워치에 진동으로 알리고, 10초 안에 취소하지 않으면 경고로 바꿔 관리자에게 보낸다. (SM_400 포함)</td></tr>
+<tr><td class="c">SM_510</td><td>SOS 요청</td><td>작업자가 폰 SOS 줄이나 워치 SOS를 1.5초 눌러(워치는 3번 탭도) 관리자에게 긴급 알림과 위치를 보내고, 직접 취소하거나 관리자 대응 완료로 닫는다.</td></tr>
+<tr><td class="c">SM_520</td><td>기기·측정 상태 경고</td><td>워치 배터리·미착용·연결 끊김·측정 불량·폰 끊김을 사유로 열고 닫아 작업자 상태를 정하고 서버에 보고한다.</td></tr>
+<tr><td class="c">SM_600</td><td>내 기록 조회</td><td>작업자가 오늘의 심박·피부 온도 추이를 그래프로 본다.</td></tr>
+<tr><td class="c">SM_610</td><td>데이터·개인정보 및 동의 철회</td><td>폰에 두는 정보와 서버로 보내는 정보, 보존 기간을 보이고, 근무 밖에서 동의를 철회하면 폰의 생체 데이터를 지운다.</td></tr>
+<tr><td class="c">SM_700</td><td>현장 현황</td><td>관리자가 담당 구역(또는 전체)의 출근·근무·휴게 인원과 확인이 필요한 작업자·알림을 폰이나 웹에서 본다.</td></tr>
+<tr><td class="c">SM_710</td><td>작업자 목록 및 상세</td><td>작업자별 상태·사유·근무 단계·구역·워치 연결·배터리·마지막 수신 시각·나이를 본다. 생체 측정값은 보이지 않는다.</td></tr>
+<tr><td class="c">SM_720</td><td>위험 알림 수신 및 처리</td><td>관리자 폰·워치가 새 알림을 진동(SOS는 알람 소리)으로 받고, 관리자는 알림을 확인하고 처리 결과·메모와 함께 대응 완료를 기록한다.</td></tr>
+<tr><td class="c">SM_730</td><td>근무 기록 조회 및 CSV 저장</td><td>지난 근무를 작업자·구역·기간으로 조회하고, 근무 기록·알림 처리 기록을 CSV로 저장한다.</td></tr>
+<tr><td class="c">SM_740</td><td>구역·담당 구역 관리</td><td>근무 구역을 추가·수정·사용 중지하고, 관리자마다 처음에 볼 담당 구역을 고른다.</td></tr>
+<tr><td class="c">SM_750</td><td>근무 시간표 입력</td><td>관리자가 날짜·구역마다 작업 시간과 휴식 시간을 입력하고, 작업자 폰이 근무 시작 때 그 값으로 하루 측정 시간표를 만든다.</td></tr>
+<tr><td class="c">SM_900</td><td>반응 검사(PVT-B)</td><td>작업자가 근무 시작 화면에서 선택으로 반응 검사를 3회 하고, 결과를 폰에만 저장한다. (SM_300 확장)</td></tr>
+</tbody></table>
+<p class="small">1.0판의 SM_800(작업자 계정 관리: 가입 승인·반려)은 회원가입을 없애면서 삭제했다.</p>
+</td></tr></tbody></table>
+
+<table class="doc"><thead><tr><td><div class="runhead">요구사항 정의서</div><div class="bar"></div></td></tr></thead><tbody><tr><td>
+<h2>2. 유스케이스 (계속)</h2>
+<table class="uc"><tr><th>유스케이스 이름</th><td>로그인 및 첫 설정</td></tr><tr><th>유스케이스 ID</th><td>SM_100</td></tr><tr><th>관련 요구사항</th><td>FR-CM-001~FR-CM-005, FR-WT-001, FR-SV-001, FR-SV-013, FR-MG-010</td></tr><tr><th>우선순위</th><td>상</td></tr><tr><th>선행조건</th><td>앱 설치, 관리자가 미리 만든 계정(아이디, 임시 비밀번호) 수령</td></tr><tr><th>관련 액터</th><td>산업근로자, 현장관리자</td></tr>
+<tr><th>이벤트 흐름</th><td><ol>
+<li>시스템은 로그인 화면에 아이디·비밀번호 입력란과 [로그인] 버튼을 표시한다. 회원가입은 없으며, 계정(아이디, 사번, 이름, 연락처, 출생연도, 역할)은 미리 만들어 나눠 준다.</li>
+<li>인증되면 시스템은 역할을 확인해 작업자는 작업자 홈(SM_200)으로, 관리자는 현장 현황(SM_700)으로 이동시킨다. 다음 실행부터는 자동으로 로그인한다. 관리자는 같은 계정으로 관리자 웹 대시보드에도 로그인할 수 있다.</li>
+<li>임시 비밀번호로 처음 로그인한 사용자는 비밀번호를 바꾸기 전에는 다른 화면을 쓸 수 없다.</li>
+<li>작업자는 이어서 수집 동의 화면에서 수집 항목, 이용 목적, 보존 기간(폰 원시 측정값 3일 등), 서버로 보내는 정보를 확인하고 2항목(개인정보·민감정보)에 모두 동의한다. 동의하지 않으면 생체 신호를 저장하지 않고 근무를 시작할 수 없다. (수집 동의 포함)</li>
+<li>동의를 마친 작업자는 앱 권한(알림·근처 기기·배터리 최적화 제외는 필수, 위치는 선택)을 허용하고, 지금 연결된 워치를 자기 계정에 등록한다(SM_200).</li>
+<li>아이디·비밀번호가 틀리거나 통신에 실패하면 오류 문구를 표시하고 다시 입력할 수 있게 한다.</li>
+<li>동의서 문구가 바뀌면 서버가 모든 작업자의 동의를 해제하고, 작업자 폰은 앱을 열지 않아도 1분 안에 저장을 멈추고 다시 동의하라는 알림을 띄운다.</li>
+<li>사용자가 폰에서 [로그아웃]을 선택하면 서버의 refresh 토큰과 푸시 토큰을 지우고 단말의 인증 정보를 삭제한 뒤 로그인 화면으로 이동한다. 관리자 웹에서 로그아웃하면 그 웹 세션만 끝나고 같은 관리자의 폰 로그인과 푸시는 그대로다.</li></ol></td></tr>
+<tr><th>종료조건</th><td>역할에 맞는 첫 화면으로 진입했을 때</td></tr></table>
+
+<table class="uc"><tr><th>유스케이스 이름</th><td>내 상태 및 워치 연동</td></tr><tr><th>유스케이스 ID</th><td>SM_200</td></tr><tr><th>관련 요구사항</th><td>FR-WT-001, FR-MB-001, FR-MB-002, FR-MB-019, FR-MB-020</td></tr><tr><th>우선순위</th><td>상</td></tr><tr><th>선행조건</th><td>작업자 로그인과 수집 동의 완료, 갤럭시 워치(Galaxy Watch4 이상)와 스마트폰 블루투스 페어링, 워치 앱 설치</td></tr><tr><th>관련 액터</th><td>산업근로자</td></tr>
+<tr><th>이벤트 흐름</th><td><ol>
+<li>작업자 화면은 아래 탭 홈·기록·내 정보와, 모든 탭의 아래 탭 줄 바로 위에 있는 SOS 줄(SM_510)로 구성한다.</li>
+<li>홈에는 현재 상태(정상/경고)와 열린 사유, 근무 카드(근무 단계, [근무 시작]·[근무 종료]), 생체 카드 4개(심박, 박동 간격, 피부 온도, 산소포화도)와 각 마지막 측정 시각, 워치 연결·착용·배터리를 표시한다. 유효하지 않은 값은 '신호 약함'으로 표시한다.</li>
+<li>홈의 기준선 학습 카드에 판정 가능한 휴식 수(예: 7/12, 12는 임시)를 보이고, 학습 중에는 휴식 회복으로 알리지 않고 기본 안전 감시만 한다고 안내한다(SM_410).</li>
+<li>워치를 처음 등록하면 시스템은 워치의 Data Layer node id를 계정에 저장한다(1인 1워치). 앱이 켜질 때 연결된 워치가 등록된 워치와 다르면 '등록되지 않은 워치'로 경고하고 다시 등록할 수 있게 한다.</li>
+<li>시스템은 워치 연결을 주기적으로 확인하고, 근무 중 데이터가 20초 동안 없으면 '연결 끊김'으로 표시하고 다시 연결하는 방법을 안내한다.</li>
+<li>폰 화면이 꺼지거나 앱을 닫아도, 폰을 재부팅해도 작업자로 로그인해 있으면 수신이 이어진다.</li>
+<li>'내 정보'에는 이름·사번과 출생연도로 계산한 나이, 수집 동의 관리, 데이터·개인정보(SM_610), 앱 권한을 둔다.</li></ol></td></tr>
+<tr><th>종료조건</th><td>홈에 워치 연결 상태와 현재 상태가 표시되었을 때</td></tr></table>
+
+<table class="uc"><tr><th>유스케이스 이름</th><td>근무 관리</td></tr><tr><th>유스케이스 ID</th><td>SM_300</td></tr><tr><th>관련 요구사항</th><td>FR-MB-003~FR-MB-005, FR-WT-003, FR-WT-004, FR-SV-005, FR-SV-011</td></tr><tr><th>우선순위</th><td>상</td></tr><tr><th>선행조건</th><td>작업자 로그인과 수집 동의 완료, 워치 연결·착용(SM_200)</td></tr><tr><th>관련 액터</th><td>산업근로자</td></tr>
+<tr><th>이벤트 흐름</th><td><ol>
+<li>작업자가 [근무 시작]을 선택하면 시스템은 수집 동의를 확인하고 워치에 연결·착용을 물어(20초 안에 받은 값만 믿음), 하나라도 없으면 안내하고 진행하지 않는다.</li>
+<li>시스템은 근무 시작 설문을 받는다(SM_320 포함). 작업자는 선택으로 반응 검사를 할 수 있다(SM_900 확장).</li>
+<li>시스템은 설문에서 고른 구역의 오늘 근무 시간표(작업 시간 n, 휴식 시간 m)를 서버에서 받는다. 받지 못하면 마지막으로 받은 값을, 그것도 없으면 초기값을 쓴다.</li>
+<li>시스템은 근무 시작 시각을 기록해 서버에 보고한다. 서버가 동의 없음으로 거절하면 근무 전 상태로 되돌린다.</li>
+<li>시스템은 근무 시작 시각부터 하루 시간표(시작 기준선 2분, 작업 중 105초 측정 + 15초 휴식, 휴식마다 휴식 창(예정 시각 T − 2분 ~ T + 7분) 연속 측정, 휴식 후반, 근무 시작 4시간 뒤부터 1시간 점심)를 만들어 워치에 보낸다(SM_310 포함). 작업자는 근무 시작 직후 2분 동안 앉아서 시작 기준선을 잰다.</li>
+<li>시스템은 휴식·점심의 시작과 끝을 시간표의 시각으로 자동 기록하고 근무 단계(휴게)를 서버에 보고한다. 앱이 꺼져 있었으면 다시 켜질 때 놓친 기록을 순서대로 채운다. n·m 주기는 근무 종료를 누를 때까지 반복하고, 점심 뒤에는 주기를 새로 시작한다. 임시 휴게 버튼은 당분간 남긴다.</li>
+<li>작업자가 [근무 종료]를 선택하면 시스템은 열려 있던 배터리 부족·미착용·연결 끊김·생체 이상·측정 불량 사유를 닫고 센서 없는 일정을 보내 워치 측정을 멈추며, 서버는 근무 이력(시작·종료 시각, 구역, 휴게 합계, 사용한 시간표)을 마감한다.</li>
+<li>근무 단계(근무 전/근무 중/휴게/근무 종료)는 작업자 화면과 관리자 화면(폰·웹)에 같게 표시된다.</li></ol></td></tr>
+<tr><th>종료조건</th><td>근무가 종료되어 근무 이력이 저장되었을 때</td></tr></table>
+
+<table class="uc"><tr><th>유스케이스 이름</th><td>생체신호 수집 및 저장</td></tr><tr><th>유스케이스 ID</th><td>SM_310</td></tr><tr><th>관련 요구사항</th><td>FR-WT-002, FR-WT-005, FR-WT-006, FR-MB-008~FR-MB-010</td></tr><tr><th>우선순위</th><td>상</td></tr><tr><th>선행조건</th><td>근무 시작(SM_300), 워치 착용과 센서 권한 허용, 수집 동의</td></tr><tr><th>관련 액터</th><td>산업근로자</td></tr>
+<tr><th>이벤트 흐름</th><td><ol>
+<li>워치는 Samsung Health Sensor SDK로 PPG Green·3축 가속도(25Hz), 심박·IBI(약 1Hz), 피부 온도(약 2분마다), 워치 배터리·착용 상태를 측정 시각(ms)·상태 코드와 함께 수집한다. EDA는 수집하지 않는다.</li>
+<li>워치는 근무 중(휴게·점심 포함)에만 측정·전송한다. PPG 센서를 켜 둔 채 원시 PPG 파형은 시작 기준선과 휴식 창에서만 폰으로 보낸다. 폰과 연결이 끊겨도 받은 하루 시간표대로 자기 시계에 맞춰 모드를 바꾸고, 폰 없이 근무 종료를 맞은 워치는 근처 폰이 30분(임시) 이어서 안 보이면 측정을 멈춘다.</li>
+<li>휴식마다 T + 7분에 정지 상태이면 SpO2를 한 번 잰다(실패하면 다시 재지 않음). SpO2는 화면에만 표시하고 분석에는 쓰지 않는다.</li>
+<li>워치는 데이터를 묶음(청크)으로 폰에 보내고, 폰의 수신 확인(ACK)이 없으면 20초마다 다시 보낸다(최대 12시간 보관).</li>
+<li>폰은 받은 값을 암호화한 폰 내부 DB에 저장한 뒤에만 ACK하고, 다시 온 청크는 두 번 저장하지 않는다. 측정 시각이 근무 종료 뒤인 값은 저장하지 않는다. 생체 데이터는 서버로 보내지 않는다.</li>
+<li>원시 측정값은 측정 시각부터 3일이 지나면 삭제한다.</li>
+<li>디버그용으로 작업자는 날짜를 골라 측정값을 CSV로 내보내고, '수집 기록'에서 활동 블록·메모·착용 손목을 남겨 CSV에 합칠 수 있다(분석 데이터 라벨링).</li></ol></td></tr>
+<tr><th>종료조건</th><td>수신한 데이터가 폰 내부 DB에 저장되어 분석(SM_400)할 수 있는 상태가 되었을 때</td></tr></table>
+
+<table class="uc"><tr><th>유스케이스 이름</th><td>근무 시작 설문</td></tr><tr><th>유스케이스 ID</th><td>SM_320</td></tr><tr><th>관련 요구사항</th><td>FR-MB-006</td></tr><tr><th>우선순위</th><td>상</td></tr><tr><th>선행조건</th><td>[근무 시작] 선택(SM_300)</td></tr><tr><th>관련 액터</th><td>산업근로자</td></tr>
+<tr><th>이벤트 흐름</th><td><ol>
+<li>시스템은 근무 구역, 지난밤 수면 시간(4구간), 피로도·스트레스(각 3단계), 불편한 증상(5개 중 여러 개, '없음'은 혼자만)을 블록으로 고르게 한다.</li>
+<li>구역 목록은 서버의 사용 중인 구역이다. 받지 못하면 마지막으로 받은 목록을, 그것도 없으면 구역 없이 시작한다.</li>
+<li>작업자가 제출하면 시스템은 설문 응답, 근무 시작 기록, 서버 보고를 한 번에 저장한다. 어느 하나만 저장되는 일은 없다.</li>
+<li>응답은 폰에만 두고 서버에는 구역만 보낸다. 관리자는 설문 값을 보지 않으며, 판정·분석에도 쓰지 않는다.</li></ol></td></tr>
+<tr><th>종료조건</th><td>설문 응답과 근무 시작이 함께 저장되었을 때</td></tr></table>
+
+<table class="uc"><tr><th>유스케이스 이름</th><td>생체신호 분석 및 생체 이상 판정</td></tr><tr><th>유스케이스 ID</th><td>SM_400</td></tr><tr><th>관련 요구사항</th><td>FR-AI-001~FR-AI-006, FR-AI-008, FR-AI-009, FR-AI-012</td></tr><tr><th>우선순위</th><td>상</td></tr><tr><th>선행조건</th><td>근무 중, 폰 내부 DB에 측정값 저장(SM_310)</td></tr><tr><th>관련 액터</th><td>분석기</td></tr>
+<tr><th>이벤트 흐름</th><td><ol>
+<li>분석기는 작업자 폰의 네이티브 서비스 안에서 서버 연결 없이 동작한다. 로직은 Python으로 설계·검증한 뒤 Kotlin으로 옮겼다(2026-11-20). 근무 중에는 휴식 창이 끝나고 2분 뒤마다 그날을 처음부터 다시 분석하고, 근무가 끝나면 한 번 확정한다.</li>
+<li>분석기는 상태 코드로 유효한 값만 쓰고, IBI는 상태 0, 300~2000ms, 직전 대비 ±20% 안의 값만 쓴다. (측정 품질 확인 포함)</li>
+<li>1분마다 심박·HRV·피부 온도 요약, 측정 모드, 시간대 칸, 활동 강도 등급(정지/가벼움/활동), %HRR, 측정한 초와 제외 사유를 저장한다.</li>
+<li>작업 중에는 심박이 높아도 알리지 않는다. 단, 심박이 (180 − 나이)bpm을 10분 이상(정지·가벼움 상태에서는 1분 이상) 이어서 넘거나(최소 안전선), 착용·측정 중에 심박과 IBI가 함께 사라지고 움직임이 없는 상태가 이어지면(맥박 신호 소실) 생체 이상 후보를 만든다. 이 상시 감시는 기준선 학습과 상관없이 근무 중 모든 모드(작업·휴식·점심)에서 1분마다 돈다.</li>
+<li>휴식마다 휴식 창 안에서 가속도로 회복 시작 시각(걷기가 끝난 시각)을 찾아 5분 10초 동안 회복(1분·3분 회복 분율, HRR60, RMSSD 회복률, 절반 회복 시간 등)을 채점한다. 늦게 멈추면 남은 시간만큼 부분 채점하고, 찾지 못하면 '휴식 미확인', 직전 작업이 가벼웠으면(출발 %HRR 30% 미만) '부하 미달'로 판정하지 않는다. (회복 채점 포함)</li>
+<li>회복 구간의 유효 IBI가 70% 미만이면 판정을 '보류'한다. 판정 휴식이 2번 연속 보류되면 작업자에게 워치를 다시 차라고 안내하고, 3번째도 보류되면 측정 불량을 연다(SM_520).</li>
+<li>개인 기준선이 쌓이기 전(학습 기간: 판정 가능한 휴식 12번, 임시)에는 회복 판정을 '학습 중'으로 기록만 하고 알리지 않는다. 알림은 상시 감시와 SOS·기기 사유만 낸다. 일반인 대상 문헌 기준과 직업군 기준값은 판정에 쓰지 않으며, 직업군 기준선은 기업에 적용해 같은 현장 작업자 데이터가 충분히 모인 뒤 넣는다(2026-11-16).</li>
+<li>학습 기간이 끝나면 회복 규칙(3분 회복 분율을 먼저 쓰고 없으면 RMSSD 회복률, 시간대 칸별 평소 대비 20%), 마할라노비스 거리, 추세 규칙 중 하나에 해당할 때 후보를 만든다(2026-11-19). 오전·오후 심박 차이는 그날 시작 기준선과 시간대 칸별 차이로 보정한다.</li>
+<li>작업 중 Isolation Forest가 "움직임에 비해 심박이 높음"을 5분 중 3분 감지하면 '주의'로 기록하고 다음 휴식의 판정 기준을 10%로 낮춘다. 이것만으로는 알리지 않는다.</li>
+<li>시스템은 휴식마다 판정 결과(정상/후보/보류/부하 미달/휴식 미확인/학습 중)를 기록하고, 후보와 상시 감시 사건은 판정 근거·기준선 버전과 함께 생긴 순서대로 하나씩 10초 취소 흐름(SM_500)으로 넘긴다.</li></ol></td></tr>
+<tr><th>종료조건</th><td>휴식의 판정 결과가 기록되었거나 생체 이상 후보가 SM_500으로 넘어갔을 때</td></tr></table>
+
+<table class="uc"><tr><th>유스케이스 이름</th><td>개인 기준선 학습 및 갱신</td></tr><tr><th>유스케이스 ID</th><td>SM_410</td></tr><tr><th>관련 요구사항</th><td>FR-AI-007, FR-AI-010, FR-MB-020</td></tr><tr><th>우선순위</th><td>중</td></tr><tr><th>선행조건</th><td>정상으로 판정된 휴식 기록 누적(SM_400)</td></tr><tr><th>관련 액터</th><td>분석기</td></tr>
+<tr><th>이벤트 흐름</th><td><ol>
+<li>분석기는 근무가 끝나 그날을 확정할 때 판정 가능한 휴식 수를 세고, 학습 기간이 찼으면 바로 학습한다(1초 안팎이라 충전을 기다리지 않음).</li>
+<li>정상 판정된 휴식(최근 20 근무일과 첫 28일 장기 기록)으로 회복 지표별 평소 값, 시간대 칸(오전/점심 직후/오후)별 차이, 직전 부하 보정, 마할라노비스 공분산을 구하고, 작업·휴식 후반의 1분 요약으로 활동 등급별 Isolation Forest를 학습한다.</li>
+<li>알림이 난 휴식, 작업자가 취소한 휴식, 보류·부하 미달·휴식 미확인 휴식, 대체 기준선으로 계산한 휴식, 상시 감시 알림·SOS가 난 날의 휴식은 학습에서 뺀다.</li>
+<li>학습 기간 동안 작업자 홈에 학습 진행을 보이고, 학습이 끝나면 개인 기준선으로 판정한다. 개인 값과 직업군 값을 섞지 않는다.</li>
+<li>학습 결과는 버전을 붙여 폰에만 저장하고, 앱이 다시 뜨면 저장한 기록으로 다시 학습해 되살린다.</li></ol></td></tr>
+<tr><th>종료조건</th><td>기준선이 생성 또는 갱신되어 저장되었을 때</td></tr></table>
+
+<table class="uc"><tr><th>유스케이스 이름</th><td>생체 이상 알림 및 10초 취소</td></tr><tr><th>유스케이스 ID</th><td>SM_500</td></tr><tr><th>관련 요구사항</th><td>FR-WT-007, FR-MB-015, FR-SV-003, FR-SV-004</td></tr><tr><th>우선순위</th><td>상</td></tr><tr><th>선행조건</th><td>생체 이상 후보 발생(SM_400)</td></tr><tr><th>관련 액터</th><td>산업근로자</td></tr>
+<tr><th>이벤트 흐름</th><td><ol>
+<li>시스템은 후보를 폰에 기록하고 작업자 워치에 알림(사유, 마감 = 지금 + 10초)을 보낸 뒤 10초 타이머를 잰다. 타이머는 작업자 폰에서만 잰다.</li>
+<li>워치는 화면이 꺼져 있어도 화면을 켜고 진동하며, 사유 문구·남은 초·크게 만든 [오알림 취소] 버튼을 표시한다.</li>
+<li>워치가 2초 안에 알림을 받았다고 응답하지 않으면 폰에도 전체 화면 취소 알림을 띄운다(폰 화면이 켜져 있으면 위쪽 알림의 '오알림 취소' 버튼).</li>
+<li>작업자가 10초 안에 워치나 폰에서 취소하면 사유를 열지 않고 관리자에게 알리지 않는다. 취소 기록은 폰에만 남겨 오알림률 계산에 쓰고, 취소 뒤 같은 사유는 3분 동안 다시 알리지 않는다. (오알림 취소 확장)</li>
+<li>10초가 지나면 시스템은 생체 이상(VITAL_ANOMALY) 사유를 열어 작업자 상태를 경고로 바꾸고 서버에 보고하며, 서버는 알림을 만들어 모든 관리자에게 보낸다(SM_720).</li>
+<li>취소와 마감이 거의 동시에 일어나도 둘 중 하나만 남는다. 늦게 온 취소에는 워치에 '이미 전송됨'을 표시한다.</li></ol></td></tr>
+<tr><th>종료조건</th><td>작업자가 알림을 취소했거나 관리자에게 알림이 전달되었을 때</td></tr></table>
+
+<table class="uc"><tr><th>유스케이스 이름</th><td>SOS 요청</td></tr><tr><th>유스케이스 ID</th><td>SM_510</td></tr><tr><th>관련 요구사항</th><td>FR-MB-016, FR-MB-017, FR-WT-010, FR-SV-007, FR-MG-004</td></tr><tr><th>우선순위</th><td>상</td></tr><tr><th>선행조건</th><td>작업자 로그인(근무 단계와 상관없음)</td></tr><tr><th>관련 액터</th><td>산업근로자</td></tr>
+<tr><th>이벤트 흐름</th><td><ol>
+<li>작업자가 어느 탭에서든 아래 SOS 줄을 1.5초 동안 누르거나, 워치 첫 화면의 SOS를 1.5초 누르거나 3번 연속 탭하면 시스템은 SOS 사유를 열고 바로 서버에 보낸다. SOS에는 10초 취소 단계가 없다.</li>
+<li>위치(위도·경도)는 잡히는 대로 따로 보내며, 위치를 기다리느라 SOS 전송을 늦추지 않는다.</li>
+<li>서버는 SOS 알림을 만들어 모든 관리자 폰에 긴급 채널로 보낸다. 같은 사유 5분 억제를 적용하지 않는다. 작업자·관리자 폰과 워치는 SOS를 알람 소리로 울려 무음·진동 모드에서도 들리게 한다.</li>
+<li>작업자 화면과 워치는 보내는 중 → 서버 접수 → 관리자 확인 순으로 진행 상황을 표시한다. 전송에 실패하면 화면에 크게 경고하고 자동으로 계속 다시 보낸다. 문자(SMS)로 대신 보내지 않는다.</li>
+<li>잘못 누른 경우 작업자가 직접 취소할 수 있다. 취소하면 SOS가 바로 닫히고 관리자에게 '작업자가 취소함'을 알린다.</li>
+<li>취소하지 않은 SOS는 관리자의 대응 완료로만 닫힌다. 대응 완료되면 서버가 작업자 폰에 알려 SOS 사유를 닫는다. 한 관리자가 SOS를 확인·대응 완료하면 다른 관리자 폰·워치의 알람도 멈춘다. 푸시를 놓치면 다음 하트비트 응답으로 따라잡는다.</li></ol></td></tr>
+<tr><th>종료조건</th><td>SOS가 작업자 취소나 관리자 대응 완료로 닫혔을 때</td></tr></table>
+
+<table class="uc"><tr><th>유스케이스 이름</th><td>기기·측정 상태 경고</td></tr><tr><th>유스케이스 ID</th><td>SM_520</td></tr><tr><th>관련 요구사항</th><td>FR-MB-012~FR-MB-014, FR-MB-018, FR-AI-011, FR-SV-002, FR-SV-003, FR-SV-006</td></tr><tr><th>우선순위</th><td>상</td></tr><tr><th>선행조건</th><td>근무 중(휴게 포함)</td></tr><tr><th>관련 액터</th><td>분석기(상태 엔진)</td></tr>
+<tr><th>이벤트 흐름</th><td><ol>
+<li>폰의 상태 엔진은 열린 사유 목록을 들고, 사유가 하나라도 있으면 경고, 없으면 정상으로 작업자 상태를 정한다.</li>
+<li>워치 배터리가 10% 이하이고 충전 중이 아니면 배터리 부족(LOW_BATTERY)을 열고, 충전을 시작하거나 15% 이상이 되면 닫는다.</li>
+<li>워치를 벗으면 미착용(OFF_WRIST)을, 워치 데이터가 60초 동안 없으면 연결 끊김(WATCH_DISCONNECTED)을 열고, 다시 차거나 데이터가 들어오면 닫는다.</li>
+<li>점심과 점심 끝 5분에는 워치를 벗거나 충전해도 미착용·연결 끊김·배터리 부족을 새로 열지 않고, 점심이 끝나고 5분이 지나도 그 상태이면 연다. 근무 종료 뒤에는 열지 않는다.</li>
+<li>판정 휴식이 3번 연속 품질 보류이면 측정 불량(MEASUREMENT_POOR)을 열고, 다음 판정 휴식이 품질을 통과하거나 다시 차고 1분 동안 유효 IBI가 70%를 넘으면 닫는다.</li>
+<li>시스템은 상태가 그대로여도 사유가 열리거나 닫힐 때마다 서버에 보고한다. 통신이 끊기면 보고를 폰에 쌓아 두었다가 복구되면 순서대로 보낸다.</li>
+<li>서버는 새로 열린 사유마다 알림을 만들어 모든 관리자에게 보낸다. 같은 작업자의 같은 사유가 5분 안에 다시 열리면 알림을 다시 만들지 않는다(SOS·생체 이상 제외).</li>
+<li>근무 중 폰 하트비트(1분마다)가 3분 넘게 끊기면 서버가 직접 그 작업자를 폰 끊김(PHONE_OFFLINE) 경고로 표시하고 관리자에게 알린다. 같은 끊김에는 한 번만 알리고, 폰이 다시 연결되면 폰이 보낸 상태로 덮어쓴다.</li></ol></td></tr>
+<tr><th>종료조건</th><td>사유가 서버에 반영되고 필요한 알림이 관리자에게 전달되었을 때</td></tr></table>
+
+<table class="uc"><tr><th>유스케이스 이름</th><td>내 기록 조회</td></tr><tr><th>유스케이스 ID</th><td>SM_600</td></tr><tr><th>관련 요구사항</th><td>FR-MB-011</td></tr><tr><th>우선순위</th><td>중</td></tr><tr><th>선행조건</th><td>작업자 로그인</td></tr><tr><th>관련 액터</th><td>산업근로자</td></tr>
+<tr><th>이벤트 흐름</th><td><ol>
+<li>작업자가 '기록' 탭을 선택하면 시스템은 오늘의 심박·피부 온도 1분 평균을 시간축 그래프로 표시하고, 휴게 구간을 함께 표시한다.</li>
+<li>워치를 벗고 있던 동안과 측정 제외 구간의 값은 그래프에 그리지 않는다.</li>
+<li>조회할 기록이 없으면 "기록이 없습니다"를 표시한다.</li>
+<li>지난 근무의 휴식별 회복 판정, 반응 검사 기록, 알림 이력 표시는 해당 단계에서 정한다.</li></ol></td></tr>
+<tr><th>종료조건</th><td>작업자가 조회 화면을 확인하고 이탈했을 때</td></tr></table>
+
+<table class="uc"><tr><th>유스케이스 이름</th><td>데이터·개인정보 및 동의 철회</td></tr><tr><th>유스케이스 ID</th><td>SM_610</td></tr><tr><th>관련 요구사항</th><td>FR-CM-006, FR-CM-007</td></tr><tr><th>우선순위</th><td>중</td></tr><tr><th>선행조건</th><td>작업자 로그인</td></tr><tr><th>관련 액터</th><td>산업근로자</td></tr>
+<tr><th>이벤트 흐름</th><td><ol>
+<li>작업자가 '내 정보'에서 '데이터·개인정보'를 선택하면 시스템은 폰에만 저장하는 정보, 서버로 보내는 정보(계정, 상태·알림 기록, 근무 이력과 구역, 워치 정보, 푸시 토큰, 출생연도), 보존 기간, 동의 상태와 시각을 표시한다.</li>
+<li>근무 중이거나 SOS가 열려 있으면 동의를 철회할 수 없고, 근무를 종료한 뒤 철회한다.</li>
+<li>철회하면 시스템은 미뤄 둔 보고를 먼저 보낸 뒤 서버의 동의 여부를 해제하고, 서버가 철회를 확인한 뒤에만 폰의 생체·분석 데이터(원시 측정값, 1분 요약, 휴식 판정, 기준선, 로컬 알림, 근무 이벤트)와 설문 응답·반응 검사 결과·수집 기록을 지우고 파일을 정리하며, 워치 측정을 멈춘다. 응답을 받지 못하면 폰 데이터는 그대로 두고, 나중에 서버에 물어 철회된 것을 확인했을 때만 마저 지운다.</li>
+<li>철회한 작업자는 폰과 서버 양쪽에서 근무를 시작할 수 없다. 다시 동의는 지우기를 끝낸 뒤에만 되며, 다시 동의하면 동의 시각을 새로 남기고 학습 기간을 처음부터 다시 센다.</li>
+<li>작업자가 'CSV 내보내기'로 다운로드 폴더에 저장한 파일은 앱이 지우지 않으므로, 철회 화면에서 직접 지우라고 안내한다.</li></ol></td></tr>
+<tr><th>종료조건</th><td>정보를 확인했거나 철회가 반영되었을 때</td></tr></table>
+
+<table class="uc"><tr><th>유스케이스 이름</th><td>현장 현황</td></tr><tr><th>유스케이스 ID</th><td>SM_700</td></tr><tr><th>관련 요구사항</th><td>FR-MG-001, FR-MG-010, FR-SV-008</td></tr><tr><th>우선순위</th><td>상</td></tr><tr><th>선행조건</th><td>관리자 로그인(폰 앱 또는 웹)</td></tr><tr><th>관련 액터</th><td>현장관리자</td></tr>
+<tr><th>이벤트 흐름</th><td><ol>
+<li>관리자가 로그인하면 시스템은 현황 화면에 담당 구역의 근무 현황(출근/전체, 근무 중, 휴게 중, 확인 필요 작업자), 우선 확인할 알림, 근무 단계별 인원을 표시한다. 관리자 웹의 현장 현황은 구역 지도와 작업자 표를 함께 보인다.</li>
+<li>시스템은 지금 보고 있는 구역(담당 구역/다른 구역/전체)을 화면 위에 표시하고, 관리자는 구역 필터로 바꿀 수 있다.</li>
+<li>폰은 화면을 열 때, 당겨서 새로고침할 때, 새 알림 푸시를 받을 때 바로 갱신하고 그 밖에는 60초마다 조회한다. 웹은 15초마다 다시 불러온다.</li>
+<li>요약 숫자를 누르면 작업자 목록(SM_710)이나 위험 알림 목록(SM_720)으로 이동한다. 관리자 웹은 열린 SOS가 있으면 모든 탭 위에 SOS 띠를 표시한다.</li></ol></td></tr>
+<tr><th>종료조건</th><td>현황이 표시되고 관리자가 원하는 화면으로 이동했거나 이탈했을 때</td></tr></table>
+
+<table class="uc"><tr><th>유스케이스 이름</th><td>작업자 목록 및 상세</td></tr><tr><th>유스케이스 ID</th><td>SM_710</td></tr><tr><th>관련 요구사항</th><td>FR-MG-002, FR-SV-008</td></tr><tr><th>우선순위</th><td>상</td></tr><tr><th>선행조건</th><td>관리자 로그인</td></tr><tr><th>관련 액터</th><td>현장관리자</td></tr>
+<tr><th>이벤트 흐름</th><td><ol>
+<li>작업자 탭에 작업자별 상태(정상/경고), 근무 단계, 구역을 목록으로 표시한다. 작업자의 구역은 진행 중인 근무의 구역이며, 이름으로 검색할 수 있다.</li>
+<li>작업자를 선택하면 상태와 사유 문구, 근무 단계·구역, 워치 연결, 워치 배터리(%·충전 여부와 그 값의 시각), 마지막 워치 수신 시각("N시 N분부터 수신 없음"), 나이를 표시한다. 워치는 근무 중에만 값을 보내므로 근무 밖 작업자의 워치 연결·배터리는 표시하지 않는다.</li>
+<li>생체 측정값과 설문·반응 검사 값은 서버에 없으므로 표시하지 않는다.</li></ol></td></tr>
+<tr><th>종료조건</th><td>관리자가 작업자 정보를 확인하고 이탈했을 때</td></tr></table>
+
+<table class="uc"><tr><th>유스케이스 이름</th><td>위험 알림 수신 및 처리</td></tr><tr><th>유스케이스 ID</th><td>SM_720</td></tr><tr><th>관련 요구사항</th><td>FR-MG-003~FR-MG-005, FR-WT-008, FR-SV-004, FR-SV-009, FR-SV-012</td></tr><tr><th>우선순위</th><td>상</td></tr><tr><th>선행조건</th><td>관리자 로그인, 새 알림 발생(SM_500·SM_510·SM_520)</td></tr><tr><th>관련 액터</th><td>현장관리자</td></tr>
+<tr><th>이벤트 흐름</th><td><ol>
+<li>새 알림이 생기면 관리자 앱이 꺼져 있거나 화면이 꺼져 있어도 관리자 폰이 진동한다. SOS는 긴급 채널의 알람 소리로 울린다. 알림은 구역과 상관없이 모든 관리자가 받는다.</li>
+<li>관리자 폰은 받은 알림을 관리자 워치로 전달한다. 워치는 작업자 이름·사유와 [확인] 버튼을 표시하고, 워치의 [확인]은 서버에 확인으로 반영된다.</li>
+<li>알림 목록(폰 '알림' 탭, 웹 '위험 알림')은 알림을 최신순으로 배지(확인 필요/대응 중/대응 완료)와 함께 표시하고, 알림을 선택하면 사유, 발생 시각, 작업자, SOS 위치, 작업자 취소 여부를 표시한다.</li>
+<li>관리자가 [확인]을 선택하면 확인한 관리자와 시각을, [대응 완료]를 선택하면 처리 결과(휴식 후 상태 확인/추가 지원 인계/오작동·잘못된 요청)와 메모(필수, 255자 이내)를 처리한 관리자·시각과 함께 저장한다. (조치 기록 포함)</li>
+<li>SOS를 확인·대응 완료하면 작업자 폰에 알리고(SM_510) 다른 관리자 폰·워치의 SOS 알람을 멈춘다. 생체 이상을 대응 완료하면 작업자 폰이 생체 이상 사유를 닫는다. 생체 이상은 자동으로 정상 복귀하지 않고 관리자 대응 완료나 근무 종료로만 닫힌다. 배터리·착용·연결 사유는 작업자 폰이 원인이 풀렸는지 보고 닫는다.</li>
+<li>아무도 확인하지 않은 SOS·생체 이상 알림은 서버가 첫 발송 뒤 3분마다 최대 3번 모든 관리자에게 다시 보낸다(첫 발송 15분 안의 알림만).</li>
+<li>서버는 알림 발생·서버 수신·푸시 발송·관리자 폰 수신 시각을 남겨 통보 지연을 구간별로 잰다.</li></ol></td></tr>
+<tr><th>종료조건</th><td>알림이 대응 완료(또는 작업자 취소)로 닫혔을 때</td></tr></table>
+
+<table class="uc"><tr><th>유스케이스 이름</th><td>근무 기록 조회 및 CSV 저장</td></tr><tr><th>유스케이스 ID</th><td>SM_730</td></tr><tr><th>관련 요구사항</th><td>FR-MG-006, FR-MG-007, FR-SV-008</td></tr><tr><th>우선순위</th><td>중</td></tr><tr><th>선행조건</th><td>관리자 로그인</td></tr><tr><th>관련 액터</th><td>현장관리자</td></tr>
+<tr><th>이벤트 흐름</th><td><ol>
+<li>관리자가 근무 기록(폰 '더보기', 웹 '근무 기록')에서 작업자·구역·기간을 고르면 시스템은 지난 근무(구역, 시작·종료 시각, 휴게 합계)를 최신 시작순으로 표시한다.</li>
+<li>관리자가 폰에서 기간을 골라 근무 기록 또는 알림 처리 기록을 저장하면 관리자 폰의 다운로드 폴더에 CSV 파일로 저장한다. 같은 작업자·구역 필터를 적용한다.</li>
+<li>저장 화면에 "작업자 개인정보가 든 사본이므로 팀 밖으로 보내지 않고 과제가 끝나면 지운다"는 안내를 한 줄로 표시한다.</li></ol></td></tr>
+<tr><th>종료조건</th><td>조회 결과를 확인했거나 CSV 파일이 저장되었을 때</td></tr></table>
+
+<table class="uc"><tr><th>유스케이스 이름</th><td>구역·담당 구역 관리</td></tr><tr><th>유스케이스 ID</th><td>SM_740</td></tr><tr><th>관련 요구사항</th><td>FR-MG-008, FR-SV-010</td></tr><tr><th>우선순위</th><td>중</td></tr><tr><th>선행조건</th><td>관리자 로그인</td></tr><tr><th>관련 액터</th><td>현장관리자</td></tr>
+<tr><th>이벤트 흐름</th><td><ol>
+<li>관리자는 구역 관리 화면에서 근무 구역을 추가하고 이름·표시 순서를 바꾸거나 사용을 끌 수 있다. 구역 이름은 50자 이내이고 중복될 수 없으며, 지난 근무 기록이 가리키므로 구역은 지우지 않는다.</li>
+<li>구역은 한 단계이고 근무 한 번에 구역 하나다. 사용을 끈 구역은 근무 시작 설문에 나오지 않고, 지난 근무 기록에는 이름이 남는다.</li>
+<li>관리자는 담당 구역 하나를 고른다(폰 '더보기'의 담당 구역, 웹 담당 구역 창, '없음'이면 처음부터 전체). 담당 구역은 관리자 화면이 처음 보여 줄 구역일 뿐이며, 알림은 모든 관리자가 받는다.</li></ol></td></tr>
+<tr><th>종료조건</th><td>구역 또는 담당 구역 변경이 저장되었을 때</td></tr></table>
+
+<table class="uc"><tr><th>유스케이스 이름</th><td>근무 시간표 입력</td></tr><tr><th>유스케이스 ID</th><td>SM_750</td></tr><tr><th>관련 요구사항</th><td>FR-MG-009, FR-SV-011</td></tr><tr><th>우선순위</th><td>상</td></tr><tr><th>선행조건</th><td>관리자 로그인, 근무 구역 등록(SM_740)</td></tr><tr><th>관련 액터</th><td>현장관리자</td></tr>
+<tr><th>이벤트 흐름</th><td><ol>
+<li>관리자는 시간표 화면(폰 '시간표' 탭, 웹 '근무 시간표' 탭)에서 날짜 × 구역(전체 포함)별 작업 시간 n과 휴식 시간 m을 보고 입력한다. 관리자는 모든 구역의 시간표를 입력할 수 있다.</li>
+<li>입력 범위는 n 30~110분(10분 단위, 2시간 미만), m 10~30분이며, 오늘과 앞으로의 날짜만 입력할 수 있다.</li>
+<li>같은 날짜를 다시 입력하면 이전 값을 지우지 않고 새 기록으로 남기며, 입력한 관리자와 시각을 함께 저장한다.</li>
+<li>작업자 폰은 근무 시작 때 고른 구역의 그날 값을 받는다. 그날까지 가장 최근 날짜에 구역 값이 있으면 구역 값을, 없으면 전체 값을, 하나도 없으면 초기값(작업 50분 / 휴식 10분)을 쓴다. 이 과제의 현장 시간표는 팀이 정한 1시간 40분 / 20분이고 관리자가 입력한다.</li>
+<li>근무 중에 바꾼 값은 다음 근무 시작부터 적용한다. 자정을 넘는 야간 근무는 다루지 않는다(근무 날짜 = 근무 시작 날짜).</li></ol></td></tr>
+<tr><th>종료조건</th><td>근무 시간표가 저장되었을 때</td></tr></table>
+
+<table class="uc"><tr><th>유스케이스 이름</th><td>반응 검사(PVT-B)</td></tr><tr><th>유스케이스 ID</th><td>SM_900</td></tr><tr><th>관련 요구사항</th><td>FR-MB-007</td></tr><tr><th>우선순위</th><td>중</td></tr><tr><th>선행조건</th><td>근무 시작 화면에 진입한 상태(SM_300)</td></tr><tr><th>관련 액터</th><td>산업근로자</td></tr>
+<tr><th>이벤트 흐름</th><td><ol>
+<li>작업자가 근무 시작 화면에서 [반응 검사]를 선택한다. 검사는 선택 사항이며 하지 않아도 근무를 시작할 수 있다.</li>
+<li>시스템은 검사 방법을 안내하고 [시작하기] 버튼을 표시한다.</li>
+<li>작업자가 검사를 시작하면 시스템은 무작위 대기시간 뒤 화면에 반응 신호를 표시한다.</li>
+<li>작업자가 신호를 보고 화면을 터치하면 시스템은 신호 표시부터 터치까지의 반응시간(ms)을 측정한다.</li>
+<li>신호가 나타나기 전에 터치하면 조기 반응으로 처리하고 그 회차를 다시 진행하도록 안내한다.</li>
+<li>검사를 총 3회 반복하고, 끝나면 평균 반응시간을 계산해 표시한다.</li>
+<li>회차별 반응시간과 평균은 그 근무 시작 기록과 함께 폰에만 저장한다. 서버로 보내지 않고, 관리자는 보지 않으며, 판정·분석에 쓰지 않는다.</li></ol></td></tr>
+<tr><th>종료조건</th><td>3회 측정이 끝나 결과가 저장되었거나 검사를 그만두고 근무 시작 화면으로 돌아갔을 때</td></tr></table>
+</td></tr></tbody></table>
+
+<table class="doc"><thead><tr><td><div class="runhead">요구사항 정의서</div><div class="bar"></div></td></tr></thead><tbody><tr><td>
+<h2>3. 기능 요구사항</h2>
+<p class="small">단계: docs/step-plan.md의 개발 단계(0~15). 2026-11-26 현재 0~11단계를 마쳤고(10단계 배터리·SpO2 시험 제외) 13·14단계를 진행 중이다. '웹'은 단계 계획 밖에서 2026-11-23 팀 결정으로 더한 관리자 웹 대시보드다. <span class="new">신규</span>는 3.0판에서 더한 요구사항이다.</p>
+<table class="grid"><colgroup><col style="width:12.5%"><col style="width:16%"><col style="width:57.5%"><col style="width:6.5%"><col style="width:7.5%"></colgroup>
+<thead><tr><th>ID</th><th>요구사항 명칭</th><th>설명</th><th>우선 순위</th><th>단계</th></tr></thead><tbody>
+<tr><td class="grp" colspan="5">CM : 공통(인증·계정·동의)</td></tr>
+<tr><td>FR-CM-001</td><td>계정 발급</td><td>회원가입 없이 계정(로그인 아이디, 사번, 이름, 연락처, 출생연도, 역할)을 미리 만들어 배포한다. 로그인 아이디와 사번은 중복될 수 없다</td><td class="c">상</td><td class="c">2·5</td></tr>
+<tr><td>FR-CM-002</td><td>로그인·역할 분기</td><td>아이디·비밀번호로 인증하고 역할(작업자/관리자)에 따라 작업자 홈 또는 관리자 현장 현황으로 이동한다. 다음 실행부터 자동 로그인하고, 인증 실패·통신 오류 시 안내한다. 관리자는 같은 계정으로 웹 대시보드에도 로그인한다</td><td class="c">상</td><td class="c">2</td></tr>
+<tr><td>FR-CM-003</td><td>로그아웃</td><td>폰 로그아웃은 서버의 refresh 토큰과 푸시 토큰, 단말의 인증 정보를 삭제하고 로그인 화면으로 이동한다(웹 로그아웃은 FR-SV-013)</td><td class="c">중</td><td class="c">2</td></tr>
+<tr><td>FR-CM-004</td><td>첫 로그인 비밀번호 변경</td><td>임시 비밀번호로 처음 로그인한 계정은 비밀번호를 바꾸기 전에는 다른 화면을 쓸 수 없다</td><td class="c">상</td><td class="c">5</td></tr>
+<tr><td>FR-CM-005</td><td>수집 동의·다시 동의</td><td>작업자 첫 로그인 때 수집 항목, 목적, 보존 기간, 서버로 보내는 정보를 고지하고 2항목에 모두 동의를 받는다. 동의 전에는 측정값을 저장하지 않고 근무를 시작할 수 없다(폰과 서버 모두 막음). 동의서 문구가 바뀌면 모든 작업자의 동의를 해제해 다시 받고, 폰은 1분 안에 저장을 멈춘다</td><td class="c">상</td><td class="c">5·7</td></tr>
+<tr><td>FR-CM-006</td><td>동의 철회</td><td>근무 종료 뒤, SOS가 열려 있지 않을 때만 철회할 수 있다. 서버가 철회를 확인한 뒤에만 폰의 생체·분석 데이터·설문·반응 검사 결과·수집 기록을 지우고 파일을 정리하며, 워치 측정을 멈추고 근무 시작을 막는다. 다시 동의는 지우기를 끝낸 뒤에만 된다</td><td class="c">중</td><td class="c">14</td></tr>
+<tr><td>FR-CM-007</td><td>데이터·개인정보 화면</td><td>폰에만 저장하는 정보, 서버로 보내는 정보, 보존 기간, 동의 상태와 시각을 표시한다</td><td class="c">중</td><td class="c">14</td></tr>
+<tr><td class="grp" colspan="5">WT : 갤럭시 워치 앱</td></tr>
+<tr><td>FR-WT-001</td><td>워치 등록(1인 1워치)</td><td>워치의 Data Layer node id를 작업자 계정에 등록하고, 앱이 켜질 때 연결된 워치가 등록된 워치와 다르면 경고한다. 워치를 바꾸면 값을 덮어쓴다</td><td class="c">상</td><td class="c">5</td></tr>
+<tr><td>FR-WT-002</td><td>생체 신호 수집</td><td>Samsung Health Sensor SDK로 PPG Green·3축 가속도(25Hz), 심박·IBI(약 1Hz), 피부 온도(약 2분), 배터리·착용 상태를 ms 단위 측정 시각과 상태 코드와 함께 수집한다. EDA·PPG IR·Red는 수집하지 않는다</td><td class="c">상</td><td class="c">0·3</td></tr>
+<tr><td>FR-WT-003</td><td>측정 주기·멈춤</td><td>기본 측정 주기는 측정 105초 + 휴식 15초다. 근무 중(휴게·점심 포함)에만 측정·전송하고, 근무 종료 때 센서를 끄고 근무 시작 때 다시 켠다. 폰 없이 근무 종료를 맞은 워치는 근처 폰이 30분(임시) 이어서 안 보이면 측정을 멈춘다</td><td class="c">상</td><td class="c">3·6·14</td></tr>
+<tr><td>FR-WT-004</td><td>하루 시간표 스케줄</td><td>근무 시작 때 폰이 보낸 하루 시간표(시작 기준선 2분, 작업, 휴식 창 T − 2분 ~ T + 7분 연속 측정, 휴식 후반, 점심)를 워치가 자기 시계로 따른다. 원시 PPG 파형은 시작 기준선과 휴식 창에서만 보내고, 폰 연결이 끊겨도 모드를 바꾼다</td><td class="c">상</td><td class="c">10</td></tr>
+<tr><td>FR-WT-005</td><td>데이터 전송·재전송</td><td>데이터를 청크로 묶어 폰에 보내고, 수신 확인이 없으면 20초마다 다시 보낸다(최대 12시간 보관)</td><td class="c">상</td><td class="c">3·4</td></tr>
+<tr><td>FR-WT-006</td><td>SpO2 측정</td><td>휴식마다 T + 7분에 정지 상태이면 SpO2를 한 번 잰다. 실패하면 다시 재지 않고, 성공한 값만 화면 표시에 쓴다(분석 입력 아님)</td><td class="c">하</td><td class="c">10</td></tr>
+<tr><td>FR-WT-007</td><td>생체 이상 알림·취소 화면</td><td>화면이 꺼져 있어도 화면을 켜고 진동하며, 사유 문구·남은 초·크게 만든 [오알림 취소] 버튼을 표시한다. 취소하면 폰에 전달한다</td><td class="c">상</td><td class="c">10·11</td></tr>
+<tr><td>FR-WT-008</td><td>관리자 워치 알림 모드</td><td>관리자 계정이면 센서를 켜지 않고 알림만 받는다. 작업자 이름·사유와 [확인] 버튼을 표시하고, [확인]은 폰을 거쳐 서버에 반영한다. SOS는 알람 소리로 울리고 다른 관리자가 처리하면 멈춘다</td><td class="c">중</td><td class="c">10</td></tr>
+<tr><td>FR-WT-009</td><td>측정 서비스 자동 재시작</td><td>워치를 재부팅하거나 측정 서비스가 꺼지면 자동으로 다시 시작한다</td><td class="c">중</td><td class="c">10</td></tr>
+<tr><td>FR-WT-010<span class="new">신규</span></td><td>워치 SOS</td><td>작업자 워치의 첫 화면에 SOS를 두고, 1.5초 길게 누르거나 3번 연속 탭하면 폰을 거쳐 SOS를 보낸다. 진행 상태(보내는 중·접수·관리자 확인·해제)를 워치에 보이고 알람 소리로 울린다</td><td class="c">상</td><td class="c">9·10</td></tr>
+<tr><td class="grp" colspan="5">MB : 작업자 폰 앱</td></tr>
+<tr><td>FR-MB-001</td><td>홈 화면</td><td>현재 상태(정상/경고)와 열린 사유, 근무 카드, 생체 카드 4개(심박·박동 간격·피부 온도·산소포화도)와 마지막 측정 시각, 워치 연결·착용·배터리를 표시한다</td><td class="c">상</td><td class="c">3·6</td></tr>
+<tr><td>FR-MB-002</td><td>워치 연결 확인</td><td>워치 연결을 주기적으로 확인하고, 20초 동안 데이터가 없으면 연결 끊김을 표시하고 재연결 방법을 안내한다. 화면이 꺼지거나 앱을 닫거나 재부팅해도 수신이 이어진다</td><td class="c">상</td><td class="c">1·3·5</td></tr>
+<tr><td>FR-MB-003</td><td>근무 시작</td><td>동의와 워치 연결·착용(근무 시작 때 워치에 물어 20초 안에 받은 값)을 확인한 뒤 설문 → 구역의 오늘 시간표 조회 → 근무 시작 기록·보고 → 시작 기준선 2분 순서로 진행한다. 서버가 동의 없음으로 거절하면 근무 전으로 되돌린다</td><td class="c">상</td><td class="c">6·7·13</td></tr>
+<tr><td>FR-MB-004</td><td>근무 종료</td><td>열린 배터리 부족·미착용·연결 끊김·생체 이상·측정 불량 사유를 닫고 센서 없는 일정을 보내 워치 측정을 멈추며, 서버에 근무 종료를 보고한다</td><td class="c">상</td><td class="c">6</td></tr>
+<tr><td>FR-MB-005</td><td>휴식·점심 자동 기록</td><td>휴게 버튼 없이 근무 시간표의 시각대로 휴식·점심(근무 시작 4시간 뒤부터 1시간)의 시작과 끝을 기록하고 근무 단계를 서버에 보고한다. 앱이 꺼져 있었으면 다시 켜질 때 채운다. n·m 주기는 근무 종료까지 반복한다(임시 휴게 버튼은 당분간 남김)</td><td class="c">상</td><td class="c">13</td></tr>
+<tr><td>FR-MB-006</td><td>근무 시작 설문</td><td>구역, 수면 시간(4구간), 피로도·스트레스(3단계), 증상(5개 중 복수, '없음'은 단독)을 받아 근무 시작과 함께 저장한다. 서버에는 구역만 보낸다</td><td class="c">상</td><td class="c">7</td></tr>
+<tr><td>FR-MB-007</td><td>반응 검사(PVT-B)</td><td>근무 시작 화면의 선택 검사. 무작위 대기 뒤 신호, 반응시간(ms) 3회 측정, 조기 반응은 다시 진행, 평균 표시. 결과는 폰에만 저장한다</td><td class="c">중</td><td class="c">7</td></tr>
+<tr><td>FR-MB-008</td><td>생체 신호 저장</td><td>받은 값을 암호화한 폰 내부 DB에 측정 시각 기준으로 상태 코드와 함께 저장한 뒤 수신 확인하고, 다시 온 청크는 두 번 저장하지 않는다. 근무 종료 뒤 측정한 값은 저장하지 않고, 원시 측정값은 3일 뒤 지운다. 서버로 보내지 않는다</td><td class="c">상</td><td class="c">4·13·14</td></tr>
+<tr><td>FR-MB-009</td><td>CSV 내보내기</td><td>날짜를 골라 측정값을 기존 Galaxy 형식 CSV로 다운로드 폴더에 저장한다(디버그·분석용)</td><td class="c">하</td><td class="c">4</td></tr>
+<tr><td>FR-MB-010</td><td>수집 기록(라벨)</td><td>활동 블록 시작·끝, 메모, 착용 손목을 초 단위로 기록하고 CSV 내보내기 때 측정값과 합친다(디버그·분석용)</td><td class="c">하</td><td class="c">4</td></tr>
+<tr><td>FR-MB-011</td><td>기록 그래프</td><td>'기록' 탭에 오늘의 심박·피부 온도 1분 평균을 그래프로 표시하고, 미착용·측정 제외 구간은 그리지 않는다</td><td class="c">중</td><td class="c">4</td></tr>
+<tr><td>FR-MB-012</td><td>상태 엔진·서버 보고</td><td>열린 사유 목록으로 정상/경고를 정하고, 사유가 열리거나 닫힐 때마다 서버에 보고한다. 보고는 먼저 폰에 저장한 뒤 보내고, 실패하면 순서를 지켜 다시 보내며 이벤트 ID로 중복을 막는다</td><td class="c">상</td><td class="c">6</td></tr>
+<tr><td>FR-MB-013</td><td>기기 상태 사유</td><td>근무 중(휴게 포함) 배터리 부족(10% 이하·충전 아님, 충전하거나 15% 이상이면 닫음), 미착용, 연결 끊김(60초)을 열고 닫는다. 점심과 점심 끝 5분에는 새로 열지 않고 그 뒤에도 그 상태면 연다. 근무 종료 뒤에는 열지 않는다</td><td class="c">상</td><td class="c">6·13</td></tr>
+<tr><td>FR-MB-014</td><td>하트비트</td><td>1분마다 서버에 보내고, 근무 중에는 워치 연결, 워치 배터리·충전 여부, 마지막 워치 수신 시각을 싣는다. 응답의 동의 여부와 SOS·생체 이상 처리 상태를 반영한다</td><td class="c">상</td><td class="c">6·7·9·11</td></tr>
+<tr><td>FR-MB-015</td><td>10초 취소 흐름</td><td>생체 이상 후보를 워치에 보내고 폰에서 10초를 잰다. 워치가 2초 안에 응답하지 않으면 폰에 전체 화면 취소 알림을 띄우고, 취소되면 폰에만 기록, 10초가 지나면 생체 이상 사유를 연다. 취소와 마감은 한 곳에서 한 번만 정하고, 취소 뒤 같은 사유는 3분 동안 다시 알리지 않는다</td><td class="c">상</td><td class="c">11</td></tr>
+<tr><td>FR-MB-016</td><td>SOS 요청</td><td>어느 탭에서든 아래 SOS 줄을 1.5초 누르면 바로 보내고(2026-11-20, 3초에서 줄임), 위치(위도·경도)는 잡히는 대로 따로 보낸다. 전송 실패 시 크게 경고하고 자동으로 계속 다시 보낸다</td><td class="c">상</td><td class="c">9</td></tr>
+<tr><td>FR-MB-017</td><td>SOS 진행·취소</td><td>보내는 중 → 서버 접수 → 관리자 확인 → 해제를 표시하고 SOS를 알람 소리로 울린다. 작업자가 직접 취소하면 바로 닫고 관리자에게 알린다. 관리자 대응 완료를 받으면 SOS 사유를 닫는다</td><td class="c">상</td><td class="c">9</td></tr>
+<tr><td>FR-MB-018</td><td>워치 착용 안내</td><td>판정 휴식이 2번 연속 품질 보류이면 작업자에게 워치를 다시 차라고 안내한다</td><td class="c">중</td><td class="c">13</td></tr>
+<tr><td>FR-MB-019</td><td>내 정보</td><td>이름·사번과 출생연도로 계산한 나이, 수집 동의 관리, 데이터·개인정보, 앱 권한을 표시한다. 나이는 저장하지 않는다</td><td class="c">하</td><td class="c">7</td></tr>
+<tr><td>FR-MB-020<span class="new">신규</span></td><td>기준선 학습 진행 표시</td><td>홈의 기준선 학습 카드에 판정 가능한 휴식 수(예: 7/12, 12는 임시)와 개인 기준선 학습 여부를 보이고, 학습 중에는 휴식 회복으로 알리지 않고 기본 안전 감시만 한다고 안내한다</td><td class="c">중</td><td class="c">13</td></tr>
+<tr><td class="grp" colspan="5">AI : 분석기(작업자 폰 내부)</td></tr>
+<tr><td>FR-AI-001</td><td>측정 품질 확인</td><td>상태 코드로 유효 값만 쓰고(심박 1, 온도 0, PPG 0), IBI는 상태 0·300~2000ms·직전 대비 ±20%만 쓴다. 회복 구간 유효 IBI 70% 미만이면 보류한다(사유: 접촉/박동 불규칙/미착용)</td><td class="c">상</td><td class="c">13</td></tr>
+<tr><td>FR-AI-002</td><td>1분 요약</td><td>모든 모드에서 1분마다 심박(평균·%HRR)·RMSSD·유효 IBI 비율·피부 온도 요약, 측정 모드, 시간대 칸, 활동 강도 등급(가속도 SD로 정지/가벼움/활동), 측정한 초, 제외 사유를 저장한다</td><td class="c">상</td><td class="c">13</td></tr>
+<tr><td>FR-AI-003</td><td>회복 채점</td><td>휴식 창에서 가속도로 회복 시작 시각을 찾아 5분 10초 동안 출발 심박, HRR60, 1분·3분 회복 분율, RMSSD 회복률, 절반 회복 시간 등을 구한다. 늦으면 부분 채점, 못 찾으면 휴식 미확인, 출발 %HRR 30% 미만이면 부하 미달이다</td><td class="c">상</td><td class="c">13</td></tr>
+<tr><td>FR-AI-004</td><td>기준선 학습 기간</td><td>개인 기준선이 쌓이기 전(판정 가능한 휴식 12번, 임시)에는 회복 판정을 '학습 중'으로 기록만 하고 알리지 않으며, 알림은 상시 감시·SOS·기기 사유만 낸다. 직업군 기준선과 일반인 대상 문헌 기준은 판정에 쓰지 않고, 직업군 기준선은 기업 적용 뒤 현장 데이터로 넣는다(2026-11-16)</td><td class="c">상</td><td class="c">13</td></tr>
+<tr><td>FR-AI-005</td><td>최소 안전선</td><td>모든 모드에서 심박이 (180 − 나이)bpm을 10분 이상(정지·가벼움 상태에서는 1분 이상) 이어서 넘으면 기준선과 별개로 생체 이상 후보를 만든다(2026-11-17·18). 측정 쉼 15초는 줄을 끊지 않는다. 출생연도가 없으면 이 판정을 하지 않는다</td><td class="c">상</td><td class="c">13</td></tr>
+<tr><td>FR-AI-006</td><td>맥박 신호 소실 감시</td><td>착용·측정 중 심박과 IBI가 함께 사라지고 움직임이 없는 상태가 이어지면(임시: 잰 시간 60초 또는 벽시계 90초 중 먼저) 생체 이상 후보를 만든다(판정 근거로 구분, 점심에도 감시)</td><td class="c">상</td><td class="c">13</td></tr>
+<tr><td>FR-AI-007</td><td>개인 기준선 학습</td><td>근무를 확정할 때 학습 기간이 찼으면 정상 판정된 휴식(최근 20근무일 + 첫 28일)으로 회복 지표 평소 값, 시간대 칸별 차이, 부하 보정, 마할라노비스 공분산, 활동 등급별 Isolation Forest를 학습하고 버전을 붙여 저장한다. 앱이 다시 뜨면 저장한 기록으로 다시 학습해 되살린다</td><td class="c">중</td><td class="c">13</td></tr>
+<tr><td>FR-AI-008</td><td>개인 기준선 판정</td><td>회복 규칙(3분 회복 분율을 먼저 쓰고 없으면 RMSSD 회복률, 시간대 칸별 평소 대비 20%, 2026-11-19), 마할라노비스(χ²(3) 99%, 위험 방향만), 추세 규칙(연속 2회 하락 + 첫 휴식 대비 15%) 중 하나면 후보를 만든다. 그날 시작 기준선과 시간대 칸 차이로 오전·오후 심박 차이를 보정한다</td><td class="c">중</td><td class="c">13</td></tr>
+<tr><td>FR-AI-009</td><td>작업 중 감시</td><td>작업 중 Isolation Forest가 "움직임에 비해 심박이 높음"을 5분 중 3분 감지하면 '주의'로 기록하고 다음 휴식 판정 기준을 10%로 낮춘다. 지속 활동 뒤 10분의 정지·가벼움 분은 세지 않는다(2026-11-19, 임시값). 혼자서는 알리지 않는다</td><td class="c">하</td><td class="c">13</td></tr>
+<tr><td>FR-AI-010</td><td>학습 데이터 제외</td><td>알림이 난 휴식, 작업자가 취소한 휴식, 보류·부하 미달·휴식 미확인 휴식, 대체 기준선으로 계산한 휴식, 상시 감시 알림·SOS가 난 날의 휴식은 기준선 학습과 학습 기간 셈에서 뺀다</td><td class="c">중</td><td class="c">13</td></tr>
+<tr><td>FR-AI-011</td><td>측정 불량 판정</td><td>판정 휴식이 3번 연속 품질 보류이면 측정 불량(MEASUREMENT_POOR)을 열고, 다음 판정 휴식이 통과하거나 다시 차고 1분 동안 유효 IBI 70%를 넘으면 닫는다</td><td class="c">중</td><td class="c">13</td></tr>
+<tr><td>FR-AI-012</td><td>판정 결과 기록·이식 검증</td><td>휴식마다 판정 결과와 근거, 사용한 기준선 버전, 알림 결과를 폰에 기록한다. Python 설계와 Kotlin 이식본(2026-11-20)에 같은 CSV를 넣어 중간 값은 허용 오차 안, 후보 판정은 같음을 확인한다</td><td class="c">중</td><td class="c">13</td></tr>
+<tr><td class="grp" colspan="5">SV : 서버(백엔드·DB)</td></tr>
+<tr><td>FR-SV-001</td><td>인증·역할 권한</td><td>비밀번호는 bcrypt 해시로만 저장하고 JWT로 인증한다. refresh 토큰은 해시로 저장하고 한 번 쓰면 30분 유예 뒤 무효가 된다. 작업자 API는 WORKER, 관리자 API는 MANAGER만 호출할 수 있다</td><td class="c">상</td><td class="c">2</td></tr>
+<tr><td>FR-SV-002</td><td>작업자 상태 저장</td><td>작업자당 현재 상태·사유 목록·폰 기준 변경 시각을 저장하고, 오래된 보고와 이미 받은 이벤트 ID는 버린다. 생체 측정값·요약값·기준선은 저장하지 않는다</td><td class="c">상</td><td class="c">6</td></tr>
+<tr><td>FR-SV-003</td><td>알림 생성·재알림 억제</td><td>새로 열린 사유마다 알림(사유, 발생·수신 시각)을 만든다. 같은 작업자의 같은 사유 알림이 5분 안에 있으면 만들지 않는다(SOS·생체 이상 제외)</td><td class="c">상</td><td class="c">6·11</td></tr>
+<tr><td>FR-SV-004</td><td>관리자 푸시</td><td>새 알림을 모든 관리자 폰에 FCM 고우선 메시지로 보내고(SOS는 긴급 채널), 발송 시각과 관리자 폰 수신 시각을 기록한다</td><td class="c">상</td><td class="c">8</td></tr>
+<tr><td>FR-SV-005</td><td>근무 단계·근무 이력</td><td>근무 단계(근무 전/근무 중/휴게/근무 종료)와 변경 시각을 저장하고, 근무 1회마다 시작·종료, 구역, 휴게 합계, 사용한 시간표를 근무 이력으로 남긴다. 같은 보고가 다시 와도 근무가 두 번 생기지 않는다. 동의가 없으면 근무 시작을 거절한다</td><td class="c">상</td><td class="c">6·7</td></tr>
+<tr><td>FR-SV-006</td><td>하트비트·폰 끊김</td><td>마지막 하트비트, 워치 연결, 워치 배터리, 마지막 워치 수신 시각을 저장한다. 근무 중 하트비트가 3분 없으면 그 작업자를 폰 끊김(PHONE_OFFLINE) 경고로 바꾸고 알린다. 같은 끊김에는 한 번만 알리고, 서버가 켜진 뒤 3분은 판정하지 않는다</td><td class="c">상</td><td class="c">6·14</td></tr>
+<tr><td>FR-SV-007</td><td>SOS 처리</td><td>SOS 알림에 처음 온 위치(위도·경도)를 남긴다. 작업자 취소는 알림을 취소로 닫고 모든 관리자에게 알리며, 관리자 확인·대응 완료는 작업자 폰과 다른 관리자 폰(알람 멈춤)에 알린다. 먼저 닫은 쪽이 남는다</td><td class="c">상</td><td class="c">9</td></tr>
+<tr><td>FR-SV-008</td><td>관리자 조회 API</td><td>현황 요약, 작업자 목록·상세, 알림 목록(최신순, 커서 페이지), 근무 기록(작업자·구역·기간)을 반환하고, 구역 필터를 둔다. 관리자 폰과 웹이 같은 API를 쓴다</td><td class="c">상</td><td class="c">7</td></tr>
+<tr><td>FR-SV-009</td><td>알림 처리 기록</td><td>확인(확인자·시각)과 대응 완료(처리자·시각, 처리 결과, 메모 필수 255자)를 저장한다. 확인 없이 대응 완료하면 확인자도 같이 채운다. 생체 이상을 대응 완료하면 작업자 폰에 알린다</td><td class="c">상</td><td class="c">7·11</td></tr>
+<tr><td>FR-SV-010</td><td>구역·담당 구역</td><td>근무 구역의 추가·이름 변경·사용 중지(삭제 없음)와 관리자 담당 구역 하나를 저장한다</td><td class="c">중</td><td class="c">7</td></tr>
+<tr><td>FR-SV-011</td><td>근무 시간표</td><td>날짜·구역(없으면 전체)별 작업·휴식 시간을 입력 관리자·시각과 함께 이력으로 저장하고, 작업자에게 그날 적용할 값(구역 값 → 전체 값 → 초기값 50분 / 10분)을 준다. 측정 주기(105초 / 15초)와 점심은 서버 설정값으로 둔다</td><td class="c">상</td><td class="c">10</td></tr>
+<tr><td>FR-SV-012</td><td>미확인 재알림</td><td>아무도 확인하지 않은 SOS·생체 이상 알림을 첫 발송 뒤 3분마다 최대 3번 모든 관리자에게 다시 보낸다(첫 발송 15분 안의 알림만). 서버가 여러 대여도 한 번만 보낸다</td><td class="c">중</td><td class="c">14</td></tr>
+<tr><td>FR-SV-013<span class="new">신규</span></td><td>웹 세션 로그아웃</td><td>관리자 웹 로그아웃은 그 세션의 refresh 토큰 계열(유예 중인 옛 토큰 포함)만 지우고, 같은 관리자의 폰 로그인과 FCM 토큰은 남긴다</td><td class="c">중</td><td class="c">웹</td></tr>
+<tr><td class="grp" colspan="5">MG : 관리자 화면(관리자 폰 앱 · 관리자 웹 대시보드, 1.0판의 WB 관리자 웹을 대체)</td></tr>
+<tr><td>FR-MG-001</td><td>현장 현황</td><td>출근/전체, 근무 중, 휴게 중, 확인 필요 작업자, 우선 확인할 알림, 근무 단계별 인원을 담당 구역 기준으로 표시하고 보고 있는 구역을 표시·변경한다. 웹은 열린 SOS를 모든 탭 위에 띠로 보인다</td><td class="c">상</td><td class="c">7</td></tr>
+<tr><td>FR-MG-002</td><td>작업자 목록·상세</td><td>상태와 사유 문구, 근무 단계·구역, 워치 연결, 워치 배터리와 그 시각, 마지막 워치 수신 시각, 나이를 표시한다. 근무 밖 작업자의 워치 연결·배터리와 생체 수치는 표시하지 않는다</td><td class="c">상</td><td class="c">7</td></tr>
+<tr><td>FR-MG-003</td><td>위험 알림 목록·처리</td><td>최신순 목록과 배지(확인 필요/대응 중/대응 완료), 상세(사유·발생 시각·작업자·SOS 위치·작업자 취소)를 표시하고, 확인과 대응 완료(처리 결과·메모 필수)를 기록한다</td><td class="c">상</td><td class="c">7·9</td></tr>
+<tr><td>FR-MG-004</td><td>푸시 수신</td><td>앱이 꺼져 있거나 화면이 꺼져 있어도 진동으로 알리고, SOS는 긴급 채널의 알람 소리로 울린다(다른 관리자가 처리하면 멈춤). 알림을 누르면 해당 알림 상세로 간다. 앱이 열려 있으면 화면을 바로 새로고침하고 수신 시각을 서버에 보고한다</td><td class="c">상</td><td class="c">8·9</td></tr>
+<tr><td>FR-MG-005</td><td>관리자 워치 전달</td><td>받은 알림을 관리자 워치로 보내 진동과 화면으로 알리고, 워치의 확인을 서버에 반영한다</td><td class="c">중</td><td class="c">10</td></tr>
+<tr><td>FR-MG-006</td><td>근무 기록 조회</td><td>작업자·구역·기간으로 지난 근무(구역, 시작·종료, 휴게 합계)를 조회한다</td><td class="c">중</td><td class="c">7</td></tr>
+<tr><td>FR-MG-007</td><td>CSV 저장</td><td>근무 기록·알림 처리 기록을 기간으로 골라 관리자 폰에 CSV로 저장하고, 개인정보 사본 취급 안내를 표시한다</td><td class="c">하</td><td class="c">7</td></tr>
+<tr><td>FR-MG-008</td><td>구역·담당 구역 관리</td><td>구역을 추가·수정·사용 중지하고, 담당 구역을 고른다</td><td class="c">중</td><td class="c">7</td></tr>
+<tr><td>FR-MG-009</td><td>근무 시간표 입력</td><td>날짜 × 구역(전체 포함)별 작업 시간(30~110분, 10분 단위)과 휴식 시간(10~30분)을 보고 입력한다. 오늘과 앞으로의 날짜만 입력하고, 근무 중 변경은 다음 근무부터 적용한다</td><td class="c">상</td><td class="c">10·13</td></tr>
+<tr><td>FR-MG-010<span class="new">신규</span></td><td>관리자 웹 대시보드</td><td>폰 관리자 화면과 같은 기능(현장 현황·작업자·위험 알림 확인·대응 완료·근무 기록·구역·근무 시간표)을 기존 관리자 API로 웹 브라우저에 보인다. 서버가 같은 주소로 내보내고, 알림 푸시는 관리자 폰으로만 가며 웹은 15초마다 다시 불러온다</td><td class="c">중</td><td class="c">웹</td></tr>
+</tbody></table>
+</td></tr></tbody></table>
+
+<table class="doc"><thead><tr><td><div class="runhead">요구사항 정의서</div><div class="bar"></div></td></tr></thead><tbody><tr><td>
+<h2>4. 비기능 요구사항</h2>
+<table class="grid"><colgroup><col style="width:13%"><col style="width:17%"><col style="width:60%"><col style="width:10%"></colgroup>
+<thead><tr><th>ID</th><th>요구사항 명칭</th><th>설명</th><th>적용 시점</th></tr></thead><tbody>
+<tr><td>NFR-AN-001</td><td>성능 지표 측정 기준 정의</td><td>통보 지연은 알림 발생(작업자 폰 시각)부터 관리자 폰 수신까지로 정의하고, 기기마다 서버 시각과의 차이를 보정한다. 폰→서버, 서버 처리, FCM 구간을 나눠 적고 관리자 워치까지는 따로 잰다. 오알림률은 정상 고강도 작업 시간당 관리자에게 간 생체 이상 알림 수와 작업자 취소 수로 본다</td><td class="c">분석</td></tr>
+<tr><td>NFR-AN-002</td><td>시연 규모 정의</td><td>시연·통합 시험은 작업자 5명·관리자 5명 계정과 클라우드 VM 공용 서버(2026-11-25, HTTPS)를 기준으로 한다. 최종 시연을 이 서버로 할지는 13단계 무렵 정한다</td><td class="c">분석</td></tr>
+<tr><td>NFR-AN-003</td><td>수집 범위 최소화</td><td>분석에 필요한 신호만, 근무 중에만 수집하고(EDA 제외), 서버에는 생체 값을 두지 않는다. 보존 기간은 폰 원시 측정값 3일, 1분 요약은 학습 창(최근 20근무일 + 첫 28일), 휴식 판정·기준선은 동의 철회·앱 삭제·과제 종료 때, 서버 계정·상태·알림 기록은 과제 종료 때 지운다</td><td class="c">분석</td></tr>
+<tr><td>NFR-DE-001</td><td>상태·결측 구분</td><td>미착용, 워치 연결 끊김, 폰 끊김, 측정 불량(품질 보류), 휴식 미확인, 부하 미달, 학습 중을 서로 다른 사유·판정 값으로 저장·표시하도록 설계한다</td><td class="c">설계</td></tr>
+<tr><td>NFR-DE-002</td><td>백그라운드 동작</td><td>워치 수신, 폰 DB 저장, 상태 엔진, 10초 타이머, 분석기는 폰 네이티브 포그라운드 서비스에 두어 화면이 꺼지거나 앱을 닫거나 재부팅해도 동작한다</td><td class="c">설계</td></tr>
+<tr><td>NFR-DE-003</td><td>장애 감지 및 안내</td><td>워치 연결 60초 끊김, 폰 하트비트 3분 끊김, 서버 통신 실패를 감지해 작업자 화면과 관리자 화면에 안내한다</td><td class="c">설계</td></tr>
+<tr><td>NFR-DE-004</td><td>작업 중 화면 사용성</td><td>작업 중에도 알아보도록 워치 취소 버튼을 크게 하고, SOS는 1.5초 길게 눌러(워치는 3번 탭도) 잘못 누름을 줄이며, SOS는 알람 소리로 구분해 무음·진동 모드에서도 들리게 한다</td><td class="c">설계</td></tr>
+<tr><td>NFR-DE-005</td><td>로그 및 추적성</td><td>보고마다 이벤트 ID, 알림마다 발생·수신·발송·관리자 수신·처리 시각과 처리자, 폰 후보마다 판정 근거·기준선 버전·취소 시각과 알림 결과를 남겨 추적할 수 있게 설계한다</td><td class="c">설계</td></tr>
+<tr><td>NFR-DV-001</td><td>알림 지연 시간</td><td>알림 발생부터 관리자 폰 진동까지 3초 이내. 관리자 워치까지의 지연은 따로 측정해 보고한다</td><td class="c">개발</td></tr>
+<tr><td>NFR-DV-002</td><td>워치 배터리 지속 시간</td><td>근무 중에만 측정·전송하고 측정 주기를 운영해, 근무 시작 9시간 뒤 워치 배터리가 20% 이상 남게 한다(점심 충전 포함). 워치는 근무 전에 완충하고 점심에 충전할 수 있다(운영 규칙)</td><td class="c">개발</td></tr>
+<tr><td>NFR-DV-003</td><td>통신 복구</td><td>워치 청크와 서버 보고는 통신이 돌아오면 순서대로 다시 보내고, 청크 키·이벤트 ID로 중복 저장을 막으며, 서버는 오래된 보고를 버린다</td><td class="c">개발</td></tr>
+<tr><td>NFR-DV-004</td><td>사용자 인증 보안</td><td>비밀번호 해시 저장, 토큰 만료·회전, 역할 기반 API 권한 검사. 폰에서는 인증 토큰의 저장·갱신을 네이티브 한 곳에서만 하고, 웹 로그아웃은 그 세션의 토큰 계열만 지운다</td><td class="c">개발</td></tr>
+<tr><td>NFR-DV-005</td><td>민감정보 보호</td><td>생체 데이터는 작업자 폰을 벗어나지 않고, 폰 내부 DB 파일 4개는 SQLCipher(AES-256)로 파일 전체를 암호화한다(2026-11-24). 키는 Android Keystore로 감싸 폰에만 두고, 백업·기기 이전에 앱 데이터를 넣지 않는다. 공용 서버는 HTTPS를 쓴다. 서명 키·서버 키·DB 비밀번호는 저장소에 넣지 않는다</td><td class="c">개발</td></tr>
+<tr><td>NFR-DV-006</td><td>폰 저장 용량</td><td>원시 측정값 3일 보관으로 폰 DB를 약 320MB 안으로 유지하고, 하루 8시간 수집에서 30초 넘는 수신 공백이 없어야 한다</td><td class="c">개발</td></tr>
+<tr><td>NFR-TS-001</td><td>오알림률 검증</td><td>정상 고강도 작업(짐 들기, 계단 오르기) 데이터로 생체 이상 후보 수와 관리자 통보 수가 팀이 정한 목표 이하인지 확인한다(회복탄력성 수집 세트와 HALO 앱 시간표 하루 수집 포함)</td><td class="c">테스트</td></tr>
+<tr><td>NFR-TS-002</td><td>위험 감지 재현율 검증</td><td>실제 위험 상황은 만들 수 없으므로 안전한 부하와 기록 데이터 주입으로 회복 지연 판정을 시험하고, 이 한계를 결과에 적는다</td><td class="c">테스트</td></tr>
+<tr><td>NFR-TS-003</td><td>배터리 지속 시간 실측</td><td>실제 워치로 근무 시작부터 9시간(점심 충전 포함) 새 시간표로 수집하며 워치·폰 배터리 변화를 기록하고, 9시간 뒤 20% 이상인지 확인한다</td><td class="c">테스트</td></tr>
+<tr><td>NFR-TS-004</td><td>통합 시나리오 시험</td><td>화면 끈 8시간 근무, 근무 중·휴게·점심·근무 종료 뒤 워치 벗기, 배터리 10%, 블루투스 1분 끊김, 폰 통신 끊김, 폰 전원 끄기, SOS(폰·워치), 10초 취소·미취소, 관리자 미확인 재알림, 동의 철회를 실기기로 시험한다</td><td class="c">테스트</td></tr>
+<tr><td>NFR-TS-005</td><td>통보 지연 실측</td><td>알림 발생부터 관리자 폰 진동까지의 지연을 반복 측정해 중앙값·최댓값을 3초 목표와 비교한다(공용 서버·실기기)</td><td class="c">테스트</td></tr>
+</tbody></table>
+<ul class="ref small">
+<li>※ 유스케이스 ID 규칙 : 프로젝트명약어_번호(SM : Safety Monitor)</li>
+<li>※ 기능 요구사항 ID 규칙 : FR-업무구분코드-번호 (ex. FR-CM-001)</li>
+<li>※ 업무구분코드 — CM : Common(인증·계정·동의 공통 기능), WT : Watch(갤럭시 워치 앱 기능), MB : Mobile(작업자 폰 앱 기능), AI : 분석기(작업자 폰 내부 생체신호 분석 기능), SV : Server(백엔드·데이터베이스 기능), MG : Manager(관리자 폰 앱·웹 대시보드 기능, 1.0판 WB 대체)</li>
+<li>※ 비기능 요구사항 구분 — AN : 분석, DE : 설계, DV : 개발, TS : 테스트</li>
+</ul>
+</td></tr></tbody></table>
+</body></html>
