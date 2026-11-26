@@ -25,7 +25,7 @@ DB_PASSWORD=safeshift
 
 **2026-11-25부터 공용 DB에는 클라우드 VM의 공용 서버만 붙는다**([docs/deploy.md](../docs/deploy.md)). 서버 코드를 바꿔 공용 서버에 반영하려면 배포 담당이 `scripts/deploy-server.sh`로 다시 배포한다. 아래 `bootRunShared`는 그 전에 팀원 PC에서 공용 서버를 켜던 방법이고, 지금은 쓰지 않는다(클라우드의 옛 jar가 팀원 PC가 먼저 적용한 새 V 파일 때문에 멈출 수 있음).
 
-공용 DB 값은 `server/.env`가 아니라 `server/.env.shared`(git 제외)에 적고, 값은 팀 채널에서 받는다. 공용 DB로는 `./gradlew bootRunShared`로만 켠다.
+공용 DB 값은 `server/.env`가 아니라 `server/.env.shared`(git 제외)에 적고, 값은 팀 채널에서 받는다. 팀원 PC에서 공용 DB로 켜는 방법은 `./gradlew bootRunShared` 하나였다(지금은 쓰지 않음, 위 안내).
 
 ```properties
 # server/.env.shared: 공용 DB(MySQL 8.0). bootRunShared만 읽는다.

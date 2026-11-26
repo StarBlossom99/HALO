@@ -128,10 +128,14 @@ IGNORED="$(git status --porcelain --ignored --untracked-files=all -- server/src 
 $IGNORED"
 echo "✓ main $(git log -1 --format='%h %s')"
 
+# 같은 커밋을 다시 배포할 때는 백업을 덮어쓰지 않는다. 덮어쓰면 server.prev.jar도 지금 jar가 되어
+# 진짜 바로 전 버전으로 되돌릴 수 없다(PR #176 리뷰).
+KEEP_BACKUP=0
 if [[ "$DEPLOYED" == "$HEAD_COMMIT" ]]; then
   echo "이미 이 커밋이 배포돼 있습니다."
   [[ "$MODE" == "dry-run" ]] && exit 0
-  confirm "그래도 다시 배포할까요?"
+  confirm "그래도 다시 배포할까요? (바로 전 버전 백업은 그대로 둡니다)"
+  KEEP_BACKUP=1
 fi
 
 step "배포된 커밋과 비교"
@@ -160,9 +164,23 @@ rm -f server/build/libs/*.jar
 (cd server && ./gradlew --quiet test bootJar)
 JAR="$(ls server/build/libs/*.jar | grep -v -- '-plain\.jar$' | head -1)"
 [[ -f "$JAR" ]] || fail "jar를 찾지 못했습니다(server/build/libs)."
-if command -v unzip > /dev/null; then
-  # grep -q는 먼저 끝나 unzip이 SIGPIPE로 실패하므로(pipefail) 끝까지 읽는다.
-  unzip -l "$JAR" | grep "BOOT-INF/classes/static/index.html" > /dev/null || fail "jar에 관리자 웹(static/index.html)이 없습니다."
+# jar 안의 파일 목록. Windows Git Bash에는 보통 unzip이 없어 JDK의 jar 명령을 쓴다(PR #176 리뷰).
+list_jar() {
+  if command -v unzip > /dev/null; then
+    unzip -l "$1"
+  elif command -v jar > /dev/null; then
+    jar tf "$1"
+  elif [[ -n "${JAVA_HOME:-}" && -x "$JAVA_HOME/bin/jar" ]]; then
+    "$JAVA_HOME/bin/jar" tf "$1"
+  else
+    return 1
+  fi
+}
+if JAR_FILES="$(list_jar "$JAR")"; then
+  # grep -q는 먼저 끝나 앞 명령이 SIGPIPE로 실패할 수 있어(pipefail) 변수에 담아 본다.
+  grep "BOOT-INF/classes/static/index.html" <<< "$JAR_FILES" > /dev/null || fail "jar에 관리자 웹(static/index.html)이 없습니다."
+else
+  echo "⚠ unzip과 jar 명령이 없어 jar 안의 관리자 웹을 확인하지 못했습니다. 배포 뒤 https://$DOMAIN/ 이 열리는지 직접 보세요."
 fi
 echo "✓ $JAR ($(du -h "$JAR" | cut -f1))"
 
@@ -181,8 +199,10 @@ scp "${SSH_OPTS[@]}" -q "$JAR" "$SSH_TARGET:/tmp/server.jar"
 step "바꾸기와 재시작"
 remote "set -e
   cd /opt/safeshift
-  sudo cp server.jar server.prev.jar
-  if [ -f DEPLOYED_COMMIT ]; then sudo cp DEPLOYED_COMMIT DEPLOYED_COMMIT.prev; else sudo rm -f DEPLOYED_COMMIT.prev; fi
+  if [ '$KEEP_BACKUP' != 1 ]; then
+    sudo cp server.jar server.prev.jar
+    if [ -f DEPLOYED_COMMIT ]; then sudo cp DEPLOYED_COMMIT DEPLOYED_COMMIT.prev; else sudo rm -f DEPLOYED_COMMIT.prev; fi
+  fi
   sudo mv /tmp/server.jar server.jar
   echo '$HEAD_COMMIT' | sudo tee DEPLOYED_COMMIT > /dev/null
   sudo chown safeshift:safeshift server.jar server.prev.jar DEPLOYED_COMMIT

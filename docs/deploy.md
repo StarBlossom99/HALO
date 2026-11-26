@@ -87,7 +87,7 @@ Lightsail·EC2·NCP 중 **Lightsail을 골랐다**(2026-11-25). 월 요금이 �
    SELECT login_id, role FROM users WHERE must_change_password = TRUE;
    ```
    2026-11-25에는 `worker02`, `manager02`~`manager05` 5개였고, 11-26까지 모두 바꿨다.
-2. 팀원 PC의 공용 서버(`bootRunShared`)에 폰 앱으로 그 계정에 로그인하면 첫 로그인 화면에서 새 비밀번호를 정한다(관리자 웹에는 비밀번호 변경 화면이 없다). 쓰는 사람이 없는 계정도 한 사람이 바꾸고 새 비밀번호를 팀 채널에 남긴다.
+2. 클라우드 주소로 빌드한 폰 앱([6. 앱 주소 바꾸기](#6-앱-주소-바꾸기))으로 그 계정에 로그인하면 첫 로그인 화면에서 새 비밀번호를 정한다(관리자 웹에는 비밀번호 변경 화면이 없다). 쓰는 사람이 없는 계정도 한 사람이 바꾸고 새 비밀번호를 팀 채널에 남긴다.
 3. 1번을 다시 실행해 0행인지 본다.
 
 이 확인은 시드가 다시 실행돼도 바뀌지 않는다(시드는 이미 있는 계정의 비밀번호를 덮어쓰지 않음). 새 시험 계정을 시드에 더하면 다시 확인한다.
@@ -249,8 +249,8 @@ flutter build apk --debug --dart-define=API_BASE_URL=https://54-116-227-19.sslip
    스크립트가 하는 일:
    - `bootRunShared`와 같은 검사: 브랜치가 `main`이고 `origin/main`과 같음, 커밋하지 않은 변경·새 파일 없음, `server/src` 안에 git이 관리하지 않는 파일 없음(웹 빌드 결과 `static/`은 빼고 새로 만듦).
    - VM의 `DEPLOYED_COMMIT`과 비교해 새 커밋 목록과 **바뀐 V 파일·시드**를 보인다. 처음 한 번은 기록이 없어 비교하지 못한다고 나온다.
-   - 웹 빌드, 서버 테스트와 `bootJar`, jar 안에 관리자 웹이 있는지 확인.
-   - 확인 질문(`y`) 뒤에 jar를 올리고 `server.prev.jar`로 백업한 뒤 재시작, `DEPLOYED_COMMIT` 기록.
+   - 웹 빌드, 서버 테스트와 `bootJar`, jar 안에 관리자 웹이 있는지 확인(`unzip`이 없으면 JDK의 `jar`로 보고, 둘 다 없으면 경고).
+   - 확인 질문(`y`) 뒤에 jar를 올리고 `server.prev.jar`로 백업한 뒤 재시작, `DEPLOYED_COMMIT` 기록. 이미 배포된 커밋을 다시 배포할 때는 백업을 덮어쓰지 않는다(덮어쓰면 바로 전 버전으로 되돌릴 수 없음).
    - https health가 `db` UP이 될 때까지 최대 2분 기다린다. 안 되면 서버 로그 60줄을 보이고 멈춘다.
    - SSH 대상과 키는 환경 변수 `SAFESHIFT_SSH`(기본 `ubuntu@54.116.227.19`), `SAFESHIFT_SSH_KEY`(기본 `~/keys/LightsailDefaultKey-ap-northeast-2.pem`, 없으면 ssh 설정을 따름)로 바꾼다.
 3. 폰 앱으로 로그인과 SOS를 한 번 본다. 폰 끊김 시험은 서버가 켜지고 3분 뒤에 한다([5. 확인](#5-확인)).
