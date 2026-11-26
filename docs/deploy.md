@@ -217,7 +217,7 @@ journalctl -u safeshift -f             # "FCM 발송을 켭니다", Flyway 적�
 | 폰 앱 로그인 → 근무 시작 → SOS | 관리자 폰 푸시 도착, 웹 '확인 필요'에 보임 |
 | 작업자 폰 Wi-Fi 끄기 3분 이상 | 관리자에게 폰 끊김 알림 1번 |
 
-2026-11-25 첫 배포(`main` `45c7f01`)에서 확인한 것: https health 200(`db` UP), 서버 로그의 `prod` 프로필·`sslMode=REQUIRED`·Flyway 검증 통과(공용 DB는 V12, 새로 적용한 것 없음)·FCM 켜짐, 관리자 웹 로그인 화면 200, 틀린 비밀번호와 토큰 없는 관리자 API는 401, 밖에서 8081은 닫힘. Java 메모리 약 380MB, VM에서 학원 DB 연결 약 10ms. 폰 앱(release)으로 하는 시험은 아직이다.
+2026-11-25 첫 배포(`main` `45c7f01`)에서 확인한 것: https health 200(`db` UP), 서버 로그의 `prod` 프로필·`sslMode=REQUIRED`·Flyway 검증 통과(공용 DB는 V12, 새로 적용한 것 없음)·FCM 켜짐, 관리자 웹 로그인 화면 200, 틀린 비밀번호와 토큰 없는 관리자 API는 401, 밖에서 8081은 닫힘. Java 메모리 약 380MB, VM에서 학원 DB 연결 약 10ms. 폰 앱(release)으로 하는 시험은 2026-11-26에 했다([progress-log.md](progress-log.md) "release APK 실기기 시험", 작업자 쪽 모두 통과, 관리자 화면은 아직).
 
 서버가 켜진 뒤 3분 동안은 폰 끊김 판정을 하지 않는다(서버가 꺼져 있던 시간을 폰이 끊긴 시간으로 세지 않게, PR #84 리뷰). 근거는 [`WorkerStatusService.java`](../server/src/main/java/com/safeshift/server/status/WorkerStatusService.java) 62행 주석이다. 배포 직후 폰 끊김 시험은 3분 뒤에 한다.
 
@@ -231,7 +231,8 @@ flutter build apk --debug --dart-define=API_BASE_URL=https://54-116-227-19.sslip
 ```
 
 - release APK는 팀 키(`signing/safeshift.jks`)로 서명되므로 debug 앱 위에 지우지 않고 덮어 설치된다(`adb install -r`, 로그인과 폰 DB 유지). 설치한 뒤 앱을 한 번 연다(네이티브 쪽이 새 주소를 받고, 삼성 폰이 업데이트 방송을 건너뛰는 문제도 피함).
-- 2026-11-25에 이 팀의 첫 release APK를 만들었다(`main` `c3cdb12`). release는 코드 축소(R8)가 켜져 debug에서 되던 네이티브 기능이 깨질 수 있으므로, 나눠 주기 전에 폰 한 대로 로그인·워치 연결·근무 시작과 종료·SOS 푸시를 먼저 본다.
+- 2026-11-25에 이 팀의 첫 release APK를 만들었다(`main` `c3cdb12`). release는 코드 축소(R8)가 켜져 debug에서 되던 네이티브 기능이 깨질 수 있으므로, 나눠 주기 전에 폰 한 대로 로그인·워치 연결·근무 시작과 종료·SOS 푸시를 먼저 본다. 11-26 작업자 폰에서 모두 통과했다(R8 예외 규칙 없이).
+- release 앱은 자체 로그를 거의 남기지 않고 서버도 요청마다 기록하지 않는다. 시험할 때는 `adb logcat`의 네이티브 로그(`WatchLink`, `WatchSos`, `StatusEngine`, `ShiftSchedule`)와 `journalctl -u safeshift`의 알림·푸시 줄을 맞춰 본다.
 
 **서버를 먼저 배포하고 폰 앱을 나중에 배포한다.** 새 앱이 새 API를 부르는데 서버가 옛 버전이면 오류가 난다.
 
