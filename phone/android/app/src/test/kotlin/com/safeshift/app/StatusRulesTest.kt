@@ -302,4 +302,13 @@ class StatusRulesTest {
         // 근무 밖의 휴게 버튼은 성공으로 돌려주지 않는다.
         assertEquals(StatusRules.BreakButton.PROCEED, press(WorkAction.START_BREAK, WorkPhase.OFF_WORK, 0))
     }
+
+    @Test
+    fun heartbeatAfterOutboxOnlyWhenReconnected() {
+        // 이슈 #173: 재시도 끝에 보냈거나 마지막 하트비트가 통신 실패였으면 다시 연결된 것이라 바로 하트비트를 보낸다.
+        assertEquals(true, StatusRules.heartbeatAfterOutbox(retriedSent = true, heartbeatFailed = false))
+        assertEquals(true, StatusRules.heartbeatAfterOutbox(retriedSent = false, heartbeatFailed = true))
+        // 평소 보고(한 번에 보냄, 하트비트도 잘 감)는 하트비트를 더 보내지 않는다.
+        assertEquals(false, StatusRules.heartbeatAfterOutbox(retriedSent = false, heartbeatFailed = false))
+    }
 }
