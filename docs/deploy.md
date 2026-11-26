@@ -231,7 +231,7 @@ flutter build apk --debug --dart-define=API_BASE_URL=https://54-116-227-19.sslip
 ```
 
 - release APK는 팀 키(`signing/safeshift.jks`)로 서명되므로 debug 앱 위에 지우지 않고 덮어 설치된다(`adb install -r`, 로그인과 폰 DB 유지). 설치한 뒤 앱을 한 번 연다(네이티브 쪽이 새 주소를 받고, 삼성 폰이 업데이트 방송을 건너뛰는 문제도 피함).
-- 2026-11-25에 이 팀의 첫 release APK를 만들었다(`main` `c3cdb12`). release는 코드 축소(R8)가 켜져 debug에서 되던 네이티브 기능이 깨질 수 있으므로, 나눠 주기 전에 폰 한 대로 로그인·워치 연결·근무 시작과 종료·SOS 푸시를 먼저 본다. 11-26 작업자 폰과 관리자 폰에서 모두 통과했다(R8 예외 규칙 없이).
+- 2026-11-25에 이 팀의 첫 release APK를 만들었다(`main` `c3cdb12`). release는 코드 축소(R8)가 켜져 debug에서 되던 네이티브 기능이 깨질 수 있으므로, 나눠 주기 전에 폰 한 대로 로그인·워치 연결·근무 시작과 종료·SOS 푸시를 먼저 본다. 11-26 작업자 폰과 관리자 폰에서 모두 통과했다(R8 예외 규칙 없이). 같은 날 PR #175·#184를 넣어 `e3e3c35`로 다시 만들었고, SM-S931N에서 덮어 설치·근무 시작과 종료·SOS 푸시·작업자 취소를 확인했다(크래시·release 전용 오류 0건, [progress-log.md](progress-log.md) "공용 서버 재배포와 release APK 다시 빌드"). 서버 코드나 폰 코드가 바뀌면 서버를 먼저 다시 배포하고, 최신 `main`으로 APK를 다시 만들어 폰 한 대로 확인한 뒤 나눠 준다.
 - release 앱은 자체 로그를 거의 남기지 않고 서버도 요청마다 기록하지 않는다. 시험할 때는 `adb logcat`의 네이티브 로그(`WatchLink`, `WatchSos`, `StatusEngine`, `ShiftSchedule`)와 `journalctl -u safeshift`의 알림·푸시 줄을 맞춰 본다.
 
 **서버를 먼저 배포하고 폰 앱을 나중에 배포한다.** 새 앱이 새 API를 부르는데 서버가 옛 버전이면 오류가 난다.
