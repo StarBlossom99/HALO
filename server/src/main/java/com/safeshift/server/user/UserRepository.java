@@ -1,9 +1,11 @@
 package com.safeshift.server.user;
 
+import jakarta.persistence.LockModeType;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -13,6 +15,11 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     /** 로그인 아이디로 계정을 찾는다. */
     Optional<User> findByLoginId(String loginId);
+
+    /** 계정 행을 잠그고 읽는다(동의 철회, 이슈 #150). */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from User u where u.id = :userId")
+    Optional<User> findForUpdate(@Param("userId") Long userId);
 
     /** 역할별 계정을 사번순으로. 관리자 작업자 목록에 쓴다. */
     List<User> findByRoleOrderByEmployeeNoAsc(Role role);

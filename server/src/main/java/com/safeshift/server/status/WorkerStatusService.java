@@ -19,6 +19,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -150,7 +151,7 @@ public class WorkerStatusService {
         if (sosCancelled && reasons.contains(ReasonCode.SOS)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "SOS를 취소하는 보고에 SOS 사유가 있습니다");
         }
-        WorkerStatus row = lockOrCreate(userId, null);
+        WorkerStatus row = lockOrCreate(userId);
         if (!row.acceptsStatus(changedAt, clientEventId)) {
             return new StatusResult(false, List.of(), false);
         }
@@ -241,7 +242,7 @@ public class WorkerStatusService {
         }
         // 행을 먼저 잠근 뒤 계정을 읽는다(14단계 동의 철회). 철회도 같은 행을 잠그고 동의를 바꾸므로, 잠금을 기다리는 동안
         // 철회가 커밋되면 여기서 바뀐 동의 값을 읽어 근무 시작을 막는다. 계정을 잠금 전에 읽으면 옛 동의 값으로 근무가 열린다.
-        WorkerStatus row = lockOrCreate(userId, null);
+        WorkerStatus row = lockOrCreate(userId);
         User user = meService.find(userId);
         if (!row.acceptsPhase(changedAt, clientEventId)) {
             return false;
@@ -340,9 +341,8 @@ public class WorkerStatusService {
      */
     @Transactional
     public boolean heartbeat(long userId, HeartbeatInput input) {
-        // 계정은 한 번만 읽어 행 만들기와 동의 응답에 함께 쓴다(PR #46 리뷰 9).
         User user = meService.find(userId);
-        WorkerStatus row = lockOrCreate(userId, user);
+        WorkerStatus row = lockOrCreate(userId);
         Instant now = clock.instant();
         row.heartbeat(now, input.watchConnected());
         // 14단계: 폰이 다시 살아났으므로 서버가 연 폰 끊김을 닫는다. 폰이 보낸 상태(나머지 사유)는 그대로 둔다.
@@ -430,16 +430,17 @@ public class WorkerStatusService {
     }
 
     /**
-     * 작업자 행을 잠그고 읽는다. 없으면 근무 전·정상 상태로 만든다. 만들기 전에 계정이 있는지 확인하는데, 이미 읽은 계정
-     * [knownUser]가 있으면 다시 읽지 않는다.
+     * 작업자 행을 잠그고 읽는다. 없으면 근무 전·정상 상태로 만든다. 없는 행을 잠그지 않고 먼저 만든 뒤 잠근다(이슈 #150,
+     * [WorkerStatusRepository#insertIfAbsent]). 있는지 잠그지 않고 먼저 읽지 않는다: 그 읽기가 잠금을 기다리기 전에 스냅숏을 만들어,
+     * 기다리는 동안 커밋된 동의 철회를 [reportPhase]가 못 보게 된다. 계정이 없으면 외래 키로 실패하므로 401로 바꾼다.
      */
-    private WorkerStatus lockOrCreate(long userId, User knownUser) {
-        return statuses.findForUpdate(userId).orElseGet(() -> {
-            if (knownUser == null) {
-                meService.find(userId);
-            }
-            return statuses.saveAndFlush(new WorkerStatus(userId));
-        });
+    private WorkerStatus lockOrCreate(long userId) {
+        try {
+            statuses.insertIfAbsent(userId);
+        } catch (DataIntegrityViolationException e) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "계정을 찾을 수 없습니다");
+        }
+        return statuses.findForUpdate(userId).orElseThrow();
     }
 
     /** 사유 이름을 코드로 바꾼다. 모르는 코드나 서버만 만드는 PHONE_OFFLINE이면 400이다. 중복은 하나로 친다. */
