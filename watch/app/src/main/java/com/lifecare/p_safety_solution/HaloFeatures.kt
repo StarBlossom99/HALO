@@ -15,10 +15,10 @@ object HaloFeatures {
     const val STATUS_PILL = false
 
     /**
-     * 홈의 주황 '확인 필요'(10초 확인 뒤 관리자에게 알린 다음, 추가 시안). 관리자가 확인했는지를 워치가 알아야 끌 수 있어
-     * 폰 → 워치 관리자 확인 경로가 필요하다(2026-11-19 앱 파트 결정, 담당 허재석: 경로가 생길 때까지 꺼 둠).
+     * 홈의 주황 '확인 필요'(10초 확인 뒤 관리자에게 알린 다음, 추가 시안). 폰 → 워치 `/psafety/alert/check` 경로
+     * ([WatchCheckState])를 붙여 2026-11-26 켰다(팀 결정 C-15, 워치 0.1.23). 옛 폰 앱은 이 값을 보내지 않으므로 뜨지 않는다.
      */
-    const val CHECK_PENDING = false
+    const val CHECK_PENDING = true
 
     /**
      * 작업자 '내 몸의 신호' 쪽. 워치가 가진 값(삼성 심박·IBI, 피부 온도, SpO2, [WatchSignals])으로 보인다(2026-11-19 앱 파트 결정, 담당 허재석).
@@ -29,8 +29,11 @@ object HaloFeatures {
     /** 작업자 워치 SOS 쪽. 워치 → 폰 SOS 요청과 폰 → 워치 진행 단계 경로(SOS 2차, [WatchSos])를 붙여 2026-11-23 켰다. */
     const val WATCH_SOS = true
 
-    /** 10초 화면의 '도움이 필요해요'(누르면 기다리지 않고 바로 관리자에게). 워치 → 폰 '바로 보내기' 경로가 필요하다. */
-    const val HELP_BUTTON = false
+    /**
+     * 10초 화면의 '도움이 필요해요'(누르면 기다리지 않고 바로 관리자에게). 워치 → 폰 `/psafety/alert/help` 경로를 붙여
+     * 2026-11-26 켰다(팀 결정 C-11, 워치 0.1.23). 옛 폰 앱은 이 경로를 모르므로 10초 마감에 보낸다.
+     */
+    const val HELP_BUTTON = true
 
     /** 관리자 홈의 '확인 필요 N명'과 알림 목록 쪽. 폰 → 워치 미확인 건수·목록 경로가 필요하다. */
     const val MANAGER_LIST = false

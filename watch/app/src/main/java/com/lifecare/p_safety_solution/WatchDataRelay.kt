@@ -324,11 +324,17 @@ class WatchDataRelay(private val context: Context) {
         const val PATH_SET_DAY_PLAN = "/psafety/samsung/set_day_plan"
 
         // 10단계 알림 경로. 폰 WatchAlerts.kt와 문자열이 같아야 하므로 함께 바꾼다. 내용은 AlertPresenter 주석.
-        // show·dismiss는 폰 → 워치, ack·cancel은 워치 → 폰이다.
+        // show·dismiss는 폰 → 워치, ack·cancel·help는 워치 → 폰이다.
         const val PATH_ALERT_SHOW = "/psafety/alert/show"
         const val PATH_ALERT_ACK = "/psafety/alert/ack"
         const val PATH_ALERT_CANCEL = "/psafety/alert/cancel"
+
+        // 작업자 '도움이 필요해요'(C-11, 2026-11-26) {"alertId"}. 폰이 10초 마감을 기다리지 않고 바로 관리자에게 보낸다.
+        const val PATH_ALERT_HELP = "/psafety/alert/help"
         const val PATH_ALERT_DISMISS = "/psafety/alert/dismiss"
+
+        // 폰 → 워치 홈 '확인 필요'(C-15, 2026-11-26) {"pending"}. 내용은 WatchCheckState 주석.
+        const val PATH_ALERT_CHECK = "/psafety/alert/check"
 
         // 10-3: 폰 → 워치 로그인 역할 {"role":"WORKER"|"MANAGER"|"NONE"}. 폰 ManagerWatchRelay.kt와 같아야 한다.
         const val PATH_ROLE = "/psafety/role"

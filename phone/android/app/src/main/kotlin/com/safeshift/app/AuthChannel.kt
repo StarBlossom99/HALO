@@ -20,7 +20,10 @@ object AuthSession {
 
     fun get(context: Context): AuthCore =
         core ?: synchronized(this) {
-            core ?: AuthCore(AuthStore(context.applicationContext), HttpAuthServer()).also { core = it }
+            core ?: context.applicationContext.let { app ->
+                // 서버가 갱신을 거절해 세션이 끝나면 다시 로그인 알림을 띄운다(C-4).
+                AuthCore(AuthStore(app), HttpAuthServer()) { revoked -> SessionNotice.show(app, revoked.role) }
+            }.also { core = it }
         }
 }
 
@@ -86,6 +89,8 @@ object AuthChannel {
             )
             // 로그인했으면 이 폰의 FCM 토큰을 그 계정에 등록한다(8단계). 서버가 같은 토큰을 가진 앞 계정 값은 지운다.
             if (login.session != null) FcmToken.sync(context)
+            // 다시 로그인했으면 '로그인이 끝났습니다' 알림을 지운다(C-4).
+            if (login.session != null) SessionNotice.cancel(context)
             // 10단계: 로그인한 역할을 워치에 알린다.
             if (login.session != null) ManagerWatchRelay.syncRole(context)
             mapOf("session" to login.session?.toMap(), "message" to login.message)
@@ -98,6 +103,8 @@ object AuthChannel {
             // 서버 로그아웃이 서버의 FCM 토큰도 지운다. 폰의 토큰도 지워, 서버 호출이 실패했어도 이 폰에 알림이 계속 가지 않게 한다.
             auth.logout()
             FcmToken.forget()
+            // 직접 로그아웃했으면 남아 있던 '로그인이 끝났습니다' 알림도 지운다(C-4).
+            SessionNotice.cancel(context)
             // 10단계: 로그아웃하면 워치 역할도 비운다.
             ManagerWatchRelay.sendRole(context, "NONE")
             null

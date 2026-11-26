@@ -6,6 +6,7 @@ import '../common/auth/auth_service.dart';
 import '../common/auth/change_password_screen.dart';
 import '../common/auth/me.dart';
 import '../common/auth/role_shell.dart';
+import '../common/config/app_config.dart';
 import '../common/debug/watch_debug_screen.dart';
 import '../common/theme/app_colors.dart';
 import '../common/ui/ss.dart';
@@ -23,7 +24,8 @@ import 'worker_vitals_controller.dart';
 //
 // - 이름·나이·사번(GET /api/me), 등록된 워치·수집 동의
 // - 앱 권한, 수집 동의 관리, 내 데이터는 어디에 있나요?, 비밀번호 변경, 워치 다시 등록, 로그아웃
-// - 시험용(팀 내부): CSV 내보내기(4단계), 수집 기록(4단계), 상태 엔진 디버그(6단계), 워치 디버그(1단계)
+// - 시험용(팀 내부): CSV 내보내기(4단계), 수집 기록(4단계), 상태 엔진 디버그(6단계), 워치 디버그(1단계).
+//   시연판 빌드(`--dart-define=DEMO_BUILD=true`)에서는 숨긴다(C-16, 2026-11-26).
 
 /// 작업자 '내 정보' 탭.
 class WorkerMeTab extends StatefulWidget {
@@ -113,8 +115,9 @@ class _WorkerMeTabState extends State<WorkerMeTab> {
                         onTap: () => logoutToLogin(context),
                       ),
                     ]),
-                    const SsSection('시험용 (팀 내부)'),
-                    SsList(children: [
+                    // 시연판 빌드(DEMO_BUILD)에서는 시험용 메뉴를 통째로 숨긴다(C-16).
+                    if (!AppConfig.demoBuild) const SsSection('시험용 (팀 내부)'),
+                    if (!AppConfig.demoBuild) SsList(children: [
                       // 4단계 디버그용 CSV 내보내기. 팀원이 수집 데이터를 파일로 꺼내 분석 스크립트에 넣을 때 쓴다.
                       SsListItem(
                         leading: const SsAvatar(icon: Icons.download_outlined),

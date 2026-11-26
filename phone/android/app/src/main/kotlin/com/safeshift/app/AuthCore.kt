@@ -43,7 +43,13 @@ interface SessionStore {
  * 막히지 않게 하기 위해서다(PR #23 리뷰). 갱신 중에 읽으면 옛 토큰이 나올 수 있지만, 그 토큰으로 401을 받아
  * [refresh]를 부르면 이미 바뀐 것을 보고 서버에 다시 보내지 않는다.
  */
-class AuthCore(private val store: SessionStore, private val server: AuthServer) {
+class AuthCore(
+    private val store: SessionStore,
+    private val server: AuthServer,
+    // 서버가 갱신을 거절해 세션을 지웠을 때 부른다(C-4, 2026-11-26 팀 결정). 작업자가 모르는 채 로그아웃되지 않게
+    // 앱이 "다시 로그인해 주세요" 알림을 띄운다. 지워진 세션을 넘긴다. 잠금 안에서 부르므로 오래 걸리는 일을 하지 않는다.
+    private val onRevoked: (Session) -> Unit = {},
+) {
 
     /** 저장된 세션. 없거나 지금 읽을 수 없으면 null이다. 읽을 수 없을 때도 저장값은 지우지 않는다. */
     fun current(): Session? = try {
@@ -82,8 +88,9 @@ class AuthCore(private val store: SessionStore, private val server: AuthServer) 
      * access 토큰을 갱신한다. [staleAccessToken]은 부른 쪽이 들고 있던(401을 받은) access 토큰이다.
      *
      * 저장된 토큰이 이미 그것과 다르면 다른 쪽이 먼저 갱신한 것이므로 서버에 보내지 않고 REFRESHED를
-     * 돌려준다. 부른 쪽은 [current]로 새 토큰을 읽는다. 서버가 거절하면 세션을 지운다. 그 refresh 토큰은
-     * 다시 쓸 수 없기 때문이다. 서버에 닿지 못하거나 저장값을 지금 읽을 수 없으면 세션을 그대로 둔다.
+     * 돌려준다. 부른 쪽은 [current]로 새 토큰을 읽는다. 서버가 거절하면 세션을 지우고 [onRevoked]를 부른다. 그 refresh
+     * 토큰은 다시 쓸 수 없기 때문이다(30분 넘게 끊겼다 돌아온 경우 등). 서버에 닿지 못하거나 저장값을 지금 읽을 수 없으면
+     * 세션을 그대로 둔다.
      */
     @Synchronized
     fun refresh(staleAccessToken: String?): RefreshOutcome {
@@ -102,6 +109,8 @@ class AuthCore(private val store: SessionStore, private val server: AuthServer) 
             }
             is AuthResponse.Rejected -> {
                 store.clear()
+                // 알림을 띄우다 실패해도 갱신 결과(REJECTED)는 그대로 돌려준다.
+                runCatching { onRevoked(session) }
                 RefreshOutcome.REJECTED
             }
             AuthResponse.Unreachable -> RefreshOutcome.UNREACHABLE

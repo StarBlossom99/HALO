@@ -27,8 +27,8 @@ import java.util.Locale
  * 작업자 홈 상태 알약(시안 Main). 같은 자리에 하나만 뜬다.
  * - [NORMAL] '정상': 폰 → 워치 상태 경로가 필요해 아직 쓰지 않는다([HaloFeatures.STATUS_PILL]).
  * - [OFF_DUTY] '근무 전': 근무 시작 전·근무 끝(워치의 하루 시간표로 안다, 추가 시안).
- * - [CHECK] '확인 필요': 10초 확인 뒤 관리자에게 알린 다음. 관리자 확인을 워치가 알 경로가 없어 아직 쓰지 않는다
- *   ([HaloFeatures.CHECK_PENDING], 추가 시안).
+ * - [CHECK] '확인 필요': 10초 확인 뒤 관리자에게 알린 다음, 관리자가 확인할 때까지([WatchCheckState], 2026-11-26 C-15로 켬,
+ *   [HaloFeatures.CHECK_PENDING], 추가 시안).
  */
 enum class WorkerStatus(val label: String, val bg: Int, val fg: Int, val dot: Int) {
     NORMAL("정상", HaloColors.OK_BG, HaloColors.OK_FG, HaloColors.OK_DOT),
@@ -425,7 +425,7 @@ class HaloScreens(val kit: HaloKit) {
 
 /**
  * W08 나를 지키는 10초. 화면 가장자리 링이 남은 시간만큼 줄고, 가운데에 사유·'괜찮으세요?'·남은 초·'괜찮아요' 버튼이 있다.
- * '도움이 필요해요'는 [HaloFeatures.HELP_BUTTON]이 켜졌을 때만 보인다(경로 연결 전에는 눌러도 일어나는 일이 없으므로).
+ * '도움이 필요해요'는 [HaloFeatures.HELP_BUTTON]이 켜졌을 때만 보인다(2026-11-26 C-11로 켬, 누르면 바로 관리자에게).
  */
 class Check10View(private val kit: HaloKit, showHelp: Boolean, onOk: () -> Unit, onHelp: () -> Unit) : FrameLayout(kit.context) {
     private val ring = RingView(context, 178f, 10f, HaloColors.WARN, HaloColors.WARN_TRACK)
@@ -434,6 +434,10 @@ class Check10View(private val kit: HaloKit, showHelp: Boolean, onOk: () -> Unit,
 
     /** '괜찮아요' 버튼. 누른 뒤 글자를 바꾸는 데 쓴다. */
     val okButton: TextView = kit.button("괜찮아요", 204f, 64f, HaloColors.WARN, HaloColors.WARN_INK, 26f, onOk)
+
+    /** '도움이 필요해요' 글자 버튼. 꺼져 있으면 null이다. 누른 뒤 글자를 바꾸는 데 쓴다. */
+    var helpButton: TextView? = null
+        private set
 
     init {
         val views = mutableListOf<View>(
@@ -449,7 +453,7 @@ class Check10View(private val kit: HaloKit, showHelp: Boolean, onOk: () -> Unit,
                 setPadding(kit.s.px(12), kit.s.px(8), kit.s.px(12), kit.s.px(8))
                 isClickable = true
                 setOnClickListener { onHelp() }
-            }
+            }.also { helpButton = it }
         }
         val content = kit.column(4f, *views.toTypedArray())
         replaceWithScreen(kit.screen(HaloColors.WARN_BG, content, null, 34f, ring))

@@ -111,6 +111,9 @@ class ScheduleServiceTest {
         assertFails(HttpStatus.BAD_REQUEST, () -> service.put(2L, TODAY, null, 55, 15));
         assertFails(HttpStatus.BAD_REQUEST, () -> service.put(2L, TODAY, null, 120, 15));
         assertFails(HttpStatus.BAD_REQUEST, () -> service.put(2L, TODAY, null, 60, 31));
+        // 휴식은 5분 단위다(C-10, 2026-11-26). 12분은 거절하고 15·25분은 받는다.
+        assertFails(HttpStatus.BAD_REQUEST, () -> service.put(2L, TODAY, null, 60, 12));
+        service.put(2L, TODAY, null, 60, 25);
         assertFails(HttpStatus.NOT_FOUND, () -> service.put(2L, TODAY, 9L, 60, 15));
         // 기본값 50분 / 10분과 최대 110분도 관리자가 입력할 수 있다(PR #76 리뷰).
         service.put(2L, TODAY, null, 50, 10);
