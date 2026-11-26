@@ -177,6 +177,11 @@ class WorkerSummary {
 
   /// 열린 사유가 하나라도 있으면 경고다.
   final bool warning;
+
+  /// 관리자 화면에 '기기 확인'으로 보일지(C-9, 2026-11-26 팀 결정, 시안 v8 wstate). 기기 사유(배터리·미착용·연결 끊김·
+  /// 폰 끊김)가 있고 SOS·생체 이상이 없을 때다. 화면에서만 나누는 표시이고 서버 상태는 그대로 경고다.
+  bool get deviceCheck =>
+      reasons.any((r) => r.isDevice) && !reasons.contains(Reason.sos) && !reasons.contains(Reason.vitalAnomaly);
   final List<Reason> reasons;
   final Phase phase;
   final DateTime? statusChangedAt;
@@ -580,7 +585,7 @@ class ManagerApi {
       );
 
   /// 근무 시간표 입력: [date]의 [zoneId] 구역(null이면 전체)에 작업 [workMinutes]분·휴식 [breakMinutes]분을 남긴다.
-  /// 오늘·앞으로의 날짜만, 작업 30~110분(10분 단위)·휴식 10~30분이다(서버 `PUT /api/manager/schedules/{date}`).
+  /// 오늘·앞으로의 날짜만, 작업 30~110분(10분 단위)·휴식 10~30분(5분 단위)이다(서버 `PUT /api/manager/schedules/{date}`).
   Future<ManagerSchedule> putSchedule(DateTime date, {int? zoneId, required int workMinutes, required int breakMinutes}) =>
       _client.put(
         '/api/manager/schedules/${ymdDate(date)}',

@@ -28,6 +28,17 @@ export function reasonLabel(code: string): string {
   return REASON_LABELS[code as ReasonCode] ?? code;
 }
 
+/** 기기 사유(배터리·미착용·연결 끊김·폰 끊김). 폰 manager_api.dart `Reason.isDevice`와 같다. */
+const DEVICE_REASONS: readonly string[] = ['LOW_BATTERY', 'OFF_WRIST', 'WATCH_DISCONNECTED', 'PHONE_OFFLINE'];
+
+/**
+ * 관리자 화면에 '기기 확인'으로 보일지(C-9, 2026-11-26 팀 결정, 시안 v8 wstate). 기기 사유가 있고 SOS·생체 이상이 없을 때다.
+ * 화면에서만 나누는 표시이고 서버 상태는 그대로 경고다. 폰 `WorkerSummary.deviceCheck`와 같다.
+ */
+export function isDeviceCheck(reasons: string[]): boolean {
+  return reasons.some((r) => DEVICE_REASONS.includes(r)) && !reasons.includes('SOS') && !reasons.includes('VITAL_ANOMALY');
+}
+
 /** 근무 단계(서버 WorkPhase). */
 export type WorkPhase = 'BEFORE_WORK' | 'WORKING' | 'BREAK' | 'OFF_WORK';
 
@@ -201,13 +212,14 @@ export interface Schedule {
   createdAt: string;
 }
 
-/** 시간표 입력 범위(서버 ScheduleService와 같음): 작업 30~110분 10분 단위, 휴식 10~30분. */
+/** 시간표 입력 범위(서버 ScheduleService와 같음): 작업 30~110분 10분 단위, 휴식 10~30분 5분 단위(C-10, 2026-11-26). */
 export const SCHEDULE_RULES = {
   minWork: 30,
   maxWork: 110,
   workStep: 10,
   minBreak: 10,
   maxBreak: 30,
+  breakStep: 5,
 } as const;
 
 /** 서버 쪽 크기 최댓값(ManagerService.MAX_PAGE_SIZE). 넘게 달라고 해도 서버가 줄인다. */

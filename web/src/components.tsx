@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, type ReactNode } from 'react';
 import type { Zone } from './types';
-import { reasonLabel } from './types';
+import { isDeviceCheck, reasonLabel } from './types';
 
 // 열려 있는 모달을 연 순서대로 둔다. Esc는 맨 위(마지막에 연) 모달 하나만 닫는다(작업자 상세 위에 알림 상세가 열린 경우 등).
 const openModals: symbol[] = [];
@@ -45,9 +45,12 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
   );
 }
 
-/** 작업자 상태 표시(정상·경고). 상태 보고가 아직 없으면 '보고 없음'. */
-export function StatusBadge({ status }: { status: 'NORMAL' | 'WARNING' | null }) {
-  if (status === 'WARNING') return <span className="badge badge-warning">경고</span>;
+/**
+ * 작업자 상태 표시(정상·경고·기기 확인). 상태 보고가 아직 없으면 '보고 없음'. 경고인데 기기 사유뿐이면 '기기 확인'으로
+ * 보인다(C-9, 2026-11-26, 같은 경고 색).
+ */
+export function StatusBadge({ status, reasons }: { status: 'NORMAL' | 'WARNING' | null; reasons: string[] }) {
+  if (status === 'WARNING') return <span className="badge badge-warning">{isDeviceCheck(reasons) ? '기기 확인' : '경고'}</span>;
   if (status === 'NORMAL') return <span className="badge badge-normal">정상</span>;
   return <span className="badge badge-muted">보고 없음</span>;
 }
