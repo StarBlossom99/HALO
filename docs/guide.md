@@ -161,7 +161,7 @@ SOS 2차에서 더한 메시지는 다음과 같다(2026-11-23, 워치 앱 0.1.1
 | 경로 | 방향 | 내용 |
 | --- | --- | --- |
 | `/psafety/sos/request` | 워치 → 폰 | `{"requestId"}`. 작업자가 워치 SOS 원을 1.5초 누르거나 3번 탭했다. 폰은 폰 SOS 버튼과 같은 `StatusEngine.sosAction`으로 SOS를 연다(이미 열려 있으면 그대로). 워치는 상태가 올 때까지 2초마다 다시 보내고, 8초 안에 오지 않거나 가까운 폰이 없으면 W12b '보내지 못했어요'를 띄운다 |
-| `/psafety/sos/state` | 폰 → 워치 | `{"eventId","stage","location"}`. SOS를 열거나 단계·위치가 바뀔 때마다 보낸다(폰에서 누른 SOS도). `stage`는 `SENDING`·`RECEIVED`·`ACKNOWLEDGED`·`RESOLVED`·`CANCELLED`, `location`은 `LOCATING`·`QUEUED`·`UNAVAILABLE`이다. 열 수 없으면(작업자로 로그인 안 됨 등) `{"stage":"FAILED","requestId","error"}`를 보낸다. 작업자 워치는 새 SOS면 진행 화면을 열고 알람을 울린다. 관리자 워치는 무시한다 |
+| `/psafety/sos/state` | 폰 → 워치 | `{"eventId","stage","location"}`. SOS를 열거나 단계·위치가 바뀔 때마다 보낸다(폰에서 누른 SOS도). `stage`는 `SENDING`·`RECEIVED`·`ACKNOWLEDGED`·`RESOLVED`·`CANCELLED`, `location`은 `LOCATING`·`QUEUED`·`UNAVAILABLE`이다. 열 수 없으면(작업자로 로그인 안 됨 등) `{"stage":"FAILED","requestId","error"}`를 보낸다. 근무 밖이라 거절했으면 `"code":"OFF_DUTY"`를 더하고, 워치(0.1.23~)는 이때 "폰에서 SOS를 눌러 주세요"를 붙이지 않는다(2026-11-26). 작업자 워치는 새 SOS면 진행 화면을 열고 알람을 울린다. 관리자 워치는 무시한다 |
 
 SOS 알람 소리(SOS 2차, 2026-11-20 앱 파트 결정): 작업자·관리자의 폰·워치가 알람 용도(`USAGE_ALARM`) 소리를 반복하고, 울리는 동안 알람 음량을 최대로 올렸다가 멈추면 되돌린다. 알람 용도라 무음·진동 모드에서도 울린다. 방해 금지 모드에서 '알람 허용'을 꺼 두었으면 앱이 넘을 수 없다.
 

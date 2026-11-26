@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:safe_shift/common/watch/watch_link.dart';
+import 'package:safe_shift/worker/sos_screen.dart';
 
 // 네이티브 없이 MethodChannel 응답을 흉내 내어 WatchLink의 결과 변환과 요약 계산을 검사한다.
 void main() {
@@ -92,6 +93,19 @@ void main() {
     expect(resolved.sos!.failing, isFalse);
     // SOS를 한 번도 누르지 않았으면 없다.
     expect(WorkState.fromMap({'loggedIn': true}).sos, isNull);
+  });
+
+  // 2026-11-26: 새 SOS는 근무 중에만. 화면은 네이티브가 준 canOpenSos만 쓴다(PR #192 리뷰 5).
+  // 값이 없으면(상태를 아직 못 읽음·읽다 실패함·로그인 안 함) 화면이 막지 않고 네이티브에 맡긴다.
+  test('SOS 줄은 네이티브가 막을 때만 막는다', () {
+    expect(sosBlockedOffDuty(WorkState.fromMap({'loggedIn': true, 'phase': 'WORKING', 'canOpenSos': true})), isFalse);
+    expect(sosBlockedOffDuty(WorkState.fromMap({'loggedIn': true, 'phase': 'BREAK', 'canOpenSos': true})), isFalse);
+    expect(sosBlockedOffDuty(WorkState.fromMap({'loggedIn': true, 'phase': 'BEFORE_WORK', 'canOpenSos': false})), isTrue);
+    expect(sosBlockedOffDuty(WorkState.fromMap({'loggedIn': true, 'phase': 'OFF_WORK', 'canOpenSos': false})), isTrue);
+    // 값 없음: 로그인 안 함, 조회 실패(error 키만), 아직 읽기 전(기본값).
+    expect(sosBlockedOffDuty(WorkState.fromMap({'loggedIn': false, 'phase': 'BEFORE_WORK'})), isFalse);
+    expect(sosBlockedOffDuty(WorkState.fromMap({'phase': 'OFF_WORK', 'error': 'x'})), isFalse);
+    expect(sosBlockedOffDuty(const WorkState()), isFalse);
   });
 
   // 13단계 기준선 학습 진행: 네이티브 상태의 analysis 값(AnalysisRunner.progress)을 읽는다. 측정 불량 사유 이름도 본다.

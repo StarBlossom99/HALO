@@ -18,6 +18,19 @@ class SosRulesTest {
     private fun record(stage: SosStage) = SosRecord(eventId, 1_000L, stage, SosLocation.LOCATING, 1_000L)
 
     @Test
+    fun sosOpensOnlyOnDuty() {
+        // 2026-11-26: 근무 중(휴게·점심은 BREAK)에만 새 SOS를 연다. 근무 전·근무 종료 뒤에는 막는다.
+        assertTrue(SosRules.canOpen(WorkPhase.WORKING))
+        assertTrue(SosRules.canOpen(WorkPhase.BREAK))
+        assertFalse(SosRules.canOpen(WorkPhase.BEFORE_WORK))
+        assertFalse(SosRules.canOpen(WorkPhase.OFF_WORK))
+        // 워치는 문구가 아니라 코드로 근무 밖 거절을 알아본다(PR #192 리뷰 1). 다른 거절에는 코드가 없다.
+        assertEquals("OFF_DUTY", SosRefusal.OFF_DUTY.code)
+        assertEquals(SosRules.TEXT_OFF_DUTY, SosRefusal.OFF_DUTY.text)
+        assertNull(SosRefusal("작업자로 로그인되어 있지 않습니다").code)
+    }
+
+    @Test
     fun serverStateMovesTheStageOnlyForward() {
         assertEquals(SosServerAction.MARK_RECEIVED, SosRules.onServer(record(SosStage.SENDING), eventId, "OPEN"))
         // 이미 접수·확인이면 OPEN 하트비트로 되돌리지 않는다.
