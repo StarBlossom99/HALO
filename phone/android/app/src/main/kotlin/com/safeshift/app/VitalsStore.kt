@@ -2,6 +2,7 @@ package com.safeshift.app
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
 import net.zetetic.database.DatabaseUtils
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import android.util.Log
@@ -226,16 +227,47 @@ object VitalsStore {
      */
     fun analysisRows(context: Context, startMs: Long, endMs: Long, zone: TimeZone = TimeZone.getDefault()): List<RawRow> {
         val builder = RawRowBuilder(zone)
-        database(context).rawQuery(
-            "SELECT measured_at, type, v1, v2, v3, status FROM $TABLE WHERE measured_at >= ? AND measured_at < ? ORDER BY measured_at, id",
-            arrayOf(startMs.toString(), endMs.toString()),
-        ).use { c ->
+        forEachRow(database(context), "measured_at, type, v1, v2, v3, status", startMs, endMs) { c ->
             fun d(i: Int) = if (c.isNull(i)) null else c.getDouble(i)
-            while (c.moveToNext()) {
-                builder.add(c.getLong(0), c.getString(1), d(2), d(3), d(4), if (c.isNull(5)) null else c.getInt(5))
-            }
+            builder.add(c.getLong(0), c.getString(1), d(2), d(3), d(4), if (c.isNull(5)) null else c.getInt(5))
         }
         return builder.build()
+    }
+
+    /**
+     * 원시값을 한 번에 읽는 측정 시각 길이. 2분이면 하루 중 가장 촘촘한 때(PPG·가속도 25Hz에 SpO2 표본까지)도 약 1만 줄로,
+     * 커서 창(기본 2MB, 이 열 구성이면 1만 줄 남짓으로 어림) 하나에 들어가게 잡았다. 창이 넘쳐도 다시 읽는 양은 이 구간 안이다.
+     */
+    internal const val READ_SLICE_MS = 2 * 60_000L
+
+    /** [startMs] 이상 [endMs] 미만을 [stepMs]씩 자른 (시작, 끝) 목록. 빈틈·겹침 없이 이어지고 마지막 끝은 [endMs]다. */
+    internal fun readSlices(startMs: Long, endMs: Long, stepMs: Long = READ_SLICE_MS): List<Pair<Long, Long>> {
+        require(stepMs > 0) { "stepMs must be positive" }
+        val slices = ArrayList<Pair<Long, Long>>()
+        var from = startMs
+        while (from < endMs) {
+            val to = if (endMs - from > stepMs) from + stepMs else endMs
+            slices += from to to
+            from = to
+        }
+        return slices
+    }
+
+    /**
+     * 측정 시각 [startMs] 이상 [endMs] 미만의 `raw_samples` 행을 측정 시각·id 순으로 [block]에 하나씩 넘긴다. [columns]는 SELECT 열이다.
+     *
+     * 한 쿼리로 하루치를 읽지 않고 [READ_SLICE_MS]씩 잘라 읽는다. Android 커서(SQLCipher도 같음)는 결과를 약 2MB 창에 나눠 담고,
+     * 창을 다시 채울 때마다 쿼리를 처음부터 다시 실행해 앞 줄을 건너뛴다. 그래서 한 쿼리로 읽으면 줄 수의 제곱으로 느려진다
+     * (2026-11-25 SM-F711N 암호화 DB: 75만 줄 읽기 576초, 3.5만 줄 0.7초. `docs/troubleshooting.md` 14단계).
+     * 구간은 측정 시각으로 나누므로 이어 붙여도 순서가 같고, 같은 측정 시각의 행이 두 구간에 갈라지지 않는다.
+     */
+    internal fun forEachRow(db: SQLiteDatabase, columns: String, startMs: Long, endMs: Long, block: (Cursor) -> Unit) {
+        val sql = "SELECT $columns FROM $TABLE WHERE measured_at >= ? AND measured_at < ? ORDER BY measured_at, id"
+        for ((from, to) in readSlices(startMs, endMs)) {
+            db.rawQuery(sql, arrayOf(from.toString(), to.toString())).use { c ->
+                while (c.moveToNext()) block(c)
+            }
+        }
     }
 
     /** 메타 정보 [key]를 [value]로 남긴다. 마지막 값과 같으면 쓰지 않는다. */
