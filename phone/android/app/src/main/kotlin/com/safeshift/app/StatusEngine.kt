@@ -111,7 +111,8 @@ object StatusEngine {
     private var dutySince = 0L
     private var lastHeartbeatAt = 0L
 
-    // 마지막 하트비트가 통신 실패(RETRY)였는지. 전송 스레드에서 쓰고 읽는다. 다시 연결되면 바로 하트비트를 보내는 데 쓴다(이슈 #173).
+    // 마지막 하트비트가 통신 실패나 서버 일시 오류(RETRY)였는지. 전송 스레드에서 쓰고 읽는다(로그는 핸들러 스레드에서도 읽음).
+    // 다시 연결되면 바로 하트비트를 보내는 데 쓴다(이슈 #173).
     @Volatile
     private var heartbeatFailed = false
 
