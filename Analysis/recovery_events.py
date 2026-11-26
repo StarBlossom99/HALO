@@ -8,7 +8,9 @@
     기준선은 그날 첫 '안정 앉음' 블록 마지막 90초 (근무 시작 기준선). 칸은 12:00 전 오전, 뒤 첫 휴식 점심 직후, 다음 오후.
     부하가 windows.after_work_load_s(기본 600초) 이상인 세트(긴 작업 세트)의 휴식은 after_work = True 로 표시하고
     학습·추세 규칙·IF 주의에서 뺀다 (판정은 기록)
-  - 시간표 (--shift-start): 하루 시간표의 휴식 창마다. 기준선은 근무 시작 기준선 2분 중 뒤 90초
+  - 시간표 (--shift-start): 하루 시간표의 휴식 창마다. 기준선은 근무 시작 기준선 2분 중 뒤 90초.
+    --search-before-min 3 (수집 안전망, 2026-11-25): 휴식 창에 걷기가 없으면 창 앞 3분까지 마지막 걷기 끝을 회복 시작으로
+    찾는다 (계단을 일찍 끝낸 휴식). 제품 규칙이 아니라 기본은 끔이고, 그 휴식은 notes 에 "창 앞에서 찾음"을 남긴다
 
 학습 기간 (2026-11-16 팀 결정): 작업자마다 판정 가능한 휴식이 --learning-rests 번(기본 12, 임시값) 쌓일 때까지는
 '학습 중'으로 기록만 하고 알리지 않는다. 날짜 순서로 읽으며 작업자별로 이어 센다. 0 이면 학습 기간 없이 바로 판정한다.
@@ -20,6 +22,8 @@
 뺀다. 후보는 <out>/<작업자>_<날짜>_상시감시.csv 에 쓴다. 최소 안전선은 생년(birth_years)이 있어야 돈다.
 연속 품질 보류는 anomaly/measurement_poor.py 로 착용 안내(2번째)·측정 불량 MEASUREMENT_POOR(3번째)를 내고
 <out>/<작업자>_<날짜>_측정불량.csv 에 쓴다 (학습 셈에는 영향 없음).
+작업자가 워치·폰에서 '괜찮아요'로 취소한 상시 감시 알림(오알람)은 --cancelled-alert P2:2026-11-25T12:13 으로 주면 그날을
+학습에서 빼지 않는다 (2026-11-25 수집 시험 결정 (나), 기본은 지금 규칙 그대로. 폰은 아직 취소해도 그날을 뺀다).
 SOS 처럼 CSV 에 없는 상시 감시 알림이 난 날은 --alert-day P1:2026-11-12 로 더 준다. --no-monitor 면 상시 감시를 돌리지 않고
 --alert-day 만 쓴다.
 
@@ -133,6 +137,28 @@ def parse_alert_days(ap: argparse.ArgumentParser, values: list[str]) -> dict[str
     return out
 
 
+CANCEL_MATCH_MIN = 3   # --cancelled-alert 시각과 후보 시각(fired_at)이 이 분 안이면 같은 알림으로 본다
+CANCELLED = re.compile(r"^([^:\s]+):(\d{4}-\d{2}-\d{2})[T ](\d{1,2}:\d{2}(?::\d{2})?)$")
+
+
+def parse_cancelled(ap: argparse.ArgumentParser, values: list[str]) -> dict[str, list[pd.Timestamp]]:
+    """--cancelled-alert 작업자:YYYY-MM-DDTHH:MM 목록 → {작업자: [시각]}."""
+    out: dict[str, list[pd.Timestamp]] = {}
+    for a in values:
+        m = CANCELLED.match(a.strip())
+        t = pd.to_datetime(f"{m.group(2)} {m.group(3)}", errors="coerce") if m else pd.NaT
+        if pd.isna(t):
+            ap.error(f"--cancelled-alert '{a}': 작업자:YYYY-MM-DDTHH:MM 꼴이어야 함 (예: P2:2026-11-25T12:13)")
+        out.setdefault(m.group(1), []).append(t)
+    return out
+
+
+def mark_cancelled(mon: pd.DataFrame, times: list[pd.Timestamp]) -> pd.Series:
+    """상시 감시 후보마다 작업자가 취소한 알림인지 (fired_at 이 취소 시각 ± CANCEL_MATCH_MIN 분 안)."""
+    tol = pd.Timedelta(minutes=CANCEL_MATCH_MIN)
+    return mon["fired_at"].map(lambda f: any(abs(pd.Timestamp(f) - t) <= tol for t in times))
+
+
 def warn_unused_alert_days(alert_days: dict[str, set[str]], work_days: dict[str, list[str]]) -> None:
     """--alert-day 의 작업자·날짜가 읽은 데이터에 없으면 알린다 (그 날은 학습에서 빠지지 않은 것이 아니라 원래 없음)."""
     for who, ds in sorted(alert_days.items()):
@@ -154,13 +180,30 @@ def main(argv: list[str] | None = None) -> int:
                     help="학습 기간 = 판정 가능한 휴식 수 (기본 %(default)s, 0 이면 학습 기간 없음)")
     ap.add_argument("--alert-day", action="append", default=[], metavar="작업자:YYYY-MM-DD",
                     help="상시 감시 알림이 난 날 (학습 셈·기준선 학습에서 뺌, 여러 번 줄 수 있음)")
+    ap.add_argument("--cancelled-alert", action="append", default=[], metavar="작업자:YYYY-MM-DDTHH:MM",
+                    help="작업자가 '괜찮아요'로 취소한 상시 감시 알림 시각 (여러 번 줄 수 있음). 후보 시각이 이 시각 ±"
+                         f"{CANCEL_MATCH_MIN}분 안이면 오알람으로 보고, 그날을 학습 제외(상시 감시 알림이 난 날)로 세지 않음. "
+                         "2026-11-25 수집 시험용, 폰은 아직 그대로 (취소해도 그날 제외)")
     ap.add_argument("--no-monitor", action="store_true",
                     help="상시 감시(최소 안전선·맥박 신호 소실)를 돌리지 않음 (알림 난 날은 --alert-day 로만)")
     ap.add_argument("--no-iforest", action="store_true", help="Isolation Forest 학습과 IF 주의 판정을 하지 않음 (1분 요약을 안 구해 빠름)")
+    ap.add_argument("--search-before-min", type=float, default=0, metavar="분",
+                    help="수집 안전망 (시간표 방식만): 휴식 창(T − 2분 ~)에 걷기가 없으면 창 앞 이 분까지 마지막 걷기 끝을 "
+                         "회복 시작으로 찾음. 계단을 일찍 끝낸 휴식을 살림. 제품 규칙 아님 (기본 0 = 끔, 0~10)")
     ap.add_argument("--out", help="출력 폴더 (기본 <reports_dir>/recovery_events)")
     args = ap.parse_args(argv)
     check_schedule_args(ap, args)
+    if not 0 <= args.search_before_min <= 10:
+        ap.error("--search-before-min 은 0~10 분")
+    if args.search_before_min and not args.shift_start:
+        ap.error("--search-before-min 은 시간표 방식(--shift-start)에서만 씀 (라벨 방식은 부하 블록에서 이미 다시 찾음)")
+    early_s = round(args.search_before_min * 60)
+    if early_s:
+        print(f"[수집 안전망] 휴식 창에 걷기가 없으면 창 앞 {args.search_before_min:g}분까지 찾음 "
+              "(제품 규칙 아님, 그 휴식 notes '창 앞에서 찾음')")
     alert_days = parse_alert_days(ap, args.alert_day)
+    cancelled = parse_cancelled(ap, args.cancelled_alert)
+    used_cancel: set[tuple[str, pd.Timestamp]] = set()
     reference = None
     if args.reference:   # CSV 를 읽기 전에 검사한다 (PR #79 리뷰)
         try:
@@ -197,7 +240,7 @@ def main(argv: list[str] | None = None) -> int:
         sets = None if args.shift_start else day_sets(cfg, rows)   # 하루 세트 찾기는 한 번 (PR #123 리뷰 7번)
         intervals, rows, origin, gone = day_intervals(cfg, args, date, rows, pid, sets)
         note = first_baseline_note(intervals, gone)
-        rests = rests_from_schedule(intervals) if args.shift_start else rests_from_labels(intervals, st)
+        rests = rests_from_schedule(intervals, early_s) if args.shift_start else rests_from_labels(intervals, st)
         if by is None:
             print("  [경고] 생년 없음 (config local_config 의 birth_years) → 출발 %HRR 빈칸, 부하 미달 확인 안 함")
         sig = day_signals(rows, cfg.ibi)   # 하루 박동 추출·필터는 한 번만 (PR #79 리뷰)
@@ -236,9 +279,18 @@ def main(argv: list[str] | None = None) -> int:
             report_monitor(mon)
             mpath = out / f"{key}_{date}_상시감시.csv"
             if len(mon):
+                times = cancelled.get(key, [])
+                mon["cancelled"] = mark_cancelled(mon, times) if times else False
+                used_cancel |= {(key, t) for t in times
+                                if any(abs(pd.Timestamp(f) - t) <= pd.Timedelta(minutes=CANCEL_MATCH_MIN) for f in mon["fired_at"])}
                 mon.to_csv(mpath, index=False, encoding="utf-8-sig")
                 print(f"  저장: {mpath}")
-                alert_days.setdefault(key, set()).add(date)   # iter_days 가 날짜별로 나누므로 후보는 모두 이 날 것
+                if mon["cancelled"].all():
+                    print(f"  상시 감시 후보 {len(mon)}건 모두 작업자가 취소함(오알람, --cancelled-alert) → 이 날을 학습에서 빼지 않음")
+                else:   # iter_days 가 날짜별로 나누므로 후보는 모두 이 날 것
+                    if mon["cancelled"].any():
+                        print(f"  상시 감시 후보 중 취소 안 한 것 {int((~mon['cancelled']).sum())}건 → 이 날은 학습에서 뺌")
+                    alert_days.setdefault(key, set()).add(date)
             elif mpath.exists():   # 설정을 바꿔 다시 돌려 0건이 된 날의 지난 결과를 남기지 않는다 (PR #116 리뷰 4번)
                 mpath.unlink()
                 print(f"  지난 실행의 {mpath.name} 지움 (이번 실행은 후보 없음)")
@@ -317,6 +369,10 @@ def main(argv: list[str] | None = None) -> int:
         ev.to_csv(path, index=False, encoding="utf-8-sig")
         print(f"  저장: {path}")
     warn_unused_alert_days(alert_days, work_days)
+    for who, times in sorted(cancelled.items()):
+        for t in times:
+            if (who, t) not in used_cancel:
+                print(f"[경고] --cancelled-alert {who}:{t:%Y-%m-%dT%H:%M}: ±{CANCEL_MATCH_MIN}분 안에 상시 감시 후보가 없음 (시각·작업자 확인)")
     if days:
         path = out / "근무일.csv"
         pd.DataFrame(days, columns=["participant", "date", *DAY_COLUMNS]).to_csv(path, index=False, encoding="utf-8-sig")

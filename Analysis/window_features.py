@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -138,19 +139,38 @@ def add_schedule_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--shift-end", help="근무 종료 HH:MM[:SS] (시간표 방식, 없으면 근무 시작 + 12시간)")
     ap.add_argument("--work-min", type=int, default=50, help="작업 n 분 (기본 50 = 관리자 입력 전 초기값, 현장 시간표는 100)")
     ap.add_argument("--rest-min", type=int, default=10, help="휴식 m 분 (기본 10, 현장 시간표는 20)")
+    ap.add_argument("--day-shift", action="append", default=[], metavar="YYYY-MM-DD=HH:MM[-HH:MM]",
+                    help="그날만 근무 시작(-종료)을 바꿈 (시간표 방식, 여러 번 줄 수 있음). 예: 2026-11-25=09:30-18:30. "
+                         "종료를 안 쓰면 --shift-end 를 씀")
+
+
+DAY_SHIFT = re.compile(r"^(\d{4}-\d{2}-\d{2})=(\d{1,2}:\d{2}(?::\d{2})?)(?:-(\d{1,2}:\d{2}(?::\d{2})?))?$")
 
 
 def check_schedule_args(ap: argparse.ArgumentParser, args) -> None:
-    """시간표 옵션은 CSV 를 읽기 전에 한 번 검사한다 (PR #77 리뷰: 다 읽은 뒤 traceback 이 나던 문제)."""
+    """시간표 옵션은 CSV 를 읽기 전에 한 번 검사한다 (PR #77 리뷰: 다 읽은 뒤 traceback 이 나던 문제).
+    --day-shift 는 args.day_shifts = {날짜: (시작, 종료 또는 None)} 으로 바꿔 둔다."""
     if args.shift_end and not args.shift_start:
         ap.error("--shift-end 는 --shift-start 와 같이 써야 함")
+    args.day_shifts = {}
+    for a in getattr(args, "day_shift", None) or []:
+        m = DAY_SHIFT.match(a.strip())
+        if not m or pd.isna(pd.to_datetime(m.group(1), format="%Y-%m-%d", errors="coerce")):
+            ap.error(f"--day-shift '{a}': YYYY-MM-DD=HH:MM[-HH:MM] 꼴이어야 함 (예: 2026-11-25=09:30-18:30)")
+        if m.group(1) in args.day_shifts:
+            ap.error(f"--day-shift {m.group(1)} 를 두 번 줌")
+        args.day_shifts[m.group(1)] = (m.group(2), m.group(3))
+    if args.day_shifts and not args.shift_start:
+        ap.error("--day-shift 는 --shift-start 와 같이 써야 함 (나머지 날의 근무 시작)")
     if args.shift_start:
-        try:
-            probe = "2000-01-01"
-            day_schedule(_hm(probe, args.shift_start), args.work_min, args.rest_min,
-                         _hm(probe, args.shift_end) if args.shift_end else None)
-        except ValueError as e:   # 근무 종료가 시작보다 이르거나 12시간을 넘는 것도 day_schedule 이 막는다
-            ap.error(f"시간표 옵션: {e}")
+        checks = [(args.shift_start, args.shift_end, "")]
+        checks += [(s, e or args.shift_end, f" ({d})") for d, (s, e) in args.day_shifts.items()]
+        for start, end, where in checks:
+            try:
+                probe = "2000-01-01"
+                day_schedule(_hm(probe, start), args.work_min, args.rest_min, _hm(probe, end) if end else None)
+            except ValueError as e:   # 근무 종료가 시작보다 이르거나 12시간을 넘는 것도 day_schedule 이 막는다
+                ap.error(f"시간표 옵션{where}: {e}")
 
 
 def day_intervals(cfg, args, date: str, rows: pd.DataFrame, pid: str | None = None,
@@ -169,8 +189,10 @@ def day_intervals(cfg, args, date: str, rows: pd.DataFrame, pid: str | None = No
             if not any(sw.covers(o.at) for sw in gone):
                 print(f"  [경고] set_overrides '{o.text}': 그 시각에 걸리는 세트가 없음 (시각·날짜 확인)")
         return intervals, rows, None, gone
-    start = _hm(date, args.shift_start)
-    end = _hm(date, args.shift_end) if args.shift_end else None
+    s_hm, e_hm = (getattr(args, "day_shifts", None) or {}).get(date, (args.shift_start, None))
+    e_hm = e_hm or args.shift_end
+    start = _hm(date, s_hm)
+    end = _hm(date, e_hm) if e_hm else None
     intervals = day_schedule(start, args.work_min, args.rest_min, end)
     if end is not None:
         rows = rows[rows["t"] < end]
