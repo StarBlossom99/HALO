@@ -444,6 +444,7 @@ DELETE FROM flyway_schema_history WHERE success = 0;
 | Caddy를 처음 켠 로그에 `default.json: no such file` 오류 | 인증서 발급 기록 파일이 아직 없다는 뜻(처음에는 늘 나옴) | 무시. 바로 뒤에 `certificate obtained successfully`가 나옴 | deploy.md "4. 올리기와 설정"에 적어 둠 |
 | 웹 주소 `/alerts`를 열면 401 | 관리자 웹은 해시 주소(`/#/alerts`)를 써서 `/alerts`는 웹 화면이 아니라 서버 경로로 감 | 정상. `/`로 열고 메뉴로 이동 | 확인할 때 `/`만 본다 |
 | 배포 스크립트 `--dry-run`에서 jar에 웹이 들어 있는데 "jar에 관리자 웹이 없습니다"로 멈춤 | `set -o pipefail`에서 `unzip -l | grep -q`: `grep -q`가 찾자마자 끝나 `unzip`이 SIGPIPE로 실패하고, 파이프 전체가 실패로 잡힘 | `grep -q` 대신 `grep > /dev/null`로 끝까지 읽음 | `pipefail` 스크립트에서 `grep -q`·`head`를 파이프 뒤에 두지 않는다 |
+| 배포 스크립트 첫 실제 실행(11-26)이 빌드 뒤 확인 질문 직전에 `DOMAIN에: unbound variable`로 멈춤(VM은 바뀌지 않음) | UTF-8 로케일의 bash가 `"$DOMAIN에"`의 한글까지 변수 이름으로 읽음. `--dry-run`은 그 줄 전에 끝나 시험에서 놓침 | `${DOMAIN}에`로 감쌈(PR #177) | 셸 문자열에서 변수 뒤에 한글이 오면 `${}`로 감싼다. 스크립트를 고치면 `--dry-run`이 닿지 않는 줄도 따로 본다 |
 
 ## 남은 한계
 
