@@ -2,8 +2,9 @@ package com.safeshift.server.user;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -16,6 +17,7 @@ import java.time.Instant;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -37,6 +39,7 @@ class WorkerAccountServiceTest {
     void setUp() {
         worker.agreeConsent(AGREED_AT);
         given(meService.find(7L)).willReturn(worker);
+        given(meService.findForUpdate(7L)).willReturn(worker);
         given(statuses.findForUpdate(7L)).willReturn(Optional.of(row));
     }
 
@@ -72,23 +75,18 @@ class WorkerAccountServiceTest {
     }
 
     @Test
-    void withdrawWithoutStatusRowIsAllowed() {
-        // 한 번도 상태를 보고하지 않은 작업자(근무 전)도 철회할 수 있다. 첫 근무 시작과 겹쳐도 한쪽만 이기게 행을 만들어 잠근다.
-        given(statuses.findForUpdate(7L)).willReturn(Optional.empty());
-        given(statuses.saveAndFlush(any(WorkerStatus.class))).willAnswer(call -> call.getArgument(0));
-
-        service.withdrawConsent(7L);
-
-        assertThat(worker.isConsentAgreed()).isFalse();
-        verify(statuses).saveAndFlush(any(WorkerStatus.class));
-    }
-
-    @Test
-    void withdrawWithStatusRowDoesNotCreateAnother() {
+    void withdrawLocksAccountBeforeStatusRow() {
+        // 이슈 #150: 상태 행을 만들면 외래 키 검사로 계정 행에 공유 잠금이 걸린다. 상태 행을 먼저 잠그고 계정을 고치면 첫 근무
+        // 시작과 서로 기다리므로 계정 → 상태 행 순서로 잠근다. 행이 없어도 먼저 만든 뒤 잠근다(있으면 그대로).
         phase(WorkPhase.OFF_WORK);
 
         service.withdrawConsent(7L);
 
-        verify(statuses, never()).saveAndFlush(any(WorkerStatus.class));
+        assertThat(worker.isConsentAgreed()).isFalse();
+        InOrder order = inOrder(meService, statuses);
+        order.verify(meService).findForUpdate(7L);
+        order.verify(statuses).insertIfAbsent(7L);
+        order.verify(statuses).findForUpdate(7L);
+        verify(statuses, never()).existsById(anyLong());
     }
 }

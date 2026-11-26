@@ -52,4 +52,10 @@ public class MeService {
         return userRepository.findById(userId)
                 .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "계정을 찾을 수 없습니다"));
     }
+
+    /** 계정 행을 잠그고 읽는다. 없으면 401이다. 동의 철회가 작업자 상태 행보다 먼저 잡는다(이슈 #150). */
+    public User findForUpdate(long userId) {
+        return userRepository.findForUpdate(userId)
+                .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "계정을 찾을 수 없습니다"));
+    }
 }
