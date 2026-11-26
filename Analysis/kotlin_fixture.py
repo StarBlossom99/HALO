@@ -484,11 +484,16 @@ HALO_FILE_RE = re.compile(r"HALO_(?P<who>[^_]+)_(?P<date>\d{4}-\d{2}-\d{2})_(?P<
 FILE_GLOBS = ("galaxy_watch_full_*.csv", "HALO_*.csv")
 
 
+def match_real_name(name: str) -> re.Match | None:
+    """옛 이름·새 이름 중 맞는 쪽. 둘 다 `date`·`who`·`a`·`b`·`suffix` 칸이 있다."""
+    return FILE_RE.match(name) or HALO_FILE_RE.match(name)
+
+
 def pick_real_files(folder: Path) -> list[Path]:
     """워치(또는 계정)·날짜마다 파일 하나: 0시부터 받은 파일 중 가장 늦게 끝난 것 (같은 날을 여러 번 내보낸 파일은 앞 구간이 겹침)."""
     best: dict[tuple[str, str], tuple] = {}
     for f in sorted({f for g in FILE_GLOBS for f in folder.glob(g)}):
-        m = FILE_RE.match(f.name) or HALO_FILE_RE.match(f.name)
+        m = match_real_name(f.name)
         if not m:
             continue
         date, watch, a, b, suffix = m.group("date", "who", "a", "b", "suffix")
@@ -532,7 +537,7 @@ def real_main(folder: Path, out: Path, by: int) -> int:
     days = []
     for f in files:
         rec = load_csv(f)
-        date = FILE_RE.match(f.name).group(1)
+        date = match_real_name(f.name).group("date")   # pick_real_files 가 맞는 이름만 돌려준다
         rows = rec.rows[rec.rows["t"].dt.date == pd.Timestamp(date).date()].reset_index(drop=True)
         entry, res = label_day(cfg, rows, date, by)
         entry["file"] = str(f.resolve())

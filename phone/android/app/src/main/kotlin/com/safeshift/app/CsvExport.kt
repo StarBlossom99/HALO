@@ -242,7 +242,6 @@ object CsvExport {
     /** `#` 줄의 구분자와 겹치지 않게 `|`, 쉼표, 줄바꿈을 지운다. */
     private fun clean(text: String): String = text.replace(Regex("[|,\\r\\n]"), " ").trim().ifEmpty { "unknown" }
 
-    /** 파일 이름에 쓸 수 있게 워치 이름을 줄인다. `Galaxy Watch7 (ABCD) (id)` → `GalaxyWatch7-ABCD` */
     /** 파일 이름에 넣을 계정명. 파일 이름에 쓸 수 없는 글자와 공백·밑줄을 뺀다(밑줄은 이름 칸 구분에 쓴다). */
     private fun fileSafe(account: String): String =
         account.replace(Regex("[\\\\/:*?\"<>|_\\s]"), "").ifEmpty { "unknown" }
