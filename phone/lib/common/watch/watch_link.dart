@@ -65,7 +65,7 @@ class ConnectedWatch {
 class CsvExportResult {
   const CsvExportResult({required this.path, required this.lines});
 
-  /// 저장한 위치(예: `Download/galaxy_watch_full_...csv`). 그날 데이터가 없으면 null이다.
+  /// 저장한 위치(예: `Download/HALO_worker03_2026-11-26_0900-1710.csv`). 그날 데이터가 없으면 null이다.
   final String? path;
 
   /// 헤더를 뺀 데이터 줄 수.

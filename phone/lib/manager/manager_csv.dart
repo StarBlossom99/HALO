@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 
+import '../common/auth/auth_service.dart';
 import 'manager_api.dart';
 import 'manager_widgets.dart';
 
@@ -34,9 +35,13 @@ String _csv(List<String> header, Iterable<List<Object?>> rows) {
 /// 'yyyy-MM-dd HH:mm' (폰 시간대). 없으면 빈칸.
 String _when(DateTime? time) => time == null ? '' : '${ymd(time)} ${hm(time)}';
 
-/// 파일 이름의 기간 부분. [to]는 끝 날 다음 날 0시라 하루 빼서 적는다.
-String _rangeName(DateTime from, DateTime to) =>
-    '${ymd(from)}_${ymd(to.subtract(const Duration(days: 1)))}';
+/// 파일 이름. `HALO_<관리자 계정>_<종류>_<시작일>_<끝일>.csv`(폰 시간대, 작업자 측정값 CSV와 같은 `HALO_` 형식).
+/// [to]는 끝 날 다음 날 0시라 하루 빼서 적는다. 계정명의 밑줄·공백과 파일 이름에 못 쓰는 글자는 뺀다.
+String _fileName(String kind, DateTime from, DateTime to) {
+  final account = (AuthService.instance.loginId ?? '').replaceAll(RegExp(r'[\\/:*?"<>|_\s]'), '');
+  final end = to.subtract(const Duration(days: 1));
+  return 'HALO_${account.isEmpty ? 'unknown' : account}_${kind}_${ymd(from)}_${ymd(end)}.csv';
+}
 
 /// [from] 이상 [to] 미만에 시작한 근무 기록을 모두 받아 CSV로 저장하고 저장 경로를 돌려준다. [zoneId]가 있으면 그 구역만이다.
 Future<String> saveShiftsCsv({required DateTime from, required DateTime to, int? zoneId, int? userId}) async {
@@ -59,7 +64,7 @@ Future<String> saveShiftsCsv({required DateTime from, required DateTime to, int?
           shift.endedAt == null ? '' : shift.endedAt!.difference(shift.startedAt).inMinutes,
         ]),
   );
-  return _save('safeshift_shifts_${_rangeName(from, to)}.csv', text);
+  return _save(_fileName('shifts', from, to), text);
 }
 
 /// [from] 이상 [to] 미만에 서버가 받은 알림과 처리 기록을 모두 받아 CSV로 저장하고 저장 경로를 돌려준다.
@@ -95,7 +100,7 @@ Future<String> saveAlertsCsv({required DateTime from, required DateTime to, int?
           alert.longitude?.toStringAsFixed(6) ?? '',
         ]),
   );
-  return _save('safeshift_alerts_${_rangeName(from, to)}.csv', text);
+  return _save(_fileName('alerts', from, to), text);
 }
 
 /// 네이티브에 저장을 맡기고 `Download/파일명`을 돌려준다.
