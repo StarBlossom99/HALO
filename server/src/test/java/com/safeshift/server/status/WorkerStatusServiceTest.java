@@ -3,8 +3,10 @@ package com.safeshift.server.status;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -17,6 +19,7 @@ import com.safeshift.server.user.MeService;
 import com.safeshift.server.user.Role;
 import com.safeshift.server.user.User;
 import com.safeshift.server.zone.ZoneRepository;
+import java.sql.SQLIntegrityConstraintViolationException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -28,7 +31,9 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -284,13 +289,35 @@ class WorkerStatusServiceTest {
     }
 
     @Test
-    void missingRowIsCreatedAndHeartbeatUsesServerTime() {
-        given(statuses.findForUpdate(7L)).willReturn(Optional.empty());
-        given(statuses.saveAndFlush(any(WorkerStatus.class))).willAnswer(call -> call.getArgument(0));
-
+    void rowIsCreatedBeforeLocking() {
+        // 이슈 #150: 없는 행을 잠그면 첫 요청이 겹칠 때 데드락이 나므로, 있는지 묻지 않고 먼저 만든 뒤(있으면 그대로) 잠근다.
         service.heartbeat(7L, new WorkerStatusService.HeartbeatInput(true, null, null, null, null, null));
 
-        verify(statuses).saveAndFlush(any(WorkerStatus.class));
+        InOrder order = inOrder(statuses);
+        order.verify(statuses).insertIfAbsent(7L);
+        order.verify(statuses).findForUpdate(7L);
+        verify(statuses, never()).existsById(anyLong());
+        verify(statuses, never()).saveAndFlush(any(WorkerStatus.class));
+    }
+
+    @Test
+    void missingAccountIsUnauthorized() {
+        given(statuses.insertIfAbsent(7L)).willThrow(new DataIntegrityViolationException("fk_worker_status_user",
+                new SQLIntegrityConstraintViolationException("Cannot add or update a child row", "23000", 1452)));
+
+        assertThatThrownBy(() -> phase(WorkPhase.WORKING, WorkEvent.WORK_START, null, T1, 1))
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.UNAUTHORIZED));
+    }
+
+    @Test
+    void otherIntegrityErrorIsNotHiddenAsMissingAccount() {
+        // PR #182 리뷰: 외래 키 오류가 아닌 무결성 오류(예: 기본값 없는 NOT NULL 열)는 401로 가리지 않는다.
+        DataIntegrityViolationException notNull = new DataIntegrityViolationException("not null",
+                new SQLIntegrityConstraintViolationException("Field 'x' doesn't have a default value", "HY000", 1364));
+        given(statuses.insertIfAbsent(7L)).willThrow(notNull);
+
+        assertThatThrownBy(() -> phase(WorkPhase.WORKING, WorkEvent.WORK_START, null, T1, 1)).isSameAs(notNull);
     }
 
     @Test
