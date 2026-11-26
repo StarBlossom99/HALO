@@ -259,6 +259,15 @@ object StatusRules {
     fun reportsOfRejectedShift(later: List<Pair<Long, String?>>): List<Long> =
         later.takeWhile { it.second != WorkEventType.WORK_START.name }.map { it.first }
 
+    /**
+     * outbox를 보낸 뒤 하트비트를 기다리지 않고 바로 보낼지(이슈 #173). 재시도 끝에 보낸 행이 있거나([retriedSent]) 마지막
+     * 하트비트가 통신 실패나 서버 일시 오류(RETRY: 연결 실패, 5xx·429·408, 토큰 갱신 서버에 닿지 못함)였으면([heartbeatFailed])
+     * 끊겼다 다시 연결된 것으로 본다. 서버 일시 오류 뒤에도 한 번 더 보내게 되지만 해롭지 않다(PR #184 리뷰). 서버는 하트비트로만
+     * 폰이 살아 있었는지 알므로, 다음 하트비트(최대 60초) 전에 또 끊기면 새 끊김을 앞 끊김과 구분하지 못해 '폰 연결 끊김' 푸시를
+     * 다시 보내지 않는다. 다시 연결되자마자 하트비트를 보내 그 틈을 몇 초로 줄인다.
+     */
+    fun heartbeatAfterOutbox(retriedSent: Boolean, heartbeatFailed: Boolean): Boolean = retriedSent || heartbeatFailed
+
     /** outbox 재시도 간격. 5초에서 두 배씩 늘려 5분에서 멈춘다. [attempts]는 지금까지 실패한 횟수다. */
     fun retryDelayMs(attempts: Int): Long {
         val shift = (attempts - 1).coerceIn(0, 6)

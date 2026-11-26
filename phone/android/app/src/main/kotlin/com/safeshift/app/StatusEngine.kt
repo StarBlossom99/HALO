@@ -111,6 +111,11 @@ object StatusEngine {
     private var dutySince = 0L
     private var lastHeartbeatAt = 0L
 
+    // 마지막 하트비트가 통신 실패나 서버 일시 오류(RETRY)였는지. 전송 스레드에서 쓰고 읽는다(로그는 핸들러 스레드에서도 읽음).
+    // 다시 연결되면 바로 하트비트를 보내는 데 쓴다(이슈 #173).
+    @Volatile
+    private var heartbeatFailed = false
+
     // 휴식·점심을 마지막으로 자동 기록한 때(부팅 뒤 시간). 바로 뒤의 휴게 버튼을 막는 데 쓴다([StatusRules.breakButton]).
     private var lastPlannedAt: Long? = null
 
@@ -613,6 +618,9 @@ object StatusEngine {
         body.put("sentAt", iso(now))
         network.execute {
             val reply = guardedCall { sender.call(userId, "POST", PATH_HEARTBEAT, body.toString()) }
+            // 서버가 받지 않은 것(DROPPED)·세션 없음은 통신 문제가 아니라 다시 연결됐다고 바로 보내지 않는다.
+            if (reply.result == SendResult.SENT) heartbeatFailed = false
+            if (reply.result == SendResult.RETRY) heartbeatFailed = true
             if (reply.result != SendResult.SENT) {
                 Log.d(TAG, "heartbeat ${reply.result}")
                 return@execute
@@ -901,6 +909,8 @@ object StatusEngine {
             flushQueued.set(false)
             guarded("flush") {
                 val userId = currentUserId() ?: return@guarded
+                var retriedSent = false
+                var anySent = false
                 while (true) {
                     val row = StatusStore.firstOutbox(appContext, userId) ?: break
                     val now = System.currentTimeMillis()
@@ -913,6 +923,8 @@ object StatusEngine {
                             // 재시도 끝에 보냈으면 남긴다. 통신 복구 뒤 얼마 만에 서버에 닿았는지 이 기록으로 잰다.
                             if (row.attempts > 0) VitalsLog.write(appContext, "outbox sent ${row.path} after ${row.attempts} retries")
                             StatusStore.deleteOutbox(appContext, row.id)
+                            anySent = true
+                            if (row.attempts > 0) retriedSent = true
                             // SOS를 연 보고가 서버에 닿았으면 작업자 화면을 '서버 접수'로 바꾼다(9단계).
                             if (row.path == PATH_STATUS) {
                                 val body = row.body
@@ -947,6 +959,17 @@ object StatusEngine {
                         }
                         // 세션이 없거나 그사이 다른 계정으로 바뀌었다. 행은 남겨 둔다.
                         SendResult.NO_SESSION -> break
+                    }
+                }
+                // 끊겼다 다시 연결됐으면 다음 하트비트를 기다리지 않고 바로 보낸다(이슈 #173). 하트비트는 이 스레드의 큐에서
+                // 방금 보낸 보고 뒤에 간다.
+                if (anySent && StatusRules.heartbeatAfterOutbox(retriedSent, heartbeatFailed)) {
+                    handler.post {
+                        guarded("reconnect heartbeat") {
+                            VitalsLog.write(appContext, "reconnect heartbeat (retried=$retriedSent heartbeatFailed=$heartbeatFailed)")
+                            lastHeartbeatAt = 0L
+                            heartbeatIfDue()
+                        }
                     }
                 }
             }
