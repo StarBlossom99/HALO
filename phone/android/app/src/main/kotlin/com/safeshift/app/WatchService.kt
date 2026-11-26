@@ -91,7 +91,8 @@ class WatchService : Service() {
         channel.setShowBadge(false)
         getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
         return Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+            // 작은 아이콘은 흰 단색 HALO 아이콘(2026-11-26 팀 결정, 워치와 같은 그림).
+            .setSmallIcon(R.drawable.ic_stat_halo)
             .setContentTitle("HALO")
             .setContentText("워치 수신 중")
             .setOngoing(true)

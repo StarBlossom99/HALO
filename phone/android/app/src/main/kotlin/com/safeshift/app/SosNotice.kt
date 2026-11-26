@@ -55,7 +55,8 @@ object SosNotice {
         )
         AlarmVolume.raise(context)
         val notification = Notification.Builder(context, ALARM_CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_warning)
+            // 작은 아이콘은 흰 단색 HALO 아이콘(2026-11-26 팀 결정, 워치와 같은 그림).
+            .setSmallIcon(R.drawable.ic_stat_halo)
             .setContentTitle("SOS를 보냈습니다")
             .setContentText("관리자에게 알리고 있어요. 주변에도 소리로 알려요.")
             .setCategory(Notification.CATEGORY_ALARM)
@@ -118,7 +119,8 @@ object SosNotice {
         manager.notify(
             NOTIFICATION_ID,
             Notification.Builder(context, CHANNEL)
-                .setSmallIcon(android.R.drawable.stat_sys_warning)
+                // 작은 아이콘은 흰 단색 HALO 아이콘(2026-11-26 팀 결정, 워치와 같은 그림).
+                .setSmallIcon(R.drawable.ic_stat_halo)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setContentIntent(openApp(context))

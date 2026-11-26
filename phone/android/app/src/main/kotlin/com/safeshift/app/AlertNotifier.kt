@@ -279,7 +279,8 @@ object AlertNotifier {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val notification = Notification.Builder(context, if (push.urgent) CHANNEL_URGENT else CHANNEL_NORMAL)
-            .setSmallIcon(android.R.drawable.stat_sys_warning)
+            // 작은 아이콘은 흰 단색 HALO 아이콘(2026-11-26 팀 결정, 워치와 같은 그림).
+            .setSmallIcon(R.drawable.ic_stat_halo)
             .setContentTitle(PushRules.title(push))
             .setContentText(
                 when {

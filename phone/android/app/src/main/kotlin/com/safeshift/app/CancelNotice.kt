@@ -78,7 +78,8 @@ object CancelNotice {
         )
         val remaining = (deadlineAt - System.currentTimeMillis()).coerceAtLeast(0L)
         val notification = Notification.Builder(app, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_warning)
+            // 작은 아이콘은 흰 단색 HALO 아이콘(2026-11-26 팀 결정, 워치와 같은 그림).
+            .setSmallIcon(R.drawable.ic_stat_halo)
             .setContentTitle(TEXT)
             .setContentText("10초 안에 취소하지 않으면 관리자에게 알립니다")
             .setCategory(Notification.CATEGORY_ALARM)

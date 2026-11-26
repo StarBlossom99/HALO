@@ -35,7 +35,8 @@ object PoorNotice {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val notification = Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            // 작은 아이콘은 흰 단색 HALO 아이콘(2026-11-26 팀 결정, 워치와 같은 그림).
+            .setSmallIcon(R.drawable.ic_stat_halo)
             .setContentTitle("워치를 다시 착용해 주세요")
             .setContentText("심박이 잘 잡히지 않고 있어요")
             .setStyle(Notification.BigTextStyle().bigText(
