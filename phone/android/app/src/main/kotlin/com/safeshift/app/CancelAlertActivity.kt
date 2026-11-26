@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
@@ -110,6 +111,8 @@ class CancelAlertActivity : Activity() {
         button.isEnabled = true
         helpButton.text = "도움이 필요해요"
         helpButton.isEnabled = true
+        // 앞 알림의 결과 화면에서 숨겼을 수 있으므로 다시 보인다.
+        helpButton.visibility = View.VISIBLE
         handler.removeCallbacksAndMessages(null)
         handler.post(tick)
     }
@@ -160,7 +163,8 @@ class CancelAlertActivity : Activity() {
             else -> "알림을 찾지 못했습니다"
         }
         button.text = "닫는 중"
-        helpButton.text = ""
+        // 결과 문구를 보여 주는 동안 글자 없는 빈 버튼이 남지 않게 숨긴다(PR #191 리뷰). 다음 알림이 오면 다시 보인다.
+        helpButton.visibility = View.GONE
         handler.postDelayed({ finish() }, RESULT_SHOW_MS)
     }
 
