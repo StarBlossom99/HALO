@@ -98,7 +98,20 @@ NO_REFERENCE_NOTE = "기준값 없음 (정상/후보 판정 안 함)"   # judge 
 VERDICTS = [NORMAL, CANDIDATE, HOLD, LOW_LOAD, NO_REST, LEARNING]
 HOLD_CONTACT, HOLD_IRREGULAR, HOLD_OFF_WRIST = "접촉", "박동 불규칙", "미착용"
 ALERT_NONE, ALERT_CANCELLED, ALERT_SENT = "없음", "취소", "알림"
-EARLY_GAP_S = 3   # 수집 안전망: 창 앞에서 찾은 걷기 끝 뒤 이 초 안에 가속도가 없으면 측정 쉼에 걸린 것으로 적는다
+EARLY_GAP_S = 3   # 수집 안전망: 창 앞에서 찾은 걷기 끝 ~ 휴식 창 시작 사이에 가속도가 이 초 넘게 비면 측정 쉼으로 적는다
+
+
+def acc_gaps(rows: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp, min_gap_s: float = EARLY_GAP_S) -> tuple[int, float]:
+    """start ~ end 사이 가속도가 min_gap_s 넘게 빈 곳 (개수, 합한 초).
+
+    start 바로 뒤와 end 를 걸친 빈 곳도 센다: start 와 end 뒤 첫 가속도 줄(없으면 end)을 양 끝으로 넣는다.
+    """
+    t = rows.loc[rows["acc_x"].notna() & (rows["t"] > start), "t"].sort_values()
+    inside, after = t[t <= end], t[t > end]
+    edges = pd.concat([pd.Series([start]), inside, pd.Series([after.iloc[0] if len(after) else end])], ignore_index=True)
+    d = edges.diff().dt.total_seconds().iloc[1:]
+    big = d[d > min_gap_s]
+    return int(len(big)), float(big.sum())
 
 # 판정 지표의 좋은 방향 (+1 = 클수록 좋음, −1 = 작을수록 좋음)
 DIRECTIONS = {"rmssd_ratio": 1, "frac_1min": 1, "frac_3min": 1, "hrr60": 1, "drop_1_3": 1, "half_recovery_s": -1}
@@ -390,10 +403,12 @@ def recovery_events(rows: pd.DataFrame, rests: list[Rest], intervals: list[Inter
         if how == REFIND and r.early:
             notes.append(f"휴식 창 {(r.lo - stop).total_seconds():.0f}초 전 걷기 끝 → 창 앞에서 찾음 "
                          "(수집 안전망 --search-before-min, 제품은 휴식 미확인)")
-            # 창 앞은 작업 구간(105초 측정 / 15초 쉼)이라 걷기가 쉼에 걸려 끝나면 가속도가 끊긴 시각이 멈춘 시각이 된다
-            gap = rows[rows["acc_x"].notna() & (rows["t"] > stop) & (rows["t"] <= stop + pd.Timedelta(seconds=EARLY_GAP_S))]
-            if gap.empty:
-                notes.append(f"걷기 끝 바로 뒤 {EARLY_GAP_S}초 가속도 없음 (측정 쉼) → 회복 시작이 실제보다 이를 수 있음")
+            # 창 앞은 작업 구간(105초 측정 / 15초 쉼)이라 걷기 끝부터 창 시작까지 측정 쉼이 끼면 그동안 걸었어도
+            # 가속도가 없어 안 보인다. 그러면 실제보다 이른 시각이 회복 시작이 된다 (PR #178 리뷰 2번)
+            n_gap, gap_s = acc_gaps(rows, stop, r.lo)
+            if n_gap:
+                notes.append(f"걷기 끝부터 휴식 창 시작까지 가속도 빈 곳 {n_gap}곳(합 {gap_s:.0f}초, 측정 쉼)"
+                             " → 그동안 걸었으면 회복 시작이 실제보다 이를 수 있음")
         elif how == REFIND:
             notes.append(refind_note((r.t - stop).total_seconds()))
         row["recovery_start"] = stop

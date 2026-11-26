@@ -4,7 +4,8 @@
 (recovery_events.py --shift-start, 제품 경로)으로 휴식마다 한 칸씩 채운 엑셀을 따로 만든다.
 
 하는 일
-  1. recovery_events.py 를 두 번 돌린다: 제품 기준(안전망 없음, 폰과 같음) / 수집 안전망(--search-before-min)
+  1. recovery_events.py 를 두 번 돌린다: 제품 기준(폰과 같음) / 수집 기준(창 앞 안전망 --search-before-min,
+     취소한 감시 알림 --cancelled-alert 는 이쪽에만)
   2. 원본 CSV 로 워치가 하루 시간표대로 쟀는지 본다: CSV 첫 줄 schedule, 작업 구간 원시 PPG 비율(하루 시간표면 거의 0,
      옛 105/15 방식이면 약 87%), 근무 시작 기준선·휴식 창(T − 2분 ~ T + 7분) 원시 PPG 덮은 비율, PPG 상태 −1 비율,
      SpO2 완료, 배터리, 미착용 전환, '휴식' 버튼 시각
@@ -74,17 +75,25 @@ def _offset(s) -> str:
 
 # ---------------------------------------------------------------- 1. 휴식 요약 두 번
 
-def events_argv(args) -> list[str]:
+def events_argv(args, collection: bool = False) -> list[str]:
+    """recovery_events.py 인자. collection=False 는 제품 기준(폰과 같음), True 는 수집 기준.
+
+    수집 기준에만 창 앞 안전망(--search-before-min)과 취소한 감시 알림(--cancelled-alert)을 넣는다.
+    폰은 감시 알림을 취소해도 그날을 학습에서 빼므로, 제품 기준에 --cancelled-alert 를 넣으면 학습 셈이
+    폰보다 많아진다 (PR #178 리뷰 1번).
+    """
     argv = [*args.inputs, "--config", args.config, "--shift-start", args.shift_start,
             "--work-min", str(args.work_min), "--rest-min", str(args.rest_min)]
     if args.shift_end:
         argv += ["--shift-end", args.shift_end]
     for d in args.day_shift:
         argv += ["--day-shift", d]
-    for c in args.cancelled_alert:
-        argv += ["--cancelled-alert", c]
     if args.no_iforest:
         argv.append("--no-iforest")
+    if collection:
+        argv += ["--search-before-min", f"{args.search_before_min:g}"]
+        for c in args.cancelled_alert:
+            argv += ["--cancelled-alert", c]
     return argv
 
 
@@ -243,7 +252,7 @@ def learning_table(prod: pd.DataFrame, net: pd.DataFrame, st: RecoverySettings, 
             state = f"학습 중: {left}번 남음"
         else:
             state = "학습 끝 → 다음 근무일부터 판정" + (f" (칸 δ 모자람: {', '.join(short)})" if short else "")
-        out.append({"참가자": who, "판정 가능(제품 기준)": n, "판정 가능(안전망 포함)": nn,
+        out.append({"참가자": who, "판정 가능(제품 기준)": n, "판정 가능(수집 기준)": nn,
                     f"학습 {st.learning_rests}번까지 남음": left,
                     **{f"{SLOT_KO[s]} 칸": int(slots.get(s, 0)) for s in SLOTS},
                     "출발 %HRR 평균": round(float(load.mean()), 1) if len(load) else np.nan,
@@ -372,6 +381,8 @@ def write_board(path: Path, prod, net, days, rests, learn, args) -> None:
         "",
         "학습 시트",
         f"  학습 기간 = 판정 가능한 휴식 {RecoverySettings().learning_rests}번(제품 기준, 폰과 같음). 근무 종료 뒤 학습해 다음 근무일부터 판정",
+        "  판정 가능(수집 기준) = 창 앞 안전망과 취소한 감시 알림(--cancelled-alert, 그날을 학습에서 빼지 않음)을 반영한 수."
+        " 폰은 취소해도 그날을 빼므로 제품 성능은 제품 기준 열로 센다",
         f"  칸 δ: 오전·점심 직후·오후 칸마다 판정 가능 휴식 {BaselineSettings().min_slot_rests}개가 있어야 그 칸 휴식을 판정함",
         f"  부하 보정 β: 출발 %HRR 이 있는 학습 휴식 {BaselineSettings().min_beta_rests}개 이상, 표준편차 {BaselineSettings().min_load_sd:g} 이상일 때 켜짐",
         "",
@@ -395,7 +406,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="안전망 기준 실행의 창 앞 탐색 (기본 %(default)s분)")
     ap.add_argument("--no-iforest", action="store_true", help="IF 학습을 빼고 돌림 (sklearn 이 막힌 PC)")
     ap.add_argument("--cancelled-alert", action="append", default=[], metavar="작업자:YYYY-MM-DDTHH:MM",
-                    help="작업자가 '괜찮아요'로 취소한 상시 감시 알림 (recovery_events.py 와 같음, 그날을 학습에서 빼지 않음)")
+                    help="작업자가 '괜찮아요'로 취소한 상시 감시 알림 (recovery_events.py 와 같음, 그날을 학습에서 빼지 않음)."
+                         " 수집 기준 실행에만 넘긴다 (제품 기준은 폰처럼 그날을 뺌)")
     ap.add_argument("--out", help="출력 폴더 (기본 <reports_dir>/week_board)")
     args = ap.parse_args(argv)
     if not args.shift_start:
@@ -411,11 +423,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     out = Path(args.out) if args.out else cfg.reports_dir / "week_board"
     out.mkdir(parents=True, exist_ok=True)
-    base = events_argv(args)
-    print("1/3 시간표 분석 (제품 기준, 안전망 없음)")
-    run_events(base, out / "제품", out / "로그_제품.txt")
-    print(f"2/3 시간표 분석 (안전망 {args.search_before_min:g}분)")
-    run_events(base + ["--search-before-min", f"{args.search_before_min:g}"], out / "안전망", out / "로그_안전망.txt")
+    print("1/3 시간표 분석 (제품 기준, 폰과 같음: 안전망·취소 알림 반영 없음)")
+    run_events(events_argv(args), out / "제품", out / "로그_제품.txt")
+    print(f"2/3 시간표 분석 (수집 기준: 안전망 {args.search_before_min:g}분, 취소한 감시 알림 {len(args.cancelled_alert)}건)")
+    run_events(events_argv(args, collection=True), out / "안전망", out / "로그_안전망.txt")
     print("3/3 원본 품질 확인")
     with open(out / "로그_품질.txt", "w", encoding="utf-8") as fh, contextlib.redirect_stdout(fh):
         days, rests = quality(cfg, args, files)
@@ -431,7 +442,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {d['participant']} {d['date']} 시작 {d['shift_start']:%H:%M:%S} · 시간표 {flag} ({d['schedule'] or '첫 줄 없음'})"
               f" · PPG −1 {_pct(d['ppg_minus1'])} · 배터리 {_num(d['battery_start'])}→{_num(d['battery_end'])}")
     for _, r in learn.iterrows():
-        print(f"  {r['참가자']}: 판정 가능 {r['판정 가능(제품 기준)']} (안전망 포함 {r['판정 가능(안전망 포함)']}) · {r['상태']}")
+        print(f"  {r['참가자']}: 판정 가능 {r['판정 가능(제품 기준)']} (수집 기준 {r['판정 가능(수집 기준)']}) · {r['상태']}")
     print(f"현황판: {path}")
     return 0
 

@@ -60,6 +60,18 @@ def test_cancelled_alert_parse_and_match():
         parse_cancelled(ap, ["P2-2026-11-25T12:13"])
 
 
+def test_cancelled_alert_only_in_collection_run():
+    # PR #178 리뷰 1번: 폰은 취소한 감시 알림이 있어도 그날을 학습에서 빼므로 제품 기준 실행에는 넣지 않는다
+    from week_board import events_argv
+    args = argparse.Namespace(inputs=["data/2026-11-25"], config="config.yaml", shift_start="08:50", shift_end=None,
+                              work_min=50, rest_min=10, day_shift=[], no_iforest=False, search_before_min=3.0,
+                              cancelled_alert=["P2:2026-11-25T12:13"])
+    prod, net = events_argv(args), events_argv(args, collection=True)
+    assert "--cancelled-alert" not in prod and "--search-before-min" not in prod
+    assert net[net.index("--cancelled-alert") + 1] == "P2:2026-11-25T12:13"
+    assert net[net.index("--search-before-min") + 1] == "3"
+
+
 def test_week_board_smoke(tmp_path):
     # 합성 세트 2개(09:00, 09:40 시작, 휴식 09:05:30·09:45:30) = 근무 시작 08:35:30, 30분 / 10분 시간표의 T1·T2
     from week_board import main

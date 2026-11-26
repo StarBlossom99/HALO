@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 
 from anomaly.recovery import (ALERT_NONE, ALERT_SENT, CANDIDATE, HOLD, HOLD_CONTACT, HOLD_OFF_WRIST, LOW_LOAD, NO_REST,
-                              NORMAL, RecoverySettings, Rest, check_reference, day_signals, judge, recovery_events,
+                              NORMAL, RecoverySettings, Rest, acc_gaps, check_reference, day_signals, judge, recovery_events,
                               rests_from_labels, rests_from_schedule, workday_info)
 from anomaly.schedule import AM, POST_LUNCH, day_schedule, segments_from_labels
 from resilience.config import DEFAULTS
@@ -205,6 +205,31 @@ def test_schedule_rest_early_search_notes_measure_gap(synth):
     rows.loc[gap, ["acc_x", "acc_y", "acc_z"]] = np.nan
     r = run(rows, iv, rests=[_early_rest()]).iloc[0]
     assert "창 앞에서 찾음" in r["notes"] and "측정 쉼" in r["notes"]
+
+
+def test_schedule_rest_early_search_notes_later_gap(synth):
+    # PR #178 리뷰 2번: 걷기 끝 40초 뒤에 낀 측정 쉼(그동안 걸었어도 안 보임)도 창 시작 전이면 적는다
+    rows, iv = synth
+    rows = rows.copy()
+    gap = (rows["t"] >= T_REST + pd.Timedelta(seconds=40)) & (rows["t"] < T_REST + pd.Timedelta(seconds=55))
+    rows.loc[gap, ["acc_x", "acc_y", "acc_z"]] = np.nan
+    r = run(rows, iv, rests=[_early_rest(t_after_s=150)]).iloc[0]   # 창 시작 = 걷기 끝 30초 뒤 → 40~55초는 창 안
+    assert "측정 쉼" not in r["notes"]
+    r = run(rows, iv, rests=[_early_rest(t_after_s=200)]).iloc[0]   # 창 시작 = 걷기 끝 80초 뒤 → 창 앞
+    assert "창 앞에서 찾음" in r["notes"] and "빈 곳 1곳(합 15초" in r["notes"]
+
+
+def test_acc_gaps_counts_edges():
+    t0 = pd.Timestamp("2026-11-25 10:00")
+    t = pd.date_range(t0, periods=25 * 60, freq="40ms")   # 1분, 25Hz
+    rows = pd.DataFrame({"t": t, "acc_x": 1.0})
+    rows.loc[(t >= t0 + pd.Timedelta(seconds=20)) & (t < t0 + pd.Timedelta(seconds=35)), "acc_x"] = np.nan
+    n, s = acc_gaps(rows, t0, t0 + pd.Timedelta(seconds=50))
+    assert n == 1 and s == pytest.approx(15, abs=0.1)
+    assert acc_gaps(rows, t0, t0 + pd.Timedelta(seconds=10)) == (0, 0.0)
+    # 끝을 걸친 빈 곳 (끝 25초가 쉼 안): 끝 뒤 첫 줄(35초)까지 센다
+    n, s = acc_gaps(rows, t0 + pd.Timedelta(seconds=5), t0 + pd.Timedelta(seconds=25))
+    assert n == 1 and s == pytest.approx(15, abs=0.1)
 
 
 def test_rests_from_schedule_early_search_lo():
