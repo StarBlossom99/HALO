@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    HALO 알림 작은 아이콘(이슈 #108, 2026-11-26 폰에도 씀. 워치 watch/.../drawable/ic_stat_halo.xml과 같은 그림이라 바꾸면 둘 다 고친다). Android는 알림 작은 아이콘의 알파(투명도)만 쓰므로, 배경이 꽉 찬
+    런처 그림(ic_launcher_foreground) 대신 흰 단색·투명 배경 선 그림을 쓴다. 로고의 세 부분만 남겼다:
+    납작한 고리(헤일로), 고리 가운데에서 내려오는 기둥, 아래 심박 선. 24dp 격자.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 고리: 가운데 (12, 7.5), 가로 반지름 9, 세로 반지름 3인 타원을 반원 두 개로 그린다 -->
+    <path
+        android:pathData="M3,7.5a9,3 0 1,0 18,0a9,3 0 1,0 -18,0"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2"
+        android:fillColor="#00000000" />
+    <!-- 기둥: 고리 아래 가운데에서 내려오며 가늘어지는 모양(채움) -->
+    <path
+        android:pathData="M10.2,10.3C11.3,11 11.4,12.5 11.4,14.5L12.6,14.5C12.6,12.5 12.7,11 13.8,10.3Z"
+        android:fillColor="#FFFFFFFF" />
+    <!-- 심박 선 -->
+    <path
+        android:pathData="M2.5,19H8.5L10,16.5L11.8,21.5L13.4,17.5L14.4,19H21.5"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+</vector>
