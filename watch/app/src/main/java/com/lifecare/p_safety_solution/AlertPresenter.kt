@@ -123,7 +123,8 @@ object AlertPresenter {
         // Android 14+는 전체 화면 알림 권한이 따로 있다. 없으면 헤드업 알림으로만 뜬다.
         val canFullScreen = Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()
         val notification = Notification.Builder(app, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            // 작은 아이콘은 알파만 쓰이므로 흰 단색 HALO 아이콘을 쓴다(이슈 #108, 런처 그림은 흰 네모로 보임).
+            .setSmallIcon(R.drawable.ic_stat_halo)
             .setContentTitle("HALO")
             .setContentText(text)
             .setCategory(Notification.CATEGORY_ALARM)

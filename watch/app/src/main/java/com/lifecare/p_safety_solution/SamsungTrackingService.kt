@@ -921,7 +921,8 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("P-Safety Watch")
             .setContentText("측정 중")
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            // 작은 아이콘은 알파만 쓰이므로 흰 단색 HALO 아이콘을 쓴다(이슈 #108).
+            .setSmallIcon(R.drawable.ic_stat_halo)
             .setOngoing(true)
             .build()
     }
