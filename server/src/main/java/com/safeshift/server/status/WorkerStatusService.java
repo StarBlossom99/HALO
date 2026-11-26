@@ -7,6 +7,7 @@ import com.safeshift.server.user.User;
 import com.safeshift.server.zone.ZoneRepository;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -49,6 +50,9 @@ public class WorkerStatusService {
 
     // 동의가 없어 근무 시작을 거절할 때 응답 data.code. 폰은 이 값을 보고 근무 단계를 되돌린다(docs/guide.md "다시 동의 전의 틈").
     public static final String CONSENT_REQUIRED = "CONSENT_REQUIRED";
+
+    /** MySQL 오류 1452: 외래 키가 가리키는 부모 행이 없음. */
+    private static final int MYSQL_NO_REFERENCED_ROW = 1452;
 
     private final WorkerStatusRepository statuses;
     private final AlertRepository alerts;
@@ -432,15 +436,29 @@ public class WorkerStatusService {
     /**
      * 작업자 행을 잠그고 읽는다. 없으면 근무 전·정상 상태로 만든다. 없는 행을 잠그지 않고 먼저 만든 뒤 잠근다(이슈 #150,
      * [WorkerStatusRepository#insertIfAbsent]). 있는지 잠그지 않고 먼저 읽지 않는다: 그 읽기가 잠금을 기다리기 전에 스냅숏을 만들어,
-     * 기다리는 동안 커밋된 동의 철회를 [reportPhase]가 못 보게 된다. 계정이 없으면 외래 키로 실패하므로 401로 바꾼다.
+     * 기다리는 동안 커밋된 동의 철회를 [reportPhase]가 못 보게 된다. 계정이 없으면 외래 키로 실패하므로 401로 바꾼다. 다른 무결성
+     * 오류(예: 기본값 없는 NOT NULL 열을 더함)는 원인을 가리지 않게 그대로 던진다(PR #182 리뷰).
      */
     private WorkerStatus lockOrCreate(long userId) {
         try {
             statuses.insertIfAbsent(userId);
         } catch (DataIntegrityViolationException e) {
-            throw new ApiException(HttpStatus.UNAUTHORIZED, "계정을 찾을 수 없습니다");
+            if (isForeignKeyMissing(e)) {
+                throw new ApiException(HttpStatus.UNAUTHORIZED, "계정을 찾을 수 없습니다");
+            }
+            throw e;
         }
         return statuses.findForUpdate(userId).orElseThrow();
+    }
+
+    /** 원인 중에 MySQL 1452(참조하는 부모 행 없음)가 있는지. */
+    private static boolean isForeignKeyMissing(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof SQLException sql && sql.getErrorCode() == MYSQL_NO_REFERENCED_ROW) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 사유 이름을 코드로 바꾼다. 모르는 코드나 서버만 만드는 PHONE_OFFLINE이면 400이다. 중복은 하나로 친다. */

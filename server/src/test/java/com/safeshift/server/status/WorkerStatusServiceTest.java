@@ -19,6 +19,7 @@ import com.safeshift.server.user.MeService;
 import com.safeshift.server.user.Role;
 import com.safeshift.server.user.User;
 import com.safeshift.server.zone.ZoneRepository;
+import java.sql.SQLIntegrityConstraintViolationException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -301,11 +302,22 @@ class WorkerStatusServiceTest {
 
     @Test
     void missingAccountIsUnauthorized() {
-        given(statuses.insertIfAbsent(7L)).willThrow(new DataIntegrityViolationException("fk_worker_status_user"));
+        given(statuses.insertIfAbsent(7L)).willThrow(new DataIntegrityViolationException("fk_worker_status_user",
+                new SQLIntegrityConstraintViolationException("Cannot add or update a child row", "23000", 1452)));
 
         assertThatThrownBy(() -> phase(WorkPhase.WORKING, WorkEvent.WORK_START, null, T1, 1))
                 .isInstanceOfSatisfying(ApiException.class,
                         e -> assertThat(e.status()).isEqualTo(HttpStatus.UNAUTHORIZED));
+    }
+
+    @Test
+    void otherIntegrityErrorIsNotHiddenAsMissingAccount() {
+        // PR #182 리뷰: 외래 키 오류가 아닌 무결성 오류(예: 기본값 없는 NOT NULL 열)는 401로 가리지 않는다.
+        DataIntegrityViolationException notNull = new DataIntegrityViolationException("not null",
+                new SQLIntegrityConstraintViolationException("Field 'x' doesn't have a default value", "HY000", 1364));
+        given(statuses.insertIfAbsent(7L)).willThrow(notNull);
+
+        assertThatThrownBy(() -> phase(WorkPhase.WORKING, WorkEvent.WORK_START, null, T1, 1)).isSameAs(notNull);
     }
 
     @Test
