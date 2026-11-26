@@ -45,8 +45,14 @@ Future<void> sendSos(BuildContext context) async {
 Future<void> openSosScreen(BuildContext context) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SosScreen()));
 
+/// 화면이 새 SOS를 막는지. 근무 중(휴게·점심 포함)에만 보낸다(2026-11-26 변경). 판단 기준은 네이티브 `SosRules.canOpen`이고,
+/// 화면은 상태를 읽은 뒤(`loggedIn`)에만 막는다. 앱을 막 열어 아직 읽지 못했으면 근무 중인 작업자를 막지 않게 네이티브에 맡긴다.
+bool sosBlockedOffDuty(WorkState state) =>
+    state.loggedIn && state.phase != WorkPhase.working && state.phase != WorkPhase.onBreak;
+
 /// 홈 아래 SOS 줄(.sosdock/.sosbtn). 1.5초 길게 누르면 왼쪽부터 빨갛게 차오르고 SOS를 보낸다.
-/// SOS가 진행 중이면 한 번 눌러 SOS 화면을 연다.
+/// SOS가 진행 중이면 한 번 눌러 SOS 화면을 연다. 근무 밖에는 회색으로 보이고 누르면 근무 중에만 된다고 알린다
+/// (근무를 끝낸 뒤에도 진행 중인 SOS는 그대로 보고 취소할 수 있다).
 class SosDock extends StatefulWidget {
   const SosDock({super.key});
 
@@ -87,8 +93,9 @@ class _SosDockState extends State<SosDock> with SingleTickerProviderStateMixin {
 
   /// 누르기 시작: 가볍게 진동하고 채운다. 진행 중인 SOS가 있으면 채우지 않는다(누르면 화면을 연다).
   void _onDown() {
-    _openOnUp = WorkController.instance.state.sosActive;
-    if (_sending || _openOnUp) return;
+    final state = WorkController.instance.state;
+    _openOnUp = state.sosActive;
+    if (_sending || _openOnUp || sosBlockedOffDuty(state)) return;
     Haptics.light();
     _hold.forward(from: 0);
   }
@@ -101,6 +108,10 @@ class _SosDockState extends State<SosDock> with SingleTickerProviderStateMixin {
       return;
     }
     if (_hold.status == AnimationStatus.completed || _sending) return;
+    if (sosBlockedOffDuty(WorkController.instance.state)) {
+      ssToast(context, '근무 중에만 SOS를 보낼 수 있어요');
+      return;
+    }
     // 0.5초도 안 누르고 뗐으면 길게 누르라고 알린다. 비율(0.05)로 두면 1.5초에서 75ms라 거의 뜨지 않았다(PR #127 리뷰).
     final barelyTouched = _hold.value * sosHoldDuration.inMilliseconds < 500;
     _hold.reverse();
@@ -112,18 +123,28 @@ class _SosDockState extends State<SosDock> with SingleTickerProviderStateMixin {
     return ListenableBuilder(
       listenable: WorkController.instance,
       builder: (context, _) {
-        final active = WorkController.instance.state.sosActive;
+        final state = WorkController.instance.state;
+        final active = state.sosActive;
+        // 근무 밖이고 진행 중인 SOS도 없으면 꺼진 모양으로 둔다.
+        final disabled = !active && !_sending && sosBlockedOffDuty(state);
         final label = _sending
             ? '보내는 중…'
             : active
                 ? 'SOS 진행 중 · 눌러서 보기'
-                : '1.5초 동안 길게 눌러 도움 요청';
+                : disabled
+                    ? '근무 중에만 SOS를 보낼 수 있어요'
+                    : '1.5초 동안 길게 눌러 도움 요청';
         return Container(
           color: AppColors.bg,
           padding: const EdgeInsets.fromLTRB(ssPad, 10, ssPad, 12),
           child: Semantics(
             button: true,
-            label: active ? 'SOS 진행 중, 눌러서 보기' : 'SOS, 1.5초 동안 길게 눌러 요청',
+            enabled: !disabled,
+            label: active
+                ? 'SOS 진행 중, 눌러서 보기'
+                : disabled
+                    ? 'SOS, 근무 중에만 보낼 수 있음'
+                    : 'SOS, 1.5초 동안 길게 눌러 요청',
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTapDown: (_) => _onDown(),
@@ -144,7 +165,7 @@ class _SosDockState extends State<SosDock> with SingleTickerProviderStateMixin {
                       return Stack(
                         fit: StackFit.expand,
                         children: [
-                          Container(color: active ? AppColors.sos : AppColors.sosBg),
+                          Container(color: active ? AppColors.sos : disabled ? AppColors.soft : AppColors.sosBg),
                           // .sosbtn .fill: 왼쪽부터 차오르는 빨간 칸.
                           FractionallySizedBox(
                             alignment: Alignment.centerLeft,
@@ -157,7 +178,7 @@ class _SosDockState extends State<SosDock> with SingleTickerProviderStateMixin {
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                                 decoration: BoxDecoration(
-                                  color: active ? AppColors.onStrong : AppColors.sos,
+                                  color: active ? AppColors.onStrong : disabled ? AppColors.faint : AppColors.sos,
                                   borderRadius: BorderRadius.circular(8),
                                 ),
                                 child: Text(
@@ -176,7 +197,7 @@ class _SosDockState extends State<SosDock> with SingleTickerProviderStateMixin {
                                 style: TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w800,
-                                  color: pressing ? AppColors.onStrong : AppColors.sosInk,
+                                  color: pressing ? AppColors.onStrong : disabled ? AppColors.sub : AppColors.sosInk,
                                 ),
                               ),
                             ],

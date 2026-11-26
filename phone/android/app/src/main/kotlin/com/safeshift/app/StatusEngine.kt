@@ -979,8 +979,9 @@ object StatusEngine {
     /**
      * 작업자가 SOS를 누르거나([open] 참) 취소했다(9단계). 결과를 [callback]으로 준다(되면 null, 안 되면 문구).
      *
-     * - 열기: SOS 사유를 열고 그 보고를 outbox 맨 뒤에 넣어 바로 보낸다. 근무 단계와 상관없이 열 수 있다(서버도 받는다).
-     *   이미 열려 있으면 다시 보내지 않는다. 그다음 위치를 찾아 따로 보낸다.
+     * - 열기: SOS 사유를 열고 그 보고를 outbox 맨 뒤에 넣어 바로 보낸다. 근무 중(휴게·점심 포함)에만 열 수 있다
+     *   ([SosRules.canOpen], 2026-11-26. 서버는 근무 단계를 보지 않으므로 폰이 막는다). 이미 열려 있으면 다시 보내지 않고
+     *   근무 밖이어도 성공으로 답한다(워치가 진행 중인 SOS를 다시 받게). 그다음 위치를 찾아 따로 보낸다.
      * - 취소: SOS 사유를 닫고 취소 표시(`sosCancelled`)를 실어 보낸다. 관리자가 먼저 대응 완료했으면 서버가 취소를 받지 않는다
      *   (먼저 닫은 쪽이 남음). 관리자에게는 서버가 '작업자가 취소함'을 보낸다.
      */
@@ -1004,6 +1005,10 @@ object StatusEngine {
         val now = System.currentTimeMillis()
         val current = StatusStore.reasons(appContext, userId)
         if (current.any { it.reason == Reasons.SOS }) return null
+        if (!SosRules.canOpen(phase)) {
+            VitalsLog.write(appContext, "sos rejected: phase=$phase")
+            return SosRules.TEXT_OFF_DUTY
+        }
         val eventId = UUID.randomUUID().toString()
         val record = SosRecord(eventId, now, SosStage.SENDING, SosLocation.LOCATING, now)
         commitIfChanged(

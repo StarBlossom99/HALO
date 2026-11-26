@@ -18,6 +18,15 @@ class SosRulesTest {
     private fun record(stage: SosStage) = SosRecord(eventId, 1_000L, stage, SosLocation.LOCATING, 1_000L)
 
     @Test
+    fun sosOpensOnlyOnDuty() {
+        // 2026-11-26: 근무 중(휴게·점심은 BREAK)에만 새 SOS를 연다. 근무 전·근무 종료 뒤에는 막는다.
+        assertTrue(SosRules.canOpen(WorkPhase.WORKING))
+        assertTrue(SosRules.canOpen(WorkPhase.BREAK))
+        assertFalse(SosRules.canOpen(WorkPhase.BEFORE_WORK))
+        assertFalse(SosRules.canOpen(WorkPhase.OFF_WORK))
+    }
+
+    @Test
     fun serverStateMovesTheStageOnlyForward() {
         assertEquals(SosServerAction.MARK_RECEIVED, SosRules.onServer(record(SosStage.SENDING), eventId, "OPEN"))
         // 이미 접수·확인이면 OPEN 하트비트로 되돌리지 않는다.

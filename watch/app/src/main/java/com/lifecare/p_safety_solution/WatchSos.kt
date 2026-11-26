@@ -15,7 +15,7 @@ import java.util.UUID
  *   `StatusEngine.sosAction`으로 SOS를 연다(이미 열려 있으면 그대로).
  * - 폰 → 워치 `/psafety/sos/state` `{"eventId","stage","location","requestId"?,"error"?}`: 폰이 SOS를 열거나 단계가 바뀔
  *   때마다 보낸다(폰에서 누른 SOS도). `stage`는 폰 SosStage(SENDING·RECEIVED·ACKNOWLEDGED·RESOLVED·CANCELLED)이거나,
- *   SOS를 열 수 없을 때 FAILED와 `error`(폰 문구)다.
+ *   SOS를 열 수 없을 때 FAILED와 `error`(폰 문구)다. 근무 밖이라 거절했으면 `code` OFF_DUTY가 붙는다(2026-11-26).
  *
  * 요청을 보낸 뒤 [REPLY_TIMEOUT_MS] 안에 폰의 상태가 오지 않으면 W12b '보내지 못했어요'를 보인다. 그동안 [RESEND_MS]마다 다시 보낸다
  * (폰은 같은 요청 번호를 한 번만 처리한다). 새 SOS가 열리면 알람을 최대 60초 울리고, 관리자 확인·대응 완료·취소가 오면 멈춘다.
@@ -36,6 +36,9 @@ object WatchSos {
 
     // 연결이 끊겼을 때 문구(시안 W12b).
     private const val TEXT_DISCONNECTED = "워치와 폰 연결이 끊겼어요\n폰에서 SOS를 눌러 주세요"
+
+    // 폰이 근무 밖이라 SOS를 거절했다는 표시(FAILED의 `code`, 2026-11-26). 폰 `SosRules.CODE_OFF_DUTY`와 같다.
+    private const val CODE_OFF_DUTY = "OFF_DUTY"
 
     private val handler = Handler(Looper.getMainLooper())
 
@@ -118,7 +121,15 @@ object WatchSos {
             val requestId = json.optString("requestId")
             if (pendingRequestId != null && (requestId.isEmpty() || requestId == pendingRequestId)) {
                 // 폰 문구 뒤에 안내를 붙인다. 문구가 없으면 안내가 이미 들어 있는 기본 문구를 그대로 쓴다(PR #139 리뷰).
-                fail(json.optString("error").takeIf { it.isNotEmpty() }?.let { it + "\n폰에서 SOS를 눌러 주세요" } ?: TEXT_DISCONNECTED)
+                // 근무 밖이라 거절됐으면(OFF_DUTY, 2026-11-26) 폰에서도 막히므로 안내를 붙이지 않는다.
+                val error = json.optString("error").takeIf { it.isNotEmpty() }
+                fail(
+                    when {
+                        error == null -> TEXT_DISCONNECTED
+                        json.optString("code") == CODE_OFF_DUTY -> error
+                        else -> error + "\n폰에서 SOS를 눌러 주세요"
+                    },
+                )
             }
             return
         }

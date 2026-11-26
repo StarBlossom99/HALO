@@ -12,7 +12,8 @@ import org.json.JSONObject
  *   [StatusEngine.sosAction]으로 연다(이미 열려 있으면 그대로). 런타임 리스너([WatchLink])와 매니페스트 리스너
  *   ([AlertReplyListenerService]) 둘 다 받으므로 요청 번호로 한 번만 처리한다. 워치는 답이 올 때까지 2초마다 다시 보낸다.
  * - 폰 → 워치 `/psafety/sos/state` `{"eventId","stage","location","requestId"?,"error"?}`: SOS를 열거나 단계·위치가 바뀔
- *   때마다 [StatusEngine]이 [sendState]로 보낸다(폰에서 누른 SOS도). 열 수 없으면 `stage` FAILED와 폰 문구 `error`를 보낸다.
+ *   때마다 [StatusEngine]이 [sendState]로 보낸다(폰에서 누른 SOS도). 열 수 없으면 `stage` FAILED와 폰 문구 `error`를 보내고,
+ *   근무 밖이라 거절했으면 `code` OFF_DUTY를 더한다(2026-11-26).
  */
 object WatchSos {
     private const val TAG = "WatchSos"
@@ -88,9 +89,14 @@ object WatchSos {
         WatchLink.sendToNearbyWatch(context, PATH_STATE, body) { ok -> Log.i(TAG, "SOS_STATE ${record.stage} sent=$ok") }
     }
 
-    /** SOS를 열지 못했다고 워치에 알린다([error]는 폰 문구). */
+    /**
+     * SOS를 열지 못했다고 워치에 알린다([error]는 폰 문구). 근무 밖이라 거절했으면 `code` OFF_DUTY를 함께 보낸다(2026-11-26).
+     * 워치는 이때 '폰에서 SOS를 눌러 주세요'를 붙이지 않는다(폰에서도 막히므로). `code`를 모르는 옛 워치는 무시한다.
+     */
     private fun sendFailed(context: Context, requestId: String, error: String) {
-        val body = JSONObject().put("stage", "FAILED").put("requestId", requestId).put("error", error).toString()
+        val json = JSONObject().put("stage", "FAILED").put("requestId", requestId).put("error", error)
+        if (error == SosRules.TEXT_OFF_DUTY) json.put("code", SosRules.CODE_OFF_DUTY)
+        val body = json.toString()
         WatchLink.sendToNearbyWatch(context, PATH_STATE, body) { ok -> Log.i(TAG, "SOS_STATE FAILED sent=$ok ($error)") }
     }
 }
