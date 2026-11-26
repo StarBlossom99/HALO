@@ -226,6 +226,8 @@ class WorkerStatusServiceTest {
         given(alerts.findFirstByUserIdAndReasonCodeOrderByIdDesc(7L, ReasonCode.OFF_WRIST))
                 .willReturn(Optional.of(alertOf(50L, ReasonCode.OFF_WRIST, Alert.AlertStatus.ACKNOWLEDGED, NOW.minusSeconds(120))));
         // 5분 억제 창보다 앞에 받은 알림은 이번 열림과 상관없다(억제 조회는 다른 알림이 걸었다고 본다).
+        // 실제로는 억제에 걸리면 창 안의 알림이 가장 최근 것이라 잘 안 생기는 조합이다. 여기서는 억제 조회를 '있음'으로 두고
+        // 가장 최근 알림만 400초 전 것으로 흉내 내, 되돌리기가 받은 시각도 따로 확인하는지(창 밖이면 안 되돌림)를 본다.
         given(alerts.findFirstByUserIdAndReasonCodeOrderByIdDesc(7L, ReasonCode.LOW_BATTERY))
                 .willReturn(Optional.of(alertOf(51L, ReasonCode.LOW_BATTERY, Alert.AlertStatus.AUTO_CLEARED, NOW.minusSeconds(400))));
 
