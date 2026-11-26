@@ -147,6 +147,9 @@ def add_schedule_args(ap: argparse.ArgumentParser) -> None:
 
 DAY_SHIFT = re.compile(r"^(\d{4}-\d{2}-\d{2})=(\d{1,2}:\d{2}(?::\d{2})?)(?:-(\d{1,2}:\d{2}(?::\d{2})?))?"
                        r"(?:@(\d{1,3})/(\d{1,3}))?$")
+# 관리자 입력 범위의 상한 (CLAUDE.md: n 30~110분, m 10~30분). 하한은 day_schedule 이 기준선·휴식 창 길이로 막는다.
+# 상한을 넘게 잘못 치면 (예: @400/10) 휴식이 0개인 시간표로 경고 없이 돌아 그날 휴식이 모두 '데이터 없음'이 된다 (PR #193 리뷰)
+WORK_MAX_MIN, REST_MAX_MIN = 110, 30
 DAY_SHIFT_FORM = "YYYY-MM-DD=HH:MM[-HH:MM][@n/m] 꼴이어야 함 (예: 2026-11-25=09:30-18:30, 2026-11-26=13:50-17:30@40/10)"
 
 
@@ -177,6 +180,9 @@ def check_schedule_args(ap: argparse.ArgumentParser, args) -> None:
         checks = [(args.shift_start, args.shift_end, args.work_min, args.rest_min, "")]
         checks += [(*day_plan(args, d), f" ({d})") for d in args.day_shifts]
         for start, end, n, r, where in checks:
+            if n > WORK_MAX_MIN or r > REST_MAX_MIN:
+                ap.error(f"시간표 옵션{where}: 작업 {n}분 / 휴식 {r}분이 입력 범위를 넘음 "
+                         f"(n ≤ {WORK_MAX_MIN}분, m ≤ {REST_MAX_MIN}분)")
             try:
                 probe = "2000-01-01"
                 day_schedule(_hm(probe, start), n, r, _hm(probe, end) if end else None)
@@ -206,8 +212,9 @@ def day_intervals(cfg, args, date: str, rows: pd.DataFrame, pid: str | None = No
     intervals = day_schedule(start, n, r, end)
     if end is not None:
         rows = rows[rows["t"] < end]
-    print(f"  시간표: 근무 {start:%H:%M}–{intervals[-1].end:%H:%M} · "
-          f"n {n}분 / m {r}분 · 휴식 {', '.join(f'{t:%H:%M}' for t in rest_times(intervals))}")
+    hm = "%H:%M:%S" if start.second else "%H:%M"   # 초까지 준 근무 시작(예: 13:50:20)은 초까지 찍어 T 와 맞춰 보게 (PR #193 리뷰)
+    print(f"  시간표: 근무 {start.strftime(hm)}–{intervals[-1].end:%H:%M} · "
+          f"n {n}분 / m {r}분 · 휴식 {', '.join(t.strftime(hm) for t in rest_times(intervals))}")
     return intervals, rows, start, []
 
 
