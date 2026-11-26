@@ -84,6 +84,8 @@ class MainActivity : Activity() {
     private val refresh = object : Runnable {
         override fun run() {
             checkPhone()
+            // '확인 필요'(C-15)는 폰 메시지로 바뀌므로 10초마다 다시 그려 따라잡는다.
+            render()
             handler.postDelayed(this, REFRESH_MS)
         }
     }
@@ -233,7 +235,13 @@ class MainActivity : Activity() {
                 phoneConnected = phoneConnected,
                 battery = battery,
                 charging = charging,
-                status = if (!manager && SamsungTrackingService.isOffDuty()) WorkerStatus.OFF_DUTY else null,
+                status = when {
+                    manager -> null
+                    SamsungTrackingService.isOffDuty() -> WorkerStatus.OFF_DUTY
+                    // C-15: 관리자에게 보낸 생체 이상을 아직 아무도 확인하지 않았으면 주황 '확인 필요'.
+                    HaloFeatures.CHECK_PENDING && WatchCheckState.isPending(this) -> WorkerStatus.CHECK
+                    else -> null
+                },
                 needsStart = !manager && !TrackingPrefs.isEnabled(this),
             ),
         )

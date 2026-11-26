@@ -92,6 +92,28 @@ object CancelRules {
         State.CANCELLED_BY_WORKER, State.EXPIRED -> CancelOutcome.ALREADY_CANCELLED
     }
 
+    /** '도움이 필요해요'(C-11, 2026-11-26 팀 결정)가 왔을 때 할 일. */
+    enum class HelpOutcome {
+        // 대기 중: 마감을 기다리지 않고 바로 관리자에게 보낸다.
+        SEND_NOW,
+
+        // 이미 보냈다(마감이 먼저 왔거나 같은 요청이 다시 옴): '전송됨'으로 다시 닫기만 보낸다.
+        ALREADY_SENT,
+
+        // 이미 취소했거나 만료했다: 그 결과로 다시 닫기만 보낸다. 화면은 취소 뒤 버튼을 보이지 않으므로 메시지가 엇갈린 경우뿐이다.
+        ALREADY_CLOSED,
+    }
+
+    /**
+     * 상태 [state]인 알림에 '도움이 필요해요'가 왔을 때 할 일. 마감 전이든 후든 대기 중이면 바로 보낸다(취소와 달리 시각을 보지 않음).
+     * 같은 요청이 워치에서 다시 와도(메시지 유실 대비 재전송) 한 번만 보낸다.
+     */
+    fun onHelp(state: State): HelpOutcome = when (state) {
+        State.PENDING -> HelpOutcome.SEND_NOW
+        State.SENT -> HelpOutcome.ALREADY_SENT
+        State.CANCELLED_BY_WORKER, State.EXPIRED -> HelpOutcome.ALREADY_CLOSED
+    }
+
     /** 마감 처리가 돌 때 보낼지. 대기 중일 때만 보낸다(이미 취소했거나 보냈으면 아무 일도 없다). */
     fun sendsAtDeadline(state: State): Boolean = state == State.PENDING
 
@@ -108,6 +130,14 @@ object CancelRules {
      */
     fun closesVital(status: String?, eventId: String?, open: Boolean, forced: Boolean, latestSentKey: String?): Boolean =
         status == "RESOLVED" && open && !forced && eventId != null && eventId == latestSentKey
+
+    /**
+     * 작업자 워치 홈의 주황 '확인 필요'를 켤지(C-15, 2026-11-26 팀 결정). 생체 이상을 관리자에게 보내 사유가 열려 있고
+     * (디버그로 강제로 연 것은 빼고), 서버의 그 알림이 아직 아무도 확인하지 않은 상태(OPEN)이거나 아직 모를 때([serverStatus]
+     * null, 보낸 직후 하트비트 전)다. 관리자가 확인(ACKNOWLEDGED)·대응 완료하거나 사유가 닫히면 끈다.
+     */
+    fun watchCheckPending(vitalOpen: Boolean, forced: Boolean, serverStatus: String?): Boolean =
+        vitalOpen && !forced && (serverStatus == null || serverStatus == "OPEN")
 
     /** 워치 ack를 아직 기다려야 하는지. ack가 없고 [ACK_WAIT_MS]가 지났으면 폰 화면을 띄운다. */
     fun needsPhonePrompt(state: State, acked: Boolean, prompted: Boolean): Boolean =

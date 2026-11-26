@@ -19,7 +19,8 @@ import androidx.core.content.ContextCompat
  * [AlertPresenter]가 띄운다. 화면이 꺼져 있어도 켜고 잠금 화면 위에 보인다.
  * - 작업자 알림(마감 있음): 시안 W08 '나를 지키는 10초'. 링이 남은 시간만큼 줄고 '괜찮아요'(= 예전 '오알림 취소')를 누를 수 있다.
  *   마감이 지나거나 폰이 '전송됨'(SENT)으로 닫으면 W09 '관리자에게 알렸어요'를 '확인'을 누를 때까지 보인다.
- *   폰이 '취소됨'(CANCELLED)으로 닫으면 '취소했어요'를 잠깐 보인다.
+ *   폰이 '취소됨'(CANCELLED)으로 닫으면 '취소했어요'를 잠깐 보인다. '도움이 필요해요'(C-11, 2026-11-26)를 누르면 폰에
+ *   `/psafety/alert/help`를 보내고, 폰이 바로 관리자에게 보낸 뒤 '전송됨'으로 닫으면 W09를 보인다.
  * - 관리자 알림(마감 없음): 시안 M02 일반, M03 SOS, M06 다시 알림. '확인'을 누르면 폰이 서버에 반영한 뒤 닫기를 보내고,
  *   그때 M04 '확인했어요'를 잠깐 보인다. 닫기가 오지 않으면 다시 보내고 끝내 안 되면 "폰에서 확인해 주세요"를 띄운다.
  * 버튼은 폰에 `/psafety/alert/cancel`을 보내고(작업자 '괜찮아요', 관리자 '확인'), 폰의 `/psafety/alert/dismiss`로 닫힌다.
@@ -57,6 +58,20 @@ class AlertActivity : Activity() {
 
     // 작업자 취소를 보낸 횟수. 닫기가 오지 않으면(메시지 유실) [CANCEL_RETRY_MS]마다 다시 보낸다. 폰은 같은 취소를 한 번만 처리한다.
     private var cancelTries = 0
+
+    // 작업자가 '도움이 필요해요'를 눌렀는지(C-11)와 보낸 횟수. 취소처럼 닫기가 오지 않으면 다시 보낸다(폰은 한 번만 보냄).
+    private var helpPressed = false
+    private var helpTries = 0
+
+    private val helpRetry = object : Runnable {
+        override fun run() {
+            val id = alertId ?: return
+            if (helpTries >= CANCEL_MAX_TRIES) return
+            helpTries++
+            AlertPresenter.sendHelp(this@AlertActivity, id)
+            handler.postDelayed(this, CANCEL_RETRY_MS)
+        }
+    }
 
     private val cancelRetry = object : Runnable {
         override fun run() {
@@ -133,6 +148,8 @@ class AlertActivity : Activity() {
         reasonCode = intent.getStringExtra(AlertPresenter.EXTRA_REASON) ?: ""
         closeOnly = false
         cancelPressed = false
+        helpPressed = false
+        helpTries = 0
         confirmTries = 0
         // 앞 알림의 남은 초·다시 보내기·결과 닫기를 모두 멈추고 새 알림으로 시작한다.
         handler.removeCallbacksAndMessages(null)
@@ -143,7 +160,7 @@ class AlertActivity : Activity() {
     private fun bindWorker() {
         managerHolder = null
         totalMs = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1L)
-        val view = Check10View(kit, HaloFeatures.HELP_BUTTON, onOk = { onWorkerOk() }, onHelp = { /* 워치 → 폰 '바로 보내기' 경로를 붙일 때 보낸다. */ })
+        val view = Check10View(kit, HaloFeatures.HELP_BUTTON, onOk = { onWorkerOk() }, onHelp = { onWorkerHelp() })
         check10 = view
         root.replaceWith(view)
         handler.post(tick)
@@ -194,6 +211,8 @@ class AlertActivity : Activity() {
     /** W09 관리자에게 알렸어요. '확인'을 누르거나 [SENT_SHOW_MS]가 지나면 닫는다. */
     private fun showSent() {
         handler.removeCallbacksAndMessages(null)
+        // 관리자에게 갔으니 홈 '확인 필요'(C-15)를 바로 켠다. 폰이 곧 같은 값을 보내고, 관리자가 확인하면 끈다.
+        WatchCheckState.set(this, true)
         check10 = null
         root.replaceWith(screens.sentToManager { closeScreen() })
         handler.postDelayed({ closeScreen() }, SENT_SHOW_MS)
@@ -238,16 +257,33 @@ class AlertActivity : Activity() {
     // 관리자 확인이 실패해 화면을 누르면 닫히는 상태인지.
     private var closeOnly = false
 
-    /** 작업자 '괜찮아요': 폰에 취소를 보내고 폰의 닫기를 기다린다. */
+    /** 작업자 '괜찮아요': 폰에 취소를 보내고 폰의 닫기를 기다린다. '도움이 필요해요'를 이미 눌렀으면 무시한다. */
     private fun onWorkerOk() {
         val id = alertId ?: return
-        if (cancelPressed) return
+        if (cancelPressed || helpPressed) return
         cancelPressed = true
         cancelTries = 0
         handler.removeCallbacks(cancelRetry)
         handler.post(cancelRetry)
         check10?.okButton?.apply {
             text = "취소 보냄"
+            isEnabled = false
+        }
+    }
+
+    /**
+     * 작업자 '도움이 필요해요'(C-11): 폰에 바로 보내기를 보내고 폰의 '전송됨' 닫기를 기다린다. 폰 답이 없어도 10초 마감이 오면
+     * 폰이 보내므로 화면은 그대로 마감까지 센다. '괜찮아요'를 이미 눌렀으면 무시한다.
+     */
+    private fun onWorkerHelp() {
+        if (alertId == null || cancelPressed || helpPressed) return
+        helpPressed = true
+        helpTries = 0
+        handler.removeCallbacks(helpRetry)
+        handler.post(helpRetry)
+        check10?.okButton?.isEnabled = false
+        check10?.helpButton?.apply {
+            text = "관리자에게 보내는 중"
             isEnabled = false
         }
     }

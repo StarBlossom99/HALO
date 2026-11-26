@@ -28,6 +28,27 @@ class CancelRulesTest {
     }
 
     @Test
+    fun helpSendsPendingAlertRightAwayAndOnlyOnce() {
+        // C-11 '도움이 필요해요': 대기 중이면 마감 전이라도 바로 보낸다. 이미 보냈거나 끝난 알림은 다시 보내지 않는다.
+        assertEquals(CancelRules.HelpOutcome.SEND_NOW, CancelRules.onHelp(CancelRules.State.PENDING))
+        assertEquals(CancelRules.HelpOutcome.ALREADY_SENT, CancelRules.onHelp(CancelRules.State.SENT))
+        assertEquals(CancelRules.HelpOutcome.ALREADY_CLOSED, CancelRules.onHelp(CancelRules.State.CANCELLED_BY_WORKER))
+        assertEquals(CancelRules.HelpOutcome.ALREADY_CLOSED, CancelRules.onHelp(CancelRules.State.EXPIRED))
+    }
+
+    @Test
+    fun watchCheckPendingUntilManagerConfirms() {
+        // C-15 워치 홈 '확인 필요': 보낸 생체 이상 사유가 열려 있고 서버 알림이 확인 전(OPEN·아직 모름)일 때만 켠다.
+        assertTrue(CancelRules.watchCheckPending(vitalOpen = true, forced = false, serverStatus = null))
+        assertTrue(CancelRules.watchCheckPending(vitalOpen = true, forced = false, serverStatus = "OPEN"))
+        assertFalse(CancelRules.watchCheckPending(vitalOpen = true, forced = false, serverStatus = "ACKNOWLEDGED"))
+        assertFalse(CancelRules.watchCheckPending(vitalOpen = true, forced = false, serverStatus = "RESOLVED"))
+        assertFalse(CancelRules.watchCheckPending(vitalOpen = false, forced = false, serverStatus = "OPEN"))
+        // 디버그로 강제로 연 사유는 관리자에게 보낸 알림이 아니므로 켜지 않는다.
+        assertFalse(CancelRules.watchCheckPending(vitalOpen = true, forced = true, serverStatus = null))
+    }
+
+    @Test
     fun resolvedAlertsDoNotChangeAgain() {
         assertEquals(CancelRules.CancelOutcome.LATE, CancelRules.onCancel(CancelRules.State.SENT, deadline, created + 3_000))
         assertEquals(

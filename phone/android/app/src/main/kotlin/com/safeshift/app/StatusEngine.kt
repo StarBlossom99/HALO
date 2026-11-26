@@ -190,6 +190,10 @@ object StatusEngine {
             handler.removeCallbacks(tick)
             handler.removeCallbacks(evaluate)
             if (this::appContext.isInitialized) guarded("expire alerts") { expirePendingAlerts("logout") }
+            // 로그아웃하면 워치 홈 '확인 필요'(C-15)도 끈다. 다음 로그인 계정과 섞이지 않게 기억한 값도 비운다.
+            if (this::appContext.isInitialized && watchCheckSent == true) WatchAlerts.sendCheckState(appContext, false)
+            watchCheckSent = null
+            lastVitalServer = null
         }
     }
 
@@ -586,6 +590,30 @@ object StatusEngine {
         StatusStore.replaceReasons(appContext, userId, next, StatusStore.OutboxItem("PUT", PATH_STATUS, body.toString()), now, sos, alert)
         VitalsLog.write(appContext, "status ${body.getString("status")} reasons=$after (was $before)")
         flushOutbox()
+        // 생체 이상 사유가 열리거나 닫히면 워치 홈 '확인 필요'도 맞춘다(C-15).
+        syncWatchCheck(userId, refresh = false)
+    }
+
+    // 하트비트로 받은 마지막 생체 이상 알림의 (보고 번호, 서버 상태). 워치 '확인 필요'(C-15)를 정하는 데 쓴다.
+    private var lastVitalServer: Pair<String?, String?>? = null
+
+    // 워치에 마지막으로 보낸 '확인 필요' 값. 처음(null)이거나 바뀌면 보낸다.
+    private var watchCheckSent: Boolean? = null
+
+    /**
+     * 워치 홈 '확인 필요'(C-15, 2026-11-26)를 지금 상태에 맞춘다. 값이 바뀌었을 때 보내고, [refresh]이면(하트비트마다) 켜져 있는
+     * 동안 다시 보낸다(워치는 3분 넘게 소식이 없으면 스스로 끔, 메시지 유실 대비). 이 객체의 스레드에서 부른다.
+     */
+    private fun syncWatchCheck(userId: Long, refresh: Boolean) {
+        if (currentUserId() != userId) return
+        val vital = StatusStore.reasons(appContext, userId).firstOrNull { it.reason == Reasons.VITAL_ANOMALY }
+        val latest = StatusStore.latestSentAlertKey(appContext, userId)
+        // 서버 상태는 이 폰이 마지막으로 보낸 알림의 것만 믿는다. 아직 모르면 null(확인 전으로 봄).
+        val server = lastVitalServer?.takeIf { it.first != null && it.first == latest }?.second
+        val pending = CancelRules.watchCheckPending(vital != null, vital?.forced == true, server)
+        if (pending == watchCheckSent && !(pending && refresh)) return
+        watchCheckSent = pending
+        WatchAlerts.sendCheckState(appContext, pending)
     }
 
     /**
@@ -1185,6 +1213,10 @@ object StatusEngine {
     const val CANCEL_FROM_PHONE = "PHONE"
     const val CANCEL_FROM_DEBUG = "DEBUG"
 
+    // '도움이 필요해요'를 누른 곳(C-11). 로그에만 남긴다.
+    const val HELP_FROM_WATCH = "WATCH"
+    const val HELP_FROM_PHONE = "PHONE"
+
     /** 후보를 만든 곳: 디버그. 13단계 분석기는 RECOVERY·MIN_SAFETY·PULSE_LOSS를 쓴다(AnalysisRules.AlertItem.source). */
     const val SOURCE_DEBUG = "DEBUG"
 
@@ -1354,6 +1386,42 @@ object StatusEngine {
     // 모르는 알림 번호(관리자 워치 '확인'이 작업자 경로로 들어온 경우 등)의 취소 결과.
     private const val UNKNOWN = "UNKNOWN"
 
+    /**
+     * 워치·폰 화면의 '도움이 필요해요'(C-11, 2026-11-26 팀 결정). 10초 마감을 기다리지 않고 바로 관리자에게 보낸다. 결과
+     * (SENT·CANCELLED, 모르는 알림이면 UNKNOWN)를 [callback]으로 준다. 보내는 방법은 마감과 같다([sendToManager]).
+     */
+    fun helpAnomalyAlert(context: Context, key: String, source: String, callback: ((String) -> Unit)?) {
+        appContext = context.applicationContext
+        handler.post {
+            var result = UNKNOWN
+            guarded("help anomaly") { result = helpNow(key, source) }
+            callback?.invoke(result)
+        }
+    }
+
+    /** '도움이 필요해요' 처리. 이 객체의 스레드에서 부른다. */
+    private fun helpNow(key: String, source: String): String {
+        val alert = StatusStore.alert(appContext, key) ?: return UNKNOWN
+        val now = System.currentTimeMillis()
+        val outcome = CancelRules.onHelp(alert.state)
+        Log.i(TAG, "ALERT_HELP key=$key source=$source outcome=$outcome afterMs=${now - alert.createdAt}")
+        return when (outcome) {
+            CancelRules.HelpOutcome.SEND_NOW -> {
+                VitalsLog.write(appContext, "anomaly alert $key help pressed ($source) after ${now - alert.createdAt}ms")
+                sendToManager(alert, now)
+                CancelRules.DismissResult.SENT
+            }
+            CancelRules.HelpOutcome.ALREADY_SENT -> {
+                finishAlert(key, CancelRules.DismissResult.SENT)
+                CancelRules.DismissResult.SENT
+            }
+            CancelRules.HelpOutcome.ALREADY_CLOSED -> {
+                finishAlert(key, CancelRules.DismissResult.CANCELLED)
+                CancelRules.DismissResult.CANCELLED
+            }
+        }
+    }
+
     /** 취소 처리. 이 객체의 스레드에서 부른다. */
     private fun cancelNow(key: String, source: String): String {
         val alert = StatusStore.alert(appContext, key) ?: return UNKNOWN
@@ -1408,6 +1476,9 @@ object StatusEngine {
      */
     private fun applyServerVital(userId: Long, eventId: String?, status: String?, source: String) {
         if (currentUserId() != userId) return
+        // 워치 '확인 필요'(C-15)를 위해 서버 상태를 기억하고 맞춘다. 하트비트면 켜져 있는 동안 다시 보낸다.
+        lastVitalServer = eventId to status
+        syncWatchCheck(userId, refresh = source == "heartbeat")
         val current = StatusStore.reasons(appContext, userId)
         val open = current.firstOrNull { it.reason == Reasons.VITAL_ANOMALY }
         val latest = StatusStore.latestSentAlertKey(appContext, userId)
