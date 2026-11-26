@@ -38,7 +38,8 @@ object ConsentNotice {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val notification = Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            // 작은 아이콘은 흰 단색 HALO 아이콘(2026-11-26 팀 결정, 워치와 같은 그림).
+            .setSmallIcon(R.drawable.ic_stat_halo)
             .setContentTitle("동의 내용이 바뀌었습니다")
             .setContentText("앱을 열어 다시 동의해 주세요")
             .setStyle(Notification.BigTextStyle().bigText("동의 내용이 바뀌었습니다. 앱을 열어 다시 동의해 주세요. 다시 동의하기 전에는 워치 측정값을 저장하지 않고 근무를 시작할 수 없습니다."))

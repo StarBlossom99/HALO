@@ -42,7 +42,7 @@ export function WorkerDetail({
         <>
           <div className="detail-grid">
             <Field label="상태">
-              <StatusBadge status={worker.status} />
+              <StatusBadge status={worker.status} reasons={worker.reasons} />
             </Field>
             <Field label="열린 사유">
               <ReasonChips reasons={worker.reasons} />

@@ -17,7 +17,8 @@ import android.util.Log
  * [StatusEngine]이 띄운다(guide.md "워치가 알림을 받았다는 응답(ACK)이 없으면 폰 화면에도 취소 버튼을 띄운다").
  *
  * - 전체 화면 알림으로 [CancelAlertActivity]를 띄운다. 화면이 꺼져 있거나 잠겨 있어도 켜진다(권한이 없으면 헤드업 알림).
- * - 알림의 '오알림 취소' 버튼은 화면을 열지 않고 [CancelActionReceiver]로 바로 취소한다.
+ * - 알림의 '오알림 취소' 버튼은 화면을 열지 않고 [CancelActionReceiver]로 바로 취소한다. '도움이 필요해요' 버튼(C-11)은
+ *   같은 리시버로 10초를 기다리지 않고 바로 관리자에게 보낸다.
  * - 취소·마감으로 끝나면 [close]가 알림을 지우고 떠 있는 화면에 결과를 알린다.
  *
  * Flutter 화면이 없어도 동작해야 해서 네이티브로 만든다(CLAUDE.md "10초 타이머는 네이티브").
@@ -37,6 +38,7 @@ object CancelNotice {
     const val EXTRA_RESULT = "safeshift.cancel.result"
     const val ACTION_CLOSE = "com.safeshift.app.CANCEL_CLOSE"
     const val ACTION_CANCEL = "com.safeshift.app.CANCEL_FROM_NOTIFICATION"
+    const val ACTION_HELP = "com.safeshift.app.HELP_FROM_NOTIFICATION"
 
     // 화면에 보여 줄 문구. 워치 화면과 같은 뜻으로 맞춘다.
     const val TEXT = "생체 신호 이상이 감지됐습니다"
@@ -76,15 +78,24 @@ object CancelNotice {
             Intent(app, CancelActionReceiver::class.java).setAction(ACTION_CANCEL).putExtra(EXTRA_KEY, key),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        // '도움이 필요해요'(C-11). 요청 코드를 달리해 취소 버튼과 PendingIntent가 겹치지 않게 한다.
+        val helpAction = PendingIntent.getBroadcast(
+            app,
+            NOTIFICATION_ID + 1,
+            Intent(app, CancelActionReceiver::class.java).setAction(ACTION_HELP).putExtra(EXTRA_KEY, key),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         val remaining = (deadlineAt - System.currentTimeMillis()).coerceAtLeast(0L)
         val notification = Notification.Builder(app, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_warning)
+            // 작은 아이콘은 흰 단색 HALO 아이콘(2026-11-26 팀 결정, 워치와 같은 그림).
+            .setSmallIcon(R.drawable.ic_stat_halo)
             .setContentTitle(TEXT)
             .setContentText("10초 안에 취소하지 않으면 관리자에게 알립니다")
             .setCategory(Notification.CATEGORY_ALARM)
             .setContentIntent(screenIntent)
             .setFullScreenIntent(screenIntent, true)
             .addAction(Notification.Action.Builder(null, "오알림 취소", cancelAction).build())
+            .addAction(Notification.Action.Builder(null, "도움이 필요해요", helpAction).build())
             // 남은 시간을 알림에도 거꾸로 센다.
             .setWhen(deadlineAt)
             .setShowWhen(true)
@@ -113,11 +124,15 @@ object CancelNotice {
     }
 }
 
-/** 알림의 '오알림 취소' 버튼을 받는 리시버(앱 안에서만, exported=false). 취소 처리는 상태 엔진 한 곳에서 한다. */
+/**
+ * 알림의 '오알림 취소'·'도움이 필요해요'(C-11) 버튼을 받는 리시버(앱 안에서만, exported=false). 처리는 상태 엔진 한 곳에서 한다.
+ */
 class CancelActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != CancelNotice.ACTION_CANCEL) return
         val key = intent.getStringExtra(CancelNotice.EXTRA_KEY) ?: return
-        StatusEngine.cancelAnomalyAlert(context, key, StatusEngine.CANCEL_FROM_PHONE, null)
+        when (intent.action) {
+            CancelNotice.ACTION_CANCEL -> StatusEngine.cancelAnomalyAlert(context, key, StatusEngine.CANCEL_FROM_PHONE, null)
+            CancelNotice.ACTION_HELP -> StatusEngine.helpAnomalyAlert(context, key, StatusEngine.HELP_FROM_PHONE, null)
+        }
     }
 }

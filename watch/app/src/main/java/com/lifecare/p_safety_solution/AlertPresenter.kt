@@ -165,6 +165,12 @@ object AlertPresenter {
         sendToPhone(context.applicationContext, WatchDataRelay.PATH_ALERT_CANCEL, alertId)
     }
 
+    /** 작업자 '도움이 필요해요'(C-11)를 폰에 보낸다. 폰은 같은 요청을 한 번만 처리한다. */
+    fun sendHelp(context: Context, alertId: String) {
+        WatchLifecycleLog.log(context.applicationContext, "ALERT_HELP_PRESSED id=$alertId")
+        sendToPhone(context.applicationContext, WatchDataRelay.PATH_ALERT_HELP, alertId)
+    }
+
     /**
      * 알림·진동을 멈추고 떠 있는 화면에 닫으라고 알린다. [result](11단계, CANCELLED·SENT)가 있으면 화면이 그 결과를
      * 잠깐 보여 준 뒤 닫는다.

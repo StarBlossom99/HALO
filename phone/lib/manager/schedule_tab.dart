@@ -10,8 +10,8 @@ import 'manager_controller.dart';
 ///
 /// 서버는 10단계에 앞당겨 만든 V9 `work_schedules`와 `GET/PUT /api/manager/schedules`를 그대로 쓴다(계획상 입력 화면은 13단계).
 /// 값 고르는 규칙은 서버 ScheduleService와 같다: 그날 이전 가장 최근 날짜에서 구역 값이 있으면 구역 값, 없으면 전체 값,
-/// 하나도 없으면 기본값(50분 / 10분). 작업 30~110분(10분 단위), 휴식 10~30분. 휴식 조절 단위는 계획이 정하지 않아
-/// 시안대로 5분씩 둔다(산출문서 README "시안과 다르게 구현하는 점").
+/// 하나도 없으면 기본값(50분 / 10분). 작업 30~110분(10분 단위), 휴식 10~30분(5분 단위, C-10 2026-11-26 팀 결정으로
+/// 시안과 같게 정함. 서버도 5분 단위만 받는다).
 class ScheduleTab extends StatefulWidget {
   const ScheduleTab({super.key});
 

@@ -39,6 +39,15 @@ public enum ReasonCode {
         return !urgent && this != VITAL_ANOMALY;
     }
 
+    /**
+     * 사유가 닫히면 아직 아무도 확인하지 않은(OPEN) 알림을 자동 해제(AUTO_CLEARED)하는지(2026-11-26 팀 결정). 기기 사유
+     * (배터리·미착용·연결 끊김·측정 불량·폰 끊김)만 한다. SOS와 생체 이상은 관리자 대응 완료(또는 작업자 SOS 취소)로만 닫는다
+     * (A-1, 9단계 결정).
+     */
+    public boolean autoClears() {
+        return this != SOS && this != VITAL_ANOMALY;
+    }
+
     /** 폰이 보낼 수 있는 사유인지. PHONE_OFFLINE은 서버만 만든다. */
     public boolean fromPhone() {
         return this != PHONE_OFFLINE;

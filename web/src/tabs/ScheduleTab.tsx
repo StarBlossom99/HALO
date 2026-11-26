@@ -17,8 +17,11 @@ const WORK_OPTIONS = Array.from(
   { length: (SCHEDULE_RULES.maxWork - SCHEDULE_RULES.minWork) / SCHEDULE_RULES.workStep + 1 },
   (_, i) => SCHEDULE_RULES.minWork + i * SCHEDULE_RULES.workStep,
 );
-/** 휴식 시간 선택지(10~30분, 5분 단위로 보여 준다. 서버는 그 사이 아무 분이나 받는다). */
-const BREAK_OPTIONS = [10, 15, 20, 25, 30];
+/** 휴식 시간 선택지(10~30분, 5분 단위. 서버도 5분 단위만 받는다, C-10). */
+const BREAK_OPTIONS = Array.from(
+  { length: (SCHEDULE_RULES.maxBreak - SCHEDULE_RULES.minBreak) / SCHEDULE_RULES.breakStep + 1 },
+  (_, i) => SCHEDULE_RULES.minBreak + i * SCHEDULE_RULES.breakStep,
+);
 
 /** 분을 "1시간 40분"처럼. */
 function minutesText(minutes: number): string {
@@ -230,7 +233,7 @@ function SchedulesCard({ zones }: { zones: Zone[] }) {
     <section className="card">
       <h2>근무 시간표</h2>
       <p className="muted small">
-        작업 {SCHEDULE_RULES.minWork}~{SCHEDULE_RULES.maxWork}분(10분 단위), 휴식 {SCHEDULE_RULES.minBreak}~{SCHEDULE_RULES.maxBreak}분이에요.
+        작업 {SCHEDULE_RULES.minWork}~{SCHEDULE_RULES.maxWork}분(10분 단위), 휴식 {SCHEDULE_RULES.minBreak}~{SCHEDULE_RULES.maxBreak}분(5분 단위)이에요.
         작업자는 고른 구역의 값을 쓰고, 없으면 전체 값을, 그것도 없으면 기본값(50분 / 10분)을 써요. 입력하지 않은 날은 직전 날짜 값을 써요.
         점심은 근무 시작 4시간 뒤부터 1시간이에요.
       </p>

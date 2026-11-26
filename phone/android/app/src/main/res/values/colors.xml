@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  알림에 쓰는 색(PR #189 리뷰 1번).
+  모든 알림의 작은 아이콘이 같은 HALO 그림이 되어, 위급한 알림(SOS)만 이 색으로 칠해 알림창에서 구분한다.
+  값은 앱 화면의 SOS 빨강(lib/common/theme/app_colors.dart 밝은 테마 sos)과 같다. 한쪽을 바꾸면 다른 쪽도 맞춘다.
+-->
+<resources>
+    <!-- SOS 알림의 아이콘·강조 색. -->
+    <color name="notification_sos">#FFE5383B</color>
+</resources>

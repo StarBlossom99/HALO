@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../common/api/api_client.dart';
 import '../common/auth/account_setup.dart';
+import '../common/config/app_config.dart';
 import '../common/theme/app_colors.dart';
 import '../common/theme/app_text_styles.dart';
 import '../common/ui/ss.dart';
@@ -62,8 +63,9 @@ Future<void> showPrivacySheet(BuildContext context, {required String consentText
           ]),
         ),
         Text(
-          '서버로 보낸 정보는 과제가 끝나면(최종 시연 뒤) 모두 지워요. 심박 같은 측정값은 이 폰을 떠나지 않아요. '
-          "'CSV 내보내기'를 누를 때만 이 폰의 Download 폴더에 파일로 저장돼요.",
+          '서버로 보낸 정보는 과제가 끝나면(최종 시연 뒤) 모두 지워요. 심박 같은 측정값은 이 폰을 떠나지 않아요.'
+          // 시연판에는 CSV 내보내기 메뉴가 없으므로 그 안내도 뺀다(C-16).
+          '${AppConfig.demoBuild ? '' : " 'CSV 내보내기'를 누를 때만 이 폰의 Download 폴더에 파일로 저장돼요."}',
           style: AppTextStyles.caption,
         ),
         const SizedBox(height: 20),
@@ -132,7 +134,13 @@ Future<void> showConsentManageSheet(BuildContext context, {required String conse
                 }
                 Navigator.of(sheet).pop();
                 if (context.mounted) {
-                  ssToast(context, "동의를 철회하고 이 폰의 기록을 지웠어요. 'CSV 내보내기'로 Download 폴더에 저장한 파일이 있으면 직접 지워 주세요.");
+                  // 시연판에는 CSV 내보내기가 없으므로 Download 폴더 안내를 뺀다(C-16).
+                  ssToast(
+                    context,
+                    AppConfig.demoBuild
+                        ? '동의를 철회하고 이 폰의 기록을 지웠어요.'
+                        : "동의를 철회하고 이 폰의 기록을 지웠어요. 'CSV 내보내기'로 Download 폴더에 저장한 파일이 있으면 직접 지워 주세요.",
+                  );
                 }
               },
             )
@@ -158,7 +166,9 @@ Future<bool> _confirmWithdraw(BuildContext context) => confirmSsSheet(
       title: '동의를 철회할까요?',
       message: '이 폰에 있는 측정값, 1분 요약, 개인 기준선, 판정 기록, 근무·휴게 시각, 건강 설문, 반응 검사 기록을 바로 지워요. '
           '지운 기록은 되돌릴 수 없고, 다시 동의하면 개인 기준선 학습을 처음부터 다시 해요.\n\n'
-          "서버의 계정·근무 기록·알림 기록은 남아요. 'CSV 내보내기'로 Download 폴더에 저장한 파일은 앱이 지우지 못하니 직접 지워 주세요.",
+          '서버의 계정·근무 기록·알림 기록은 남아요.'
+          // 시연판에는 CSV 내보내기가 없으므로 그 안내를 뺀다(C-16).
+          '${AppConfig.demoBuild ? '' : " 'CSV 내보내기'로 Download 폴더에 저장한 파일은 앱이 지우지 못하니 직접 지워 주세요."}',
       confirm: '철회하기',
       confirmKind: SsButtonKind.withdraw,
     );

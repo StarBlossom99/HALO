@@ -14,7 +14,11 @@ import org.json.JSONObject
  * - `/psafety/alert/show` 폰 → 워치 `{"alertId","reason","text","remainMs"}`: 알림 띄우기. 관리자 알림은 `remainMs` 없음
  * - `/psafety/alert/ack` 워치 → 폰 `{"alertId"}`: 워치가 알림을 띄움
  * - `/psafety/alert/cancel` 워치 → 폰 `{"alertId"}`: 작업자 '오알림 취소' 또는 관리자 '확인'
+ * - `/psafety/alert/help` 워치 → 폰 `{"alertId"}`: 작업자 '도움이 필요해요'(C-11, 2026-11-26). 마감 전이어도 바로 관리자에게 보낸다
  * - `/psafety/alert/dismiss` 폰 → 워치 `{"alertId","result"}`: 워치 화면 닫기. `result`(11단계)는 CANCELLED·SENT·없음
+ * - `/psafety/alert/check` 폰 → 워치 `{"pending"}`: 워치 홈 '확인 필요'(C-15, 2026-11-26). 관리자에게 보낸 생체 이상을 아직
+ *   아무도 확인하지 않았으면 참이다. 참인 동안 1분마다(서버 통신과 상관없이) 다시 보내고, 워치는 3분 넘게 소식이 없으면 스스로
+ *   끈다. 워치는 이 값만 따른다(스스로 켜지 않음)
  *
  * 디버그 화면의 시험 알림(번호가 `test-`로 시작)은 여기서 처리한다. 생체 이상 후보의 10초 취소 흐름(11단계)은
  * [StatusEngine]이 이 객체로 보내고, 워치의 ack·취소는 엔진으로 넘긴다. 관리자 워치로 넘기는 것은 10-3([ManagerWatchRelay]).
@@ -25,7 +29,9 @@ object WatchAlerts {
     const val PATH_SHOW = "/psafety/alert/show"
     const val PATH_ACK = "/psafety/alert/ack"
     const val PATH_CANCEL = "/psafety/alert/cancel"
+    const val PATH_HELP = "/psafety/alert/help"
     const val PATH_DISMISS = "/psafety/alert/dismiss"
+    const val PATH_CHECK = "/psafety/alert/check"
 
     // 시험 알림 번호 앞에 붙인다. 이 번호의 취소는 폰이 바로 닫기로 답한다(진짜 알림 처리는 11단계).
     private const val TEST_PREFIX = "test-"
@@ -193,11 +199,32 @@ object WatchAlerts {
         Log.i(TAG, "debug alert trigger registered")
     }
 
+    /**
+     * 워치 홈 '확인 필요'(C-15)를 켜거나 끈다. 가까운 워치가 없으면 보내지 못한다. 결과는 [done]으로 알려 주고(다른 스레드),
+     * 실패하면 [StatusEngine]이 다음 주기(1분)에 다시 보낸다.
+     */
+    fun sendCheckState(context: Context, pending: Boolean, done: (Boolean) -> Unit) {
+        val body = JSONObject().put("pending", pending).toString()
+        WatchLink.sendToNearbyWatch(context.applicationContext, PATH_CHECK, body) { ok ->
+            Log.i(TAG, "CHECK_STATE pending=$pending sent=$ok")
+            done(ok)
+        }
+    }
+
     /** 디버그 화면용 최근 기록을 돌려준다. */
     fun recentEvents(): List<String> = events.toList()
 
-    /** [WatchLink]의 메시지 리스너가 알림 경로(ack·cancel)를 넘겨준다. 다른 경로면 false. */
+    /** [WatchLink]의 메시지 리스너가 알림 경로(ack·cancel·help)를 넘겨준다. 다른 경로면 false. */
     fun onMessage(context: Context, path: String, data: ByteArray): Boolean {
+        if (path == PATH_HELP) {
+            // '도움이 필요해요'(C-11)는 시험 알림 기록과 상관없이 상태 엔진으로 바로 넘긴다.
+            val id = runCatching { JSONObject(String(data, Charsets.UTF_8)).optString("alertId") }.getOrDefault("")
+            Log.i(TAG, "ALERT_HELP id=$id wall=${System.currentTimeMillis()}")
+            if (id.isNotEmpty() && !id.startsWith(TEST_PREFIX)) StatusEngine.helpAnomalyAlert(context, id, StatusEngine.HELP_FROM_WATCH, null)
+            // 시험 알림이면 폰이 바로 '전송됨'으로 닫아 워치 화면 흐름만 시험할 수 있게 한다.
+            if (id.startsWith(TEST_PREFIX)) handler.post { record("도움 요청 $id"); sendDismiss(context, id, CancelRules.DismissResult.SENT) }
+            return true
+        }
         if (path != PATH_ACK && path != PATH_CANCEL) return false
         val alertId = try {
             JSONObject(String(data, Charsets.UTF_8)).optString("alertId")

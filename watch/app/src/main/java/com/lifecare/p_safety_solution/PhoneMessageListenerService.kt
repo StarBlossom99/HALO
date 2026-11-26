@@ -32,6 +32,8 @@ class PhoneMessageListenerService : WearableListenerService() {
             WatchDataRelay.PATH_ROLE -> WatchRole.apply(this, event.data)
             // SOS 2차: 폰이 보낸 SOS 진행 상태(워치·폰 어느 쪽에서 누른 SOS든).
             WatchDataRelay.PATH_SOS_STATE -> WatchSos.onState(this, event.data)
+            // C-15: 관리자에게 보낸 생체 이상을 아직 아무도 확인하지 않았는지(홈 '확인 필요').
+            WatchDataRelay.PATH_ALERT_CHECK -> WatchCheckState.apply(this, event.data)
             WatchDataRelay.PATH_PING, WatchDataRelay.PATH_SET_INTERVAL ->
                 // 이미 돌고 있거나 사용자가 '연동 해제'했으면 startIfEnabled가 아무것도 하지 않는다.
                 SamsungTrackingService.startIfEnabled(this, "phone ${event.path.substringAfterLast('/')}")

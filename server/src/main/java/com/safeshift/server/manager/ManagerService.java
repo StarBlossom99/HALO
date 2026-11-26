@@ -222,6 +222,10 @@ public class ManagerService {
         if (alert.getAlertStatus() == Alert.AlertStatus.CANCELLED) {
             throw new ApiException(HttpStatus.CONFLICT, "작업자가 취소한 SOS입니다");
         }
+        // 기기 사유가 풀려 서버가 닫은 알림(2026-11-26)은 늦게 누른 관리자에게 그렇다고 알린다.
+        if (alert.getAlertStatus() == Alert.AlertStatus.AUTO_CLEARED) {
+            throw new ApiException(HttpStatus.CONFLICT, "원인이 풀려 자동 해제된 알림입니다");
+        }
         if (alert.isClosed()) {
             throw new ApiException(HttpStatus.CONFLICT, "이미 대응을 마친 알림입니다");
         }

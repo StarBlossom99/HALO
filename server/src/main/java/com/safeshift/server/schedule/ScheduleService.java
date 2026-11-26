@@ -47,8 +47,10 @@ public class ScheduleService {
     static final int MIN_WORK = 30;
     static final int MAX_WORK = 110;
     static final int WORK_STEP = 10;
+    // 휴식은 5분 단위(C-10, 2026-11-26 팀 결정, 시안과 같음). 폰·웹 입력 화면도 5분씩 고른다.
     static final int MIN_BREAK = 10;
     static final int MAX_BREAK = 30;
+    static final int BREAK_STEP = 5;
 
     // 점심은 근무 시작 4시간 뒤부터 1시간 고정이다.
     static final int LUNCH_START_MINUTES = 240;
@@ -171,8 +173,8 @@ public class ScheduleService {
         if (workMinutes < MIN_WORK || workMinutes > MAX_WORK || workMinutes % WORK_STEP != 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "작업 시간은 30~110분, 10분 단위로 입력합니다");
         }
-        if (breakMinutes < MIN_BREAK || breakMinutes > MAX_BREAK) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "휴식 시간은 10~30분으로 입력합니다");
+        if (breakMinutes < MIN_BREAK || breakMinutes > MAX_BREAK || breakMinutes % BREAK_STEP != 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "휴식 시간은 10~30분, 5분 단위로 입력합니다");
         }
         if (zoneId != null && !zones.existsById(zoneId)) {
             throw new ApiException(HttpStatus.NOT_FOUND, "구역을 찾을 수 없습니다");
