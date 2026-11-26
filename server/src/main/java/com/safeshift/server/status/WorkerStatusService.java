@@ -164,10 +164,15 @@ public class WorkerStatusService {
         boolean cancelled = sosCancelled && sosClosing && cancelLatestSos(userId, now);
         Set<ReasonCode> opened = new LinkedHashSet<>(reasons);
         opened.removeAll(row.openReasons());
+        // 이 보고로 닫히는 사유. 폰이 보낼 수 없는 PHONE_OFFLINE도 폰 보고가 오면 여기서 닫힌다(폰이 살아 있다는 뜻).
+        Set<ReasonCode> closed = new LinkedHashSet<>(row.openReasons());
+        closed.removeAll(reasons);
         List<ReasonCode> alerted = new ArrayList<>();
         for (ReasonCode reason : opened) {
             if (reason.suppressesRealert() && alerts.existsByUserIdAndReasonCodeAndReceivedAtAfter(
                     userId, reason, now.minus(REALERT_SUPPRESS))) {
+                // 새 알림은 만들지 않되, 방금 자동 해제한 알림이면 다시 열어 관리자 목록에 남긴다(푸시는 다시 보내지 않음).
+                reopenAutoCleared(userId, reason, now.minus(REALERT_SUPPRESS));
                 continue;
             }
             Alert alert = new Alert(userId, clientEventId, reason, changedAt, now);
@@ -176,8 +181,43 @@ public class WorkerStatusService {
             events.publishEvent(new AlertCreatedEvent(alert.getId()));
             alerted.add(reason);
         }
+        autoClear(userId, closed);
         row.applyStatus(reasons, changedAt, clientEventId);
         return new StatusResult(true, alerted, cancelled);
+    }
+
+    /**
+     * 닫힌 사유 [closed] 중 기기 사유([ReasonCode.autoClears])의 확인 전(OPEN) 알림을 모두 자동 해제(AUTO_CLEARED)한다
+     * (2026-11-26 팀 결정). 관리자가 이미 '확인'한 알림은 그대로 둬 관리자가 대응 완료로 닫는다. 자동 해제 시각은 남기지 않는다
+     * (alerts에 칸이 없고, '대응 완료' 시각 칸에 넣으면 관리자 화면이 대응 완료로 보인다).
+     */
+    private void autoClear(long userId, Set<ReasonCode> closed) {
+        for (ReasonCode reason : closed) {
+            if (!reason.autoClears()) {
+                continue;
+            }
+            int cleared = alerts.changeStatus(userId, reason, Alert.AlertStatus.OPEN, Alert.AlertStatus.AUTO_CLEARED);
+            if (cleared > 0) {
+                log.info("작업자 {} {} 닫힘: 확인 전 알림 {}건 자동 해제", userId, reason, cleared);
+            }
+        }
+    }
+
+    /**
+     * [reason]이 다시 열렸는데 5분 재알림 억제로 새 알림을 만들지 않을 때, 그 사유의 가장 최근 알림이 [since] 뒤에 받은 것이고
+     * 자동 해제됐으면 다시 연다(OPEN). 열지 않으면 작업자는 경고인데 관리자 알림 목록에는 열린 알림이 없게 된다.
+     */
+    private void reopenAutoCleared(long userId, ReasonCode reason, Instant since) {
+        if (!reason.autoClears()) {
+            return;
+        }
+        alerts.findFirstByUserIdAndReasonCodeOrderByIdDesc(userId, reason)
+                .filter(a -> a.getAlertStatus() == Alert.AlertStatus.AUTO_CLEARED && a.getReceivedAt().isAfter(since))
+                .ifPresent(a -> {
+                    if (alerts.changeStatus(a.getId(), Alert.AlertStatus.AUTO_CLEARED, Alert.AlertStatus.OPEN) > 0) {
+                        log.info("작업자 {} {} 다시 열림: 자동 해제한 알림 {} 다시 엶", userId, reason, a.getId());
+                    }
+                });
     }
 
     /**
@@ -352,6 +392,7 @@ public class WorkerStatusService {
         // 14단계: 폰이 다시 살아났으므로 서버가 연 폰 끊김을 닫는다. 폰이 보낸 상태(나머지 사유)는 그대로 둔다.
         if (row.closeServerReason(ReasonCode.PHONE_OFFLINE)) {
             log.info("작업자 {} 폰 끊김 해제(하트비트)", userId);
+            autoClear(userId, Set.of(ReasonCode.PHONE_OFFLINE));
         }
         // 범위를 벗어난 배터리 값은 400으로 하트비트 전체를 거절하지 않고 "배터리 없음"으로 본다(PR #46 리뷰 2).
         // 거절하면 마지막 하트비트 시각과 consentAgreed 응답까지 잃는다. 폰이 그 값을 받은 시각이 없으면 서버 시각을 쓴다(리뷰 4).
@@ -412,6 +453,7 @@ public class WorkerStatusService {
         Instant since = last.isBefore(suppressFrom) ? last : suppressFrom;
         if (alerts.existsByUserIdAndReasonCodeAndReceivedAtAfter(userId, ReasonCode.PHONE_OFFLINE, since)) {
             log.info("작업자 {} 폰 끊김: 같은 끊김이거나 5분 안이라 알리지 않음", userId);
+            reopenAutoCleared(userId, ReasonCode.PHONE_OFFLINE, since);
             return null;
         }
         // 폰 보고가 아니므로 보고 번호는 서버가 새로 만든다. 발생 시각은 서버가 알아챈 시각이다.

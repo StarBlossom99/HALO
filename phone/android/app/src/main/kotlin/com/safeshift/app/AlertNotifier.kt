@@ -305,6 +305,10 @@ object AlertNotifier {
             )
             .setAutoCancel(true)
             .setShowWhen(true)
+            .apply {
+                // SOS만 빨간색으로 칠해 같은 HALO 아이콘인 다른 알림과 알림창에서 구분한다(PR #189 리뷰 1번).
+                if (push.urgent) setColor(context.getColor(R.color.notification_sos))
+            }
             .build()
         if (push.urgent) {
             // SOS 2차: 확인할 때까지(알림을 지우거나 알림 창을 열 때까지) 소리·진동을 되풀이하고, 그동안 알람 음량을 최대로 둔다.
