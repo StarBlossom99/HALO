@@ -100,8 +100,12 @@ object CancelRules {
         // 이미 보냈다(마감이 먼저 왔거나 같은 요청이 다시 옴): '전송됨'으로 다시 닫기만 보낸다.
         ALREADY_SENT,
 
-        // 이미 취소했거나 만료했다: 그 결과로 다시 닫기만 보낸다. 화면은 취소 뒤 버튼을 보이지 않으므로 메시지가 엇갈린 경우뿐이다.
-        ALREADY_CLOSED,
+        // 작업자가 이미 취소했다: '취소함'으로 다시 닫기만 보낸다. 화면은 취소 뒤 버튼을 보이지 않으므로 메시지가 엇갈린 경우뿐이다.
+        ALREADY_CANCELLED,
+
+        // 로그아웃·근무 밖 복구로 만료됐다(보내지도 취소하지도 않음). 취소와 섞으면 도움을 청했는데 '취소했어요'가 뜨므로
+        // 따로 둔다(PR #191 리뷰). 결과 없이 닫고, 보내지 못했다고 알린다.
+        EXPIRED,
     }
 
     /**
@@ -111,7 +115,8 @@ object CancelRules {
     fun onHelp(state: State): HelpOutcome = when (state) {
         State.PENDING -> HelpOutcome.SEND_NOW
         State.SENT -> HelpOutcome.ALREADY_SENT
-        State.CANCELLED_BY_WORKER, State.EXPIRED -> HelpOutcome.ALREADY_CLOSED
+        State.CANCELLED_BY_WORKER -> HelpOutcome.ALREADY_CANCELLED
+        State.EXPIRED -> HelpOutcome.EXPIRED
     }
 
     /** 마감 처리가 돌 때 보낼지. 대기 중일 때만 보낸다(이미 취소했거나 보냈으면 아무 일도 없다). */

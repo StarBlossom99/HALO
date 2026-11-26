@@ -46,6 +46,9 @@ class AlertActivity : Activity() {
             val result = intent.getStringExtra(AlertPresenter.EXTRA_RESULT)
             when {
                 result != null -> showResult(result)
+                // '도움이 필요해요'를 눌렀는데 결과 없이 닫기가 오면, 폰에서 알림이 이미 만료된 것이다(로그아웃 등, 폰
+                // StatusEngine.helpNow). 말없이 닫으면 도움이 간 줄 알 수 있으므로 보내지 못했다고 알리고 SOS를 안내한다(PR #191 리뷰).
+                helpPressed -> showHelpNotSent()
                 // 관리자가 '확인'을 눌러 폰이 서버에 반영하고 닫았다 → '확인했어요'.
                 deadline <= 0L && confirmTries > 0 -> showManagerAck()
                 else -> finish()
@@ -208,11 +211,18 @@ class AlertActivity : Activity() {
         }
     }
 
+    /** 도움 요청이 관리자에게 가지 않았음을 [RESULT_SHOW_MS]의 두 배 동안 보여 준다(글이 길어 조금 더 둔다). */
+    private fun showHelpNotSent() {
+        handler.removeCallbacksAndMessages(null)
+        root.replaceWith(screens.notice(R.drawable.halo_ic_alert, "보내지 못했어요", "알림이 이미 끝났어요\n급하면 SOS를 누르세요", null))
+        handler.postDelayed({ finish() }, RESULT_SHOW_MS * 2)
+    }
+
     /** W09 관리자에게 알렸어요. '확인'을 누르거나 [SENT_SHOW_MS]가 지나면 닫는다. */
     private fun showSent() {
         handler.removeCallbacksAndMessages(null)
-        // 관리자에게 갔으니 홈 '확인 필요'(C-15)를 바로 켠다. 폰이 곧 같은 값을 보내고, 관리자가 확인하면 끈다.
-        WatchCheckState.set(this, true)
+        // 홈 '확인 필요'(C-15)는 여기서 켜지 않고 폰이 보낸 값만 따른다(PR #191 리뷰). 시험 알림·디버그로 연 사유·폰이 만료시킨
+        // 알림처럼 관리자에게 간 것이 없는데도 3분 동안 남는 일을 막는다. 진짜로 보냈으면 폰이 사유를 열 때 바로 켜짐을 보낸다.
         check10 = null
         root.replaceWith(screens.sentToManager { closeScreen() })
         handler.postDelayed({ closeScreen() }, SENT_SHOW_MS)

@@ -155,7 +155,8 @@ class CancelAlertActivity : Activity() {
                 cancelPressed -> "이미 관리자에게 전송됨"
                 else -> "관리자에게 전송됨"
             }
-            CancelRules.State.EXPIRED.name -> "알림이 끝났습니다"
+            // 도움을 청했는데 알림이 이미 만료됐으면(로그아웃 등) 관리자에게 가지 않은 것을 알리고 SOS를 안내한다(PR #191 리뷰).
+            CancelRules.State.EXPIRED.name -> if (helpPressed) "알림이 끝나 보내지 못했습니다. 급하면 SOS를 누르세요" else "알림이 끝났습니다"
             else -> "알림을 찾지 못했습니다"
         }
         button.text = "닫는 중"

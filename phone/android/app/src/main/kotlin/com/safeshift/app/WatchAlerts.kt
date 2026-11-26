@@ -17,7 +17,8 @@ import org.json.JSONObject
  * - `/psafety/alert/help` 워치 → 폰 `{"alertId"}`: 작업자 '도움이 필요해요'(C-11, 2026-11-26). 마감 전이어도 바로 관리자에게 보낸다
  * - `/psafety/alert/dismiss` 폰 → 워치 `{"alertId","result"}`: 워치 화면 닫기. `result`(11단계)는 CANCELLED·SENT·없음
  * - `/psafety/alert/check` 폰 → 워치 `{"pending"}`: 워치 홈 '확인 필요'(C-15, 2026-11-26). 관리자에게 보낸 생체 이상을 아직
- *   아무도 확인하지 않았으면 참이다. 참인 동안 하트비트마다(1분) 다시 보내고, 워치는 3분 넘게 소식이 없으면 스스로 끈다
+ *   아무도 확인하지 않았으면 참이다. 참인 동안 1분마다(서버 통신과 상관없이) 다시 보내고, 워치는 3분 넘게 소식이 없으면 스스로
+ *   끈다. 워치는 이 값만 따른다(스스로 켜지 않음)
  *
  * 디버그 화면의 시험 알림(번호가 `test-`로 시작)은 여기서 처리한다. 생체 이상 후보의 10초 취소 흐름(11단계)은
  * [StatusEngine]이 이 객체로 보내고, 워치의 ack·취소는 엔진으로 넘긴다. 관리자 워치로 넘기는 것은 10-3([ManagerWatchRelay]).
@@ -198,11 +199,15 @@ object WatchAlerts {
         Log.i(TAG, "debug alert trigger registered")
     }
 
-    /** 워치 홈 '확인 필요'(C-15)를 켜거나 끈다. 가까운 워치가 없으면 보내지 못하고, 다음 하트비트에 다시 보낸다. */
-    fun sendCheckState(context: Context, pending: Boolean) {
+    /**
+     * 워치 홈 '확인 필요'(C-15)를 켜거나 끈다. 가까운 워치가 없으면 보내지 못한다. 결과는 [done]으로 알려 주고(다른 스레드),
+     * 실패하면 [StatusEngine]이 다음 주기(1분)에 다시 보낸다.
+     */
+    fun sendCheckState(context: Context, pending: Boolean, done: (Boolean) -> Unit) {
         val body = JSONObject().put("pending", pending).toString()
         WatchLink.sendToNearbyWatch(context.applicationContext, PATH_CHECK, body) { ok ->
             Log.i(TAG, "CHECK_STATE pending=$pending sent=$ok")
+            done(ok)
         }
     }
 

@@ -32,11 +32,12 @@ export function reasonLabel(code: string): string {
 const DEVICE_REASONS: readonly string[] = ['LOW_BATTERY', 'OFF_WRIST', 'WATCH_DISCONNECTED', 'PHONE_OFFLINE'];
 
 /**
- * 관리자 화면에 '기기 확인'으로 보일지(C-9, 2026-11-26 팀 결정, 시안 v8 wstate). 기기 사유가 있고 SOS·생체 이상이 없을 때다.
- * 화면에서만 나누는 표시이고 서버 상태는 그대로 경고다. 폰 `WorkerSummary.deviceCheck`와 같다.
+ * 관리자 화면에 '기기 확인'으로 보일지(C-9, 2026-11-26 팀 결정, 시안 v8 wstate). 열린 사유가 모두 기기 사유일 때다.
+ * SOS·생체 이상·측정 불량이 하나라도 함께 열려 있으면 '경고'로 둔다(PR #191 리뷰). 화면에서만 나누는 표시이고 서버 상태는
+ * 그대로 경고다. 폰 `WorkerSummary.deviceCheck`와 같다.
  */
 export function isDeviceCheck(reasons: string[]): boolean {
-  return reasons.some((r) => DEVICE_REASONS.includes(r)) && !reasons.includes('SOS') && !reasons.includes('VITAL_ANOMALY');
+  return reasons.length > 0 && reasons.every((r) => DEVICE_REASONS.includes(r));
 }
 
 /** 근무 단계(서버 WorkPhase). */

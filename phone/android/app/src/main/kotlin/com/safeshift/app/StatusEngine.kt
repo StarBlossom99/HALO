@@ -191,7 +191,9 @@ object StatusEngine {
             handler.removeCallbacks(evaluate)
             if (this::appContext.isInitialized) guarded("expire alerts") { expirePendingAlerts("logout") }
             // 로그아웃하면 워치 홈 '확인 필요'(C-15)도 끈다. 다음 로그인 계정과 섞이지 않게 기억한 값도 비운다.
-            if (this::appContext.isInitialized && watchCheckSent == true) WatchAlerts.sendCheckState(appContext, false)
+            // 켜짐을 보냈는데 결과를 아직 모르는 경우도 있으므로 꺼짐이 확인된 때만 빼고 보낸다.
+            if (this::appContext.isInitialized && watchCheckSent != false) WatchAlerts.sendCheckState(appContext, false) {}
+            watchCheckSeq++
             watchCheckSent = null
             lastVitalServer = null
         }
@@ -597,12 +599,18 @@ object StatusEngine {
     // 하트비트로 받은 마지막 생체 이상 알림의 (보고 번호, 서버 상태). 워치 '확인 필요'(C-15)를 정하는 데 쓴다.
     private var lastVitalServer: Pair<String?, String?>? = null
 
-    // 워치에 마지막으로 보낸 '확인 필요' 값. 처음(null)이거나 바뀌면 보낸다.
+    // 워치가 마지막으로 받은 것이 확인된 '확인 필요' 값. 처음(null)이거나 바뀌면 보낸다. 전송에 성공했을 때만 바꿔, 실패하면
+    // 다음 주기(1분)에 다시 보낸다(PR #191 리뷰: 끄기 전송이 실패하면 워치에 최대 3분 남던 문제).
     private var watchCheckSent: Boolean? = null
 
+    // '확인 필요' 전송 차례 번호. 늦게 온 전송 결과가 그 뒤에 보낸 값이나 로그아웃 정리를 덮어쓰지 않게 한다.
+    private var watchCheckSeq = 0
+
     /**
-     * 워치 홈 '확인 필요'(C-15, 2026-11-26)를 지금 상태에 맞춘다. 값이 바뀌었을 때 보내고, [refresh]이면(하트비트마다) 켜져 있는
-     * 동안 다시 보낸다(워치는 3분 넘게 소식이 없으면 스스로 끔, 메시지 유실 대비). 이 객체의 스레드에서 부른다.
+     * 워치 홈 '확인 필요'(C-15, 2026-11-26)를 지금 상태에 맞춘다. 값이 바뀌었을 때 보내고, [refresh]이면(1분마다 [heartbeatIfDue])
+     * 켜져 있는 동안 다시 보낸다(워치는 3분 넘게 소식이 없으면 스스로 끔, 메시지 유실 대비). 다시 보내기는 서버 하트비트가
+     * 성공했는지와 상관없다. 작업장 통신이 끊겨도 관리자가 확인하기 전에 워치 표시가 꺼지지 않게 하려는 것이다(PR #191 리뷰).
+     * 이 객체의 스레드에서 부른다.
      */
     private fun syncWatchCheck(userId: Long, refresh: Boolean) {
         if (currentUserId() != userId) return
@@ -612,8 +620,11 @@ object StatusEngine {
         val server = lastVitalServer?.takeIf { it.first != null && it.first == latest }?.second
         val pending = CancelRules.watchCheckPending(vital != null, vital?.forced == true, server)
         if (pending == watchCheckSent && !(pending && refresh)) return
-        watchCheckSent = pending
-        WatchAlerts.sendCheckState(appContext, pending)
+        val seq = ++watchCheckSeq
+        WatchAlerts.sendCheckState(appContext, pending) { ok ->
+            // 결과는 다른 스레드에서 오므로 이 객체의 스레드로 넘긴다. 이 전송이 마지막 것이고 성공했을 때만 기억한다.
+            handler.post { if (ok && seq == watchCheckSeq) watchCheckSent = pending }
+        }
     }
 
     /**
@@ -628,6 +639,9 @@ object StatusEngine {
         if (now - lastHeartbeatAt < HEARTBEAT_MS) return
         val userId = currentUserId() ?: return
         lastHeartbeatAt = now
+        // 워치 '확인 필요'(C-15)는 하트비트 응답을 기다리지 않고 1분마다 맞춘다. 통신이 끊겨도 켜진 표시를 다시 보내고,
+        // 못 보낸 끄기도 다시 보낸다(PR #191 리뷰). 서버 상태는 마지막으로 받은 값을 쓴다.
+        guarded("watch check") { syncWatchCheck(userId, refresh = true) }
         val received = WatchVitals.lastReceivedAt
         val connected = received != null && now - received < StatusRules.DISCONNECTED_AFTER_MS
         loadPhase(userId)
@@ -1388,7 +1402,7 @@ object StatusEngine {
 
     /**
      * 워치·폰 화면의 '도움이 필요해요'(C-11, 2026-11-26 팀 결정). 10초 마감을 기다리지 않고 바로 관리자에게 보낸다. 결과
-     * (SENT·CANCELLED, 모르는 알림이면 UNKNOWN)를 [callback]으로 준다. 보내는 방법은 마감과 같다([sendToManager]).
+     * (SENT·CANCELLED, 만료된 알림이면 EXPIRED, 모르는 알림이면 UNKNOWN)를 [callback]으로 준다. 보내는 방법은 마감과 같다([sendToManager]).
      */
     fun helpAnomalyAlert(context: Context, key: String, source: String, callback: ((String) -> Unit)?) {
         appContext = context.applicationContext
@@ -1415,9 +1429,17 @@ object StatusEngine {
                 finishAlert(key, CancelRules.DismissResult.SENT)
                 CancelRules.DismissResult.SENT
             }
-            CancelRules.HelpOutcome.ALREADY_CLOSED -> {
+            CancelRules.HelpOutcome.ALREADY_CANCELLED -> {
                 finishAlert(key, CancelRules.DismissResult.CANCELLED)
                 CancelRules.DismissResult.CANCELLED
+            }
+            CancelRules.HelpOutcome.EXPIRED -> {
+                // 만료된 알림([expireAlert])은 보내지도 취소하지도 않았으므로 결과 없이 닫는다(워치는 화면만 닫음).
+                // 폰 화면은 EXPIRED를 받아 보내지 못했다고 알린다(PR #191 리뷰).
+                VitalsLog.write(appContext, "anomaly alert $key help pressed ($source) but already expired")
+                WatchAlerts.sendDismiss(appContext, key)
+                CancelNotice.close(appContext, key, CancelRules.State.EXPIRED.name)
+                CancelRules.State.EXPIRED.name
             }
         }
     }
@@ -1476,9 +1498,9 @@ object StatusEngine {
      */
     private fun applyServerVital(userId: Long, eventId: String?, status: String?, source: String) {
         if (currentUserId() != userId) return
-        // 워치 '확인 필요'(C-15)를 위해 서버 상태를 기억하고 맞춘다. 하트비트면 켜져 있는 동안 다시 보낸다.
+        // 워치 '확인 필요'(C-15)를 위해 서버 상태를 기억하고, 바뀌었으면 바로 맞춘다. 켜진 동안 다시 보내기는 [heartbeatIfDue]가 한다.
         lastVitalServer = eventId to status
-        syncWatchCheck(userId, refresh = source == "heartbeat")
+        syncWatchCheck(userId, refresh = false)
         val current = StatusStore.reasons(appContext, userId)
         val open = current.firstOrNull { it.reason == Reasons.VITAL_ANOMALY }
         val latest = StatusStore.latestSentAlertKey(appContext, userId)

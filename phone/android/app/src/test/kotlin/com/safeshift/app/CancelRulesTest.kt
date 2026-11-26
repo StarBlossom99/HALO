@@ -32,8 +32,9 @@ class CancelRulesTest {
         // C-11 '도움이 필요해요': 대기 중이면 마감 전이라도 바로 보낸다. 이미 보냈거나 끝난 알림은 다시 보내지 않는다.
         assertEquals(CancelRules.HelpOutcome.SEND_NOW, CancelRules.onHelp(CancelRules.State.PENDING))
         assertEquals(CancelRules.HelpOutcome.ALREADY_SENT, CancelRules.onHelp(CancelRules.State.SENT))
-        assertEquals(CancelRules.HelpOutcome.ALREADY_CLOSED, CancelRules.onHelp(CancelRules.State.CANCELLED_BY_WORKER))
-        assertEquals(CancelRules.HelpOutcome.ALREADY_CLOSED, CancelRules.onHelp(CancelRules.State.EXPIRED))
+        assertEquals(CancelRules.HelpOutcome.ALREADY_CANCELLED, CancelRules.onHelp(CancelRules.State.CANCELLED_BY_WORKER))
+        // 만료는 취소와 나눈다. 도움을 청했는데 '취소했어요'가 뜨지 않게 한다(PR #191 리뷰).
+        assertEquals(CancelRules.HelpOutcome.EXPIRED, CancelRules.onHelp(CancelRules.State.EXPIRED))
     }
 
     @Test

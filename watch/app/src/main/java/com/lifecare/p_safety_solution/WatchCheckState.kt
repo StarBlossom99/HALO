@@ -8,7 +8,7 @@ import org.json.JSONObject
  * 확인하지 않은 동안 켠다.
  *
  * 폰 → 워치 `/psafety/alert/check` `{"pending":true|false}`. 폰 `WatchAlerts.kt`와 경로가 같아야 한다. 폰은 값이 바뀔 때와,
- * 켜져 있는 동안 하트비트마다(1분) 다시 보낸다. 워치는 [STALE_MS] 넘게 다시 받지 못하면 스스로 끈다(폰이 꺼졌거나 메시지가
+ * 켜져 있는 동안 1분마다(서버 통신과 상관없이) 다시 보낸다. 워치는 폰이 보낸 값만 따르고 스스로 켜지 않는다(PR #191 리뷰). 워치는 [STALE_MS] 넘게 다시 받지 못하면 스스로 끈다(폰이 꺼졌거나 메시지가
  * 사라져 알약이 계속 남지 않게). 워치 앱 프로세스가 다시 떠도 이어지게 값을 파일(SharedPreferences)에 둔다.
  */
 object WatchCheckState {
@@ -35,8 +35,8 @@ object WatchCheckState {
         if (before != pending) WatchLifecycleLog.log(app, "CHECK_PENDING $before -> $pending")
     }
 
-    /** 값을 바꾼다. 워치가 관리자에게 보낸 것을 먼저 알았을 때('전송됨' 닫기)도 바로 켜는 데 쓴다. */
-    fun set(context: Context, pending: Boolean) {
+    /** 값을 바꾼다. 폰이 보낸 값([apply])으로만 부른다. */
+    private fun set(context: Context, pending: Boolean) {
         val until = if (pending) System.currentTimeMillis() + STALE_MS else 0L
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(KEY_UNTIL, until).apply()
     }

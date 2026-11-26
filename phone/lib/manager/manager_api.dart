@@ -178,10 +178,10 @@ class WorkerSummary {
   /// 열린 사유가 하나라도 있으면 경고다.
   final bool warning;
 
-  /// 관리자 화면에 '기기 확인'으로 보일지(C-9, 2026-11-26 팀 결정, 시안 v8 wstate). 기기 사유(배터리·미착용·연결 끊김·
-  /// 폰 끊김)가 있고 SOS·생체 이상이 없을 때다. 화면에서만 나누는 표시이고 서버 상태는 그대로 경고다.
-  bool get deviceCheck =>
-      reasons.any((r) => r.isDevice) && !reasons.contains(Reason.sos) && !reasons.contains(Reason.vitalAnomaly);
+  /// 관리자 화면에 '기기 확인'으로 보일지(C-9, 2026-11-26 팀 결정, 시안 v8 wstate). 열린 사유가 모두 기기 사유(배터리·
+  /// 미착용·연결 끊김·폰 끊김)일 때다. SOS·생체 이상·측정 불량이 하나라도 함께 있으면 '경고'로 둔다(PR #191 리뷰).
+  /// 화면에서만 나누는 표시이고 서버 상태는 그대로 경고다. 웹 `isDeviceCheck`와 같다.
+  bool get deviceCheck => reasons.isNotEmpty && reasons.every((r) => r.isDevice);
   final List<Reason> reasons;
   final Phase phase;
   final DateTime? statusChangedAt;
