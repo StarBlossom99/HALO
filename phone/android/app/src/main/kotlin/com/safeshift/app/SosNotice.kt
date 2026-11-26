@@ -60,6 +60,8 @@ object SosNotice {
             .setContentTitle("SOS를 보냈습니다")
             .setContentText("관리자에게 알리고 있어요. 주변에도 소리로 알려요.")
             .setCategory(Notification.CATEGORY_ALARM)
+            // 내가 보낸 SOS 알람은 빨간색으로 칠해 다른 HALO 알림과 구분한다(PR #189 리뷰 1번).
+            .setColor(context.getColor(R.color.notification_sos))
             .setContentIntent(openApp(context))
             .setTimeoutAfter(ALARM_MAX_MS)
             .setShowWhen(true)
