@@ -170,6 +170,72 @@ class WorkerStatusServiceTest {
         assertThat(row.openReasons()).containsExactly(ReasonCode.OFF_WRIST, ReasonCode.SOS);
     }
 
+    // ---- 기기 사유 자동 해제(2026-11-26 팀 결정): 사유가 닫히면 확인 전 알림을 AUTO_CLEARED로 ----
+
+    /** 작업자 7의 [reason] 알림 하나를 번호 [id], 상태 [status], 받은 시각 [receivedAt]으로 만든다. */
+    private static Alert alertOf(long id, ReasonCode reason, Alert.AlertStatus status, Instant receivedAt) {
+        Alert a = new Alert(7L, id(90), reason, receivedAt, receivedAt);
+        ReflectionTestUtils.setField(a, "id", id);
+        ReflectionTestUtils.setField(a, "alertStatus", status);
+        return a;
+    }
+
+    @Test
+    void closingDeviceReasonAutoClearsOpenAlertsButNotVitalOrSos() {
+        service.reportStatus(7L, Status.WARNING, List.of("OFF_WRIST", "LOW_BATTERY", "VITAL_ANOMALY", "SOS"), T1, id(1));
+
+        service.reportStatus(7L, Status.NORMAL, List.of(), T2, id(2));
+
+        verify(alerts).changeStatus(7L, ReasonCode.OFF_WRIST, Alert.AlertStatus.OPEN, Alert.AlertStatus.AUTO_CLEARED);
+        verify(alerts).changeStatus(7L, ReasonCode.LOW_BATTERY, Alert.AlertStatus.OPEN, Alert.AlertStatus.AUTO_CLEARED);
+        // 생체 이상과 SOS는 관리자 대응 완료(또는 작업자 SOS 취소)로만 닫는다.
+        verify(alerts, never()).changeStatus(eq(7L), eq(ReasonCode.VITAL_ANOMALY), any(), any());
+        verify(alerts, never()).changeStatus(eq(7L), eq(ReasonCode.SOS), any(), any());
+        assertThat(ReasonCode.MEASUREMENT_POOR.autoClears()).isTrue();
+        assertThat(ReasonCode.PHONE_OFFLINE.autoClears()).isTrue();
+    }
+
+    @Test
+    void reasonStillOpenIsNotAutoCleared() {
+        service.reportStatus(7L, Status.WARNING, List.of("OFF_WRIST"), T1, id(1));
+
+        service.reportStatus(7L, Status.WARNING, List.of("OFF_WRIST", "LOW_BATTERY"), T2, id(2));
+
+        verify(alerts, never()).changeStatus(any(Long.class), any(ReasonCode.class), any(), any());
+    }
+
+    @Test
+    void reopenWithinFiveMinutesReopensTheAutoClearedAlertWithoutNewPush() {
+        // 벗음 → 다시 참(자동 해제) → 2분 뒤 또 벗음: 5분 억제로 새 알림은 없지만 관리자 목록에는 열린 알림이 있어야 한다.
+        given(alerts.existsByUserIdAndReasonCodeAndReceivedAtAfter(eq(7L), eq(ReasonCode.OFF_WRIST), any())).willReturn(true);
+        given(alerts.findFirstByUserIdAndReasonCodeOrderByIdDesc(7L, ReasonCode.OFF_WRIST))
+                .willReturn(Optional.of(alertOf(50L, ReasonCode.OFF_WRIST, Alert.AlertStatus.AUTO_CLEARED, NOW.minusSeconds(120))));
+
+        var result = service.reportStatus(7L, Status.WARNING, List.of("OFF_WRIST"), T1, id(1));
+
+        assertThat(result.alerted()).isEmpty();
+        verify(alerts).changeStatus(50L, Alert.AlertStatus.AUTO_CLEARED, Alert.AlertStatus.OPEN);
+        verify(alerts, never()).save(any());
+        verify(events, never()).publishEvent(any(Object.class));
+    }
+
+    @Test
+    void reopenLeavesAcknowledgedOrOldAlertsAlone() {
+        given(alerts.existsByUserIdAndReasonCodeAndReceivedAtAfter(eq(7L), any(), any())).willReturn(true);
+        // 관리자가 이미 확인한 알림은 그대로 둔다.
+        given(alerts.findFirstByUserIdAndReasonCodeOrderByIdDesc(7L, ReasonCode.OFF_WRIST))
+                .willReturn(Optional.of(alertOf(50L, ReasonCode.OFF_WRIST, Alert.AlertStatus.ACKNOWLEDGED, NOW.minusSeconds(120))));
+        // 5분 억제 창보다 앞에 받은 알림은 이번 열림과 상관없다(억제 조회는 다른 알림이 걸었다고 본다).
+        // 실제로는 억제에 걸리면 창 안의 알림이 가장 최근 것이라 잘 안 생기는 조합이다. 여기서는 억제 조회를 '있음'으로 두고
+        // 가장 최근 알림만 400초 전 것으로 흉내 내, 되돌리기가 받은 시각도 따로 확인하는지(창 밖이면 안 되돌림)를 본다.
+        given(alerts.findFirstByUserIdAndReasonCodeOrderByIdDesc(7L, ReasonCode.LOW_BATTERY))
+                .willReturn(Optional.of(alertOf(51L, ReasonCode.LOW_BATTERY, Alert.AlertStatus.AUTO_CLEARED, NOW.minusSeconds(400))));
+
+        service.reportStatus(7L, Status.WARNING, List.of("OFF_WRIST", "LOW_BATTERY"), T1, id(1));
+
+        verify(alerts, never()).changeStatus(any(Long.class), any(Alert.AlertStatus.class), any(Alert.AlertStatus.class));
+    }
+
     @Test
     void badReportsAreRejected() {
         assertFails(HttpStatus.BAD_REQUEST,
@@ -613,6 +679,25 @@ class WorkerStatusServiceTest {
 
         assertThat(row.openReasons()).containsExactly(ReasonCode.OFF_WRIST);
         assertThat(row.getStatus()).isEqualTo(Status.WARNING);
+        // 하트비트로 닫힌 폰 끊김 알림은 자동 해제하고, 열린 채인 미착용은 그대로 둔다(2026-11-26).
+        verify(alerts).changeStatus(7L, ReasonCode.PHONE_OFFLINE, Alert.AlertStatus.OPEN, Alert.AlertStatus.AUTO_CLEARED);
+        verify(alerts, never()).changeStatus(eq(7L), eq(ReasonCode.OFF_WRIST), any(), any());
+    }
+
+    @Test
+    void suppressedPhoneOfflineReopensItsAutoClearedAlert() {
+        // 이슈 #170 경로: 쌓인 보고가 하트비트보다 먼저 와 폰 끊김을 닫고(자동 해제) 30초 점검이 다시 열면, 알림은 새로 만들지 않고
+        // 자동 해제했던 그 알림을 다시 연다.
+        onDutyWithHeartbeat(Duration.ofMinutes(4));
+        given(alerts.existsByUserIdAndReasonCodeAndReceivedAtAfter(eq(7L), eq(ReasonCode.PHONE_OFFLINE), any())).willReturn(true);
+        given(alerts.findFirstByUserIdAndReasonCodeOrderByIdDesc(7L, ReasonCode.PHONE_OFFLINE))
+                .willReturn(Optional.of(alertOf(70L, ReasonCode.PHONE_OFFLINE, Alert.AlertStatus.AUTO_CLEARED, NOW.minusSeconds(30))));
+
+        assertThat(service.markPhoneOffline(7L)).isNull();
+
+        assertThat(row.openReasons()).containsExactly(ReasonCode.PHONE_OFFLINE);
+        verify(alerts).changeStatus(70L, Alert.AlertStatus.AUTO_CLEARED, Alert.AlertStatus.OPEN);
+        verify(alerts, never()).save(any(Alert.class));
     }
 
     @Test
