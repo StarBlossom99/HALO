@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 from tests.synth import make_csv
+from anomaly.schedule import rest_times
 from window_features import add_schedule_args, check_schedule_args, day_intervals
 
 
@@ -21,7 +22,7 @@ def _args(*argv):
 
 def test_day_shift_overrides_one_date():
     args = _args("--shift-start", "08:50", "--shift-end", "17:50", "--day-shift", "2026-11-25=09:30-18:30")
-    assert args.day_shifts == {"2026-11-25": ("09:30", "18:30")}
+    assert args.day_shifts == {"2026-11-25": ("09:30", "18:30", None, None)}
     rows = pd.DataFrame({"t": pd.to_datetime(["2026-11-25 10:00", "2026-11-25 18:00"])})
     iv, kept, start, _ = day_intervals(None, args, "2026-11-25", rows)
     assert start == pd.Timestamp("2026-11-25 09:30") and iv[-1].end == pd.Timestamp("2026-11-25 18:30")
@@ -36,7 +37,29 @@ def test_day_shift_without_end_uses_shift_end():
     assert iv[-1].end == pd.Timestamp("2026-11-25 17:50")
 
 
+def test_day_shift_work_rest_per_date():
+    # 11-26: 오후 13:50 시작 40 / 10. 작업 시간이 달라도 휴식마다 잰 회복이라 다른 날(50 / 10)과 한 실행에서 학습을 이어 센다
+    args = _args("--shift-start", "08:50", "--shift-end", "17:30",
+                 "--day-shift", "2026-11-25=09:30-17:30", "--day-shift", "2026-11-26=13:50:20-17:30@40/10")
+    assert args.day_shifts["2026-11-26"] == ("13:50:20", "17:30", 40, 10)
+    rows = pd.DataFrame({"t": pd.to_datetime(["2026-11-26 14:00"])})
+    iv, _, _, _ = day_intervals(None, args, "2026-11-26", rows)
+    assert rest_times(iv)[:4] == [pd.Timestamp(f"2026-11-26 {t}") for t in ("14:30:20", "15:20:20", "16:10:20", "17:00:20")]
+    iv25, _, _, _ = day_intervals(None, args, "2026-11-25", rows.assign(t=pd.to_datetime(["2026-11-25 10:00"])))
+    assert rest_times(iv25)[0] == pd.Timestamp("2026-11-25 10:20")   # @n/m 없는 날은 --work-min 50
+    # 시작만 주고 n/m 만 바꿀 수도 있다 (종료는 --shift-end)
+    a2 = _args("--shift-start", "08:50", "--shift-end", "17:30", "--day-shift", "2026-11-27=08:50@30/10")
+    assert a2.day_shifts["2026-11-27"] == ("08:50", None, 30, 10)
+
+
 @pytest.mark.parametrize("bad", [["--day-shift", "2026-11-25=09:30"],                        # --shift-start 없음
+                                 ["--shift-start", "08:50", "--day-shift", "2026-11-25=09:30@40"],      # m 빠짐
+                                 ["--shift-start", "08:50", "--day-shift", "2026-11-25=09:30@40/5"],    # m 이 휴식 창보다 짧음
+                                 ["--shift-start", "08:50", "--day-shift", "2026-11-25=09:30@3/10"],    # n 이 기준선 + 창 앞(4분)보다 짧음
+                                 ["--shift-start", "08:50", "--day-shift", "2026-11-25=09:30@0/10"],    # 0 도 기본값으로 바꾸지 않고 오류
+                                 ["--shift-start", "08:50", "--day-shift", "2026-11-25=09:30@400/10"],  # n 이 입력 범위(≤ 110)를 넘음
+                                 ["--shift-start", "08:50", "--day-shift", "2026-11-25=09:30@50/40"],   # m 이 입력 범위(≤ 30)를 넘음
+                                 ["--shift-start", "08:50", "--work-min", "120"],                      # 전체 n 도 같음
                                  ["--shift-start", "08:50", "--day-shift", "11-25=09:30"],   # 날짜 꼴
                                  ["--shift-start", "08:50", "--day-shift", "2026-11-25=09:30-09:00"],   # 종료가 이름
                                  ["--shift-start", "08:50", "--day-shift", "2026-11-25=09:30",
