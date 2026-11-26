@@ -45,10 +45,9 @@ Future<void> sendSos(BuildContext context) async {
 Future<void> openSosScreen(BuildContext context) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SosScreen()));
 
-/// 화면이 새 SOS를 막는지. 근무 중(휴게·점심 포함)에만 보낸다(2026-11-26 변경). 판단 기준은 네이티브 `SosRules.canOpen`이고,
-/// 화면은 상태를 읽은 뒤(`loggedIn`)에만 막는다. 앱을 막 열어 아직 읽지 못했으면 근무 중인 작업자를 막지 않게 네이티브에 맡긴다.
-bool sosBlockedOffDuty(WorkState state) =>
-    state.loggedIn && state.phase != WorkPhase.working && state.phase != WorkPhase.onBreak;
+/// 화면이 새 SOS를 막는지. 근무 중(휴게·점심 포함)에만 보낸다(2026-11-26 변경). 기준은 네이티브 `SosRules.canOpen` 한 곳이고
+/// 화면은 그 결과([WorkState.canOpenSos])만 쓴다(PR #192 리뷰 5). 앱을 막 열어 아직 읽지 못했으면 막지 않고 네이티브에 맡긴다.
+bool sosBlockedOffDuty(WorkState state) => !state.canOpenSos;
 
 /// 홈 아래 SOS 줄(.sosdock/.sosbtn). 1.5초 길게 누르면 왼쪽부터 빨갛게 차오르고 SOS를 보낸다.
 /// SOS가 진행 중이면 한 번 눌러 SOS 화면을 연다. 근무 밖에는 회색으로 보이고 누르면 근무 중에만 된다고 알린다

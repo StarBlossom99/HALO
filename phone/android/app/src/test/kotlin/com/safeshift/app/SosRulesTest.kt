@@ -24,6 +24,10 @@ class SosRulesTest {
         assertTrue(SosRules.canOpen(WorkPhase.BREAK))
         assertFalse(SosRules.canOpen(WorkPhase.BEFORE_WORK))
         assertFalse(SosRules.canOpen(WorkPhase.OFF_WORK))
+        // 워치는 문구가 아니라 코드로 근무 밖 거절을 알아본다(PR #192 리뷰 1). 다른 거절에는 코드가 없다.
+        assertEquals("OFF_DUTY", SosRefusal.OFF_DUTY.code)
+        assertEquals(SosRules.TEXT_OFF_DUTY, SosRefusal.OFF_DUTY.text)
+        assertNull(SosRefusal("작업자로 로그인되어 있지 않습니다").code)
     }
 
     @Test

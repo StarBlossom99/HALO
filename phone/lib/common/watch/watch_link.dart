@@ -330,6 +330,7 @@ class WorkState {
   const WorkState({
     this.loggedIn = false,
     this.phase = WorkPhase.beforeWork,
+    this.canOpenSos = true,
     this.phaseSince,
     this.consent = false,
     this.reasons = const [],
@@ -344,6 +345,10 @@ class WorkState {
 
   /// 작업자로 로그인돼 있는지.
   final bool loggedIn;
+
+  /// 새 SOS를 열 수 있는지(네이티브 `SosRules.canOpen`, 근무 중에만, 2026-11-26). 네이티브가 이 값을 주지 않았으면
+  /// (상태를 아직 읽지 못함·읽다 실패함·로그인 안 함) 참으로 두어 화면이 막지 않고 네이티브가 판단하게 한다.
+  final bool canOpenSos;
 
   /// 지금 근무 단계와 그 단계로 바뀐 시각.
   final WorkPhase phase;
@@ -394,6 +399,7 @@ class WorkState {
     return WorkState(
       loggedIn: map['loggedIn'] == true,
       phase: WorkPhase.fromCode(map['phase'] as String?),
+      canOpenSos: map['canOpenSos'] != false,
       phaseSince: time(map['phaseSince']),
       consent: map['consent'] == true,
       reasons: reasons,

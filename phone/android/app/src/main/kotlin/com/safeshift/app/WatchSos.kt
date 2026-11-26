@@ -30,7 +30,7 @@ object WatchSos {
     private sealed class RequestResult {
         object Pending : RequestResult()
         data class Opened(val eventId: String?) : RequestResult()
-        data class Failed(val error: String) : RequestResult()
+        data class Failed(val refusal: SosRefusal) : RequestResult()
     }
 
     /** 워치의 SOS 요청 [data]를 처리한다. 어느 스레드에서 불러도 된다. */
@@ -56,15 +56,15 @@ object WatchSos {
             // 워치가 답을 못 받아 다시 보냈다. 이 요청의 결과를 다시 보낸다. 처리 중이면 결과가 나올 때 보내므로 기다린다.
             when (previous) {
                 is RequestResult.Pending -> Unit
-                is RequestResult.Failed -> sendFailed(app, requestId, previous.error)
+                is RequestResult.Failed -> sendFailed(app, requestId, previous.refusal)
                 is RequestResult.Opened -> StatusEngine.pushSosToWatch(app, previous.eventId)
             }
             return
         }
-        StatusEngine.sosAction(app, true) { error ->
-            if (error != null) {
-                remember(requestId, RequestResult.Failed(error))
-                sendFailed(app, requestId, error)
+        StatusEngine.sosAction(app, true) { refusal ->
+            if (refusal != null) {
+                remember(requestId, RequestResult.Failed(refusal))
+                sendFailed(app, requestId, refusal)
             } else {
                 // 이 요청으로 열었거나 이미 열려 있던 SOS 번호를 기억해, 다시 온 요청에 다른(지난) SOS를 보내지 않는다.
                 remember(requestId, RequestResult.Opened(StatusEngine.currentSosEventId(app)))
@@ -90,13 +90,13 @@ object WatchSos {
     }
 
     /**
-     * SOS를 열지 못했다고 워치에 알린다([error]는 폰 문구). 근무 밖이라 거절했으면 `code` OFF_DUTY를 함께 보낸다(2026-11-26).
-     * 워치는 이때 '폰에서 SOS를 눌러 주세요'를 붙이지 않는다(폰에서도 막히므로). `code`를 모르는 옛 워치는 무시한다.
+     * SOS를 열지 못했다고 워치에 알린다([refusal]의 폰 문구와, 있으면 코드). 근무 밖이라 거절했으면 `code` OFF_DUTY가 붙는다
+     * (2026-11-26). 워치는 이때 '폰에서 SOS를 눌러 주세요'를 붙이지 않는다(폰에서도 막히므로). `code`를 모르는 옛 워치는 무시한다.
      */
-    private fun sendFailed(context: Context, requestId: String, error: String) {
-        val json = JSONObject().put("stage", "FAILED").put("requestId", requestId).put("error", error)
-        if (error == SosRules.TEXT_OFF_DUTY) json.put("code", SosRules.CODE_OFF_DUTY)
+    private fun sendFailed(context: Context, requestId: String, refusal: SosRefusal) {
+        val json = JSONObject().put("stage", "FAILED").put("requestId", requestId).put("error", refusal.text)
+        refusal.code?.let { json.put("code", it) }
         val body = json.toString()
-        WatchLink.sendToNearbyWatch(context, PATH_STATE, body) { ok -> Log.i(TAG, "SOS_STATE FAILED sent=$ok ($error)") }
+        WatchLink.sendToNearbyWatch(context, PATH_STATE, body) { ok -> Log.i(TAG, "SOS_STATE FAILED sent=$ok (${refusal.text})") }
     }
 }

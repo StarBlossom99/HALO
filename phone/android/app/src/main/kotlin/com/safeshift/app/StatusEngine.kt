@@ -364,6 +364,8 @@ object StatusEngine {
                         "loggedIn" to true,
                         "phase" to phase.name,
                         "phaseSince" to phaseSince,
+                        // 새 SOS를 열 수 있는지(2026-11-26). 화면은 이 값만 쓴다(PR #192 리뷰 5). 없으면 화면이 막지 않는다.
+                        "canOpenSos" to SosRules.canOpen(phase),
                         "consent" to WorkerSession.consentOf(appContext, userId),
                         "reasons" to StatusStore.reasons(appContext, userId).map {
                             mapOf("reason" to it.reason, "openedAt" to it.openedAt, "forced" to it.forced)
@@ -985,29 +987,29 @@ object StatusEngine {
      * - 취소: SOS 사유를 닫고 취소 표시(`sosCancelled`)를 실어 보낸다. 관리자가 먼저 대응 완료했으면 서버가 취소를 받지 않는다
      *   (먼저 닫은 쪽이 남음). 관리자에게는 서버가 '작업자가 취소함'을 보낸다.
      */
-    fun sosAction(context: Context, open: Boolean, callback: (String?) -> Unit) {
+    fun sosAction(context: Context, open: Boolean, callback: (SosRefusal?) -> Unit) {
         appContext = context.applicationContext
         handler.post {
-            val error = try {
-                if (open) openSos() else cancelSos()
+            val refusal = try {
+                if (open) openSos() else cancelSos()?.let { SosRefusal(it) }
             } catch (e: Exception) {
                 Log.w(TAG, "sos action failed", e)
-                "기록하지 못했습니다: ${e.message ?: e.javaClass.simpleName}"
+                SosRefusal("기록하지 못했습니다: ${e.message ?: e.javaClass.simpleName}")
             }
-            callback(error)
+            callback(refusal)
         }
     }
 
     /** SOS를 연다. 이 객체의 스레드에서 부른다. */
-    private fun openSos(): String? {
-        val userId = currentUserId() ?: return "작업자로 로그인되어 있지 않습니다"
+    private fun openSos(): SosRefusal? {
+        val userId = currentUserId() ?: return SosRefusal("작업자로 로그인되어 있지 않습니다")
         loadPhase(userId)
         val now = System.currentTimeMillis()
         val current = StatusStore.reasons(appContext, userId)
         if (current.any { it.reason == Reasons.SOS }) return null
         if (!SosRules.canOpen(phase)) {
             VitalsLog.write(appContext, "sos rejected: phase=$phase")
-            return SosRules.TEXT_OFF_DUTY
+            return SosRefusal.OFF_DUTY
         }
         val eventId = UUID.randomUUID().toString()
         val record = SosRecord(eventId, now, SosStage.SENDING, SosLocation.LOCATING, now)
