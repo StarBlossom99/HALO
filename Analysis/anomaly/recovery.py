@@ -14,6 +14,8 @@
   2. 회복 시작 = 휴식 창(T − 2분 ~ T + 7분) 안에서 걷기가 끝나고 60초(walk_still_s) 동안 다시 걷지 않은 첫 지점
      (2초 가속도 SD > 300 이 2칸 이상 이어진 구간의 끝). 그런 지점이 없으면 마지막 걷기 끝. 걷기가 없으면 '휴식 미확인'.
      라벨 휴식(계단 세트)은 버튼 + 60초까지만 찾는다 (rests_from_labels)
+     수집 분석 안전망(recovery_events.py --search-before-min, 2026-11-25)을 켜면 시간표 휴식도 창에 걷기가 없을 때 창 앞
+     몇 분 안 마지막 걷기 끝을 쓴다 (notes "창 앞에서 찾음"). 제품 규칙이 아니므로 제품 성능을 셀 때는 그 휴식을 뺀다
   3. 채점 구간 = 회복 시작 ~ min(회복 시작 + 5분 10초, 휴식 창 끝). 회복 시작이 T + 1분 50초보다 늦으면 남은 시간만
      채점한다(부분 채점, partial). 남은 시간이 hr_1min_s + hr_1min_halfwidth_s(65초) 미만이면 1분 심박을 못 구하므로 '휴식 미확인'
   4. 채점 구간 유효 IBI 70% 미만 → '보류', 보류 이유 '접촉'(상태·범위 통과도 70% 미만) /
@@ -96,6 +98,7 @@ NO_REFERENCE_NOTE = "기준값 없음 (정상/후보 판정 안 함)"   # judge 
 VERDICTS = [NORMAL, CANDIDATE, HOLD, LOW_LOAD, NO_REST, LEARNING]
 HOLD_CONTACT, HOLD_IRREGULAR, HOLD_OFF_WRIST = "접촉", "박동 불규칙", "미착용"
 ALERT_NONE, ALERT_CANCELLED, ALERT_SENT = "없음", "취소", "알림"
+EARLY_GAP_S = 3   # 수집 안전망: 창 앞에서 찾은 걷기 끝 뒤 이 초 안에 가속도가 없으면 측정 쉼에 걸린 것으로 적는다
 
 # 판정 지표의 좋은 방향 (+1 = 클수록 좋음, −1 = 작을수록 좋음)
 DIRECTIONS = {"rmssd_ratio": 1, "frac_1min": 1, "frac_3min": 1, "hrr60": 1, "drop_1_3": 1, "half_recovery_s": -1}
@@ -121,9 +124,12 @@ class Rest:
     end: pd.Timestamp      # 휴식 끝 (T + m / 휴식 블록 끝). 휴식 끝 심박·SpO2 를 여기까지 본다
     slot: str = ""
     search_hi: pd.Timestamp | None = None   # 회복 시작을 찾는 창 끝. 없으면 hi (시간표 휴식)
-    refind_lo: pd.Timestamp | None = None   # 라벨 휴식만: 창에 걷기가 없을 때 다시 찾는 시작 = 바로 앞 부하 블록 시작
+    refind_lo: pd.Timestamp | None = None   # 라벨 휴식: 창에 걷기가 없을 때 다시 찾는 시작 = 바로 앞 부하 블록 시작
                                             # (metrics.recovery_start, 세트 분석 anchor_recovery 와 같은 규칙, PR #135 리뷰).
-                                            # 시간표 휴식은 None (T − 2분 창 그대로)
+                                            # 시간표 휴식은 None (T − 2분 창 그대로, 제품 규칙). 수집 분석 안전망
+                                            # (rests_from_schedule early_search_s, recovery_events.py --search-before-min)일 때만
+                                            # 창 시작 − early_search_s
+    early: bool = False                     # 수집 안전망으로 만든 시간표 휴식 (refind_lo 가 창 앞). 제품에는 없다
 
 
 @dataclass
@@ -157,9 +163,15 @@ def is_true(v) -> bool:
     return bool(v) if isinstance(v, (bool, np.bool_)) else str(v).strip().lower() == "true"
 
 
-def rests_from_schedule(intervals: list[Interval]) -> list[Rest]:
+def rests_from_schedule(intervals: list[Interval], early_search_s: int = 0) -> list[Rest]:
     """day_schedule 구간에서 휴식 목록. T 는 휴식 창에 담긴 rest_at. 휴식 끝 = 휴식 창 뒤로 이어지는 SpO2(T + 7분부터 45초)·
-    휴식 후반 구간의 끝 (점심·근무 끝에서 잘리면 거기까지)."""
+    휴식 후반 구간의 끝 (점심·근무 끝에서 잘리면 거기까지).
+
+    early_search_s > 0 (수집 분석 안전망, 2026-11-25): 휴식 창(T − 2분 ~)에 걷기가 하나도 없으면 창 시작 − early_search_s
+    부터 마지막 걷기의 끝을 회복 시작으로 다시 찾는다 (refind_lo, 라벨 휴식의 다시 찾기와 같은 함수). 계단을 계획보다
+    일찍 끝내 휴식 창이 열리기 전에 앉은 휴식을 살리려는 것이다 (11-24 HALO 시범 P4: 1초 차이로 휴식 미확인).
+    바로 앞 구간(작업) 시작보다 앞은 보지 않는다. 제품(폰 DayPlan·Kotlin 분석기)은 0 그대로다."""
+    early = pd.Timedelta(seconds=max(0, early_search_s))
     out = []
     for i, iv in enumerate(intervals):
         if iv.segment != REST_WINDOW:
@@ -168,7 +180,14 @@ def rests_from_schedule(intervals: list[Interval]) -> list[Rest]:
         while j < len(intervals) and intervals[j].segment in (SPO2, REST_LATE) and intervals[j].start == end:
             end, j = intervals[j].end, j + 1
         t = iv.rest_at if iv.rest_at is not None else iv.start + pd.Timedelta(minutes=2)
-        out.append(Rest(t, iv.start, iv.end, end, iv.slot))
+        refind_lo = None
+        if early > pd.Timedelta(0):
+            refind_lo = iv.start - early
+            if i > 0:
+                refind_lo = max(refind_lo, intervals[i - 1].start)
+            if refind_lo >= iv.start:
+                refind_lo = None
+        out.append(Rest(t, iv.start, iv.end, end, iv.slot, refind_lo=refind_lo, early=refind_lo is not None))
     return out
 
 
@@ -368,7 +387,14 @@ def recovery_events(rows: pd.DataFrame, rests: list[Rest], intervals: list[Inter
             finish(NO_REST, "휴식 창 안에 가속도 없음 (회복 시작을 찾지 않음)" if how == NO_ACC
                    else "휴식 창 안에서 걷기가 끝난 시각을 못 찾음")
             continue
-        if how == REFIND:
+        if how == REFIND and r.early:
+            notes.append(f"휴식 창 {(r.lo - stop).total_seconds():.0f}초 전 걷기 끝 → 창 앞에서 찾음 "
+                         "(수집 안전망 --search-before-min, 제품은 휴식 미확인)")
+            # 창 앞은 작업 구간(105초 측정 / 15초 쉼)이라 걷기가 쉼에 걸려 끝나면 가속도가 끊긴 시각이 멈춘 시각이 된다
+            gap = rows[rows["acc_x"].notna() & (rows["t"] > stop) & (rows["t"] <= stop + pd.Timedelta(seconds=EARLY_GAP_S))]
+            if gap.empty:
+                notes.append(f"걷기 끝 바로 뒤 {EARLY_GAP_S}초 가속도 없음 (측정 쉼) → 회복 시작이 실제보다 이를 수 있음")
+        elif how == REFIND:
             notes.append(refind_note((r.t - stop).total_seconds()))
         row["recovery_start"] = stop
         row["start_offset_s"] = (stop - r.t).total_seconds()

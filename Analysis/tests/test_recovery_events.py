@@ -173,6 +173,64 @@ def test_schedule_rest_does_not_refind(synth):
     assert ev["verdict"].iloc[0] == NO_REST
 
 
+def _early_rest(lead_s=180, t_after_s=150):
+    """시간표 휴식: T = T_REST + t_after_s (창 T − 2분이 걷기 끝 T_REST 뒤에 열림), 수집 안전망 lead_s 초."""
+    t = T_REST + pd.Timedelta(seconds=t_after_s)
+    lo, hi = t - pd.Timedelta(minutes=2), t + pd.Timedelta(minutes=3)
+    return Rest(t, lo, hi, hi, refind_lo=lo - pd.Timedelta(seconds=lead_s), early=True)
+
+
+def test_schedule_rest_early_search_rescues(synth):
+    # 2026-11-25 수집 안전망: 계단을 창이 열리기 전(T_REST)에 끝내도 창 앞 3분 안이면 회복 시작을 찾는다
+    rows, iv = synth
+    r = run(rows, iv, rests=[_early_rest()], birth_year=1996).iloc[0]
+    assert r["verdict"] != NO_REST
+    assert abs((r["recovery_start"] - T_REST).total_seconds()) < 1
+    assert r["start_offset_s"] == pytest.approx(-150, abs=1) and not r["partial"]
+    assert "창 앞에서 찾음" in r["notes"] and "측정 쉼" not in r["notes"]
+    assert r["hrr60"] == pytest.approx(36.7, abs=1.5)   # 라벨 방식과 같은 값 (test_metrics_on_synthetic_set)
+
+
+def test_schedule_rest_early_search_too_short(synth):
+    # 창 앞 20초까지만 보면 걷기 끝(창 30초 전)에 닿지 못해 그대로 휴식 미확인
+    rows, iv = synth
+    assert run(rows, iv, rests=[_early_rest(lead_s=20)])["verdict"].iloc[0] == NO_REST
+
+
+def test_schedule_rest_early_search_notes_measure_gap(synth):
+    # 걷기 끝 바로 뒤가 작업 구간 측정 쉼(가속도 없음)이면 회복 시작이 이를 수 있다고 적는다
+    rows, iv = synth
+    rows = rows.copy()
+    gap = (rows["t"] >= T_REST) & (rows["t"] < T_REST + pd.Timedelta(seconds=15))
+    rows.loc[gap, ["acc_x", "acc_y", "acc_z"]] = np.nan
+    r = run(rows, iv, rests=[_early_rest()]).iloc[0]
+    assert "창 앞에서 찾음" in r["notes"] and "측정 쉼" in r["notes"]
+
+
+def test_rests_from_schedule_early_search_lo():
+    d = pd.Timestamp("2026-11-25 08:50")
+    ivs = day_schedule(d, 50, 10, pd.Timestamp("2026-11-25 17:50"))
+    plain = rests_from_schedule(ivs)
+    early = rests_from_schedule(ivs, 180)
+    assert len(plain) == len(early) == 8   # 50/10, 08:50 시작: 09:40 … 12:40 / 점심 / 14:40 … 17:40
+    assert all(r.refind_lo is None and not r.early for r in plain)
+    for p, e in zip(plain, early):
+        assert (e.t, e.lo, e.hi, e.end, e.slot) == (p.t, p.lo, p.hi, p.end, p.slot)   # 창·SpO2·칸은 그대로
+        assert e.early and e.refind_lo == e.lo - pd.Timedelta(minutes=3)
+    # 바로 앞 작업 구간 시작보다 앞은 보지 않는다 (작업 50분 − 창 앞 2분보다 길게 줘도)
+    far = rests_from_schedule(ivs, 60 * 60)
+    assert far[1].refind_lo == pd.Timestamp("2026-11-25 09:50")
+
+
+def test_search_before_min_needs_schedule(tmp_path, capsys):
+    from recovery_events import main
+    with pytest.raises(SystemExit):
+        main([str(tmp_path), "--search-before-min", "3"])
+    assert "--shift-start" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        main([str(tmp_path), "--shift-start", "08:50", "--search-before-min", "11"])
+
+
 def test_partial_scoring_when_window_short(synth):
     rows, iv = synth
     hi = T_REST + pd.Timedelta(seconds=120)

@@ -1,0 +1,79 @@
+"""주간 수집 현황판(week_board.py)과 날짜별 근무 시각(--day-shift) 테스트. 실측 CSV 없이 돈다."""
+from __future__ import annotations
+
+import argparse
+
+import openpyxl
+import pandas as pd
+import pytest
+
+from tests.synth import make_csv
+from window_features import add_schedule_args, check_schedule_args, day_intervals
+
+
+def _args(*argv):
+    ap = argparse.ArgumentParser()
+    add_schedule_args(ap)
+    args = ap.parse_args(list(argv))
+    check_schedule_args(ap, args)
+    return args
+
+
+def test_day_shift_overrides_one_date():
+    args = _args("--shift-start", "08:50", "--shift-end", "17:50", "--day-shift", "2026-11-25=09:30-18:30")
+    assert args.day_shifts == {"2026-11-25": ("09:30", "18:30")}
+    rows = pd.DataFrame({"t": pd.to_datetime(["2026-11-25 10:00", "2026-11-25 18:00"])})
+    iv, kept, start, _ = day_intervals(None, args, "2026-11-25", rows)
+    assert start == pd.Timestamp("2026-11-25 09:30") and iv[-1].end == pd.Timestamp("2026-11-25 18:30")
+    assert len(kept) == 2   # 18:00 줄은 그날 종료(18:30) 전이라 남는다 (기본 17:50 이면 잘림)
+    _, _, start2, _ = day_intervals(None, args, "2026-11-26", rows.assign(t=rows["t"] + pd.Timedelta(days=1)))
+    assert start2 == pd.Timestamp("2026-11-26 08:50")
+
+
+def test_day_shift_without_end_uses_shift_end():
+    args = _args("--shift-start", "08:50", "--shift-end", "17:50", "--day-shift", "2026-11-25=09:30")
+    iv, _, _, _ = day_intervals(None, args, "2026-11-25", pd.DataFrame({"t": pd.to_datetime(["2026-11-25 10:00"])}))
+    assert iv[-1].end == pd.Timestamp("2026-11-25 17:50")
+
+
+@pytest.mark.parametrize("bad", [["--day-shift", "2026-11-25=09:30"],                        # --shift-start 없음
+                                 ["--shift-start", "08:50", "--day-shift", "11-25=09:30"],   # 날짜 꼴
+                                 ["--shift-start", "08:50", "--day-shift", "2026-11-25=09:30-09:00"],   # 종료가 이름
+                                 ["--shift-start", "08:50", "--day-shift", "2026-11-25=09:30",
+                                  "--day-shift", "2026-11-25=10:00"]])                           # 같은 날 두 번
+def test_day_shift_errors(bad):
+    with pytest.raises(SystemExit):
+        _args(*bad)
+
+
+def test_cancelled_alert_parse_and_match():
+    # 11-25 결정 (나): 작업자가 취소한 상시 감시 알림은 그날을 학습에서 빼지 않는다
+    from recovery_events import CANCEL_MATCH_MIN, mark_cancelled, parse_cancelled
+    ap = argparse.ArgumentParser()
+    got = parse_cancelled(ap, ["P2:2026-11-25T12:13", "P2:2026-11-25 15:01:30"])
+    assert got == {"P2": [pd.Timestamp("2026-11-25 12:13"), pd.Timestamp("2026-11-25 15:01:30")]}
+    mon = pd.DataFrame({"fired_at": pd.to_datetime(["2026-11-25 12:13:24", "2026-11-25 14:00:00"])})
+    assert mark_cancelled(mon, got["P2"]).tolist() == [True, False]
+    late = pd.DataFrame({"fired_at": [pd.Timestamp("2026-11-25 12:13") + pd.Timedelta(minutes=CANCEL_MATCH_MIN, seconds=1)]})
+    assert mark_cancelled(late, got["P2"]).tolist() == [False]
+    with pytest.raises(SystemExit):
+        parse_cancelled(ap, ["P2-2026-11-25T12:13"])
+
+
+def test_week_board_smoke(tmp_path):
+    # 합성 세트 2개(09:00, 09:40 시작, 휴식 09:05:30·09:45:30) = 근무 시작 08:35:30, 30분 / 10분 시간표의 T1·T2
+    from week_board import main
+    src = tmp_path / "in"
+    src.mkdir()
+    make_csv(src / "s.csv", starts=("09:00:00", "09:40:00"))
+    out = tmp_path / "out"
+    assert main([str(src), "--shift-start", "08:35:30", "--shift-end", "10:30", "--work-min", "30", "--rest-min", "10",
+                 "--no-iforest", "--out", str(out)]) == 0
+    wb = openpyxl.load_workbook(out / "주간현황판.xlsx")
+    assert wb.sheetnames == ["휴식판", "학습", "근무일", "휴식목록", "읽는 법"]
+    ws = wb["휴식판"]
+    head = [c.value for c in ws[1]]
+    t1 = ws.cell(row=2, column=head.index("T1") + 1).value
+    assert "시작 −0:00" in t1 and "IBI 90%" in t1   # 회복 시작 = T, 합성 회복 유효 IBI 약 90%
+    assert "기준선 없음" in t1                       # 근무 시작(08:35:30) 2분에 데이터가 없음
+    assert (out / "제품").is_dir() and (out / "안전망").is_dir()
