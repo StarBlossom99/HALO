@@ -49,7 +49,7 @@
 | `watch/` | 1단계 | |
 | `server/` | 2단계 | |
 | `phone/android/app/src/main/kotlin/`(`MainActivity.kt`, 새 Kotlin 클래스) | 1단계 | 2단계는 네이티브 코드가 필요 없다 |
-| `phone/android/app/src/main/AndroidManifest.xml`, `phone/android/app/src/main/res/xml/` | 2단계 | `INTERNET` 권한(지금은 debug·profile 매니페스트에만 있어 release 빌드는 서버에 못 붙는다), 개발용 `http://` 허용 설정. 1단계는 폰 매니페스트를 고치지 않는다(런타임 리스너만 쓴다) |
+| `phone/android/app/src/main/AndroidManifest.xml`, `phone/android/app/src/main/res/xml/` | 2단계 | `INTERNET` 권한(2단계에서 main 매니페스트에 넣어 release 빌드도 서버에 붙는다. 2026-11-26 release APK가 클라우드 서버에 붙는 것을 실기기로 확인), 개발용 `http://` 허용 설정(debug 매니페스트의 `usesCleartextTraffic`만, release는 https만). 1단계는 폰 매니페스트를 고치지 않는다(런타임 리스너만 쓴다) |
 | `phone/pubspec.yaml`, `phone/pubspec.lock` | 2단계 | 1단계는 Flutter 기본 MethodChannel만 쓰므로 패키지를 추가하지 않는다 |
 | `phone/lib/common/watch/`(채널 래퍼), `phone/lib/common/debug/`(워치 디버그 화면) | 1단계 | MethodChannel `com.safeshift.app/watch`도 1단계 담당이다. 2단계는 이 채널에 메서드를 추가하지 않는다 |
 | `phone/lib/common/`의 나머지(`auth/`, `api/`, `config/`, `theme/` 등), `phone/lib/worker/`, `phone/lib/manager/`, 스플래시·로그인 화면 | 2단계 | |
