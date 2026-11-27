@@ -3,6 +3,7 @@
 //   그림에 없는 구역은 지도 아래 카드로 보여 준다.
 // - 그림은 시연용 배치도이고, 핀 자리는 실제 작업 위치가 아니다(서버는 작업자의 구역만 안다).
 // - 좌표는 모두 그림 원본 크기(1376 × 768 px) 기준이다. 값은 시안 HTML의 imageViews·buildingCenters 그대로다.
+// - 떠오른 동의 컬러 그림은 zoneArtwork.tsx가 그린다. 그 그림의 viewBox가 여기 crop 크기와 같아야 핀이 제자리에 놓인다.
 
 /** 그림 속 동. */
 export type BuildingKey = 'A' | 'B' | 'C' | 'D';
