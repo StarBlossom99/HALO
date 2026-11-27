@@ -7,6 +7,11 @@ import { isDeviceCheck, reasonLabel } from './types';
 // 열려 있는 모달을 연 순서대로 둔다. Esc는 맨 위(마지막에 연) 모달 하나만 닫는다(작업자 상세 위에 알림 상세가 열린 경우 등).
 const openModals: symbol[] = [];
 
+/** 모달이 하나라도 열려 있는지. 모달 밖에서 Esc를 쓰는 곳(현장 현황 지도)이 모달의 Esc를 가로채지 않게 한다. */
+export function hasOpenModal(): boolean {
+  return openModals.length > 0;
+}
+
 /** 화면 가운데 뜨는 창. Esc나 바깥을 누르면 닫는다. 창이 겹치면 Esc는 맨 위 창만 닫는다. */
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   // onClose는 렌더마다 새로 만들어질 수 있다. effect를 다시 돌리면 쌓인 순서가 바뀌므로 ref로 최신 값만 읽는다.
