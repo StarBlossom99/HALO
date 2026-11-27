@@ -322,22 +322,24 @@ object AnalysisStore {
             for (m in minutes) {
                 insertOrThrow(MINUTES, null, values(userId, AnalysisRecords.minuteRow(m), mapOf("shift_start" to record.shiftStart)))
             }
-            if (learned != null) {
-                insertWithOnConflict(BASELINES, null, ContentValues().apply {
-                    put("user_id", userId)
-                    put("shift_start", record.shiftStart)
-                    put("version", AnalysisRecords.baselineVersion(learned))
-                    put("learned_through", learned.learnedThrough)
-                    put("n_rests", learned.nRests)
-                    put("summary", AnalysisRecords.baselineSummary(learned))
-                    put("created_at", now)
-                }, SQLiteDatabase.CONFLICT_REPLACE)
-            }
+            if (learned != null) putBaseline(this, userId, record.shiftStart, learned, now)
             val keep = keepDates.toList()
             val marks = keep.joinToString(",") { "?" }
             val where = if (keep.isEmpty()) "user_id = ?" else "user_id = ? AND date NOT IN ($marks)"
             delete(MINUTES, where, (listOf(userId.toString()) + keep).toTypedArray())
         }
+    }
+
+    private fun putBaseline(d: SQLiteDatabase, userId: Long, shiftStart: Long, learned: PersonalBaseline, now: Long) {
+        d.insertWithOnConflict(BASELINES, null, ContentValues().apply {
+            put("user_id", userId)
+            put("shift_start", shiftStart)
+            put("version", AnalysisRecords.baselineVersion(learned))
+            put("learned_through", learned.learnedThrough)
+            put("n_rests", learned.nRests)
+            put("summary", AnalysisRecords.baselineSummary(learned))
+            put("created_at", now)
+        }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
     private fun state(d: SQLiteDatabase, userId: Long, shiftStart: Long): String? =
@@ -383,6 +385,20 @@ object AnalysisStore {
             "SELECT * FROM $MONITOR WHERE user_id = ? AND shift_start = ? ORDER BY start",
             arrayOf(userId.toString(), shiftStart.toString()),
         ).use { c -> buildList { while (c.moveToNext()) add(AnalysisRecords.monitor(read(c, AnalysisRecords.MONITOR_COLUMNS))) } }
+
+    /** 디버그 기록용: 근무 [shiftStart]의 상시 감시 사건과 알림 결과(`alert_result`, 없으면 null). */
+    fun monitorWithResults(context: Context, userId: Long, shiftStart: Long): List<Pair<MonitorEvent, String?>> =
+        database(context).rawQuery(
+            "SELECT * FROM $MONITOR WHERE user_id = ? AND shift_start = ? ORDER BY start",
+            arrayOf(userId.toString(), shiftStart.toString()),
+        ).use { c ->
+            val result = c.getColumnIndexOrThrow("alert_result")
+            buildList {
+                while (c.moveToNext()) {
+                    add(AnalysisRecords.monitor(read(c, AnalysisRecords.MONITOR_COLUMNS)) to (if (c.isNull(result)) null else c.getString(result)))
+                }
+            }
+        }
 
     /** [merge] 결과를 쓴다: 새 사건은 더하고, 같은 사건은 끝 시각만 고친다. */
     fun saveMonitor(context: Context, userId: Long, shiftStart: Long, merge: LiveMonitor.Merge, now: Long) {
@@ -484,6 +500,12 @@ object AnalysisStore {
     /** 저장한 기록으로 [userId] 작업자의 분석기를 되살린다. 확정한 근무가 없으면 빈 분석기다. */
     fun load(context: Context, userId: Long, birthYear: Int?, cfg: AnalyzerConfig = AnalyzerConfig()): WorkerAnalyzer {
         val (days, baselineDay) = savedDays(context, userId)
-        return WorkerAnalyzer.restore(birthYear, cfg, days, baselineDay)
+        val wa = WorkerAnalyzer.restore(birthYear, cfg, days, baselineDay)
+        val learned = wa.baseline
+        if (wa.learnedOnRestore && learned != null) {
+            // 되살리며 새로 만든 기준선을 마지막 근무에 남겨, 다음 되살리기도 그날에서 학습한다(근무 확정 때와 같은 행).
+            putBaseline(database(context), userId, days.last().record.shiftStart, learned, System.currentTimeMillis())
+        }
+        return wa
     }
 }

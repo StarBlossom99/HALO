@@ -100,6 +100,8 @@ data class RecoveryEvent(
     var mahalD2: Double = Double.NaN,
     var triggers: String = "",
     var ifCaution: String = "",
+    // 근무 표시: WorkerAnalyzer 가 붙인다(저장하지 않음). 상시 감시 알림이 난 근무의 휴식만 학습에서 뺄 때 쓴다 (2026-11-27)
+    var shift: String = "",
 ) {
     /** 이름으로 지표 값 (Python 열 이름). ln_rmssd_ratio 는 rmssd_ratio 에서 계산. */
     fun metric(name: String): Double = when (name) {

@@ -38,8 +38,38 @@ def test_training_rests_excludes_feedback_and_alert_days():
                   rest(d[1], alerted=ALERT_CANCELLED), rest(d[1], alerted=ALERT_NONE), rest(d[2]), rest(d[2])])
     tr, why = training_rests(ev, d, alert_days=[d[2]])
     assert len(tr) == 2   # d0 판정 가능 1 + d1 알림 없음 1
-    assert why == {"판정 못 함 (휴식 미확인·보류·부하 미달·기준선 없음)": 1, "상시 감시 알림이 난 날": 2,
+    assert why == {"판정 못 함 (휴식 미확인·보류·부하 미달·기준선 없음)": 1, "상시 감시 알림이 난 근무": 2,
                    "후보·알림·취소된 휴식": 2}
+
+
+def test_alert_shift_excludes_only_that_shift_on_same_date():
+    """같은 날 근무가 둘이고 한 근무에만 상시 감시 알림이 났으면 그 근무의 휴식만 뺀다 (2026-11-27, SM-F711N 11-26:
+    오전 근무 SOS 로 오후 근무 정상 휴식 4번이 빠져 학습 셈 12인데 기준선이 안 생김). 날짜로 주면 예전처럼 둘 다 뺀다."""
+    d = days(2)
+    ev = history([rest(d[0], shift="s1"), rest(d[0], shift="s1"),           # 오전 근무: 알림 남
+                  rest(d[0], shift="s2"), rest(d[0], shift="s2"), rest(d[0], shift="s2"),   # 오후 근무: 알림 없음
+                  rest(d[1], shift="s3")])
+    tr, why = training_rests(ev, d, alert_shifts=["s1"])
+    assert len(tr) == 4 and set(tr["shift"]) == {"s2", "s3"}
+    assert why == {"상시 감시 알림이 난 근무": 2}
+    tr_day, why_day = training_rests(ev, d, alert_days=[d[0]])
+    assert len(tr_day) == 1 and why_day == {"상시 감시 알림이 난 근무": 5}
+    # shift 열이 없으면 alert_shifts 는 아무것도 빼지 않는다
+    assert len(training_rests(ev.drop(columns="shift"), d, alert_shifts=["s1"])[0]) == 6
+
+
+def test_alert_shift_minutes_left_out_of_isolation_forest():
+    d = days(4)
+    rng = np.random.default_rng(0)
+    m = pd.DataFrame({"date": np.repeat(d, 20), "shift": np.repeat(["a", "b", "c", "d"], 20), "segment": WORK, "slot": AM,
+                      "usable": True, "grade": 0, "hr_mean": 90 + rng.normal(0, 3, 80),
+                      "acc_log": 3 + rng.normal(0, 0.3, 80), "day_baseline_hr": 70.0})
+    m.loc[m.index[:10], "shift"] = "a0"   # 첫날 앞 10분은 알림 난 다른 근무
+    hist = history([rest(x, shift=s) for x, s in zip(d, "abcd")])
+    bl = learn_baseline(hist, d, minutes=m, alert_shifts=["a0"], settings=BaselineSettings(min_rests=4, if_min_minutes=30))
+    assert bl.n_rests == 4 and bl.if_minutes[0] == 70
+    bl_day = learn_baseline(hist, d, minutes=m, alert_days=[d[0]], settings=BaselineSettings(min_rests=3, if_min_minutes=30))
+    assert bl_day.n_rests == 3 and bl_day.if_minutes[0] == 60
 
 
 def test_training_window_is_recent_20_work_days_plus_first_4_weeks():

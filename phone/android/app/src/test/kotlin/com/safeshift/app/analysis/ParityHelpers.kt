@@ -76,7 +76,8 @@ object Fx {
             holdReason = p.getString("hold_reason"), verdict = p.getString("verdict"), alerted = p.getString("alerted"),
             testSet = p.getString("test_set"), afterWork = p.optBoolean("after_work", false),
             judgeable = p.getBoolean("judgeable"), learningCount = int(p, "learning_count"),
-            notes = p.getString("notes"), date = p.getString("date"), ifCaution = p.getString("if_caution"))
+            notes = p.getString("notes"), date = p.getString("date"), ifCaution = p.getString("if_caution"),
+            shift = p.optString("shift", ""))
     }
 
     fun minutesIf(a: JSONArray): List<MinuteRow> = objs(a).map { p ->
@@ -85,6 +86,7 @@ object Fx {
             it.date = p.getString("date")
             it.dayBaselineHr = p.getDouble("day_baseline_hr")
             it.dayBaselineFallback = p.getBoolean("day_baseline_fallback")
+            it.shift = p.optString("shift", "")
         }
     }
 

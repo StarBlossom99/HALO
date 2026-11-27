@@ -120,6 +120,18 @@ class AnalyzerParityTest {
         d.assertNone()
     }
 
+    /** 같은 날 근무가 둘이고 한 근무에만 상시 감시 알림이 났을 때 그 근무의 휴식·분만 뺀다 (2026-11-27, 근무 단위). */
+    @Test
+    fun alertShiftExcludesOnlyThatShiftLikePython() {
+        val h = fx.getJSONObject("history_shift")
+        val bl = Baseline.learn(Fx.events(h.getJSONArray("events")), strings(h.getJSONArray("work_days")),
+            Fx.minutesIf(h.getJSONArray("minutes")), st = BaselineSettings(minRests = 12),
+            alertShifts = strings(h.getJSONArray("alert_shifts")).toSet())!!
+        val d = Diff("근무 단위 알림 제외")
+        Compare.baseline(d, "근무 단위", h.getJSONObject("baseline"), bl)
+        d.assertNone()
+    }
+
     @Test
     fun kotlinTrainedForestAgreesWithSklearn() {
         val o = fx.getJSONObject("iforest")

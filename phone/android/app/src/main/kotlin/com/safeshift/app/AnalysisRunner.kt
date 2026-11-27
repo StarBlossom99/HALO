@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.safeshift.app.analysis.AnalysisRecords
 import com.safeshift.app.analysis.AnalyzerConfig
+import com.safeshift.app.analysis.Baseline
 import com.safeshift.app.analysis.DayResult
 import com.safeshift.app.analysis.LiveMonitor
 import com.safeshift.app.analysis.MeasurementPoor
@@ -319,7 +320,8 @@ object AnalysisRunner {
         setProgress(userId, analyzer, maxOf(analyzer.learned, today ?: 0))
         VitalsLog.write(appContext, "analysis loaded ${analyzer.workDays.size} days, learned ${analyzer.learned}, " +
             "baseline ${AnalysisRecords.baselineVersion(analyzer.baseline)}, birthYear ${if (birthYear == null) "none" else "set"}, " +
-            "${(System.nanoTime() - t0) / 1_000_000}ms" + (analyzer.baselineSkipReason()?.let { ", baseline skipped: $it" } ?: ""))
+            "${(System.nanoTime() - t0) / 1_000_000}ms" + (if (analyzer.learnedOnRestore) ", learned on load" else "") +
+            (analyzer.baselineSkipReason()?.let { ", baseline skipped: $it" } ?: ""))
         return analyzer
     }
 
@@ -570,6 +572,9 @@ object AnalysisRunner {
      * - `mode=poor`: 진행 중인 근무에 측정 불량 사건 [action](GUIDE 착용 안내, OPEN 열림)을 지금 시각으로 넣어 처리한다(6단계 시험).
      *   열림을 넣은 뒤 워치를 차고 가만히 있으면 1분마다 보는 '다시 착용 1분'으로 닫히는지 볼 수 있다.
      *   adb shell am broadcast -a com.safeshift.app.DEBUG_ANALYZE --es mode poor --es action OPEN
+     * - `mode=dump`: 확정한 근무마다 날짜·시각·알림 난 날 여부·학습 셈, 휴식마다 판정·학습에 쓰였는지(뺀 이유), 상시 감시
+     *   사건과 알림 결과를 기록(`vitals_log.txt`)에 남긴다. 생체 수치는 남기지 않는다. 기준선이 왜 안 생겼는지 볼 때 쓴다.
+     *   adb shell am broadcast -a com.safeshift.app.DEBUG_ANALYZE --es mode dump
      * - `mode=off`·`mode=on`: 배터리 비교 시험용으로 분석기를 끄고 켠다(앱을 다시 켜도 유지, debug 빌드에서만 읽음). 끈 동안에도
      *   15분 배터리 기록은 남는다.
      *   adb shell am broadcast -a com.safeshift.app.DEBUG_ANALYZE --es mode off
@@ -586,6 +591,7 @@ object AnalysisRunner {
                         handler.post { runBench(hours) }
                     }
                     "inject" -> handler.post { guardedPost("debug inject") { injectDebugEvent() } }
+                    "dump" -> handler.post { guardedPost("debug dump") { dumpDebug() } }
                     "off", "on" -> {
                         val off = intent.getStringExtra("mode") == "off"
                         debugPrefs().edit().putBoolean(KEY_DEBUG_DISABLED, off).apply()
@@ -616,6 +622,32 @@ object AnalysisRunner {
         AnalysisStore.saveMonitor(appContext, userId, shiftStart, LiveMonitor.Merge(listOf(e), emptyList()), System.currentTimeMillis())
         VitalsLog.write(appContext, "analysis debug event injected ${WallClock.iso(e.start)}")
         if (running) step()
+    }
+
+    private fun dumpDebug() {
+        val userId = AuthSession.get(appContext).current()?.takeIf { it.role == WatchService.WORKER_ROLE }?.userId ?: return
+        val (days, baselineIndex) = AnalysisStore.savedDays(appContext, userId)
+        val cfg = AnalyzerConfig()
+        val window = Baseline.windowDays(days.map { it.record.date }, cfg.baseline)
+        // WorkerAnalyzer 와 같게 근무 표시 = 근무 순번, 상시 감시 알림은 그 근무만 뺀다
+        val alertShifts = days.indices.filter { days[it].record.alertDay }.map { it.toString() }.toSet()
+        VitalsLog.write(appContext, "analysis dump: ${days.size} shifts, baseline day ${baselineIndex ?: "none"}, " +
+            "alert shifts ${alertShifts.sorted()}, window ${window.toSortedSet()}")
+        for ((i, d) in days.withIndex()) {
+            val r = d.record
+            val monitor = AnalysisStore.monitorWithResults(appContext, userId, r.shiftStart)
+                .joinToString(prefix = "[", postfix = "]") { (e, result) -> "${e.kind}/${e.rule} ${WallClock.iso(e.start)} -> ${result ?: "-"}" }
+            VitalsLog.write(appContext, "analysis dump shift #$i ${r.date} ${WallClock.iso(r.shiftStart)} ~ ${r.shiftEnd?.let { WallClock.iso(it) } ?: "-"}, " +
+                "${r.workMin}/${r.restMin}, alertDay ${r.alertDay}, sos ${r.extraAlertDay}, learned ${r.learnedBefore} -> ${r.learnedAfter}, " +
+                "rests ${d.events.size}, monitor $monitor")
+            for (e in d.events) {
+                e.shift = i.toString()
+                val why = Baseline.exclusionReason(e, window, alertShifts = alertShifts) ?: "학습에 씀"
+                VitalsLog.write(appContext, "analysis dump   rest ${e.restNo} ${WallClock.iso(e.restTime)}: verdict '${e.verdict}', " +
+                    "judgeable ${e.judgeable}, hold '${e.holdReason}', start '${e.baselineSource}', alerted '${e.alerted}', " +
+                    "count ${e.learningCount ?: "-"}, training: $why")
+            }
+        }
     }
 
     private fun injectDebugPoor(action: String) {

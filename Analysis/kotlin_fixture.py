@@ -95,6 +95,8 @@ def events_json(ev: pd.DataFrame) -> list[dict]:
              "learning_count": None if pd.isna(r.get("learning_count", np.nan)) else int(r["learning_count"])}
         d.update({k: num(r.get(k)) for k in EVENT_NUM})
         d.update({k: txt(r.get(k)) for k in EVENT_TXT})
+        if "shift" in r:   # 근무 단위 알림 제외 기준값에만 있음
+            d["shift"] = txt(r["shift"])
         out.append(d)
     return out
 
@@ -258,7 +260,8 @@ def test_day_minutes(rng: np.random.RandomState) -> pd.DataFrame:
 def if_minutes_json(m: pd.DataFrame) -> list[dict]:
     return [{"date": r["date"], "minute": ms(r["minute"]), "segment": r["segment"], "slot": r["slot"], "grade": int(r["grade"]),
              "hr_mean": float(r["hr_mean"]), "acc_log": float(r["acc_log"]), "usable": bool(r["usable"]),
-             "day_baseline_hr": float(r["day_baseline_hr"]), "day_baseline_fallback": bool(r["day_baseline_fallback"])}
+             "day_baseline_hr": float(r["day_baseline_hr"]), "day_baseline_fallback": bool(r["day_baseline_fallback"]),
+             **({"shift": str(r["shift"])} if "shift" in r else {})}
             for r in m.to_dict("records")]
 
 
@@ -603,6 +606,26 @@ def main() -> int:
                      "baseline": baseline_json(bl_if),
                      "models": {str(g): export_forest(m) for g, m in bl_if.models.items()},
                      "flags": [bool(x) for x in flags], "cautions": [ms(c) for c in if_cautions(td, bl_if, bst)]}
+
+    # ---------- 근무 단위 알림 제외 (2026-11-27): 같은 날 근무가 둘이고 한 근무에만 상시 감시 알림
+    # 폰 WorkerAnalyzer 는 휴식·1분 요약에 근무 표시(shift)를 붙이고 알림 난 근무만 뺀다. 날짜로 빼면 같은 날 다른 근무의
+    # 정상 휴식까지 빠진다(SM-F711N 11-26). 휴식: days[8] 을 휴식 1~2(근무 #1, 알림) / 3~4(근무 #2) 로,
+    # 1분 요약: mdays[2] 를 11:00 전(근무 #1, 알림) / 뒤(근무 #2) 로 나눈다. days[5] 는 하루 한 근무 알림(위 표 층과 같음)
+    hs = hist.copy()
+    hs["shift"] = hs["date"].astype(str)
+    split = days[8]
+    first = hs["date"].eq(split) & (hs["rest_no"] <= 2)
+    hs.loc[first, "shift"] = f"{split}#1"
+    hs.loc[hs["date"].eq(split) & ~first, "shift"] = f"{split}#2"
+    msh = mins.copy()
+    msh["shift"] = msh["date"].astype(str)
+    mfirst = msh["date"].eq(mdays[2]) & (msh["minute"] < pd.Timestamp(f"{mdays[2]} 11:00"))
+    msh.loc[mfirst, "shift"] = f"{mdays[2]}#1"
+    msh.loc[msh["date"].eq(mdays[2]) & ~mfirst, "shift"] = f"{mdays[2]}#2"
+    alert_shifts = [days[5], f"{split}#1", f"{mdays[2]}#1"]
+    bl_s = learn_baseline(hs, days, minutes=msh, alert_shifts=alert_shifts, settings=bst)
+    fx["history_shift"] = {"work_days": days, "alert_shifts": alert_shifts, "events": events_json(hs),
+                           "minutes": if_minutes_json(msh), "baseline": baseline_json(bl_s)}
 
     # ---------- CSV 층
     specs = [

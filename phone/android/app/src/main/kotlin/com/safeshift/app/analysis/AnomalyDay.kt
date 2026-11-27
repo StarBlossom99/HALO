@@ -131,7 +131,15 @@ class WorkerAnalyzer(val birthYear: Int?, val cfg: AnalyzerConfig = AnalyzerConf
     val minutes = ArrayList<MinuteRow>()
     val workDays = ArrayList<String>()
     val dayInfos = ArrayList<WorkdayInfo>()
+    /** 상시 감시 알림이 난 근무의 날짜(기록·비교용). 학습에서 빼는 것은 [alertShifts] 로 근무 단위다. */
     val alertDays = LinkedHashSet<String>()
+
+    /**
+     * 상시 감시 알림이 난 근무의 표시. 근무 표시는 [add] 순번(0부터)이고, 휴식·1분 요약의 `shift` 에 붙인다. 학습 기간 셈
+     * ([Recovery.applyLearning])이 근무 단위라 기준선 학습도 근무 단위로 뺀다(2026-11-27: 날짜로 빼면 같은 날 다른 근무의 정상
+     * 휴식까지 빠져 셈은 12인데 기준선이 안 생김, SM-F711N 11-26). 하루 한 근무면 날짜로 뺄 때와 같다.
+     */
+    val alertShifts = LinkedHashSet<String>()
     var learned = 0
         private set
     var baseline: PersonalBaseline? = null
@@ -143,6 +151,13 @@ class WorkerAnalyzer(val birthYear: Int?, val cfg: AnalyzerConfig = AnalyzerConf
 
     /** [restore] 에서 저장한 기준선을 다시 학습하지 못했는지(기록이 빠짐). 다음 근무 종료 때 다시 학습한다. */
     var baselineLost: Boolean = false
+        private set
+
+    /**
+     * [restore] 가 저장된 기준선 없이 되살렸는데 학습 기간이 차 있어 마지막 근무까지로 기준선을 새로 만들었는지. 부르는 쪽
+     * ([AnalysisStore.load])이 이 기준선을 저장해 다음 되살리기도 같은 날에서 학습하게 한다.
+     */
+    var learnedOnRestore: Boolean = false
         private set
 
     fun runDay(rows: List<RawRow>, shiftStart: Long, shiftEnd: Long?, workMin: Int, restMin: Int, extraAlertDay: Boolean = false): DayResult =
@@ -160,7 +175,7 @@ class WorkerAnalyzer(val birthYear: Int?, val cfg: AnalyzerConfig = AnalyzerConf
     fun commit(r: DayResult, events: List<RecoveryEvent> = r.events): Boolean {
         add(r.date, r.info, events, r.minutes, r.alertDay, r.learnedAfter)
         if (learned >= cfg.recovery.learningRests && history.isNotEmpty()) {
-            Baseline.learn(history, workDays, minutes, alertDays, cfg.baseline)?.let {
+            learnNow()?.let {
                 baseline = it
                 baselineDay = workDays.size - 1
                 return true
@@ -175,15 +190,25 @@ class WorkerAnalyzer(val birthYear: Int?, val cfg: AnalyzerConfig = AnalyzerConf
      */
     fun baselineSkipReason(): String? {
         if (baseline != null || learned < cfg.recovery.learningRests) return null
-        val (tr, excluded) = Baseline.trainingRests(history, workDays, alertDays, cfg.baseline)
-        return "training ${tr.size}/${cfg.baseline.minRests}, excluded $excluded, history ${history.size} rests in ${workDays.size} days" +
-            (if (alertDays.isEmpty()) "" else ", alert days ${alertDays.size}")
+        val (tr, excluded) = Baseline.trainingRests(history, workDays, st = cfg.baseline, alertShifts = alertShifts)
+        return "training ${tr.size}/${cfg.baseline.minRests}, excluded $excluded, history ${history.size} rests in ${workDays.size} shifts" +
+            (if (alertShifts.isEmpty()) "" else ", alert shifts ${alertShifts.size}")
     }
 
+    /** 지금 이력으로 개인 기준선을 학습한다(상시 감시 알림은 근무 단위로 뺌). 학습 휴식이 모자라면 null. */
+    private fun learnNow(): PersonalBaseline? =
+        Baseline.learn(history, workDays, minutes, st = cfg.baseline, alertShifts = alertShifts)
+
     private fun add(date: String, info: WorkdayInfo, events: List<RecoveryEvent>, dayMinutes: List<MinuteRow>, alertDay: Boolean, learnedAfter: Int) {
+        val shift = workDays.size.toString()
         learned = learnedAfter
-        if (alertDay) alertDays.add(date)
+        if (alertDay) {
+            alertDays.add(date)
+            alertShifts.add(shift)
+        }
         dayInfos.add(info)
+        for (e in events) e.shift = shift
+        for (m in dayMinutes) m.shift = shift
         history.addAll(events)
         workDays.add(date)
         minutes.addAll(dayMinutes)
@@ -208,19 +233,29 @@ class WorkerAnalyzer(val birthYear: Int?, val cfg: AnalyzerConfig = AnalyzerConf
          * 학습은 같은 입력이면 같은 결과(IF 시드 고정)라 트리를 저장하지 않아도 같은 기준선이 나온다.
          * 저장한 기록이 빠져 다시 학습하지 못하면 기준선 없이 되살린다(예외로 멈추면 상시 감시까지 멈추므로, PR #132 리뷰 1).
          * 그때는 [baselineLost] 가 참이다.
+         * 저장된 기준선이 없는데 학습 기간이 차 있으면(근무 확정 때 학습 휴식이 모자랐던 경우) 마지막 근무까지로 한 번 더
+         * 학습한다. 판정 규칙이 바뀌어 예전 기록으로 기준선이 생길 수 있을 때 다음 근무 종료까지 기다리지 않게 하려는 것이다
+         * (2026-11-27 근무 단위 알림 제외). 만들면 [learnedOnRestore] 가 참이다.
          */
         fun restore(birthYear: Int?, cfg: AnalyzerConfig, days: List<SavedDay>, baselineDayIndex: Int?): WorkerAnalyzer {
             val wa = WorkerAnalyzer(birthYear, cfg)
             for ((i, d) in days.withIndex()) {
                 wa.add(d.record.date, d.record.info, d.events, d.minutes, d.record.alertDay, d.record.learnedAfter)
                 if (i == baselineDayIndex) {
-                    val bl = Baseline.learn(wa.history, wa.workDays, wa.minutes, wa.alertDays, cfg.baseline)
+                    val bl = wa.learnNow()
                     if (bl == null) {
                         wa.baselineLost = true
                     } else {
                         wa.baseline = bl
                         wa.baselineDay = i
                     }
+                }
+            }
+            if (baselineDayIndex == null && days.isNotEmpty() && wa.learned >= cfg.recovery.learningRests && wa.history.isNotEmpty()) {
+                wa.learnNow()?.let {
+                    wa.baseline = it
+                    wa.baselineDay = days.size - 1
+                    wa.learnedOnRestore = true
                 }
             }
             return wa

@@ -80,31 +80,49 @@ object Baseline {
         return if (hr.isNaN() && rm.isNaN()) null else hr to rm
     }
 
-    /** 학습에 쓸 휴식과 뺀 이유별 개수 (baseline.training_rests). history 는 date 가 채워진 휴식 요약. */
+    /**
+     * 학습에 쓸 휴식과 뺀 이유별 개수 (baseline.training_rests). history 는 date 가 채워진 휴식 요약.
+     * 상시 감시 알림은 근무 단위로 뺀다(2026-11-27): [alertShifts] 는 알림이 난 근무(휴식의 [RecoveryEvent.shift]),
+     * [alertDays] 는 하루 한 근무인 데이터에서 그 날짜. 폰 WorkerAnalyzer 는 [alertShifts] 만 쓴다.
+     */
     fun trainingRests(history: List<RecoveryEvent>, workDays: List<String>, alertDays: Set<String> = emptySet(),
-                      st: BaselineSettings = BaselineSettings()): Pair<List<RecoveryEvent>, Map<String, Int>> {
+                      st: BaselineSettings = BaselineSettings(), alertShifts: Set<String> = emptySet()): Pair<List<RecoveryEvent>, Map<String, Int>> {
         if (history.isEmpty()) return emptyList<RecoveryEvent>() to emptyMap()
         val window = windowDays(workDays, st)
-        val reasons: List<Pair<String, (RecoveryEvent) -> Boolean>> = listOf(
-            "판정 못 함 (휴식 미확인·보류·부하 미달·기준선 없음)" to { e -> !e.judgeable },
-            "시험 세트 (시범·가벼운 부하 L1·L2)" to { e -> e.testSet != "" },
-            "작업 뒤 휴식 (긴 작업 세트·과부하 날)" to { e -> e.afterWork },
-            "대체 기준선으로 계산한 휴식" to { e -> e.baselineSource !in setOf("근무 시작", "") },
-            "상시 감시 알림이 난 날" to { e -> e.date in alertDays },
-            "후보·알림·취소된 휴식" to { e -> e.alerted in setOf(Verdict.ALERT_SENT, Verdict.ALERT_CANCELLED) || e.verdict == Verdict.CANDIDATE },
-            "학습 기간 밖 (최근 근무일·첫 4주 아님)" to { e -> e.date !in window },
-        )
         val excluded = LinkedHashMap<String, Int>()
         val keep = ArrayList<RecoveryEvent>()
         for (e in history) {
-            val why = reasons.firstOrNull { it.second(e) }?.first
+            val why = exclusionReason(e, window, alertDays, alertShifts)
             if (why == null) keep.add(e) else excluded[why] = (excluded[why] ?: 0) + 1
         }
         // 이유 순서를 Python(이유마다 차례로 셈)과 같게
         val ordered = LinkedHashMap<String, Int>()
-        for ((why, _) in reasons) excluded[why]?.let { ordered[why] = it }
+        for ((why, _) in TRAINING_EXCLUSIONS) excluded[why]?.let { ordered[why] = it }
         return keep to ordered
     }
+
+    /** [trainingRests] 에서 휴식 [e] 를 뺀 첫 이유. 학습에 쓰면 null. [window] 는 [windowDays] 결과. */
+    fun exclusionReason(e: RecoveryEvent, window: Set<String>, alertDays: Set<String> = emptySet(),
+                        alertShifts: Set<String> = emptySet()): String? {
+        val ctx = ExclusionContext(window, alertDays, alertShifts)
+        return TRAINING_EXCLUSIONS.firstOrNull { it.second(e, ctx) }?.first
+    }
+
+    /** 휴식·1분 요약이 알림 난 근무에 속하는지. 근무 표시가 없으면 날짜만 본다. */
+    private fun inAlert(date: String, shift: String, alertDays: Set<String>, alertShifts: Set<String>): Boolean =
+        date in alertDays || (shift != "" && shift in alertShifts)
+
+    private class ExclusionContext(val window: Set<String>, val alertDays: Set<String>, val alertShifts: Set<String>)
+
+    private val TRAINING_EXCLUSIONS: List<Pair<String, (RecoveryEvent, ExclusionContext) -> Boolean>> = listOf(
+        "판정 못 함 (휴식 미확인·보류·부하 미달·기준선 없음)" to { e, _ -> !e.judgeable },
+        "시험 세트 (시범·가벼운 부하 L1·L2)" to { e, _ -> e.testSet != "" },
+        "작업 뒤 휴식 (긴 작업 세트·과부하 날)" to { e, _ -> e.afterWork },
+        "대체 기준선으로 계산한 휴식" to { e, _ -> e.baselineSource !in setOf("근무 시작", "") },
+        "상시 감시 알림이 난 근무" to { e, c -> inAlert(e.date, e.shift, c.alertDays, c.alertShifts) },
+        "후보·알림·취소된 휴식" to { e, _ -> e.alerted in setOf(Verdict.ALERT_SENT, Verdict.ALERT_CANCELLED) || e.verdict == Verdict.CANDIDATE },
+        "학습 기간 밖 (최근 근무일·첫 4주 아님)" to { e, c -> e.date !in c.window },
+    )
 
     private fun okSlots(slots: List<String>, mask: List<Boolean>, st: BaselineSettings): List<String> {
         val n = LinkedHashMap<String, Int>()
@@ -141,8 +159,9 @@ object Baseline {
 
     /** 한 작업자의 휴식 요약 이력 → 개인 기준선. 학습 휴식이 minRests 개 미만이면 null. minutes 가 있으면 IF 도 학습. */
     fun learn(history: List<RecoveryEvent>, workDays: List<String>, minutes: List<MinuteRow>? = null,
-              alertDays: Set<String> = emptySet(), st: BaselineSettings = BaselineSettings()): PersonalBaseline? {
-        val (tr, excluded) = trainingRests(history, workDays, alertDays, st)
+              alertDays: Set<String> = emptySet(), st: BaselineSettings = BaselineSettings(),
+              alertShifts: Set<String> = emptySet()): PersonalBaseline? {
+        val (tr, excluded) = trainingRests(history, workDays, alertDays, st, alertShifts)
         if (tr.size < st.minRests) return null
         val slots = tr.map { it.slot }
         val counts = LinkedHashMap<String, Int>()
@@ -197,7 +216,10 @@ object Baseline {
         }
 
         // ④ Isolation Forest (활동 등급별)
-        if (!minutes.isNullOrEmpty()) bl = fitIforests(minutes, windowDays(workDays, st) - alertDays, bl, st)
+        if (!minutes.isNullOrEmpty()) {
+            val kept = if (alertShifts.isEmpty()) minutes else minutes.filter { !inAlert("", it.shift, emptySet(), alertShifts) }
+            bl = fitIforests(kept, windowDays(workDays, st) - alertDays, bl, st)
+        }
         return bl
     }
 
