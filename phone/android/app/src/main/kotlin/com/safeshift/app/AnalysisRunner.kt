@@ -575,6 +575,9 @@ object AnalysisRunner {
      * - `mode=dump`: 확정한 근무마다 날짜·시각·알림 난 날 여부·학습 셈, 휴식마다 판정·학습에 쓰였는지(뺀 이유), 상시 감시
      *   사건과 알림 결과를 기록(`vitals_log.txt`)에 남긴다. 생체 수치는 남기지 않는다. 기준선이 왜 안 생겼는지 볼 때 쓴다.
      *   adb shell am broadcast -a com.safeshift.app.DEBUG_ANALYZE --es mode dump
+     *   `--ez values true` 를 더하면 근무·휴식마다 지표 값(JSON 한 줄씩)을 logcat 태그 `SafeShiftDump` 에만 쓴다(파일에 남기지
+     *   않음: 생체 값이 든 파일은 동의 철회 때 지우는 목록에 넣어야 하므로). Python 분석기와 폰 결과를 맞춰 볼 때 쓴다.
+     *   adb logcat -d -s SafeShiftDump
      * - `mode=off`·`mode=on`: 배터리 비교 시험용으로 분석기를 끄고 켠다(앱을 다시 켜도 유지, debug 빌드에서만 읽음). 끈 동안에도
      *   15분 배터리 기록은 남는다.
      *   adb shell am broadcast -a com.safeshift.app.DEBUG_ANALYZE --es mode off
@@ -591,7 +594,10 @@ object AnalysisRunner {
                         handler.post { runBench(hours) }
                     }
                     "inject" -> handler.post { guardedPost("debug inject") { injectDebugEvent() } }
-                    "dump" -> handler.post { guardedPost("debug dump") { dumpDebug() } }
+                    "dump" -> {
+                        val values = intent.getBooleanExtra("values", false)
+                        handler.post { guardedPost("debug dump") { dumpDebug(values) } }
+                    }
                     "off", "on" -> {
                         val off = intent.getStringExtra("mode") == "off"
                         debugPrefs().edit().putBoolean(KEY_DEBUG_DISABLED, off).apply()
@@ -624,7 +630,7 @@ object AnalysisRunner {
         if (running) step()
     }
 
-    private fun dumpDebug() {
+    private fun dumpDebug(values: Boolean) {
         val userId = AuthSession.get(appContext).current()?.takeIf { it.role == WatchService.WORKER_ROLE }?.userId ?: return
         val (days, baselineIndex) = AnalysisStore.savedDays(appContext, userId)
         val cfg = AnalyzerConfig()
@@ -646,9 +652,43 @@ object AnalysisRunner {
                 VitalsLog.write(appContext, "analysis dump   rest ${e.restNo} ${WallClock.iso(e.restTime)}: verdict '${e.verdict}', " +
                     "judgeable ${e.judgeable}, hold '${e.holdReason}', start '${e.baselineSource}', alerted '${e.alerted}', " +
                     "count ${e.learningCount ?: "-"}, training: $why")
+                if (values) Log.i(DUMP_TAG, dumpJson("rest", i, r.date, e))
             }
+            if (values) Log.i(DUMP_TAG, org.json.JSONObject().apply {
+                put("kind", "shift"); put("shift", i); put("date", r.date); put("shift_start", r.shiftStart); put("shift_end", r.shiftEnd)
+                put("work_min", r.workMin); put("rest_min", r.restMin); put("learned_before", r.learnedBefore)
+                put("learned_after", r.learnedAfter); put("alert_day", r.alertDay); put("birth_year", loaded?.birthYear)
+                put("info_shift_start", r.info.shiftStart); put("info_lunch_start", r.info.lunchStart); put("info_rests", r.info.rests)
+                putNum(this, "info_baseline_hr", r.info.baselineHr); putNum(this, "info_baseline_rmssd", r.info.baselineRmssd)
+                put("minutes", d.minutes.size)
+                put("monitor", org.json.JSONArray(AnalysisStore.monitorWithResults(appContext, userId, r.shiftStart).map { (m, res) ->
+                    org.json.JSONObject().apply { put("kind", m.kind); put("rule", m.rule); put("start", m.start); put("result", res) } }))
+            }.toString())
         }
     }
+
+    private const val DUMP_TAG = "SafeShiftDump"
+
+    private fun putNum(o: org.json.JSONObject, k: String, v: Double) {
+        o.put(k, if (v.isNaN() || v.isInfinite()) org.json.JSONObject.NULL else v)
+    }
+
+    /** 휴식 요약 한 줄(지표는 Python recovery.COLUMNS 이름). 디버그 비교용으로 logcat 에만 쓴다. */
+    private fun dumpJson(kind: String, shift: Int, date: String, e: com.safeshift.app.analysis.RecoveryEvent): String =
+        org.json.JSONObject().apply {
+            put("kind", kind); put("shift", shift); put("date", date); put("rest_no", e.restNo); put("slot", e.slot)
+            put("rest_time", e.restTime); put("recovery_start", e.recoveryStart); put("partial", e.partial)
+            put("baseline_source", e.baselineSource); put("departure_source", e.departureSource); put("hold_reason", e.holdReason)
+            put("verdict", e.verdict); put("judgeable", e.judgeable); put("learning_count", e.learningCount)
+            val nums = mapOf("start_offset_s" to e.startOffsetS, "scored_s" to e.scoredS, "baseline_hr" to e.baselineHr,
+                "baseline_rmssd" to e.baselineRmssd, "departure_hr" to e.departureHr, "departure_hrr_pct" to e.departureHrrPct,
+                "hr_1min" to e.hr1min, "hr_3min" to e.hr3min, "hrr60" to e.hrr60, "frac_1min" to e.frac1min, "frac_3min" to e.frac3min,
+                "drop_1_3" to e.drop13, "recovery_ibi_valid_ratio" to e.recoveryIbiValidRatio,
+                "recovery_ibi_range_ratio" to e.recoveryIbiRangeRatio, "recovery_rmssd" to e.recoveryRmssd, "rmssd_ratio" to e.rmssdRatio,
+                "half_recovery_s" to e.halfRecoveryS, "half_recovery_over_s" to e.halfRecoveryOverS, "rest_end_hr" to e.restEndHr,
+                "score_acc_sd_median" to e.scoreAccSdMedian, "rest_acc_sd_median" to e.restAccSdMedian, "rest_active_ratio" to e.restActiveRatio)
+            for ((k, v) in nums) putNum(this, k, v)
+        }.toString()
 
     private fun injectDebugPoor(action: String) {
         val userId = AuthSession.get(appContext).current()?.takeIf { it.role == WatchService.WORKER_ROLE }?.userId ?: return
