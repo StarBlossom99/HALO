@@ -113,7 +113,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **5단계:** '다른 워치 경고' 시험(워치를 한 대 더 구하면).
 - **15단계** 통합 테스트·평가 지표 측정: 시작 전.
 - **시안 v8과 다른 점**(휴게 버튼 임시 유지, 넓은 화면 폭 제한 없음)과 시안에만 있는 기능은 팀 결정 필요: [산출문서 README](docs/산출문서/README.md) "시안과 다르게 구현하는 점".
-- **공용 서버 클라우드 배포:** 2026-11-25 AWS Lightsail 서울 VM에 배포했다(`https://54-116-227-19.sslip.io`, `prod` 프로필, 공용 DB는 학원 DB 그대로, [docs/deploy.md](docs/deploy.md)). 서버 코드가 바뀌면 배포 담당이 `scripts/deploy-server.sh`로 다시 배포한다(자동 배포는 쓰지 않음, V 파일 적용 시각을 사람이 정함). 처음 비밀번호이던 시험 계정은 모두 바꿨고(11-26), 팀원 PC의 `bootRunShared`는 꺼졌다(11-26). 11-26 `scripts/deploy-server.sh`로 `05d0d7a`를 다시 배포했고(같은 날 11:59 `e3e3c35`로 다시 배포, PR #182 데드락 수정 반영), release APK(`c3cdb12`) 실기기 시험을 작업자(로그인·워치 저장·SOS 취소와 처리·폰 끊김 1건·근무 종료)와 관리자(SOS 알람 0.54초·확인·대응 완료) 모두 통과했다(크래시·release 전용 오류 0건, [progress-log](docs/progress-log.md)). PR #175·#184를 넣은 release APK(`e3e3c35`)를 11-26 다시 빌드했고 SM-S931N에서 확인했다(크래시·release 전용 오류 0건, 근무 시작·종료, SOS 푸시·작업자 취소). 남은 것: 팀에 APK 배포. 최종 시연을 이 서버로 할지는 13단계 무렵 정한다.
+- **공용 서버 클라우드 배포:** 2026-11-25 AWS Lightsail 서울 VM에 배포했다(`https://54-116-227-19.sslip.io`, `prod` 프로필, 공용 DB는 학원 DB 그대로, [docs/deploy.md](docs/deploy.md)). 서버 코드가 바뀌면 배포 담당이 `scripts/deploy-server.sh`로 다시 배포한다(자동 배포는 쓰지 않음, V 파일 적용 시각을 사람이 정함). 처음 비밀번호이던 시험 계정은 모두 바꿨고(11-26), 팀원 PC의 `bootRunShared`는 꺼졌다(11-26). 11-26 `scripts/deploy-server.sh`로 `05d0d7a`를 다시 배포했고(같은 날 11:59 `e3e3c35`로 다시 배포, PR #182 데드락 수정 반영), release APK(`c3cdb12`) 실기기 시험을 작업자(로그인·워치 저장·SOS 취소와 처리·폰 끊김 1건·근무 종료)와 관리자(SOS 알람 0.54초·확인·대응 완료) 모두 통과했다(크래시·release 전용 오류 0건, [progress-log](docs/progress-log.md)). PR #175·#184를 넣은 release APK(`e3e3c35`)를 11-26 다시 빌드했고 SM-S931N에서 확인했다(크래시·release 전용 오류 0건, 근무 시작·종료, SOS 푸시·작업자 취소). 11-27 PR #195 병합 뒤 `fbc18ec`로 다시 배포했고(V 파일 변경 없음), 같은 커밋으로 release APK를 다시 빌드했다(실기기 확인 전). 남은 것: `fbc18ec` APK 실기기 확인, 팀에 APK 배포. 최종 시연을 이 서버로 할지는 13단계 무렵 정한다.
 - 기획서·발표자료에 고칠 점은 [산출문서 README](docs/산출문서/README.md)에 모아 두었다. 요구사항 정의서(3.0판)·DB 요구사항 분석서(1.12판)·테이블 명세서는 2026-11-26 기준으로 고쳤다.
 
 ### 지켜야 할 운영 규칙 (단계 기록에서 나온 것)
@@ -124,6 +124,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 삼성 폰은 앱 업데이트 방송을 건너뛸 수 있어(SM-S926N, 2026-11-24 SM-S931N도), 업데이트 뒤 앱을 한 번 열어야 한다.
 - 폰 화면이 켜져 있으면 Android가 10초 취소 전체 화면 알림을 위쪽 알림으로 바꾼다(알림의 '오알림 취소' 버튼으로 취소).
 - 무선 디버깅이 다시 붙으면 `adb reverse`가 풀려 앱이 서버에 못 붙는다.
+- **작업자·수집 참가자 폰에는 공용 서버 주소로 빌드한 release APK만 깐다**(2026-11-27). `--dart-define` 없이 만든 debug는 주소가 `localhost:8081`이라 `adb reverse`가 풀리면 서버에 못 붙고, 폰은 '근무 중'인데 서버·관리자 화면은 '대기'로 남는다(폰 끊김 알림도 안 남, [troubleshooting.md](docs/troubleshooting.md) "공용 서버 클라우드 배포"). debug는 시험 폰에만 쓰고(adb 시험 명령·`run-as`·`flutter run`이 debug에서만 됨), 공용 서버에 붙일 때는 같은 `--dart-define=API_BASE_URL=https://54-116-227-19.sslip.io`를 넘긴다. debug 위에 release는 지우지 않고 덮어 설치한다(`adb install -r`, 팀 키 서명이라 폰 DB·기준선 유지).
 - Windows PC에서 스마트 앱 컨트롤이 `flutter test`나 pandas·sklearn DLL을 막을 수 있다(Dart 테스트는 다른 PC에서, pandas는 임시 venv로 우회). uv로 받은 Python 3.14 실행 파일까지 막히면 python.org Python 3.13으로 `.venv`를 만든다(11-20, [Analysis/README.md](Analysis/README.md) "환경").
 
 ### 끝난 단계 (한 줄 요약, 자세한 것은 [진행 기록](docs/progress-log.md))
