@@ -78,6 +78,25 @@ class AnalyzerShiftAlertTest {
         assertEquals(wa.baseline!!.usual, again.baseline!!.usual)
     }
 
+    /** 되살리며 만든 기준선 저장이 실패해도 분석기와 기준선을 그대로 쓴다 (PR #199 리뷰). */
+    @Test
+    fun restoredBaselineSurvivesSaveFailure() {
+        val list = shifts(days[8])
+        val wa = WorkerAnalyzer.restore(null, AnalyzerConfig(), list.mapIndexed { i, s -> saved(s, i, 100) }, null)
+        var failed: Exception? = null
+        val saved = com.safeshift.app.AnalysisStore.saveRestoredBaseline(wa,
+            save = { throw IllegalStateException("disk full") }, onFail = { failed = it })
+        assertFalse(saved)
+        assertTrue(failed is IllegalStateException)
+        assertNotNull(wa.baseline)   // 메모리 기준선은 남아 이번 판정에 쓴다
+        var written: PersonalBaseline? = null
+        assertTrue(com.safeshift.app.AnalysisStore.saveRestoredBaseline(wa, save = { written = it }, onFail = { throw it }))
+        assertEquals(wa.baseline, written)
+        // 되살리며 학습하지 않았으면 저장하지 않는다
+        val none = WorkerAnalyzer.restore(null, AnalyzerConfig(), list.mapIndexed { i, s -> saved(s, i, 5) }, null)
+        assertFalse(com.safeshift.app.AnalysisStore.saveRestoredBaseline(none, save = { throw AssertionError() }, onFail = { throw it }))
+    }
+
     @Test
     fun restoreDoesNotLearnBeforeLearningIsFull() {
         val list = shifts(days[8])
