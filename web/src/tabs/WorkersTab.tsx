@@ -76,7 +76,7 @@ export function WorkersTab({
                   </td>
                   <td>{worker.employeeNo}</td>
                   <td>
-                    <StatusBadge status={worker.status} />
+                    <StatusBadge status={worker.status} reasons={worker.reasons} />
                   </td>
                   <td>
                     <ReasonChips reasons={worker.reasons} />

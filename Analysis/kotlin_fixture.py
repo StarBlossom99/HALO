@@ -478,17 +478,25 @@ def random_main(seeds: list[int], n_days: int, out: Path) -> int:
 
 # ------------------------------------------------------------------ 실측 CSV (git 에서 빠지는 reports/ 에만 씀)
 
-FILE_RE = re.compile(r"galaxy_watch_full_(\d{4}-\d{2}-\d{2})_(.+?)_(\d{4})-(\d{4})(.*)\.csv$")
+# 옛 이름 `galaxy_watch_full_<날짜>_<워치>_<HHmm>-<HHmm>.csv`와 2026-11-26부터의 `HALO_<계정>_<날짜>_<HHmm>-<HHmm>.csv`.
+FILE_RE = re.compile(r"galaxy_watch_full_(?P<date>\d{4}-\d{2}-\d{2})_(?P<who>.+?)_(?P<a>\d{4})-(?P<b>\d{4})(?P<suffix>.*)\.csv$")
+HALO_FILE_RE = re.compile(r"HALO_(?P<who>[^_]+)_(?P<date>\d{4}-\d{2}-\d{2})_(?P<a>\d{4})-(?P<b>\d{4})(?P<suffix>.*)\.csv$")
+FILE_GLOBS = ("galaxy_watch_full_*.csv", "HALO_*.csv")
+
+
+def match_real_name(name: str) -> re.Match | None:
+    """옛 이름·새 이름 중 맞는 쪽. 둘 다 `date`·`who`·`a`·`b`·`suffix` 칸이 있다."""
+    return FILE_RE.match(name) or HALO_FILE_RE.match(name)
 
 
 def pick_real_files(folder: Path) -> list[Path]:
-    """워치·날짜마다 파일 하나: 0시부터 받은 파일 중 가장 늦게 끝난 것 (같은 날을 여러 번 내보낸 파일은 앞 구간이 겹침)."""
+    """워치(또는 계정)·날짜마다 파일 하나: 0시부터 받은 파일 중 가장 늦게 끝난 것 (같은 날을 여러 번 내보낸 파일은 앞 구간이 겹침)."""
     best: dict[tuple[str, str], tuple] = {}
-    for f in sorted(folder.glob("galaxy_watch_full_*.csv")):
-        m = FILE_RE.match(f.name)
+    for f in sorted({f for g in FILE_GLOBS for f in folder.glob(g)}):
+        m = match_real_name(f.name)
         if not m:
             continue
-        date, watch, a, b, suffix = m.groups()
+        date, watch, a, b, suffix = m.group("date", "who", "a", "b", "suffix")
         key = (a == "0000", b, suffix == "")
         if (date, watch) not in best or key > best[(date, watch)][0]:
             best[(date, watch)] = (key, f)
@@ -524,12 +532,12 @@ def real_main(folder: Path, out: Path, by: int) -> int:
     cfg = load_config(ROOT / "config.yaml")
     files = pick_real_files(folder)
     if not files:
-        print(f"{folder}: galaxy_watch_full_*.csv 없음")
+        print(f"{folder}: galaxy_watch_full_*.csv 또는 HALO_*.csv 없음")
         return 1
     days = []
     for f in files:
         rec = load_csv(f)
-        date = FILE_RE.match(f.name).group(1)
+        date = match_real_name(f.name).group("date")   # pick_real_files 가 맞는 이름만 돌려준다
         rows = rec.rows[rec.rows["t"].dt.date == pd.Timestamp(date).date()].reset_index(drop=True)
         entry, res = label_day(cfg, rows, date, by)
         entry["file"] = str(f.resolve())

@@ -85,9 +85,10 @@ class _WorkerShellState extends State<WorkerShell> {
   Widget build(BuildContext context) {
     return RoleShell(
       key: _shell,
-      // SOS 줄(시안 v8 .sosdock)은 모든 탭에서, 근무 단계와 상관없이 늘 보인다.
-      // 9단계 계획: "어느 탭에서든 길게 누른다"(지금 1.5초), "작업자로 로그인해 있으면 근무 단계와 상관없이 보낼 수 있다".
-      // 시안은 홈 아래에만 두지만 시안과 계획이 다르면 계획을 따른다(PR #91 리뷰).
+      // SOS 줄(시안 v8 .sosdock)은 모든 탭에서 늘 보인다. 새 SOS는 근무 중에만 보낸다(근무 밖에는 회색, 2026-11-26).
+      // 9단계 계획 "어느 탭에서든 길게 누른다"(지금 1.5초)를 따라 시안(홈 아래에만)과 달리 모든 탭에 둔다(PR #91 리뷰).
+      // 계획의 "근무 단계와 상관없이 보낼 수 있다"는 2026-11-26에 "근무 중에만"으로 바뀌었다. 줄은 그대로 두어 근무 밖에도
+      // 진행 중인 SOS를 열어 보고 취소할 수 있게 한다.
       dock: const SosDock(),
       tabs: [
         RoleTab('홈', Icons.home_outlined, child: WorkerHomeTab(onOpenMe: () => _shell.currentState?.selectTab(2))),

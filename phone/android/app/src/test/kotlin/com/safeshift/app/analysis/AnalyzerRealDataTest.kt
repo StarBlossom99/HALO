@@ -48,7 +48,7 @@ class AnalyzerRealDataTest {
             if (cachedPath != path.path) { cached = emptyList(); cached = Fx.readCsv(path); cachedPath = path.path }
             val all = cached
             val rows = all.filter { WallClock.date(it.t) == date }
-            val where = "${path.name.removePrefix("galaxy_watch_full_").removeSuffix(".csv")} ${o.getString("mode")}"
+            val where = "${path.name.removePrefix("galaxy_watch_full_").removePrefix("HALO_").removeSuffix(".csv")} ${o.getString("mode")}"
             if (o.getString("mode") == "schedule") {
                 val end = o.getLong("shift_end")
                 val r = AnomalyDay.run(rows, o.getLong("shift_start"), end, o.getInt("work_min"), o.getInt("rest_min"), by,

@@ -7,6 +7,7 @@ import java.util.Optional;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -80,4 +81,22 @@ public interface AlertRepository extends JpaRepository<Alert, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from Alert a where a.id = :id")
     Optional<Alert> findForUpdate(@Param("id") Long id);
+
+    /**
+     * 작업자 [userId]의 [reasonCode] 알림 중 상태가 [from]인 것을 모두 [to]로 바꾸고 바꾼 수를 돌려준다(2026-11-26 팀 결정,
+     * 기기 사유 자동 해제). 조건을 UPDATE 안에 넣어, 같은 순간 관리자가 '확인'한 알림(ACKNOWLEDGED)은 덮어쓰지 않는다.
+     * 바꾸기 전에 쌓인 변경(작업자 상태 행 등)을 먼저 DB에 보낸다.
+     */
+    @Modifying(flushAutomatically = true)
+    @Query("""
+            update Alert a set a.alertStatus = :to
+            where a.userId = :userId and a.reasonCode = :reasonCode and a.alertStatus = :from
+            """)
+    int changeStatus(@Param("userId") Long userId, @Param("reasonCode") ReasonCode reasonCode,
+            @Param("from") Alert.AlertStatus from, @Param("to") Alert.AlertStatus to);
+
+    /** 알림 [id]의 상태가 [from]일 때만 [to]로 바꾸고 바꾼 수(0 또는 1)를 돌려준다. 자동 해제한 알림을 다시 열 때 쓴다. */
+    @Modifying(flushAutomatically = true)
+    @Query("update Alert a set a.alertStatus = :to where a.id = :id and a.alertStatus = :from")
+    int changeStatus(@Param("id") Long id, @Param("from") Alert.AlertStatus from, @Param("to") Alert.AlertStatus to);
 }

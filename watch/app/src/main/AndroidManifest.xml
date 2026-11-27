@@ -91,6 +91,8 @@
                 <data android:host="*" android:path="/psafety/role" android:scheme="wear" />
                 <!-- SOS 2차: 폰 → 워치 SOS 진행 상태 -->
                 <data android:host="*" android:path="/psafety/sos/state" android:scheme="wear" />
+                <!-- C-15(2026-11-26): 폰 → 워치 홈 '확인 필요' -->
+                <data android:host="*" android:path="/psafety/alert/check" android:scheme="wear" />
             </intent-filter>
         </service>
 

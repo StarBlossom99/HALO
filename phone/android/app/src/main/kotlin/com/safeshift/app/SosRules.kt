@@ -72,6 +72,17 @@ enum class SosServerAction {
     CLOSE_RESOLVED,
 }
 
+/**
+ * SOS를 열거나 취소하지 못한 이유. [text]는 화면에 보일 문구, [code]는 워치(`/psafety/sos/state` FAILED의 `code`)가
+ * 문구와 상관없이 알아볼 값이다(PR #192 리뷰 1: 문구가 같은지로 코드를 정하지 않게). 코드가 없으면 null.
+ */
+data class SosRefusal(val text: String, val code: String? = null) {
+    companion object {
+        /** 근무 밖이라 새 SOS를 열지 않았다(2026-11-26). */
+        val OFF_DUTY = SosRefusal(SosRules.TEXT_OFF_DUTY, SosRules.CODE_OFF_DUTY)
+    }
+}
+
 /** SOS 처리 규칙(9단계). Android API를 쓰지 않아 JVM 단위 테스트로 검사한다. */
 object SosRules {
     // 서버 `alerts.alert_status` 값(서버 Alert.AlertStatus와 같음).
@@ -85,6 +96,18 @@ object SosRules {
     // '찾는 중'이 이보다 오래 바뀌지 않으면 찾기가 끝나지 못한 것(찾는 사이 앱 프로세스가 죽어 콜백이 오지 않음)으로 본다
     // (PR #66 리뷰 2). 찾기는 기록을 바꾼 시각이나 그 전에 시작하므로, 제한 시간에 여유 5초를 더하면 아직 찾는 중인 것을 끊지 않는다.
     const val LOCATING_STALE_MS = LOCATE_TIMEOUT_MS + 5_000L
+
+    // 근무 밖에 SOS를 누르면 보이는 문구(2026-11-26 변경). 워치는 이 거절을 [CODE_OFF_DUTY]로 알아 '폰에서 누르라'는 안내를 붙이지 않는다.
+    // 둘은 [SosRefusal.OFF_DUTY]로 함께 넘긴다.
+    const val TEXT_OFF_DUTY = "근무 중에만 SOS를 보낼 수 있어요"
+    const val CODE_OFF_DUTY = "OFF_DUTY"
+
+    /**
+     * 새 SOS를 열 수 있는지(2026-11-26 변경: 근무 중(휴게·점심 포함)에만. 9단계의 "근무 단계와 상관없이"에서 바꿈).
+     * 이미 열린 SOS는 근무를 끝낸 뒤에도 그대로 두고 취소·대응 완료로 닫으므로 이 검사와 상관없다.
+     * 화면도 이 값(`StatusEngine.state`의 `canOpenSos`)만 써서 기준을 한 곳에 둔다(PR #192 리뷰 5).
+     */
+    fun canOpen(phase: WorkPhase): Boolean = phase.onDuty
 
     /**
      * 폰의 마지막 SOS [record]에 서버 상태 [serverStatus]가 왔을 때 할 일. [clientEventId]가 다르면 다른 SOS(앞 SOS의 늦은 푸시,

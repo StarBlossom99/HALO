@@ -128,6 +128,35 @@ class AuthCoreTest {
     }
 
     @Test
+    fun rejectedRefreshTellsAppSoItCanAskToLogInAgain() {
+        // C-4: 서버가 갱신을 거절해 세션이 지워질 때만 알린다. 닿지 못했거나 다른 쪽이 먼저 갱신했으면 알리지 않는다.
+        val revoked = mutableListOf<Session>()
+        val noticing = AuthCore(store, server) { revoked += it }
+        store.session = session("a1")
+        server.refreshAnswer = { AuthResponse.Unreachable }
+        assertEquals(RefreshOutcome.UNREACHABLE, noticing.refresh("a1"))
+        assertEquals(RefreshOutcome.REFRESHED, noticing.refresh("old"))
+        assertEquals(0, revoked.size)
+
+        server.refreshAnswer = { AuthResponse.Rejected(null) }
+        assertEquals(RefreshOutcome.REJECTED, noticing.refresh("a1"))
+        assertEquals(listOf("a1"), revoked.map { it.accessToken })
+        // 이미 지워진 뒤의 갱신은 서버에 보내지 않고 다시 알리지도 않는다.
+        assertEquals(RefreshOutcome.REJECTED, noticing.refresh("a1"))
+        assertEquals(1, revoked.size)
+    }
+
+    @Test
+    fun failingRevokeCallbackStillReturnsRejected() {
+        // 알림을 띄우다 예외가 나도 부른 쪽은 REJECTED를 받아 로그인 화면으로 간다.
+        val failing = AuthCore(store, server) { error("알림 실패") }
+        store.session = session("a1")
+        server.refreshAnswer = { AuthResponse.Rejected(null) }
+        assertEquals(RefreshOutcome.REJECTED, failing.refresh("a1"))
+        assertNull(store.session)
+    }
+
+    @Test
     fun unreachableRefreshKeepsSession() {
         store.session = session("a1")
         server.refreshAnswer = { AuthResponse.Unreachable }

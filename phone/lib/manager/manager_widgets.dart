@@ -46,11 +46,13 @@ String ago(DateTime time) {
   return '${hours ~/ 24}일 전';
 }
 
-/// 작업자 상태 알약(정상·경고). SOS가 열려 있으면 빨간 경고다. 시안의 '기기 확인' 상태는 팀 결정 전이라 쓰지 않는다.
+/// 작업자 상태 알약(정상·경고·기기 확인). SOS가 열려 있으면 빨간 'SOS'다. 기기 사유뿐이면 '기기 확인'으로 보인다
+/// (C-9, 2026-11-26 팀 결정, 시안 v8과 같은 주황).
 SsPill statusPill(WorkerSummary worker, {bool small = false}) {
   if (!worker.warning) return SsPill('정상', tone: SsTone.ok, small: small);
   final sos = worker.reasons.contains(Reason.sos);
-  return SsPill(sos ? 'SOS' : '경고', tone: sos ? SsTone.sos : SsTone.warn, small: small);
+  if (sos) return SsPill('SOS', tone: SsTone.sos, small: small);
+  return SsPill(worker.deviceCheck ? '기기 확인' : '경고', tone: SsTone.warn, small: small);
 }
 
 /// 알림 처리 단계 알약(시안 ASTAT: 확인 필요 주황, 대응 중 파랑, 대응 완료 초록, 자동 해제·작업자 취소 회색).

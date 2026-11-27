@@ -42,7 +42,7 @@ from anomaly.baseline import BaselineSettings
 from anomaly.recovery import CANDIDATE, HOLD, LEARNING, LOW_LOAD, NO_REST, NORMAL, RecoverySettings, is_true
 from anomaly.schedule import BASELINE, REST_WINDOW, SLOTS, WORK
 from resilience.config import load_config
-from window_features import add_schedule_args, check_schedule_args, day_intervals, iter_days
+from window_features import add_schedule_args, check_schedule_args, day_intervals, day_plan, iter_days
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -142,9 +142,9 @@ def _cover(secs: set, a: pd.Timestamp, b: pd.Timestamp) -> float:
 def quality(cfg, args, files) -> tuple[pd.DataFrame, pd.DataFrame]:
     """(근무일 1행, 휴식 창 1행)."""
     days, rests = [], []
-    n, m = args.work_min, args.rest_min
     for who, pid, date, rec, rows in iter_days(cfg, files):
         key = pid or who
+        _, _, n, m = day_plan(args, date)
         intervals, rows, start, _ = day_intervals(cfg, args, date, rows, pid)
         rows = rows[rows["t"] >= start]
         ppg = rows.loc[rows["ppg_green"].notna(), ["t", "ppg_green_status"]]

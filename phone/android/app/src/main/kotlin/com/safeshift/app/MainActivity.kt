@@ -302,7 +302,7 @@ class MainActivity : FlutterActivity() {
                         if (open == null) {
                             result.error("bad_args", "open이 없습니다", null)
                         } else {
-                            StatusEngine.sosAction(applicationContext, open) { runOnUiThread { result.success(it) } }
+                            StatusEngine.sosAction(applicationContext, open) { runOnUiThread { result.success(it?.text) } }
                         }
                     }
                     // 다시 동의하기 전에 마치지 못한 철회의 지우기를 끝낸다(14단계). 되면 null, 안 되면 문구.
