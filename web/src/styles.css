@@ -1603,7 +1603,9 @@ a {
   /* 칠한 곳만 회색 계열로(zoneArtwork.tsx의 FactoryColorFilter) */
   filter: url(#halo-factory-color);
 }
-/* 떠오른 동: 동별 컬러 그림(zoneArtwork.tsx). 옆 동과 뒤 배경은 흑백으로 어둡게 둔다. */
+/* 떠오른 동: 동별 컬러 그림(zoneArtwork.tsx). 뒤 배경은 흑백으로 어둡게 둔다.
+   그림이 crop 전체를 덮으므로 .ov-neighboring-zones(밝기 0.53)는 그림이 서서히 나타나는 동안(ov-color-in)만 비친다.
+   다 나타난 뒤 옆 동은 그림 속 흑백 바탕 밝기로 보인다(시안과 같음, PR #195 리뷰). */
 .ov-lift-color {
   position: absolute;
   isolation: isolate;
@@ -1761,12 +1763,13 @@ a {
 }
 .ov-lifted-map {
   width: min(76%, calc(50dvh * var(--map-ratio)));
-  border: 2px solid transparent;
+  border: 2px solid #f5f4ef;
   box-shadow: 0 10px 26px #0e322d72;
   cursor: default;
 }
-.ov-lifted-map:has(.ov-a-map-art, .ov-warehouse-map-art) {
-  border-color: #f5f4ef;
+/* 내려가는 동안에는 핀을 누를 수 없다(DashboardTab LiftedBuilding) */
+.ov-lift-stage.closing .ov-lifted-map {
+  pointer-events: none;
 }
 @media (prefers-reduced-motion: no-preference) {
   .ov-lifted-map {

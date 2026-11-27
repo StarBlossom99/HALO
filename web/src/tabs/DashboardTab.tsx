@@ -3,8 +3,9 @@
 // - 지도: 전체 배치도에서 동을 고르면 그 동이 떠오르며 근무 중(작업·휴식) 작업자 핀이 보인다. 2D 평면도는 두지 않는다
 //   (방 배정은 서버가 모름). 근무 전·종료 작업자는 구역이 없거나 구역을 떠난 것이라 지도에 올리지 않는다.
 //   지도 그림은 시안 `HALO-dashboard-compact.html`(2026-11-27)대로다. 전체 배치도는 칠한 곳을 회색 계열로 바꿔 보이고
-//   (FactoryColorFilter), 동 표시를 누르면 그 동이 떠올라 동별 컬러 그림(zoneArtwork.tsx)으로 보인다. 옆 동과 뒤 배경은
-//   흑백으로 어둡게 둔다. 떠오른 동 바깥 배경을 누르면 내려가며 전체 배치도로 돌아간다.
+//   (FactoryColorFilter), 동 표시를 누르면 그 동이 떠올라 동별 컬러 그림(zoneArtwork.tsx)으로 보인다. 그 그림이 crop
+//   전체를 덮으므로 옆 동은 시안처럼 그림 속 흑백 바탕으로 보이고, 뒤 배경은 흑백으로 어둡게 둔다. 떠오른 동 바깥 배경을
+//   누르거나 Esc를 누르면 내려가며 전체 배치도로 돌아간다.
 //   서버 구역 ↔ 그림 속 동은 factoryMap.ts가 잇고, 그림에 없는 구역은 지도 아래 카드로 보인다.
 // - 탭(구역) 고르기는 App의 구역 필터와 같은 값이라 작업자 탭에도 이어진다. 처음 값은 담당 구역이다(CLAUDE.md).
 // - 알림은 구역과 상관없이 모두 보인다(서버 규칙과 같음). 웹은 푸시가 없어 15초마다 다시 불러온다.
@@ -14,7 +15,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { allAlerts, api, query } from '../api';
 import factoryMap from '../assets/factory-map.webp';
-import { ErrorBox } from '../components';
+import { ErrorBox, hasOpenModal } from '../components';
 import { BUILDINGS, buildingOfZone, MAP_HEIGHT, MAP_WIDTH, zoneTabLabel, type BuildingKey } from '../factoryMap';
 import { Icon, type IconName } from '../icons';
 import type { Alert, AlertPage, AlertStatus, Worker, Zone } from '../types';
@@ -232,13 +233,7 @@ export function DashboardTab({
       )
       .slice(0, QUEUE_LIMIT);
     const workerById = new Map(data.workers.map((w) => [w.userId, w]));
-    // 같은 동에 구역이 둘 이상이면 좁은 화면에서도 탭에 구역 이름을 남긴다(모두 'A동'으로만 보이지 않게).
-    const codeCount = new Map<string, number>();
-    for (const zone of tabZones) {
-      const { code } = zoneTabLabel(zone.zoneName);
-      codeCount.set(code, (codeCount.get(code) ?? 0) + 1);
-    }
-    return { zoneById, onDutyByZone, noZone, tabZones, sosAlertOf, queue, workerById, codeCount };
+    return { zoneById, onDutyByZone, noZone, tabZones, sosAlertOf, queue, workerById };
   }, [data, allZones]);
 
   const selected = zoneId === null ? null : allZones.find((z) => z.zoneId === zoneId) ?? null;
@@ -300,7 +295,7 @@ export function DashboardTab({
                       title={zone.zoneName}
                     >
                       <strong>{code}</strong>
-                      {rest && <span className={`ov-tab-rest${(view.codeCount.get(code) ?? 0) > 1 ? ' keep' : ''}`}>{rest}</span>}
+                      {rest && <span className="ov-tab-rest">{rest}</span>}
                       {zone.zoneId === managedZoneId && <span className="ov-badge assigned">담당</span>}
                       {tone === 'critical' && <span className="ov-badge sos">SOS</span>}
                       {tone === 'caution' && <span className="ov-badge caution">경고</span>}
@@ -546,7 +541,7 @@ function ZoneMap({
             onOpenWorker={onOpenWorker}
             onClose={onClose}
           />
-          <p className="ov-plan-note">바깥 배경을 누르면 전체 배치도로 돌아가요.</p>
+          <p className="ov-plan-note">바깥 배경을 누르거나 Esc를 누르면 전체 배치도로 돌아가요.</p>
         </>
       ) : (
         <p className="ov-plan-note">이 구역은 배치도에 없어 작업자 목록만 보여요.</p>
@@ -577,7 +572,8 @@ function ZoneMap({
 
 /**
  * 떠오른 동 그림과 핀. 처음 그릴 때 전체 배치도 자리에서 떠오르며 그 동의 컬러 그림이 입혀진다(동이 바뀌면 key로 새로 그림).
- * 바깥 배경을 누르면 같은 자리로 내려간 뒤 onClose를 부른다. 움직임을 줄인 환경에서는 바로 돌아간다.
+ * 바깥 배경을 누르거나 Esc를 누르면 같은 자리로 내려간 뒤 onClose를 부른다. 움직임을 줄인 환경에서는 바로 돌아간다.
+ * 내려가는 동안에는 핀을 눌러도 작업자 창을 열지 않는다(창이 열린 뒤 뒤의 지도가 전체 배치도로 바뀌지 않게, PR #195 리뷰).
  */
 function LiftedBuilding({
   buildingKey,
@@ -602,9 +598,8 @@ function LiftedBuilding({
     },
     [],
   );
-  // 배경(무대 자체)을 눌렀을 때만 내려간다. 떠오른 그림·핀을 누른 것은 무시한다.
-  const onStageClick = (event: MouseEvent<HTMLDivElement>) => {
-    if (event.target !== event.currentTarget || closing) return;
+  const startClose = () => {
+    if (closing) return;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       onClose();
       return;
@@ -612,6 +607,20 @@ function LiftedBuilding({
     setClosing(true);
     closeTimer.current = window.setTimeout(onClose, DROP_MS);
   };
+  // 배경(무대 자체)을 눌렀을 때만 내려간다. 떠오른 그림·핀을 누른 것은 무시한다.
+  const onStageClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget) startClose();
+  };
+  // Esc로도 내려간다. 작업자 창 같은 모달이 열려 있으면 Esc는 그 창 몫이다.
+  const startCloseRef = useRef(startClose);
+  startCloseRef.current = startClose;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !hasOpenModal()) startCloseRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const [left, top, right, bottom] = building.crop;
   const width = right - left;
@@ -627,7 +636,7 @@ function LiftedBuilding({
       className={`ov-lift-stage${closing ? ' closing' : ''}`}
       style={stageStyle}
       onClick={onStageClick}
-      title="바깥 배경을 누르면 전체 배치도로 돌아가요"
+      title="바깥 배경을 누르거나 Esc를 누르면 전체 배치도로 돌아가요"
     >
       <img className="ov-lift-backdrop ov-map-mono" src={factoryMap} alt="" draggable={false} />
       <div className="ov-image-map ov-lifted-map" style={mapStyle} aria-label={`${buildingKey}동 배치도와 작업자 핀`} title="">
@@ -642,7 +651,7 @@ function LiftedBuilding({
               key={worker.userId}
               className={`ov-image-pin ${tone}`}
               style={{ left: pct(x - left, width), top: pct(y - top, height) }}
-              onClick={() => onOpenWorker(worker)}
+              onClick={() => !closing && onOpenWorker(worker)}
               aria-label={name}
               title={name}
             >
