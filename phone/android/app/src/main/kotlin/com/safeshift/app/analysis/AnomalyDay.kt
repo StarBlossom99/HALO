@@ -169,6 +169,17 @@ class WorkerAnalyzer(val birthYear: Int?, val cfg: AnalyzerConfig = AnalyzerConf
         return false
     }
 
+    /**
+     * 학습 기간은 찼는데([learned] ≥ 학습 휴식 수) 개인 기준선이 없을 때, 지금 이력으로 기준선 학습에 쓸 휴식 수와
+     * 뺀 이유별 개수([Baseline.trainingRests]). 기록에 남겨 왜 기준선을 못 만들었는지 볼 때 쓴다. 해당하지 않으면 null.
+     */
+    fun baselineSkipReason(): String? {
+        if (baseline != null || learned < cfg.recovery.learningRests) return null
+        val (tr, excluded) = Baseline.trainingRests(history, workDays, alertDays, cfg.baseline)
+        return "training ${tr.size}/${cfg.baseline.minRests}, excluded $excluded, history ${history.size} rests in ${workDays.size} days" +
+            (if (alertDays.isEmpty()) "" else ", alert days ${alertDays.size}")
+    }
+
     private fun add(date: String, info: WorkdayInfo, events: List<RecoveryEvent>, dayMinutes: List<MinuteRow>, alertDay: Boolean, learnedAfter: Int) {
         learned = learnedAfter
         if (alertDay) alertDays.add(date)

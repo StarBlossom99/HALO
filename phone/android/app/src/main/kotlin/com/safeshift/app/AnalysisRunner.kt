@@ -319,7 +319,7 @@ object AnalysisRunner {
         setProgress(userId, analyzer, maxOf(analyzer.learned, today ?: 0))
         VitalsLog.write(appContext, "analysis loaded ${analyzer.workDays.size} days, learned ${analyzer.learned}, " +
             "baseline ${AnalysisRecords.baselineVersion(analyzer.baseline)}, birthYear ${if (birthYear == null) "none" else "set"}, " +
-            "${(System.nanoTime() - t0) / 1_000_000}ms")
+            "${(System.nanoTime() - t0) / 1_000_000}ms" + (analyzer.baselineSkipReason()?.let { ", baseline skipped: $it" } ?: ""))
         return analyzer
     }
 
@@ -408,7 +408,8 @@ object AnalysisRunner {
         previewed.remove(open.startEpoch)
         VitalsLog.write(appContext, "analysis committed ${WallClock.iso(rec.shiftStart)}: learned $learnedBefore -> ${analyzer.learned}" +
             (if (learned) ", new baseline ${AnalysisRecords.baselineVersion(analyzer.baseline)}" else "") +
-            (if (sos) ", SOS day (not learned)" else ""))
+            (if (sos) ", SOS day (not learned)" else "") +
+            (analyzer.baselineSkipReason()?.let { ", baseline skipped: $it" } ?: ""))
     }
 
     /** 마지막 SOS를 [startEpoch]~[endEpoch] 근무 중에 눌렀는지. 계정마다 마지막 SOS 하나만 남는다(`sos_state`). */
