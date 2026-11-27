@@ -2,26 +2,33 @@
 // - 시안대로 요약 숫자 카드는 두지 않는다(고른 시안에 없음). SOS 띠와 아래 '생체 수치' 문구는 모든 탭에 보이도록 App에 있다.
 // - 지도: 전체 배치도에서 동을 고르면 그 동이 떠오르며 근무 중(작업·휴식) 작업자 핀이 보인다. 2D 평면도는 두지 않는다
 //   (방 배정은 서버가 모름). 근무 전·종료 작업자는 구역이 없거나 구역을 떠난 것이라 지도에 올리지 않는다.
+//   지도 그림은 시안 `HALO-dashboard-compact.html`(2026-11-27)대로다. 전체 배치도는 칠한 곳을 회색 계열로 바꿔 보이고
+//   (FactoryColorFilter), 동 표시를 누르면 그 동이 떠올라 동별 컬러 그림(zoneArtwork.tsx)으로 보인다. 그 그림이 crop
+//   전체를 덮으므로 옆 동은 시안처럼 그림 속 흑백 바탕으로 보이고, 뒤 배경은 흑백으로 어둡게 둔다. 떠오른 동 바깥 배경을
+//   누르거나 Esc를 누르면 내려가며 전체 배치도로 돌아간다.
 //   서버 구역 ↔ 그림 속 동은 factoryMap.ts가 잇고, 그림에 없는 구역은 지도 아래 카드로 보인다.
 // - 탭(구역) 고르기는 App의 구역 필터와 같은 값이라 작업자 탭에도 이어진다. 처음 값은 담당 구역이다(CLAUDE.md).
 // - 알림은 구역과 상관없이 모두 보인다(서버 규칙과 같음). 웹은 푸시가 없어 15초마다 다시 불러온다.
 // - 확인 필요 알림은 App이 SOS 띠 감시로 받은 것을 넘겨받고, 받은 작업자 목록은 App에 돌려줘 띠의 구역 이름에 쓴다.
 //   같은 목록을 15초마다 두 번씩 받지 않기 위해서다(PR #165 2차 리뷰).
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { allAlerts, api, query } from '../api';
 import factoryMap from '../assets/factory-map.webp';
-import { ErrorBox } from '../components';
+import { ErrorBox, hasOpenModal } from '../components';
 import { BUILDINGS, buildingOfZone, MAP_HEIGHT, MAP_WIDTH, zoneTabLabel, type BuildingKey } from '../factoryMap';
 import { Icon, type IconName } from '../icons';
 import type { Alert, AlertPage, AlertStatus, Worker, Zone } from '../types';
 import { ALERT_STATUS_LABELS, MAX_PAGE_SIZE, PHASE_LABELS, reasonLabel } from '../types';
 import { kstDayStartIso, todayKst, usePolling } from '../util';
+import { FactoryColorFilter, ZoneArtwork } from '../zoneArtwork';
 
 /** 작업자 표에서 처음 보여 줄 줄 수(시안과 같음). */
 const TABLE_LIMIT = 6;
 /** 우선 확인할 알림 수(시안과 같음). */
 const QUEUE_LIMIT = 5;
+/** 떠오른 동이 내려가는 시간(ms). styles.css의 ov-drop 애니메이션과 같다. */
+const DROP_MS = 280;
 
 /** 위험 알림 탭을 어떤 필터로 열지. */
 export interface AlertsPreset {
@@ -226,13 +233,7 @@ export function DashboardTab({
       )
       .slice(0, QUEUE_LIMIT);
     const workerById = new Map(data.workers.map((w) => [w.userId, w]));
-    // 같은 동에 구역이 둘 이상이면 좁은 화면에서도 탭에 구역 이름을 남긴다(모두 'A동'으로만 보이지 않게).
-    const codeCount = new Map<string, number>();
-    for (const zone of tabZones) {
-      const { code } = zoneTabLabel(zone.zoneName);
-      codeCount.set(code, (codeCount.get(code) ?? 0) + 1);
-    }
-    return { zoneById, onDutyByZone, noZone, tabZones, sosAlertOf, queue, workerById, codeCount };
+    return { zoneById, onDutyByZone, noZone, tabZones, sosAlertOf, queue, workerById };
   }, [data, allZones]);
 
   const selected = zoneId === null ? null : allZones.find((z) => z.zoneId === zoneId) ?? null;
@@ -294,7 +295,7 @@ export function DashboardTab({
                       title={zone.zoneName}
                     >
                       <strong>{code}</strong>
-                      {rest && <span className={`ov-tab-rest${(view.codeCount.get(code) ?? 0) > 1 ? ' keep' : ''}`}>{rest}</span>}
+                      {rest && <span className="ov-tab-rest">{rest}</span>}
                       {zone.zoneId === managedZoneId && <span className="ov-badge assigned">담당</span>}
                       {tone === 'critical' && <span className="ov-badge sos">SOS</span>}
                       {tone === 'caution' && <span className="ov-badge caution">경고</span>}
@@ -319,6 +320,7 @@ export function DashboardTab({
                     zone={selected}
                     workers={view.onDutyByZone.get(selected.zoneId) ?? []}
                     onOpenWorker={openWorker}
+                    onClose={() => onZoneChange(null)}
                   />
                 )}
               </div>
@@ -434,6 +436,14 @@ function OverviewMap({
     else unmapped.push(zone);
   }
   const total = [...onDutyByZone.values()].reduce((sum, list) => sum + list.length, 0) + noZone.length;
+  const blocks = (Object.keys(BUILDINGS) as BuildingKey[]).map((key) => {
+    const linked = byBuilding.get(key) ?? [];
+    const people = linked.flatMap((z) => onDutyByZone.get(z.zoneId) ?? []);
+    const tone = zoneTone(people);
+    const label = `${key}동${linked.length ? ` (${linked.map((z) => z.zoneName).join(', ')})` : ' (이어진 구역 없음)'}, ${people.length}명 근무 중${tone === 'critical' ? ', SOS' : tone === 'caution' ? ', 경고' : ''}`;
+    const select = linked.length > 0 ? () => onSelect(pickZone(linked).zoneId) : null;
+    return { key, linked, people, tone, label, select };
+  });
 
   return (
     <>
@@ -442,20 +452,18 @@ function OverviewMap({
         <span>{total}명 근무 중</span>
       </div>
       <div className="ov-image-map ov-factory-overview">
+        <FactoryColorFilter />
         <img src={factoryMap} alt="A~D동이 표시된 공장 전체 배치도" width={MAP_WIDTH} height={MAP_HEIGHT} draggable={false} />
-        {(Object.keys(BUILDINGS) as BuildingKey[]).map((key) => {
-          const linked = byBuilding.get(key) ?? [];
-          const people = linked.flatMap((z) => onDutyByZone.get(z.zoneId) ?? []);
-          const tone = zoneTone(people);
+        {blocks.map(({ key, linked, people, tone, label, select }) => {
           const [x, y] = BUILDINGS[key].center;
-          const label = `${key}동${linked.length ? ` (${linked.map((z) => z.zoneName).join(', ')})` : ' (이어진 구역 없음)'}, ${people.length}명 근무 중${tone === 'critical' ? ', SOS' : tone === 'caution' ? ', 경고' : ''}`;
           return (
             <button
               key={key}
-              className={`ov-factory-block block-${key} ${tone ?? ''}`}
+              className={`ov-factory-block ${tone ?? ''}`}
+              data-building={key}
               style={{ left: `${x}%`, top: `${y}%` }}
-              disabled={linked.length === 0}
-              onClick={() => linked.length > 0 && onSelect(pickZone(linked).zoneId)}
+              disabled={!select}
+              onClick={select ?? undefined}
               aria-label={label}
               title={label}
             >
@@ -496,7 +504,18 @@ function OverviewMap({
 }
 
 /** 고른 구역: 그림에 있는 동이면 떠오른 동 위에 핀, 아니면 작업자 목록만. 핀 자리보다 많으면 넘치는 사람은 목록에만. */
-function ZoneMap({ zone, workers, onOpenWorker }: { zone: Zone; workers: Worker[]; onOpenWorker: (worker: Worker) => void }) {
+function ZoneMap({
+  zone,
+  workers,
+  onOpenWorker,
+  onClose,
+}: {
+  zone: Zone;
+  workers: Worker[];
+  onOpenWorker: (worker: Worker) => void;
+  /** 떠오른 동의 바깥 배경을 누르면: 전체 배치도로 돌아간다. */
+  onClose: () => void;
+}) {
   const key = buildingOfZone(zone.zoneName);
   // 위험한 사람부터 앞 번호(핀)를 준다: SOS → 생체 이상 → 그 밖의 경고 → 정상.
   const ordered = [...workers].sort((a, b) => workerTone(a).rank - workerTone(b).rank || a.name.localeCompare(b.name, 'ko'));
@@ -513,7 +532,17 @@ function ZoneMap({ zone, workers, onOpenWorker }: { zone: Zone; workers: Worker[
         <span>{workers.length}명 근무 중</span>
       </div>
       {building ? (
-        <LiftedBuilding buildingKey={key!} building={building} workers={pinned} overflow={overflow} onOpenWorker={onOpenWorker} />
+        <>
+          <LiftedBuilding
+            buildingKey={key!}
+            building={building}
+            workers={pinned}
+            overflow={overflow}
+            onOpenWorker={onOpenWorker}
+            onClose={onClose}
+          />
+          <p className="ov-plan-note">바깥 배경을 누르거나 Esc를 누르면 전체 배치도로 돌아가요.</p>
+        </>
       ) : (
         <p className="ov-plan-note">이 구역은 배치도에 없어 작업자 목록만 보여요.</p>
       )}
@@ -541,20 +570,58 @@ function ZoneMap({ zone, workers, onOpenWorker }: { zone: Zone; workers: Worker[
 }
 
 
-/** 떠오른 동 그림과 핀. 처음 그릴 때 전체 배치도 자리에서 떠오른다(동이 바뀌면 key로 새로 그림). */
+/**
+ * 떠오른 동 그림과 핀. 처음 그릴 때 전체 배치도 자리에서 떠오르며 그 동의 컬러 그림이 입혀진다(동이 바뀌면 key로 새로 그림).
+ * 바깥 배경을 누르거나 Esc를 누르면 같은 자리로 내려간 뒤 onClose를 부른다. 움직임을 줄인 환경에서는 바로 돌아간다.
+ * 내려가는 동안에는 핀을 눌러도 작업자 창을 열지 않는다(창이 열린 뒤 뒤의 지도가 전체 배치도로 바뀌지 않게, PR #195 리뷰).
+ */
 function LiftedBuilding({
   buildingKey,
   building,
   workers,
   overflow,
   onOpenWorker,
+  onClose,
 }: {
   buildingKey: BuildingKey;
   building: (typeof BUILDINGS)[BuildingKey];
   workers: Worker[];
   overflow: number;
   onOpenWorker: (worker: Worker) => void;
+  onClose: () => void;
 }) {
+  const [closing, setClosing] = useState(false);
+  const closeTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
+    },
+    [],
+  );
+  const startClose = () => {
+    if (closing) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      onClose();
+      return;
+    }
+    setClosing(true);
+    closeTimer.current = window.setTimeout(onClose, DROP_MS);
+  };
+  // 배경(무대 자체)을 눌렀을 때만 내려간다. 떠오른 그림·핀을 누른 것은 무시한다.
+  const onStageClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget) startClose();
+  };
+  // Esc로도 내려간다. 작업자 창 같은 모달이 열려 있으면 Esc는 그 창 몫이다.
+  const startCloseRef = useRef(startClose);
+  startCloseRef.current = startClose;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !hasOpenModal()) startCloseRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const [left, top, right, bottom] = building.crop;
   const width = right - left;
   const height = bottom - top;
@@ -562,17 +629,19 @@ function LiftedBuilding({
   const pct = (n: number, whole: number) => `${(n / whole) * 100}%`;
   const stageStyle = { '--lift-x': `${(cx - 50) * 1.25}%`, '--lift-y': `${(cy - 50) * 1.25}%` } as CSSProperties;
   const mapStyle = { aspectRatio: `${width} / ${height}`, '--map-ratio': String(width / height) } as CSSProperties;
+  const imageStyle = { width: pct(MAP_WIDTH, width), left: pct(-left, width), top: pct(-top, height) };
 
   return (
-    <div className="ov-lift-stage" style={stageStyle}>
-      <img className="ov-lift-backdrop" src={factoryMap} alt="" draggable={false} />
-      <div className="ov-image-map ov-lifted-map" style={mapStyle} aria-label={`${buildingKey}동 배치도와 작업자 핀`}>
-        <img
-          src={factoryMap}
-          alt=""
-          draggable={false}
-          style={{ width: pct(MAP_WIDTH, width), left: pct(-left, width), top: pct(-top, height) }}
-        />
+    <div
+      className={`ov-lift-stage${closing ? ' closing' : ''}`}
+      style={stageStyle}
+      onClick={onStageClick}
+      title="바깥 배경을 누르거나 Esc를 누르면 전체 배치도로 돌아가요"
+    >
+      <img className="ov-lift-backdrop ov-map-mono" src={factoryMap} alt="" draggable={false} />
+      <div className="ov-image-map ov-lifted-map" style={mapStyle} aria-label={`${buildingKey}동 배치도와 작업자 핀`} title="">
+        <img className="ov-map-mono ov-neighboring-zones" src={factoryMap} alt="" draggable={false} style={imageStyle} />
+        <ZoneArtwork buildingKey={buildingKey} />
         {workers.map((worker, index) => {
           const [x, y] = building.pins[index];
           const { tone, label } = workerTone(worker);
@@ -582,7 +651,7 @@ function LiftedBuilding({
               key={worker.userId}
               className={`ov-image-pin ${tone}`}
               style={{ left: pct(x - left, width), top: pct(y - top, height) }}
-              onClick={() => onOpenWorker(worker)}
+              onClick={() => !closing && onOpenWorker(worker)}
               aria-label={name}
               title={name}
             >

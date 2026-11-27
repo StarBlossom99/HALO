@@ -1499,7 +1499,7 @@ a {
 }
 .ov-building-tabs {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(97px, 97px));
   gap: 6px;
   margin-bottom: 12px;
 }
@@ -1600,6 +1600,39 @@ a {
   width: 100%;
   height: 100%;
   object-fit: contain;
+  /* 칠한 곳만 회색 계열로(zoneArtwork.tsx의 FactoryColorFilter) */
+  filter: url(#halo-factory-color);
+}
+/* 떠오른 동: 동별 컬러 그림(zoneArtwork.tsx). 뒤 배경은 흑백으로 어둡게 둔다.
+   그림이 crop 전체를 덮으므로 .ov-neighboring-zones(밝기 0.53)는 그림이 서서히 나타나는 동안(ov-color-in)만 비친다.
+   다 나타난 뒤 옆 동은 그림 속 흑백 바탕 밝기로 보인다(시안과 같음, PR #195 리뷰). */
+.ov-lift-color {
+  position: absolute;
+  isolation: isolate;
+  pointer-events: none;
+}
+.ov-lift-stage .ov-map-mono {
+  filter: grayscale(1);
+}
+.ov-lift-stage .ov-neighboring-zones {
+  filter: grayscale(1) brightness(0.53);
+}
+.ov-lift-stage .ov-lift-backdrop {
+  filter: grayscale(1) brightness(0.76);
+}
+.ov-a-map-art,
+.ov-warehouse-map-art {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.ov-a-map-base,
+.ov-warehouse-map-base {
+  filter: grayscale(1);
+}
+.ov-a-map-paint,
+.ov-d-box-paint {
+  mix-blend-mode: multiply;
 }
 .ov-factory-block {
   position: absolute;
@@ -1608,31 +1641,23 @@ a {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-width: 48px;
-  min-height: 44px;
-  padding: 4px 8px;
+  min-width: 62px;
+  min-height: 60px;
+  padding: 5px 9px;
   border: 2px solid #ffffff;
   border-radius: 8px;
-  background: #245677;
+  /* 동마다 색을 나누지 않는다(모든 동이 같은 색). 다른 색은 SOS·경고에만 쓴다. */
+  background: #176751;
   color: #ffffff;
   line-height: 1.1;
   box-shadow: 0 2px 8px #19382e65;
 }
 .ov-factory-block strong {
-  font-size: 0.82rem;
+  font-size: 0.91rem;
 }
 .ov-factory-block small {
   margin-top: 3px;
-  font-size: 0.72rem;
-}
-.ov-factory-block.block-B {
-  background: #27624d;
-}
-.ov-factory-block.block-C {
-  background: #775310;
-}
-.ov-factory-block.block-D {
-  background: #794355;
+  font-size: 0.77rem;
 }
 .ov-factory-block.caution {
   background: #8b550f;
@@ -1712,6 +1737,8 @@ a {
   border: 1px solid #8faea1;
   border-radius: 8px;
   background: #d6e4dd;
+  /* 떠오른 동 바깥 배경을 누르면 내려간다 */
+  cursor: zoom-out;
 }
 .ov-lift-stage::before {
   content: '';
@@ -1720,6 +1747,10 @@ a {
   z-index: -1;
   background: #113b2b36;
   pointer-events: none;
+  transition: opacity 0.28s;
+}
+.ov-lift-stage.closing::before {
+  opacity: 0;
 }
 .ov-lift-backdrop {
   position: absolute;
@@ -1732,12 +1763,28 @@ a {
 }
 .ov-lifted-map {
   width: min(76%, calc(50dvh * var(--map-ratio)));
-  border: 2px solid #e9fff2;
+  border: 2px solid #f5f4ef;
   box-shadow: 0 10px 26px #0e322d72;
+  cursor: default;
+}
+/* 내려가는 동안에는 핀을 누를 수 없다(DashboardTab LiftedBuilding) */
+.ov-lift-stage.closing .ov-lifted-map {
+  pointer-events: none;
 }
 @media (prefers-reduced-motion: no-preference) {
   .ov-lifted-map {
     animation: ov-lift 0.34s cubic-bezier(0.22, 0.8, 0.28, 1) both;
+  }
+  /* 떠오르면서 그 동에 색이 입혀진다 */
+  .ov-lift-color {
+    animation: ov-color-in 0.45s ease-out 0.08s both;
+  }
+  /* 내려갈 때는 거꾸로: 색이 빠지며 전체 배치도 자리로 돌아간다(DashboardTab의 DROP_MS와 같은 시간) */
+  .ov-lift-stage.closing .ov-lifted-map {
+    animation: ov-drop 0.28s cubic-bezier(0.5, 0, 0.75, 0.2) both;
+  }
+  .ov-lift-stage.closing .ov-lift-color {
+    animation: ov-color-out 0.2s ease-in both;
   }
   @keyframes ov-lift {
     from {
@@ -1747,6 +1794,32 @@ a {
     to {
       transform: translate(0, 0) scale(1);
       opacity: 1;
+    }
+  }
+  @keyframes ov-drop {
+    from {
+      transform: translate(0, 0) scale(1);
+      opacity: 1;
+    }
+    to {
+      transform: translate(var(--lift-x), var(--lift-y)) scale(0.55);
+      opacity: 0;
+    }
+  }
+  @keyframes ov-color-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes ov-color-out {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
     }
   }
 }
@@ -2022,40 +2095,37 @@ a {
 
 @media (max-width: 740px) {
   .ov-building-tabs {
-    grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
     gap: 4px;
   }
   .ov-building-tab {
     gap: 3px;
     font-size: 0.73rem;
   }
+  /* 좁은 화면에서도 구역 이름(상차·분류 등)을 남긴다(시안 2026-11-27). */
   .ov-tab-rest {
-    display: none;
-  }
-  /* 같은 동에 구역이 둘 이상이면 좁은 화면에서도 구역 이름을 남긴다(모두 'A동'으로만 보이지 않게). */
-  .ov-tab-rest.keep {
     display: inline;
   }
   .ov-plan {
     padding: 7px;
   }
   .ov-factory-block {
-    min-width: 36px;
-    min-height: 36px;
+    min-width: 46px;
+    min-height: 44px;
     padding: 3px 5px;
   }
   .ov-factory-block strong {
-    font-size: 0.73rem;
+    font-size: 0.76rem;
   }
   .ov-factory-block small {
-    font-size: 0.66rem;
+    font-size: 0.67rem;
   }
   .ov-image-pin {
     width: 23px;
     font-size: 0.66rem;
   }
   .ov-roster {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
   }
   .sos-banner {
     padding: 9px;
