@@ -16,8 +16,11 @@ AnalysisRunner). 그날 학습한 기준선은 다음 근무일부터 쓴다
     지표가 그날 실제 안정 상태가 아니라 다른 날 값에 기대기 때문이다. 학습 기간 셈(apply_learning)에서도 빠진다
   - 알림이 난 휴식(alerted '알림'), 작업자가 취소한 휴식('취소')은 뺀다 (2026-11-13). 후보(verdict '후보')도 알림이
     안 갔어도 뺀다 (폰은 중복 알림을 막아 후보인데 alerted 가 '없음'인 휴식이 생길 수 있음, PR #87 리뷰)
-  - 상시 감시 알림(최소 안전선·맥박 신호 소실·SOS)이 난 날의 휴식은 모두 뺀다 (2026-11-16. 학습 기간에는 회복
-    판정 알림이 없어 나쁜 휴식이 섞일 수 있음). 그 날짜는 부르는 쪽이 alert_days 로 준다
+  - 상시 감시 알림(최소 안전선·맥박 신호 소실·SOS)이 난 근무의 휴식은 모두 뺀다 (2026-11-16. 학습 기간에는 회복
+    판정 알림이 없어 나쁜 휴식이 섞일 수 있음). 학습 기간 셈(recovery.apply_learning skip_day)과 같은 단위인 근무로 뺀다
+    (2026-11-27: 날짜로 빼면 같은 날 다른 근무의 정상 휴식까지 빠져 셈은 12번인데 기준선이 안 생김, SM-F711N 11-26).
+    부르는 쪽이 둘 중 하나로 준다: history·minutes 에 근무를 가리키는 shift 열을 두고 그 근무를 alert_shifts 로 주거나
+    (폰 WorkerAnalyzer), 하루 한 근무인 데이터(수집 CSV 한 파일 = 하루)는 그 날짜를 alert_days 로 준다
   - 기간: 최근 recent_days(20) 근무일 + 첫 anchor_days(28)일 장기 앵커. 최근 값만 쓰면 천천히 나빠지는 변화(피로 누적)를
     기준선이 따라가 못 잡으므로, 처음 4주를 늘 같이 넣는다
 
@@ -201,16 +204,17 @@ def start_baseline_fallback(days: list[dict], settings: BaselineSettings | None 
 
 
 def training_rests(history: pd.DataFrame, work_days: list, alert_days=(),
-                   st: BaselineSettings | None = None) -> tuple[pd.DataFrame, dict[str, int]]:
+                   st: BaselineSettings | None = None, *, alert_shifts=()) -> tuple[pd.DataFrame, dict[str, int]]:
     """학습에 쓸 휴식과 뺀 이유별 개수. history: 한 작업자의 휴식 요약을 이어 붙인 표(date 열 포함).
-    work_days: 그 작업자의 근무일 목록 (휴식이 없던 날도 근무일로 센다)."""
+    work_days: 그 작업자의 근무일 목록 (휴식이 없던 날도 근무일로 센다).
+    alert_days: 상시 감시 알림이 난 날짜(하루 한 근무인 데이터), alert_shifts: 알림이 난 근무(history 의 shift 값)."""
     st = st or BaselineSettings()
     if history.empty:
         return history.copy(), {}
     ev = history.copy()
     day = _dates(ev["date"])
     in_window = day.isin(window_days(work_days, st))
-    alert = day.isin(_day_set(alert_days))
+    alert = day.isin(_day_set(alert_days)) | _in_shifts(ev, alert_shifts)
     judgeable = ev["judgeable"].fillna(False).astype(bool)
     alerted = ev["alerted"].isin([ALERT_SENT, ALERT_CANCELLED]) | ev["verdict"].eq(CANDIDATE)
 
@@ -222,7 +226,7 @@ def training_rests(history: pd.DataFrame, work_days: list, alert_days=(),
                ("시험 세트 (시범·가벼운 부하 L1·L2)", test),
                ("작업 뒤 휴식 (긴 작업 세트·과부하 날)", after),
                ("대체 기준선으로 계산한 휴식", substitute),
-               ("상시 감시 알림이 난 날", alert),
+               ("상시 감시 알림이 난 근무", alert),
                ("후보·알림·취소된 휴식", alerted),
                ("학습 기간 밖 (최근 근무일·첫 4주 아님)", ~in_window)]
     keep = pd.Series(True, index=ev.index)
@@ -233,6 +237,14 @@ def training_rests(history: pd.DataFrame, work_days: list, alert_days=(),
             excluded[why] = int(hit.sum())
         keep &= ~mask
     return ev[keep].copy(), excluded
+
+
+def _in_shifts(df: pd.DataFrame, shifts) -> pd.Series:
+    """df 의 줄이 근무 shifts 중 하나에 속하는지. shift 열이 없거나 shifts 가 비면 모두 거짓."""
+    shifts = set(shifts)
+    if not shifts or "shift" not in df:
+        return pd.Series(False, index=df.index)
+    return df["shift"].astype(str).isin({str(x) for x in shifts})
 
 
 def _ok_slots(slots: pd.Series, m: pd.Series, st: BaselineSettings) -> list[str]:
@@ -273,14 +285,14 @@ def _fit_metric(values: pd.Series, slots: pd.Series, centered: pd.Series | None,
 
 
 def learn_baseline(history: pd.DataFrame, work_days: list, *, minutes: pd.DataFrame | None = None, alert_days=(),
-                   settings: BaselineSettings | None = None) -> PersonalBaseline | None:
+                   alert_shifts=(), settings: BaselineSettings | None = None) -> PersonalBaseline | None:
     """한 작업자의 휴식 요약 기록 → 개인 기준선. 학습 휴식이 min_rests 개 미만이면 None.
 
     history 열: date, slot, judgeable, alerted, baseline_hr, rest_end_hr, departure_hrr_pct, 지표들 (recovery.COLUMNS)
     minutes: 같은 작업자의 1분 요약(features.COLUMNS + date, day_baseline_hr). 없으면 Isolation Forest 를 만들지 않는다
     """
     st = settings or BaselineSettings()
-    tr, excluded = training_rests(history, work_days, alert_days, st)
+    tr, excluded = training_rests(history, work_days, alert_days, st, alert_shifts=alert_shifts)
     if len(tr) < st.min_rests:
         return None
     # 빈 휴식 요약이 섞여 숫자 열이 object 가 됐으면 되돌린다. 원인(빈 표 이어 붙이기)은 recovery_events 가 막고,
@@ -330,7 +342,8 @@ def learn_baseline(history: pd.DataFrame, work_days: list, *, minutes: pd.DataFr
 
     # ④ Isolation Forest (활동 등급별)
     if minutes is not None and len(minutes):
-        bl.models, bl.if_minutes, bl.if_hr_median, bl.if_hr_max = _fit_iforests(minutes, window_days(work_days, st) - _day_set(alert_days), bl, st)
+        bl.models, bl.if_minutes, bl.if_hr_median, bl.if_hr_max = _fit_iforests(minutes[~_in_shifts(minutes, alert_shifts)],
+                                                                            window_days(work_days, st) - _day_set(alert_days), bl, st)
     return bl
 
 

@@ -44,6 +44,8 @@ class MinuteRow(
     var dayBaselineHr: Double = Double.NaN
     var dayBaselineFallback: Boolean = false
     var testSetMinute: Boolean = false
+    /** 근무 표시: WorkerAnalyzer 가 붙인다(저장하지 않음). 알림이 난 근무의 분을 IF 학습에서 뺄 때 쓴다 (2026-11-27). */
+    var shift: String = ""
 }
 
 object WindowFeatures {

@@ -322,22 +322,24 @@ object AnalysisStore {
             for (m in minutes) {
                 insertOrThrow(MINUTES, null, values(userId, AnalysisRecords.minuteRow(m), mapOf("shift_start" to record.shiftStart)))
             }
-            if (learned != null) {
-                insertWithOnConflict(BASELINES, null, ContentValues().apply {
-                    put("user_id", userId)
-                    put("shift_start", record.shiftStart)
-                    put("version", AnalysisRecords.baselineVersion(learned))
-                    put("learned_through", learned.learnedThrough)
-                    put("n_rests", learned.nRests)
-                    put("summary", AnalysisRecords.baselineSummary(learned))
-                    put("created_at", now)
-                }, SQLiteDatabase.CONFLICT_REPLACE)
-            }
+            if (learned != null) putBaseline(this, userId, record.shiftStart, learned, now)
             val keep = keepDates.toList()
             val marks = keep.joinToString(",") { "?" }
             val where = if (keep.isEmpty()) "user_id = ?" else "user_id = ? AND date NOT IN ($marks)"
             delete(MINUTES, where, (listOf(userId.toString()) + keep).toTypedArray())
         }
+    }
+
+    private fun putBaseline(d: SQLiteDatabase, userId: Long, shiftStart: Long, learned: PersonalBaseline, now: Long) {
+        d.insertWithOnConflict(BASELINES, null, ContentValues().apply {
+            put("user_id", userId)
+            put("shift_start", shiftStart)
+            put("version", AnalysisRecords.baselineVersion(learned))
+            put("learned_through", learned.learnedThrough)
+            put("n_rests", learned.nRests)
+            put("summary", AnalysisRecords.baselineSummary(learned))
+            put("created_at", now)
+        }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
     private fun state(d: SQLiteDatabase, userId: Long, shiftStart: Long): String? =
@@ -383,6 +385,20 @@ object AnalysisStore {
             "SELECT * FROM $MONITOR WHERE user_id = ? AND shift_start = ? ORDER BY start",
             arrayOf(userId.toString(), shiftStart.toString()),
         ).use { c -> buildList { while (c.moveToNext()) add(AnalysisRecords.monitor(read(c, AnalysisRecords.MONITOR_COLUMNS))) } }
+
+    /** 디버그 기록용: 근무 [shiftStart]의 상시 감시 사건과 알림 결과(`alert_result`, 없으면 null). */
+    fun monitorWithResults(context: Context, userId: Long, shiftStart: Long): List<Pair<MonitorEvent, String?>> =
+        database(context).rawQuery(
+            "SELECT * FROM $MONITOR WHERE user_id = ? AND shift_start = ? ORDER BY start",
+            arrayOf(userId.toString(), shiftStart.toString()),
+        ).use { c ->
+            val result = c.getColumnIndexOrThrow("alert_result")
+            buildList {
+                while (c.moveToNext()) {
+                    add(AnalysisRecords.monitor(read(c, AnalysisRecords.MONITOR_COLUMNS)) to (if (c.isNull(result)) null else c.getString(result)))
+                }
+            }
+        }
 
     /** [merge] 결과를 쓴다: 새 사건은 더하고, 같은 사건은 끝 시각만 고친다. */
     fun saveMonitor(context: Context, userId: Long, shiftStart: Long, merge: LiveMonitor.Merge, now: Long) {
@@ -484,6 +500,32 @@ object AnalysisStore {
     /** 저장한 기록으로 [userId] 작업자의 분석기를 되살린다. 확정한 근무가 없으면 빈 분석기다. */
     fun load(context: Context, userId: Long, birthYear: Int?, cfg: AnalyzerConfig = AnalyzerConfig()): WorkerAnalyzer {
         val (days, baselineDay) = savedDays(context, userId)
-        return WorkerAnalyzer.restore(birthYear, cfg, days, baselineDay)
+        val wa = WorkerAnalyzer.restore(birthYear, cfg, days, baselineDay)
+        saveRestoredBaseline(wa, save = { bl ->
+            putBaseline(database(context), userId, days.last().record.shiftStart, bl, System.currentTimeMillis())
+        }, onFail = { e ->
+            android.util.Log.w("AnalysisStore", "baseline save on load failed", e)
+            VitalsLog.write(context, "analysis baseline save on load failed (kept in memory): ${e.javaClass.simpleName}: ${e.message}")
+        })
+        return wa
+    }
+
+    /**
+     * 되살리며 새로 만든 기준선([WorkerAnalyzer.learnedOnRestore])을 [save] 로 마지막 근무에 남겨, 다음 되살리기도 그날에서
+     * 학습하게 한다(근무 확정 때와 같은 행). 저장이 실패해도(디스크 가득 참·암호화 DB 오류 등) 예외를 올리지 않고 [onFail] 만
+     * 부른다: 올리면 되살린 분석기까지 버려져 1분마다 되살리기·학습·저장 실패를 되풀이하며 회복 판정이 멈춘다. 저장은 다음
+     * 되살리기를 위한 것이고, 같은 기록이면 다음에도 같은 기준선을 다시 학습하므로 이번에는 메모리 기준선으로 판정한다
+     * (PR #199 리뷰). 저장했으면 true.
+     */
+    internal fun saveRestoredBaseline(wa: WorkerAnalyzer, save: (PersonalBaseline) -> Unit, onFail: (Exception) -> Unit): Boolean {
+        val learned = wa.baseline ?: return false
+        if (!wa.learnedOnRestore) return false
+        return try {
+            save(learned)
+            true
+        } catch (e: Exception) {
+            onFail(e)
+            false
+        }
     }
 }
