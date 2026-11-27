@@ -243,7 +243,10 @@ def learning_table(prod: pd.DataFrame, net: pd.DataFrame, st: RecoverySettings, 
         n = int(ev["learning_count"].max()) if len(ev) else 0
         nn = int(net.loc[net["participant"] == who, "learning_count"].max()) if len(net) else n
         slots = counted["slot"].value_counts()
-        load = counted["departure_hrr_pct"].dropna()
+        # β 를 구하는 휴식은 baseline.py `_fit_metric` 처럼 출발 %HRR 이 있고, 그 휴식으로 센 칸이 δ 를 만드는(3개 이상) 휴식만
+        has_load = counted[counted["departure_hrr_pct"].notna()]
+        n_load = has_load["slot"].value_counts()
+        load = has_load.loc[has_load["slot"].isin(n_load[n_load >= bst.min_slot_rests].index), "departure_hrr_pct"]
         sd = float(load.std(ddof=1)) if len(load) > 1 else np.nan
         beta_ok = len(load) >= bst.min_beta_rests and pd.notna(sd) and sd >= bst.min_load_sd
         left = max(0, st.learning_rests - n)
@@ -384,7 +387,7 @@ def write_board(path: Path, prod, net, days, rests, learn, args) -> None:
         "  판정 가능(수집 기준) = 창 앞 안전망과 취소한 감시 알림(--cancelled-alert, 그날을 학습에서 빼지 않음)을 반영한 수."
         " 폰은 취소해도 그날을 빼므로 제품 성능은 제품 기준 열로 센다",
         f"  칸 δ: 오전·점심 직후·오후 칸마다 판정 가능 휴식 {BaselineSettings().min_slot_rests}개가 있어야 그 칸 휴식을 판정함",
-        f"  부하 보정 β: 출발 %HRR 이 있는 학습 휴식 {BaselineSettings().min_beta_rests}개 이상, 표준편차 {BaselineSettings().min_load_sd:g} 이상일 때 켜짐",
+        f"  부하 보정 β: 출발 %HRR 이 있고 칸 δ 를 만드는 칸(3개 이상)의 학습 휴식이 {BaselineSettings().min_beta_rests}개 이상, 그 휴식의 표준편차 {BaselineSettings().min_load_sd:g} 이상일 때 켜짐",
         "",
         "늦게 앉으면: T + 1분 50초까지는 7분 창만 빠짐, T + 5분 55초를 넘으면 휴식 미확인",
         "같은 폴더의 로그_제품.txt · 로그_안전망.txt · 로그_품질.txt 에 실행 기록이 있다",

@@ -112,3 +112,18 @@ def test_week_board_smoke(tmp_path):
     assert "시작 −0:00" in t1 and "IBI 90%" in t1   # 회복 시작 = T, 합성 회복 유효 IBI 약 90%
     assert "기준선 없음" in t1                       # 근무 시작(08:35:30) 2분에 데이터가 없음
     assert (out / "제품").is_dir() and (out / "안전망").is_dir()
+
+
+def test_learning_table_beta_counts_only_delta_slots():
+    """β 조건은 baseline.py 처럼 δ 를 만드는 칸(3개 이상)의 휴식만 센다. P2 11-27처럼 8 / 1 / 2 면 8 < 10 이라 꺼짐."""
+    from anomaly.baseline import BaselineSettings
+    from anomaly.recovery import RecoverySettings
+    from week_board import learning_table
+
+    slots = ["AM"] * 8 + ["POST_LUNCH"] + ["PM"] * 2
+    prod = pd.DataFrame({"participant": "P2", "judgeable": True, "learning_count": range(1, 12), "slot": slots,
+                         "departure_hrr_pct": [30, 45, 60, 75, 35, 50, 65, 80, 40, 55, 70]})
+    row = learning_table(prod, prod, RecoverySettings(), BaselineSettings()).iloc[0]
+    assert row["부하 보정 β 켜짐 조건"].startswith("아직 (휴식 8/10")
+    prod2 = prod.assign(slot=["AM"] * 11)
+    assert learning_table(prod2, prod2, RecoverySettings(), BaselineSettings()).iloc[0]["부하 보정 β 켜짐 조건"] == "충족"
