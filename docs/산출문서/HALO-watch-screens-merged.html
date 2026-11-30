@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HALO 워치 화면 · 06–21</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; color: #f5f7f8; background: #12161b; font-family: system-ui, "Malgun Gothic", sans-serif; }
+main { width: min(100% - 32px, 840px); margin: auto; padding: 32px 0; }
+header { margin-bottom: 24px; }
+h1 { margin: 0 0 6px; font-size: clamp(24px, 5vw, 34px); }
+header p { margin: 0; color: #b8c1cc; font-size: 14px; }
+section { margin-block: 0 16px; padding: 16px 12px 20px; border: 1px solid #303944; border-radius: 18px; background: #1a2027; }
+h2 { margin: 0 0 12px; padding-inline: 4px; font-size: 17px; }
+.views { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); align-items: center; gap: 16px; }
+figure { width: min(100%, var(--diameter)); margin: 0 auto; text-align: center; }
+.watch40 { --diameter: 300px; }
+.watch44 { --diameter: 330px; }
+.watch { display: block; width: 100%; aspect-ratio: 1; border-radius: 50%; background: #07080a; box-shadow: 0 8px 16px #0005; }
+figcaption { margin-bottom: 8px; color: #d4dbe3; font-size: 14px; font-weight: 700; }
+@media (max-width: 660px) { .views { grid-template-columns: 1fr; } }
+
+.sos-face {
+  position:relative; isolation:isolate; container-type:inline-size;
+  display:grid; place-items:center; overflow:hidden;
+  background:#08090b; border:solid #292d33; border-width:var(--bezel);
+}
+.watch40 { --bezel:8px; }
+.watch44 { --bezel:8.8px; }
+.sos-face::before {
+  content:""; position:absolute; z-index:-1; inset:2%;
+  border-radius:50%; background:#422e0b;
+}
+.sos-face.holding::before {
+  background:conic-gradient(#ffb419 0 66%,#4e310a 66% 100%);
+}
+.sos-face.holding::after {
+  content:""; position:absolute; top:2%; left:46.5%;
+  width:7cqw; height:7cqw; border-radius:50%; background:#ffb419;
+}
+.sos-disc {
+  display:grid; place-content:center; gap:1.5cqw;
+  width:82%; aspect-ratio:1; border-radius:50%; background:#d82418;
+  color:#fff; text-align:center;
+}
+.holding .sos-disc { background:#ad2114; }
+.sos-disc strong { font-size:25cqw; font-weight:900; line-height:1; letter-spacing:-.05em; }
+.sos-disc small { font-size:5.2cqw; font-weight:750; line-height:1.18; }
+@media (max-width: 660px) {
+  main { width:calc(100% - 16px); }
+  section { padding-inline:6px; }
+}
+
+.sos-disc { width:86%; }
+.sos-disc strong { font-size:29cqw; }
+.sos-disc small { font-size:5.7cqw; }
+.layout {
+  position:relative; display:grid; place-items:center; container-type:inline-size;
+  overflow:hidden; border:var(--bezel) solid #292d33;
+  background:#08090b; --accent:#ffbd39; --copy:#e5d9c7;
+}
+.layout.sos-red { background:#39110f; --accent:#ff5144; --copy:#ffe4df; }
+.layout.rim::before {
+  content:""; position:absolute; inset:2%; border:1.2cqw solid var(--accent);
+  border-radius:50%; pointer-events:none;
+}
+.face-content {
+  width:83%; display:flex; flex-direction:column; align-items:center;
+  justify-content:center; gap:3.1cqw;
+}
+.face-content h3,.face-content p { margin:0; word-break:keep-all; }
+.face-content h3 { font-size:7.8cqw; line-height:1.14; letter-spacing:-.06em; }
+.face-content p { color:var(--copy); font-size:5.3cqw; line-height:1.22; }
+.face-content .lead { font-size:5.9cqw; color:#fff; font-weight:800; }
+.face-content .tag { font-weight:700; color:#ffd682; }
+.sos-red .face-content .tag { color:#ffb7aa; }
+.badge {
+  display:grid; place-items:center; width:13cqw; aspect-ratio:1;
+  border-radius:50%; background:var(--accent); color:#1a0d02;
+  font-size:8cqw; line-height:1; font-weight:850;
+}
+.badge.green { background:#36d494; color:#022b1e; }
+.pill { display:grid; place-items:center; min-height:13.5cqw; min-width:45cqw; padding:1.7cqw 5cqw; border-radius:999px; color:white; background:#384ff2; font-size:5.6cqw; font-weight:800; }
+.sos-red .pill { background:#fff6f2; color:#9a221a; }
+.face-content .chip { border-radius:999px; padding:1.2cqw 3.4cqw; color:#271306; background:var(--accent); font-size:4.9cqw; font-weight:850; }
+.face-content .memo { padding:2.4cqw 4.5cqw; font-size:4.3cqw; line-height:1.38; }
+.stages {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr));
+  width:100%; gap:1.5cqw; list-style:none; padding:0; margin:0;
+}
+.stages li { color:#e0b7b1; font-size:3.4cqw; line-height:1.2; font-weight:700; white-space:nowrap; }
+.stages li::before { content:""; display:block; height:2.25cqw; border-radius:999px; margin-bottom:1.35cqw; background:#70403c; }
+.stages .done { color:#fff; }
+.stages .done::before { background:var(--accent); }
+.midpoint .face-content { position:absolute; inset:0; width:auto; display:block; }
+.midpoint .badge,.midpoint h3,.midpoint .stages,.midpoint p { position:absolute; left:50%; transform:translateX(-50%); white-space:nowrap; }
+.midpoint .badge { top:13%; }
+.midpoint h3 { top:31%; }
+.midpoint .stages { top:49%; width:80%; }
+.midpoint .tag { top:65%; }
+.midpoint .lead { top:72%; }
+.midpoint p:last-child { top:80%; font-size:4.8cqw; }
+
+.worker-check { background:#271a08; --accent:#ffb52f; --copy:#ffead0; }
+.worker-check.timer::before {
+  content:""; position:absolute; inset:3%; border-radius:50%;
+  background:conic-gradient(var(--accent) 70%, #684719 0);
+  mask:radial-gradient(farthest-side, transparent calc(100% - 1.6cqw), #000 calc(100% - 1.5cqw));
+  pointer-events:none;
+}
+.worker-check .face-content { width:79%; }
+.worker-check .pill { background:var(--accent); color:#241402; }
+.worker-check .seconds { font-size:13cqw; line-height:1; font-weight:850; color:#fff; }
+.worker-check .seconds small { font-size:5.6cqw; }
+.worker-check .help { font-size:4.9cqw; font-weight:750; color:#ffd682; text-decoration:underline; text-underline-offset:.2em; }
+
+.admin-home .admin-logo {
+  position:absolute; top:22%; left:50%; transform:translateX(-50%);
+  width:37%; height:auto; color:#a8b7ff;
+  fill:none; stroke:currentColor; stroke-width:2.45;
+  stroke-linecap:round; stroke-linejoin:round;
+}
+.admin-logo path { stroke-dasharray:1; stroke-dashoffset:0; }
+.admin-home .admin-clock {
+  position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+  color:#fff; font-size:22cqw; line-height:1; font-weight:550;
+  font-variant-numeric:tabular-nums; letter-spacing:-.055em; white-space:nowrap;
+}
+.stages { grid-template-columns:repeat(4,minmax(0,1fr)); }
+#failure .note, #complete .note { color:#c8d0d9; font-size:14px; margin:0 4px 14px; }
+
+#screen-08 .sos-face { touch-action:manipulation; user-select:none; }
+.sos-trigger { border:0; font:inherit; cursor:pointer; touch-action:none; -webkit-touch-callout:none; }
+.sos-trigger:focus-visible { outline:2px solid white; outline-offset:3px; }
+#screen-08 .holding::before { background:conic-gradient(#ffb419 var(--hold-progress,0%),#4e310a 0); }
+#screen-08 .holding::after { display:none; }
+.sos-demo-note { margin:0 4px 12px; color:#c8d0d9; font-size:14px; }
+.device-icon { display:block; width:72%; height:72%; }
+
+/* 16 관리자 홈(코드 기준, 시안 px ÷ 3.84 = cqw) */
+.admin-home .home-stack { display:flex; flex-direction:column; align-items:center; gap:1.04cqw; margin-bottom:4.2cqw; }
+.admin-home .home-brand { margin:0; padding-left:.16em; color:#adbcff; font-size:5.73cqw; font-weight:900; letter-spacing:.16em; }
+.admin-home .admin-clock { position:static; transform:none; color:#fff; font-size:25cqw; line-height:1; font-weight:300; letter-spacing:-.03em; font-variant-numeric:tabular-nums; }
+.home-pill { display:inline-flex; align-items:center; gap:2.08cqw; padding:1.3cqw 1.3cqw 1.3cqw 3.9cqw; border-radius:999px; font-size:5.47cqw; font-weight:700; }
+.home-pill i { width:2.86cqw; height:2.86cqw; border-radius:50%; }
+.home-pill b { padding:1.04cqw 2.86cqw; border-radius:999px; background:#1a1d24; color:#c4c9d2; font-size:4.95cqw; font-weight:700; }
+.home-pill.ok { background:#163a33; color:#b7f5e2; } .home-pill.ok i { background:#32d583; }
+#screen-06 .note, #screen-16 .note, #screen-13 .note { color:#c8d0d9; font-size:14px; margin:0 4px 14px; }
+</style>
+</head>
+<body>
+<main>
+<header><h1>HALO 워치 화면</h1><p>40mm · 44mm 화면 비교</p></header>
+<section id="screen-06"><h2>06 나를 지키는 10초</h2><p class="note">맨 위 문구는 알림 사유예요(예: 회복이 느려요, 심박이 높게 이어져요).</p><div class="views"><figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout worker-check timer"><div class="face-content"><p class="tag">회복이 느려요</p><p class="seconds">7<small>초</small></p><h3>괜찮으세요?</h3><span class="pill">괜찮아요</span><span class="help">도움이 필요해요</span></div></div></figure><figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout worker-check timer"><div class="face-content"><p class="tag">회복이 느려요</p><p class="seconds">7<small>초</small></p><h3>괜찮으세요?</h3><span class="pill">괜찮아요</span><span class="help">도움이 필요해요</span></div></div></figure></div></section>
+<section id="screen-07"><h2>07 관리자에게 알렸어요</h2><div class="views"><figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout worker-check"><div class="face-content"><span class="badge" aria-hidden="true">!</span><h3>관리자에게 알렸어요</h3><p class="lead">곧 관리자가 확인해요</p><p>안전한 곳에서<br>잠시 쉬어 주세요</p><span class="pill">확인</span></div></div></figure><figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout worker-check"><div class="face-content"><span class="badge" aria-hidden="true">!</span><h3>관리자에게 알렸어요</h3><p class="lead">곧 관리자가 확인해요</p><p>안전한 곳에서<br>잠시 쉬어 주세요</p><span class="pill">확인</span></div></div></figure></div></section>
+<section id="screen-08"><h2>08 SOS · 작업자 홈</h2><p role="status" class="sos-demo-note">시연용 화면이에요. 실제 알림은 전송되지 않아요.</p><div class="views"><figure class="watch40"><figcaption>40mm</figcaption><div class="watch sos-face"><button type="button" class="sos-disc sos-trigger"><strong>SOS</strong><small>1.5초 길게 누르기</small><small>또는 화면 3번 터치</small></button></div></figure><figure class="watch44"><figcaption>44mm</figcaption><div class="watch sos-face"><button type="button" class="sos-disc sos-trigger"><strong>SOS</strong><small>1.5초 길게 누르기</small><small>또는 화면 3번 터치</small></button></div></figure></div></section>
+<section id="screen-09"><h2>09 SOS 누르는 중</h2><div class="views"><figure class="watch40"><figcaption>40mm</figcaption><div class="watch sos-face holding"><div class="sos-disc"><small>손을 떼면 취소돼요</small><strong>SOS</strong><small>0.5초 남았어요</small></div></div></figure><figure class="watch44"><figcaption>44mm</figcaption><div class="watch sos-face holding"><div class="sos-disc"><small>손을 떼면 취소돼요</small><strong>SOS</strong><small>0.5초 남았어요</small></div></div></figure></div></section>
+<section id="sending"><h2>10-A SOS 보내는 중</h2><div class="views"><figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout sos-red midpoint"><div class="face-content"><span class="badge" aria-hidden="true">!</span><h3 data-title>SOS 보내는 중</h3><ol class="stages" aria-label="SOS 진행 단계"><li class="done" data-current aria-current="step">보내는 중</li><li class="">전달됨</li><li class="">관리자 확인</li><li>대응 완료</li></ol><p class="tag">전송 결과를 확인하고 있어요</p></div></div></figure><figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout sos-red midpoint"><div class="face-content"><span class="badge" aria-hidden="true">!</span><h3 data-title>SOS 보내는 중</h3><ol class="stages" aria-label="SOS 진행 단계"><li class="done" data-current aria-current="step">보내는 중</li><li class="">전달됨</li><li class="">관리자 확인</li><li>대응 완료</li></ol><p class="tag">전송 결과를 확인하고 있어요</p></div></div></figure></div></section>
+<section id="screen-10"><h2>10 SOS 전달됨</h2><div class="views"><figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout sos-red midpoint"><div class="face-content"><span class="badge " aria-hidden="true">!</span><h3>SOS 요청 중</h3><ol class="stages"><li class="done">보내는 중</li><li class="done">전달됨</li><li class="">관리자 확인</li><li>대응 완료</li></ol><p class="tag">위치 함께 보냄</p><p class="lead">관리자에게 전달됐어요</p><p class="">안전한 곳에서 기다려 주세요</p></div></div></figure><figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout sos-red midpoint"><div class="face-content"><span class="badge " aria-hidden="true">!</span><h3>SOS 요청 중</h3><ol class="stages"><li class="done">보내는 중</li><li class="done">전달됨</li><li class="">관리자 확인</li><li>대응 완료</li></ol><p class="tag">위치 함께 보냄</p><p class="lead">관리자에게 전달됐어요</p><p class="">안전한 곳에서 기다려 주세요</p></div></div></figure></div></section>
+<section id="screen-11"><h2>11 SOS 전송 실패</h2><div class="views"><figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout sos-red"><div class="face-content"><span class="badge " aria-hidden="true">!</span><h3>SOS를 보내지 못했어요</h3><p class="">워치와 폰 연결이 끊겼어요<br>폰에서 SOS를 눌러 주세요</p><span class="pill">다시 보내기</span></div></div></figure><figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout sos-red"><div class="face-content"><span class="badge " aria-hidden="true">!</span><h3>SOS를 보내지 못했어요</h3><p class="">워치와 폰 연결이 끊겼어요<br>폰에서 SOS를 눌러 주세요</p><span class="pill">다시 보내기</span></div></div></figure></div></section>
+<section id="failure"><h2>11-A 자동 알림 전송 실패</h2><p class="note">06번 상태 확인에서 시작된 알림이 실패했을 때 11번 실패 화면을 재사용하는 시안</p><div class="views"><figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout sos-red "><div class="face-content"><span class="badge" aria-hidden="true">!</span><h3>알림 전송 실패</h3><p>관리자에게 알리지 못했어요</p><p>폰 연결을 확인해 주세요</p></div></div></figure><figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout sos-red "><div class="face-content"><span class="badge" aria-hidden="true">!</span><h3>알림 전송 실패</h3><p>관리자에게 알리지 못했어요</p><p>폰 연결을 확인해 주세요</p></div></div></figure></div></section>
+<section id="screen-12"><h2>12 SOS 관리자 확인</h2><div class="views"><figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout sos-red"><div class="face-content"><span class="badge green" aria-hidden="true">✓</span><h3>관리자가 확인했어요</h3><ol class="stages"><li class="done">보내는 중</li><li class="done">전달됨</li><li class="done">관리자 확인</li><li>대응 완료</li></ol><p class="">곧 도착하거나 연락할 거예요</p></div></div></figure><figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout sos-red"><div class="face-content"><span class="badge green" aria-hidden="true">✓</span><h3>관리자가 확인했어요</h3><ol class="stages"><li class="done">보내는 중</li><li class="done">전달됨</li><li class="done">관리자 확인</li><li>대응 완료</li></ol><p class="">곧 도착하거나 연락할 거예요</p></div></div></figure></div></section>
+<section id="complete"><h2>12-A SOS 대응 완료</h2><p class="note">관리자 화면에서 대응 완료를 기록하고 그 결과를 워치에도 보내는 경우의 시안</p><div class="views"><figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout sos-red "><div class="face-content"><span class="badge green" aria-hidden="true">✓</span><h3>대응이 완료됐어요</h3><p>관리자가 대응 완료를 기록했어요</p><ol class="stages" aria-label="SOS 진행 단계"><li class="done">보내는 중</li><li class="done">전달됨</li><li class="done">관리자 확인</li><li class="done" data-current aria-current="step">대응 완료</li></ol></div></div></figure><figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout sos-red "><div class="face-content"><span class="badge green" aria-hidden="true">✓</span><h3>대응이 완료됐어요</h3><p>관리자가 대응 완료를 기록했어요</p><ol class="stages" aria-label="SOS 진행 단계"><li class="done">보내는 중</li><li class="done">전달됨</li><li class="done">관리자 확인</li><li class="done" data-current aria-current="step">대응 완료</li></ol></div></div></figure></div></section>
+<section id="screen-13"><h2>13 맥박 신호 약함</h2><p class="note">워치에 따로 보이지 않기로 했어요(2026-11-30 팀 결정). 착용 안내는 작업자 폰 알림으로 가요.</p><div class="views"><figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout device"><div class="face-content"><span class="badge " aria-hidden="true"><svg class="device-icon" viewBox="0 0 24 24" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7V3h6v4m-6 10v4h6v-4"/><circle cx="12" cy="12" r="6"/><path d="M12 9v3l2 1m4-2h1"/></svg></span><h3>워치를 다시 차 주세요</h3><p class="">맥박 신호가 약했어요</p><p class="tag">손목뼈 위로 올려 단단히</p></div></div></figure><figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout device"><div class="face-content"><span class="badge " aria-hidden="true"><svg class="device-icon" viewBox="0 0 24 24" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7V3h6v4m-6 10v4h6v-4"/><circle cx="12" cy="12" r="6"/><path d="M12 9v3l2 1m4-2h1"/></svg></span><h3>워치를 다시 차 주세요</h3><p class="">맥박 신호가 약했어요</p><p class="tag">손목뼈 위로 올려 단단히</p></div></div></figure></div></section>
+<section id="screen-14"><h2>14 배터리 부족</h2><div class="views"><figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout device"><div class="face-content"><span class="badge " aria-hidden="true"><svg class="device-icon" viewBox="0 0 24 24" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6.5" width="17" height="11" rx="2" fill="#fff4dc"/><path d="M21 10v4"/><rect x="4.5" y="9" width="3.2" height="6" rx=".7" fill="#bf1d25" stroke="none"/></svg></span><h3>배터리 8%</h3><p class="">관리자에게 ‘배터리 부족’으로<br>알렸어요</p><p class="tag">충전을 시작하면 알림이 닫혀요</p></div></div></figure><figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout device"><div class="face-content"><span class="badge " aria-hidden="true"><svg class="device-icon" viewBox="0 0 24 24" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6.5" width="17" height="11" rx="2" fill="#fff4dc"/><path d="M21 10v4"/><rect x="4.5" y="9" width="3.2" height="6" rx=".7" fill="#bf1d25" stroke="none"/></svg></span><h3>배터리 8%</h3><p class="">관리자에게 ‘배터리 부족’으로<br>알렸어요</p><p class="tag">충전을 시작하면 알림이 닫혀요</p></div></div></figure></div></section>
+<section id="screen-15"><h2>15 폰 연결 끊김</h2><div class="views"><figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout device"><div class="face-content"><span class="badge " aria-hidden="true"><svg class="device-icon" viewBox="0 0 24 24" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3" width="9" height="18" rx="2"/><path d="M6 17.5h2m6-10 2 1.5m2-4 .5 2.5m3 2-2 1.5M15 13l6 6m0-6-6 6"/></svg></span><h3>폰과 연결이 끊겼어요</h3><p class="">폰을 가까이 두고<br>블루투스를 켜 주세요</p><p class="tag">다시 연결되면 자동으로 닫혀요</p></div></div></figure><figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout device"><div class="face-content"><span class="badge " aria-hidden="true"><svg class="device-icon" viewBox="0 0 24 24" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3" width="9" height="18" rx="2"/><path d="M6 17.5h2m6-10 2 1.5m2-4 .5 2.5m3 2-2 1.5M15 13l6 6m0-6-6 6"/></svg></span><h3>폰과 연결이 끊겼어요</h3><p class="">폰을 가까이 두고<br>블루투스를 켜 주세요</p><p class="tag">다시 연결되면 자동으로 닫혀요</p></div></div></figure></div></section>
+
+<section id="screen-16"><h2>16 관리자 홈</h2><p class="note">워치 앱 코드 기준: HALO 글자, 시각, 폰 연결 알약과 워치 배터리 칩</p><div class="views"><figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout admin-home"><div class="home-stack"><p class="home-brand">HALO</p><time class="admin-clock" datetime="14:32">14:32</time><span class="home-pill ok"><i></i>폰 연결됨<b>64%</b></span></div></div></figure><figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout admin-home"><div class="home-stack"><p class="home-brand">HALO</p><time class="admin-clock" datetime="14:32">14:32</time><span class="home-pill ok"><i></i>폰 연결됨<b>64%</b></span></div></div></figure></div></section>
+<section id="screen-18"><h2>18 SOS 알림</h2><div class="views"><figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout sos-red rim"><div class="face-content"><p class="chip">긴급</p><h3>SOS 요청</h3><p class="lead">김현장 · A동 상차</p><p class="">위치 첨부됨 · 방금</p><span class="pill">확인</span></div></div></figure><figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout sos-red rim"><div class="face-content"><p class="chip">긴급</p><h3>SOS 요청</h3><p class="lead">김현장 · A동 상차</p><p class="">위치 첨부됨 · 방금</p><span class="pill">확인</span></div></div></figure></div></section>
+<section id="screen-19"><h2>19 일반 알림 (진동)</h2><div class="views"><figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout device rim"><div class="face-content"><span class="badge " aria-hidden="true">!</span><h3>워치 미착용</h3><p class="lead">정우성 · C동 출고</p><p class="">방금 · 진동 알림</p><span class="pill">확인</span></div></div></figure><figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout device rim"><div class="face-content"><span class="badge " aria-hidden="true">!</span><h3>워치 미착용</h3><p class="lead">정우성 · C동 출고</p><p class="">방금 · 진동 알림</p><span class="pill">확인</span></div></div></figure></div></section>
+<section id="screen-20"><h2>20 다시 알림</h2><div class="views"><figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout device rim"><div class="face-content"><p class="chip">다시 알림 · 1회</p><h3>폰 연결 끊김</h3><p class="lead">강태호 · C동 출고</p><p class="">아직 확인하지 않았어요</p><span class="pill">확인</span></div></div></figure><figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout device rim"><div class="face-content"><p class="chip">다시 알림 · 1회</p><h3>폰 연결 끊김</h3><p class="lead">강태호 · C동 출고</p><p class="">아직 확인하지 않았어요</p><span class="pill">확인</span></div></div></figure></div></section>
+<section id="screen-21"><h2>21 확인함</h2><div class="views"><figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout device"><div class="face-content"><span class="badge green" aria-hidden="true">✓</span><h3>확인했어요</h3><p class="lead">작업자 폰에 알렸어요</p><p class="memo">대응 완료는 메모와 함께<br>폰에서 기록해요</p></div></div></figure><figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout device"><div class="face-content"><span class="badge green" aria-hidden="true">✓</span><h3>확인했어요</h3><p class="lead">작업자 폰에 알렸어요</p><p class="memo">대응 완료는 메모와 함께<br>폰에서 기록해요</p></div></div></figure></div></section>
+</main>
+<script>
+const adminClocks = document.querySelectorAll(".admin-clock");
+const formatTime = new Intl.DateTimeFormat("ko-KR", {
+  hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+});
+const logoStrokes = [...document.querySelectorAll(".admin-logo")].map(
+  logo => [...logo.querySelectorAll("path")]
+);
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const strokeAnimations = new Map();
+let displayedMinute;
+
+function replayAdminLogo() {
+  if (reducedMotion.matches) return;
+  for (const strokes of logoStrokes) {
+    strokes.forEach((stroke, index) => {
+      strokeAnimations.get(stroke)?.cancel();
+      const animation = stroke.animate(
+        [{strokeDashoffset: 1}, {strokeDashoffset: 0}],
+        {duration: 280, delay: index * 220, fill: "backwards", easing: "ease-out"}
+      );
+      strokeAnimations.set(stroke, animation);
+    });
+  }
+}
+
+function updateAdminClocks() {
+  const now = new Date();
+  const minute = Math.floor(now.getTime() / 60000);
+  if (minute === displayedMinute) return;
+  displayedMinute = minute;
+  const displayTime = formatTime.format(now);
+  replayAdminLogo();
+  for (const clock of adminClocks) {
+    clock.textContent = displayTime;
+    clock.dateTime = displayTime;
+  }
+}
+updateAdminClocks();
+setInterval(updateAdminClocks, 1000);
+</script>
+<script>
+const sosHome = document.querySelector("#screen-08");
+const demoNote = sosHome.querySelector(".sos-demo-note");
+const holdDuration = 1500;
+// Demo interpretation of three touches: three taps within one second.
+const tapWindow = 1000;
+for (const [index, figure] of [...sosHome.querySelectorAll("figure")].entries()) {
+  const face = figure.querySelector(".sos-face");
+  const trigger = face.querySelector(".sos-trigger");
+  const cue = trigger.querySelector("small");
+  const label = cue.textContent;
+  let timer, start = 0, frame, taps = [], submitted = false;
+
+  function renderStatus(section) {
+    const preview = document.querySelectorAll(section + " figure .watch")[index];
+    figure.querySelector(".watch").replaceWith(preview.cloneNode(true));
+  }
+
+  function submit() {
+    if (submitted) return;
+    submitted = true;
+    cancelHold();
+    renderStatus("#sending");
+    demoNote.textContent = "SOS 전송 시연 중이에요.";
+    setTimeout(() => {
+      renderStatus("#screen-10");
+      figure.querySelector("h3").textContent = "SOS 전달됨";
+      demoNote.textContent = "관리자에게 SOS 알림이 전달되는 모습을 시연했어요. 관리자 화면은 18번에서 확인할 수 있어요.";
+      const link = document.createElement("a");
+      link.href = "#screen-18";
+      link.style.color = "inherit";
+      link.textContent = " 18번 관리자 SOS 알림 보기";
+      demoNote.append(link);
+    }, 700);
+  }
+
+  function updateHold(now) {
+    const elapsed = Math.max(0, now - start);
+    face.style.setProperty("--hold-progress", Math.min(100, elapsed / holdDuration * 100) + "%");
+    cue.textContent = (Math.ceil(Math.max(0, holdDuration - elapsed) / 100) / 10).toFixed(1) + "초 남았어요";
+    if (elapsed < holdDuration) frame = requestAnimationFrame(updateHold);
+  }
+
+  function startHold() {
+    if (submitted || timer !== undefined) return;
+    start = performance.now();
+    face.classList.add("holding");
+    frame = requestAnimationFrame(updateHold);
+    timer = setTimeout(submit, holdDuration);
+  }
+
+  function cancelHold() {
+    clearTimeout(timer);
+    timer = undefined;
+    cancelAnimationFrame(frame);
+    face.classList.remove("holding");
+    face.style.removeProperty("--hold-progress");
+    cue.textContent = label;
+  }
+
+  trigger.addEventListener("pointerdown", event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    trigger.setPointerCapture(event.pointerId);
+    startHold();
+  });
+  for (const event of ["pointerup","pointercancel","lostpointercapture","blur"]) {
+    trigger.addEventListener(event, cancelHold);
+  }
+  trigger.addEventListener("contextmenu", event => event.preventDefault());
+  trigger.addEventListener("keydown", event => {
+    if (event.key !== " " && event.key !== "Enter") return;
+    event.preventDefault();
+    if (!event.repeat) startHold();
+  });
+  trigger.addEventListener("keyup", event => {
+    if (event.key === " " || event.key === "Enter") cancelHold();
+  });
+  face.addEventListener("click", () => {
+    if (submitted) return;
+    const now = performance.now();
+    taps = taps.filter(time => now - time <= tapWindow);
+    taps.push(now);
+    if (taps.length === 3) submit();
+  });
+  window.addEventListener("blur", cancelHold);
+}
+</script>
+</body>
+</html>

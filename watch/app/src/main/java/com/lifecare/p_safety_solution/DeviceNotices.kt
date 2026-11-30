@@ -19,15 +19,14 @@ import androidx.core.content.ContextCompat
 import com.google.android.gms.wearable.Wearable
 
 /**
- * 작업자 워치의 기기 안내 화면(HALO 시안 W16 배터리 부족, W17 폰 연결 끊김, W14 맥박 신호 약함).
+ * 작업자 워치의 기기 안내 화면(HALO 시안 W16 배터리 부족, W17 폰 연결 끊김).
  *
  * 워치 혼자 알 수 있는 것(배터리, 폰이 근처에 있는지)만 [DeviceNoticeWatcher]가 보고 띄운다. 조건이 풀리면(충전 시작, 다시 연결)
- * 스스로 닫힌다. 맥박 신호 약함은 13단계 신호 품질 판정이 정하므로 지금은 미리보기에서만 보인다.
+ * 스스로 닫힌다. 맥박 신호 약함(W14, 측정 불량 판정)은 워치에 따로 보이지 않기로 했다(2026-11-30 팀 결정, 착용 안내는 폰 알림으로 감).
  */
 object DeviceNotices {
     const val KIND_BATTERY = "BATTERY"
     const val KIND_PHONE = "PHONE"
-    const val KIND_SIGNAL = "SIGNAL"
     const val EXTRA_KIND = "kind"
     const val EXTRA_PERCENT = "percent"
     // 배터리 안내에서 폰이 근처에 있어 관리자에게 배터리 사유가 갔는지. 거짓이면 '알렸어요' 대신 충전만 안내한다.
@@ -149,12 +148,6 @@ class DeviceNoticeActivity : Activity() {
                 "폰을 가까이 두고\n블루투스를 켜 주세요",
                 "다시 연결되면 자동으로 닫혀요",
             )
-            DeviceNotices.KIND_SIGNAL -> screens.notice(
-                R.drawable.halo_ic_watch,
-                "워치를 다시 차 주세요",
-                "맥박 신호가 약했어요",
-                "손목뼈 위로 올려 단단히",
-            )
             else -> null
         }
     }
@@ -191,12 +184,7 @@ class DeviceNoticeWatcher(
     // 근처 폰이 처음 안 보인 시각(elapsedRealtime). 보이면 0.
     private var phoneMissingSince = 0L
     // 지금 하루 시간표를 믿을 수 있는지. 저장해 둔 시간표로 다시 시작했으면 거짓으로 시작한다.
-    // 홈 '근무 전'도 같은 기준을 쓰도록 바뀔 때마다 측정 서비스에 알린다.
     private var planTrusted = true
-        set(value) {
-            field = value
-            SamsungTrackingService.dayPlanTrusted = value
-        }
     // 시간표를 아직 믿지 못할 때 근처 폰이 이어서 보이기 시작한 시각(elapsedRealtime). 안 보이면 0.
     private var nearbySince = 0L
     // 마지막 확인에서 근처 폰이 보였는지(배터리 안내 문구에 쓴다). 아직 모르면 null.
@@ -207,10 +195,6 @@ class DeviceNoticeWatcher(
     // 폰 멀어짐으로 측정을 멈추게 했는지.
     private var awayPaused = false
 
-    init {
-        // 속성 초기값은 setter를 거치지 않으므로, 이전 서비스가 남긴 '믿지 않음'을 새 감시 시작 때 지운다.
-        SamsungTrackingService.dayPlanTrusted = true
-    }
 
     private val phoneCheck = object : Runnable {
         override fun run() {

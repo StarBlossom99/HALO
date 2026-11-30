@@ -11,9 +11,9 @@ import android.widget.ScrollView
 /**
  * HALO 워치 시안 화면 미리보기(디버그 빌드 전용, 설정 화면에서 연다).
  *
- * 아직 실제로 켜지 않은 화면(워치 SOS, 내 몸의 신호, 맥박 신호 약함, 관리자 목록 등)까지 시안 보드 17개, 추가 시안 4개,
+ * 아직 실제로 켜지 않은 화면(관리자 목록 등)까지 시안 보드 17개, 추가 시안 4개,
  * 배터리 부족의 폰 없음 문구를 예시 값으로 보여 준다.
- * 목록에서 고르면 그 화면이 뜨고, 뒤로 가기를 누르면 목록으로 돌아온다. 디버그 빌드는 같은 목록을 홈의 '내 몸의 신호'
+ * 목록에서 고르면 그 화면이 뜨고, 뒤로 가기를 누르면 목록으로 돌아온다. 디버그 빌드는 같은 목록을 홈
  * 다음 쪽([MainActivity])에도 두고, 거기서 고르면 이 화면을 [EXTRA_INDEX]로 열어 그 보드만 보인다. 버튼을 눌러도 폰에 아무것도 보내지 않는다.
  * 예시 이름은 실제 사람과 겹치지 않게 '작업자1' 같은 이름을 쓴다.
  */
@@ -104,27 +104,27 @@ class HaloPreviewActivity : Activity() {
 
         /** 미리보기 보드 목록(이름, 화면 만들기). 버튼을 눌러도 폰에 아무것도 보내지 않는다. */
         fun boards(kit: HaloKit, screens: HaloScreens): List<Pair<String, () -> View>> {
-            // 미리보기 홈. 쪽 점은 작업자 3쪽(SOS · 홈 · 신호)·관리자 2쪽으로 그린다.
+            // 미리보기 홈(관리자). 쪽 점은 관리자 2쪽(홈 · 알림 목록)으로 그린다.
             fun home(manager: Boolean, state: HomeState): View = HomeView(kit, manager) {}.apply {
                 render(state)
-                setDots(if (manager) 2 else 3, if (manager) 0 else 1)
+                setDots(2, 0)
             }
             return listOf(
-            "작업자 · 홈" to { home(false, HomeState(true, 78, status = WorkerStatus.NORMAL)) },
             // 추가 시안(2026-11-19): 근무 전·근무 끝, 확인 필요(꺼 둠), 워치 연동.
-            "작업자 · 홈 (근무 전·근무 끝)" to { home(false, HomeState(true, 78, status = WorkerStatus.OFF_DUTY)) },
-            "작업자 · 홈 (확인 필요)" to { home(false, HomeState(true, 78, status = WorkerStatus.CHECK)) },
             "작업자·관리자 · 워치 연동" to { screens.pair {} },
-            "작업자 · 내 몸의 신호" to { screens.signals(SignalValues(112, 536, 33.4, 97, "10:21")) },
             "작업자 · 나를 지키는 10초" to { Check10View(kit, true, {}, {}).apply { update("회복이 느려요", 7, 0.7f) } },
             "작업자 · 관리자에게 알렸어요" to { screens.sentToManager {} },
-            "작업자 · SOS (누르기 전)" to { SosHoldView(kit) {}.apply { setDots(3, 0) } },
+            // 작업자 쪽 점은 release 배치(SOS · 설정 2쪽)로 그린다. 디버그 앱은 맨 뒤에 미리보기 목록이 붙어 3쪽이다(PR #211 리뷰 4번).
+            "작업자 · SOS (누르기 전)" to { SosHoldView(kit) {}.apply { setDots(2, 0) } },
+            "작업자 · SOS (관리자 확인 대기)" to { SosHoldView(kit) {}.apply { setDots(2, 0); setCheckPending(true) } },
+            "작업자 · 설정 쪽" to { (screens.settingsEntry {} as FrameLayout).apply { addView(kit.pageDots(2, 1)) } },
             "작업자 · SOS 누르는 중" to { SosHoldView(kit) {}.apply { showHoldStill(0.67f) } },
             "작업자 · SOS 보내는 중" to { screens.sosStatus(HaloScreens.SosStep.SENDING, withLocation = false) },
             "작업자 · SOS 전달됨" to { screens.sosStatus(HaloScreens.SosStep.DELIVERED, withLocation = true) },
             "작업자 · SOS 관리자 확인" to { screens.sosStatus(HaloScreens.SosStep.ACKNOWLEDGED, withLocation = true) },
+            "작업자 · SOS 대응 완료" to { screens.sosStatus(HaloScreens.SosStep.RESOLVED, withLocation = true) },
             "작업자 · SOS 전송 실패" to { screens.sosFailed(onRetry = {}) },
-            "작업자 · 맥박 신호 약함" to { DeviceNoticeActivity.noticeView(screens, DeviceNotices.KIND_SIGNAL, -1)!! },
+            "작업자 · SOS 보낼 수 없음 (근무 밖)" to { screens.sosRefused("근무 중에만 SOS를\n보낼 수 있어요") },
             "작업자 · 배터리 부족" to { DeviceNoticeActivity.noticeView(screens, DeviceNotices.KIND_BATTERY, 8)!! },
             // 폰이 근처에 없을 때는 관리자 통보를 말하지 않는다(PR #102 리뷰 3번).
             "작업자 · 배터리 부족 (폰 없음)" to { DeviceNoticeActivity.noticeView(screens, DeviceNotices.KIND_BATTERY, 8, reported = false)!! },

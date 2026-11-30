@@ -333,7 +333,7 @@ class WatchDataRelay(private val context: Context) {
         const val PATH_ALERT_HELP = "/psafety/alert/help"
         const val PATH_ALERT_DISMISS = "/psafety/alert/dismiss"
 
-        // 폰 → 워치 홈 '확인 필요'(C-15, 2026-11-26) {"pending"}. 내용은 WatchCheckState 주석.
+        // 폰 → 워치 SOS 원 안 '관리자 확인 대기'(C-15, 2026-11-26) {"pending"}. 내용은 WatchCheckState 주석.
         const val PATH_ALERT_CHECK = "/psafety/alert/check"
 
         // 10-3: 폰 → 워치 로그인 역할 {"role":"WORKER"|"MANAGER"|"NONE"}. 폰 ManagerWatchRelay.kt와 같아야 한다.
