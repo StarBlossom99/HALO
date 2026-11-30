@@ -119,6 +119,30 @@ class ManagerServiceTest {
     }
 
     @Test
+    void workerWhoEndedBeforeTodayShowsAsBeforeWork() {
+        // NOW는 한국 시각 11-11 12:00이다. 11-10 23:59(한국)에 끝낸 작업자는 오늘 근무 전, 11-11 00:00에 끝낸 작업자는 종료다.
+        WorkerStatus yesterday = new WorkerStatus(1L);
+        yesterday.applyPhase(WorkPhase.OFF_WORK, Instant.parse("2026-11-10T14:59:00Z"), "e1");
+        yesterday.linkShift(11L);
+        WorkerStatus today = new WorkerStatus(2L);
+        today.applyPhase(WorkPhase.OFF_WORK, Instant.parse("2026-11-10T15:00:00Z"), "e2");
+        today.linkShift(12L);
+        given(statuses.findAllById(any())).willReturn(List.of(yesterday, today));
+
+        var list = service.workers(null);
+
+        assertThat(list.get(0).phase()).isEqualTo(WorkPhase.BEFORE_WORK);
+        assertThat(list.get(0).phaseChangedAt()).isNull();
+        assertThat(list.get(0).zoneId()).isNull();
+        assertThat(list.get(1).phase()).isEqualTo(WorkPhase.OFF_WORK);
+        assertThat(list.get(1).zoneName()).isEqualTo("B동 분류");
+        // 어제 끝낸 작업자는 어제 구역에 남지 않고, 현황 숫자에서도 근무 전으로 센다.
+        assertThat(service.workers(100L)).isEmpty();
+        assertThat(service.dashboard(null).phaseCounts()).containsEntry(WorkPhase.BEFORE_WORK, 2)
+                .containsEntry(WorkPhase.OFF_WORK, 1);
+    }
+
+    @Test
     void workerViewCarriesBirthYearForAge() {
         // 관리자 화면 나이 표시(2026-11-11). 출생연도가 없으면 null이다.
         ReflectionTestUtils.setField(w1, "birthYear", 1995);
