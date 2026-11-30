@@ -115,7 +115,7 @@ class HaloPreviewActivity : Activity() {
             "작업자 · 나를 지키는 10초" to { Check10View(kit, true, {}, {}).apply { update("회복이 느려요", 7, 0.7f) } },
             "작업자 · 관리자에게 알렸어요" to { screens.sentToManager {} },
             "작업자 · SOS (누르기 전)" to { SosHoldView(kit) {}.apply { setDots(2, 0) } },
-            "작업자 · SOS (확인 필요)" to { SosHoldView(kit) {}.apply { setDots(2, 0); setCheckPending(true) } },
+            "작업자 · SOS (관리자 확인 대기)" to { SosHoldView(kit) {}.apply { setDots(2, 0); setCheckPending(true) } },
             "작업자 · 설정 쪽" to { (screens.settingsEntry {} as FrameLayout).apply { addView(kit.pageDots(2, 1)) } },
             "작업자 · SOS 누르는 중" to { SosHoldView(kit) {}.apply { showHoldStill(0.67f) } },
             "작업자 · SOS 보내는 중" to { screens.sosStatus(HaloScreens.SosStep.SENDING, withLocation = false) },

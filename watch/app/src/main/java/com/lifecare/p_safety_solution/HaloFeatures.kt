@@ -12,7 +12,7 @@ import android.content.pm.ApplicationInfo
  */
 object HaloFeatures {
     /**
-     * 주황 '확인 필요'(10초 확인 뒤 관리자에게 알린 다음, 추가 시안). 2026-11-30 작업자 홈을 빼면서 SOS 원 안으로 옮겼다. 폰 → 워치 `/psafety/alert/check` 경로
+     * 주황 '확인 필요'(10초 확인 뒤 관리자에게 알린 다음, 추가 시안). 2026-11-30 작업자 홈을 빼면서 SOS 원 안으로 옮기고 문구를 '관리자 확인 대기'로 바꿨다. 폰 → 워치 `/psafety/alert/check` 경로
      * ([WatchCheckState])를 붙여 2026-11-26 켰다(팀 결정 C-15, 워치 0.1.23). 옛 폰 앱은 이 값을 보내지 않으므로 뜨지 않는다.
      */
     const val CHECK_PENDING = true

@@ -475,9 +475,10 @@ class SosHoldView(private val kit: HaloKit, private val onTriggered: () -> Unit)
     private val idle: View
     private val hold: View
     private val dots = FrameLayout(context)
-    // 주황 '확인 필요'(C-15): 10초 확인 뒤 관리자에게 알린 다음, 관리자가 확인할 때까지 원 안 맨 위에 보인다.
-    // 작업자 홈을 빼면서 홈에서 이리로 옮겼다(2026-11-30). [setCheckPending]으로 켜고 끈다.
-    private val checkPill: View = kit.pill("확인 필요", HaloColors.WARN_PILL, HaloColors.WARN_TEXT, HaloColors.WARN, size = 18f, padV = 6f, padH = 12f, dotSize = 9f).apply {
+    // 주황 '관리자 확인 대기'(C-15): 10초 확인 뒤 관리자에게 알린 다음, 관리자가 확인할 때까지 원 안 맨 위에 보인다.
+    // 작업자 홈을 빼면서 홈에서 이리로 옮겼고, 문구를 '확인 필요'에서 바꿨다(2026-11-30, 작업자가 할 일이 있는 것처럼 읽혀서).
+    // 원 안 위쪽은 폭이 좁아(약 190) 글자를 16으로 둔다. [setCheckPending]으로 켜고 끈다.
+    private val checkPill: View = kit.pill("관리자 확인 대기", HaloColors.WARN_PILL, HaloColors.WARN_TEXT, HaloColors.WARN, size = 16f, padV = 6f, padH = 11f, dotSize = 8f).apply {
         visibility = GONE
         layoutParams = LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = s.px(4) }
     }
@@ -543,7 +544,7 @@ class SosHoldView(private val kit: HaloKit, private val onTriggered: () -> Unit)
         showIdle()
     }
 
-    /** 주황 '확인 필요'(C-15)를 [pending]에 맞춰 보이거나 숨긴다. */
+    /** 주황 '관리자 확인 대기'(C-15)를 [pending]에 맞춰 보이거나 숨긴다. */
     fun setCheckPending(pending: Boolean) {
         checkPill.visibility = if (pending) VISIBLE else GONE
     }

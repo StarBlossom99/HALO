@@ -18,7 +18,7 @@ import com.google.android.gms.wearable.Wearable
  * 워치 앱 첫 화면. 작업자는 SOS · 설정, 관리자는 홈 · (알림 목록)을 좌우로 넘긴다.
  * 괄호 쪽은 [HaloFeatures]에서 켠 것만 보인다(지금 관리자는 홈 하나).
  * 2026-11-30 팀 결정으로 작업자 '내 몸의 신호' 쪽과 작업자 홈을 뺐다. 시각은 워치 기본 화면에 있고, 폰 연결 끊김·배터리 같은
- * 기기 알림은 그때그때 따로 뜨기 때문이다. 홈에 있던 주황 '확인 필요'(C-15)는 SOS 원 안으로, 홈 길게 누르기로 열던 설정은
+ * 기기 알림은 그때그때 따로 뜨기 때문이다. 홈에 있던 주황 '확인 필요'(C-15)는 문구를 '관리자 확인 대기'로 바꿔 SOS 원 안으로, 홈 길게 누르기로 열던 설정은
  * SOS 다음 설정 쪽으로 옮겼다. 연동 전 작업자 워치는 연동 화면(W00, [HomeView]가 그림) 한 쪽만 보인다.
  * 작업자 SOS는 맨 앞 쪽이다(2026-11-20 앱 파트 결정): 홈 버튼 두 번으로 앱을 열면 바로 SOS가 보이게 하려는 것이다.
  * 앱 밖(홈 버튼·다른 앱·화면 꺼짐)에 나갔다 돌아오면 SOS 쪽으로 되돌린다. 이 앱의 다른 화면(설정·미리보기·알림)이
@@ -233,7 +233,7 @@ class MainActivity : Activity() {
 
     private fun render() {
         if (!built) return
-        // C-15: 관리자에게 보낸 생체 이상을 아직 아무도 확인하지 않았으면 SOS 원 안에 주황 '확인 필요'.
+        // C-15: 관리자에게 보낸 생체 이상을 아직 아무도 확인하지 않았으면 SOS 원 안에 주황 '관리자 확인 대기'.
         sosView()?.setCheckPending(!manager && HaloFeatures.CHECK_PENDING && WatchCheckState.isPending(this))
         home?.render(
             HomeState(
