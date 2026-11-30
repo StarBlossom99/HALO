@@ -221,7 +221,7 @@ class AlertActivity : Activity() {
     /** W09 관리자에게 알렸어요. '확인'을 누르거나 [SENT_SHOW_MS]가 지나면 닫는다. */
     private fun showSent() {
         handler.removeCallbacksAndMessages(null)
-        // 홈 '확인 필요'(C-15)는 여기서 켜지 않고 폰이 보낸 값만 따른다(PR #191 리뷰). 시험 알림·디버그로 연 사유·폰이 만료시킨
+        // '관리자 확인 대기'(C-15)는 여기서 켜지 않고 폰이 보낸 값만 따른다(PR #191 리뷰). 시험 알림·디버그로 연 사유·폰이 만료시킨
         // 알림처럼 관리자에게 간 것이 없는데도 3분 동안 남는 일을 막는다. 진짜로 보냈으면 폰이 사유를 열 때 바로 켜짐을 보낸다.
         check10 = null
         root.replaceWith(screens.sentToManager { closeScreen() })

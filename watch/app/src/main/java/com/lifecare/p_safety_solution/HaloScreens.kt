@@ -249,9 +249,12 @@ class HaloScreens(val kit: HaloKit) {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             addView(View(context).apply { background = round(if (on) HaloColors.SOS_RED else HaloColors.SOS_STEP_OFF, 4f) }, LinearLayout.LayoutParams(-1, s.px(7)))
-            // 4칸이라 칸 폭이 약 72라 '관리자 확인'이 겨우 들어간다. 줄이 바뀌지 않게 한 줄로 묶는다.
-            addView(text(label, 13f, 700, if (on) HaloColors.WHITE else HaloColors.STEP_OFF_TEXT, spacing = -0.04f).apply { maxLines = 1 },
-                LinearLayout.LayoutParams(-2, -2).apply { topMargin = s.px(5) })
+            // 4칸이라 칸 폭이 약 72라 '관리자 확인'이 겨우 들어간다. maxLines만 걸면 띄어쓰기에서 줄이 바뀌어 '관리자'만 보일 수 있어
+            // (PR #211 리뷰 1번) 한 줄로 고정하고, 칸보다 넓으면 글자를 13에서 9까지 줄인다(폭을 칸에 맞춰야 자동 줄임이 동작함).
+            addView(text(label, 13f, 700, if (on) HaloColors.WHITE else HaloColors.STEP_OFF_TEXT, spacing = -0.04f).apply {
+                isSingleLine = true
+                setAutoSizeTextTypeUniformWithConfiguration(s.px(9f), s.px(13f), 1, TypedValue.COMPLEX_UNIT_PX)
+            }, LinearLayout.LayoutParams(-1, s.px(18f)).apply { topMargin = s.px(5) })
         }
         val bar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL

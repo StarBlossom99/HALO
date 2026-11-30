@@ -114,6 +114,7 @@ class HaloPreviewActivity : Activity() {
             "작업자·관리자 · 워치 연동" to { screens.pair {} },
             "작업자 · 나를 지키는 10초" to { Check10View(kit, true, {}, {}).apply { update("회복이 느려요", 7, 0.7f) } },
             "작업자 · 관리자에게 알렸어요" to { screens.sentToManager {} },
+            // 작업자 쪽 점은 release 배치(SOS · 설정 2쪽)로 그린다. 디버그 앱은 맨 뒤에 미리보기 목록이 붙어 3쪽이다(PR #211 리뷰 4번).
             "작업자 · SOS (누르기 전)" to { SosHoldView(kit) {}.apply { setDots(2, 0) } },
             "작업자 · SOS (관리자 확인 대기)" to { SosHoldView(kit) {}.apply { setDots(2, 0); setCheckPending(true) } },
             "작업자 · 설정 쪽" to { (screens.settingsEntry {} as FrameLayout).apply { addView(kit.pageDots(2, 1)) } },

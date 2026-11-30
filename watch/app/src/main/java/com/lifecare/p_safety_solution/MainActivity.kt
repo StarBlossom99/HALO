@@ -87,9 +87,10 @@ class MainActivity : Activity() {
     // 화면이 보이는 동안 폰 연결을 주기적으로 다시 본다.
     private val refresh = object : Runnable {
         override fun run() {
-            // checkPhone은 성공·실패 모두 render()를 부르므로, '확인 필요'(C-15)도 10초마다 그때 함께 다시 그려진다.
-            // 여기서 한 번 더 그리면 10초마다 두 번 그려 화면이 깜박일 수 있어 부르지 않는다(PR #191 리뷰).
-            checkPhone()
+            // 폰 연결 확인은 홈의 '폰 연결' 알약용이라 홈이 있을 때(관리자·연동 전)만 한다. 연동한 작업자는 홈이 없어 건너뛰고
+            // '관리자 확인 대기'만 다시 그린다(PR #211 리뷰 3번, 배터리). checkPhone은 성공·실패 모두 render()를 부르므로
+            // 홈이 있을 때 여기서 한 번 더 그리면 10초마다 두 번 그려 화면이 깜박일 수 있어 부르지 않는다(PR #191 리뷰).
+            if (home != null) checkPhone() else render()
             handler.postDelayed(this, REFRESH_MS)
         }
     }

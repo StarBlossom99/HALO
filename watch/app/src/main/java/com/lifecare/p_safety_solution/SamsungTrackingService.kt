@@ -478,7 +478,7 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
     private fun startSchedule(json: String, steps: List<Step>) {
         scheduleJson = json
         schedule = steps
-        // 홈 '근무 전' 판단용: 센서를 켜는 단계가 있으면 근무 중 일정이다(근무 종료 때 오는 일정은 센서 없음).
+        // 근무 중 일정인지: 센서를 켜는 단계가 있으면 근무 중이다(근무 종료 때 오는 일정은 센서 없음). 착용·watch_info 전송 여부에 쓴다.
         val wasCollecting = scheduleCollecting
         scheduleCollecting = steps.any { it.sensors.isNotEmpty() }
         // 근무 중으로 바뀌면 근무 밖에서 보내지 않은 배터리·착용·앱 정보를 한 번 보낸다(0.1.20).
@@ -502,11 +502,6 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
     // 휴식 단계에서 워치를 재우지 않으므로(sleep 없음) wake lock이 잡혀 있어 Handler 타이머가 멈추지 않는다.
 
     private var dayPlan: WatchDayPlan? = null
-        set(value) {
-            field = value
-            // 홈('근무 전' 알약)이 읽을 수 있게 같은 값을 둔다.
-            activeDayPlan = value
-        }
     private var segmentIndex = -1
 
     // 원시 PPG를 폰으로 보낼지. 하루 시간표의 기준선·휴식 창에서만 참이다. 하루 시간표가 없으면 예전처럼 늘 보낸다.
@@ -934,42 +929,11 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         var isRunning = false
             private set
 
-        /** 지금 돌고 있는 하루 시간표(없으면 null). 홈이 '근무 전'인지 볼 때 쓴다. 서비스가 끝나면 null. */
-        @Volatile
-        @JvmStatic
-        var activeDayPlan: WatchDayPlan? = null
-            private set
-
         /** 지금 도는 반복 일정에 센서를 켜는 단계가 있는지(근무 중 운영 일정이면 참, 근무 종료 뒤 센서 없는 일정·일정 없음이면 거짓). */
         @Volatile
         @JvmStatic
         var scheduleCollecting = false
             private set
-
-        /**
-         * 기기 안내([DeviceNoticeWatcher])가 지금 하루 시간표를 믿는지. 재부팅 뒤 이어 도는 옛 시간표는 폰 확인 전까지 거짓이다.
-         * 홈 '근무 전'도 같은 기준을 쓴다(PR #114 리뷰 3번).
-         */
-        @Volatile
-        @JvmStatic
-        var dayPlanTrusted = true
-            internal set
-
-        /**
-         * 홈의 '근무 전' 알약을 띄울 때인지. 측정 서비스가 돌고 있을 때만 참이 될 수 있다.
-         * - 하루 시간표가 없으면 반복 일정으로 본다. 센서가 켜진 운영 일정(105초/15초)이면 근무 중이다. 폰은 워치가 하루 시간표를
-         *   아는지 확인하기 전(근무 시작 직후 약 1분)이나 하루 시간표 전송이 실패하면 운영 일정을 보내기 때문이다(PR #114 리뷰 1번).
-         *   센서 없는 일정(근무 종료)이나 일정이 없으면 근무 전이다.
-         * - 하루 시간표가 있어도 기기 안내가 아직 믿지 않는 옛 시간표면(재부팅 뒤 폰 확인 전, #89) 근무 전으로 본다.
-         * - 그 밖에는 첫 구간 전이거나 '끝' 구간이면 근무 전. 점심은 근무 중으로 본다.
-         */
-        fun isOffDuty(now: Long = System.currentTimeMillis()): Boolean {
-            if (!isRunning) return false
-            val plan = activeDayPlan ?: return !scheduleCollecting
-            if (!dayPlanTrusted) return true
-            val index = plan.indexAt(now)
-            return index < 0 || plan.segments[index].name == "end"
-        }
 
         /** Brings the service back if the user wants tracking on ([TrackingPrefs]) but it isn't
          * running -- the one entry point for every recovery path (Activity open, boot, phone

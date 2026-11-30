@@ -191,12 +191,7 @@ class DeviceNoticeWatcher(
     // 근처 폰이 처음 안 보인 시각(elapsedRealtime). 보이면 0.
     private var phoneMissingSince = 0L
     // 지금 하루 시간표를 믿을 수 있는지. 저장해 둔 시간표로 다시 시작했으면 거짓으로 시작한다.
-    // 홈 '근무 전'도 같은 기준을 쓰도록 바뀔 때마다 측정 서비스에 알린다.
     private var planTrusted = true
-        set(value) {
-            field = value
-            SamsungTrackingService.dayPlanTrusted = value
-        }
     // 시간표를 아직 믿지 못할 때 근처 폰이 이어서 보이기 시작한 시각(elapsedRealtime). 안 보이면 0.
     private var nearbySince = 0L
     // 마지막 확인에서 근처 폰이 보였는지(배터리 안내 문구에 쓴다). 아직 모르면 null.
@@ -207,10 +202,6 @@ class DeviceNoticeWatcher(
     // 폰 멀어짐으로 측정을 멈추게 했는지.
     private var awayPaused = false
 
-    init {
-        // 속성 초기값은 setter를 거치지 않으므로, 이전 서비스가 남긴 '믿지 않음'을 새 감시 시작 때 지운다.
-        SamsungTrackingService.dayPlanTrusted = true
-    }
 
     private val phoneCheck = object : Runnable {
         override fun run() {

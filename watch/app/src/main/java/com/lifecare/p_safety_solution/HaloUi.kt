@@ -67,9 +67,6 @@ object HaloColors {
     const val SOS_PIN = 0xFFFDA29B.toInt()
     const val SOS_BTN_INK = 0xFFB42318.toInt()
     const val MUTED = 0xFFA7ADB8.toInt()          // 보조 글자
-    const val OFF_BG = 0xFF2C313B.toInt()         // '근무 전' 알약 배경(추가 시안)
-    const val OFF_FG = 0xFFD0D5DD.toInt()
-    const val OFF_DOT = 0xFF98A2B3.toInt()
     const val STEP_OFF_TEXT = 0xFF8A92A1.toInt()
     const val DOT_OFF = 0xFF4A505C.toInt()        // 쪽 표시 점(꺼짐)
     const val BLUE_BTN = 0xFF3B5BFD.toInt()       // 관리자 '확인' 버튼

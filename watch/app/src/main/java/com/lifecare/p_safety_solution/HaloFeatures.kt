@@ -17,7 +17,10 @@ object HaloFeatures {
      */
     const val CHECK_PENDING = true
 
-    /** 작업자 워치 SOS 쪽. 워치 → 폰 SOS 요청과 폰 → 워치 진행 단계 경로(SOS 2차, [WatchSos])를 붙여 2026-11-23 켰다. */
+    /**
+     * 작업자 워치 SOS 쪽. 워치 → 폰 SOS 요청과 폰 → 워치 진행 단계 경로(SOS 2차, [WatchSos])를 붙여 2026-11-23 켰다.
+     * '관리자 확인 대기'([CHECK_PENDING])는 SOS 원 안에만 보이므로, 이것을 끄면 그 표시도 보일 곳이 없다(PR #211 리뷰 2번).
+     */
     const val WATCH_SOS = true
 
     /**
