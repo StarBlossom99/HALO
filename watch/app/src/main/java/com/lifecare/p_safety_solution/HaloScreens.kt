@@ -207,11 +207,11 @@ class HaloScreens(val kit: HaloKit) {
         return kit.screen(HaloColors.BLACK, content, top = 52f, padH = 30f)
     }
 
-    /** W09 관리자에게 알렸어요: 종 배지, 문구, '확인' 버튼. */
+    /** W09 관리자에게 알렸어요: 느낌표 배지(시안 07), 문구, '확인' 버튼. */
     fun sentToManager(onConfirm: () -> Unit): View = with(kit) {
         val content = column(
             6f,
-            badge(R.drawable.halo_ic_bell, 60f, 32f, HaloColors.WARN, HaloColors.WARN_INK),
+            badge(R.drawable.halo_ic_alert, 60f, 32f, HaloColors.WARN, HaloColors.WARN_INK),
             text("관리자에게 알렸어요", 28f, 800, HaloColors.WARN_TEXT).mt(6f),
             text("곧 관리자가 확인해요\n안전한 곳에서 잠시 쉬어 주세요", 19f, 500, HaloColors.WARN_SUB, lineHeight = 1.35f),
             button("확인", 156f, 58f, HaloColors.WARN_PILL, HaloColors.WARN_TEXT, 23f, onConfirm).mt(10f),
@@ -343,7 +343,8 @@ class HaloScreens(val kit: HaloKit) {
         val button = if (sos) button("확인", 180f, 60f, HaloColors.WHITE, HaloColors.SOS_BTN_INK, 25f, onConfirm)
         else button("확인", 180f, 60f, HaloColors.BLUE_BTN, HaloColors.WHITE, 24f, onConfirm)
         val head: View = when (kind) {
-            ManagerKind.NORMAL -> badge(R.drawable.halo_ic_bell, 50f, 27f, HaloColors.WARN, HaloColors.WARN_INK)
+            // 시안 19: 느낌표 배지.
+            ManagerKind.NORMAL -> badge(R.drawable.halo_ic_alert, 50f, 27f, HaloColors.WARN, HaloColors.WARN_INK)
             ManagerKind.SOS -> chip("긴급", HaloColors.SOS_RED, HaloColors.WHITE)
             ManagerKind.RENOTIFY -> chip("다시 알림 · ${repeat}회", HaloColors.WARN, HaloColors.WARN_INK)
         }
@@ -536,12 +537,12 @@ class SosHoldView(private val kit: HaloKit, private val onTriggered: () -> Unit)
     init {
         setBackgroundColor(HaloColors.BLACK)
         // 처음 화면: 지름 272 빨간 원과 그 둘레 8px 옅은 빛(시안 box-shadow).
-        // 아래 안내 문구는 임시다(시안 담당의 새 문구 이미지를 받으면 바꾼다).
+        // 안내 문구는 HALO 워치 시안 08(HALO-watch-screens-merged.html)대로 SOS 아래 두 줄이다.
         circle = kit.column(
-            12f,
-            kit.text("도움이 필요할 때", 21f, 700, HaloColors.WHITE),
+            4f,
             kit.text("SOS", 80f, 900, HaloColors.WHITE, spacing = 0.02f, lineHeight = 1f),
-            kit.text("길게 또는 3번 톡톡", 21f, 800, HaloColors.WHITE),
+            with(kit) { text("1.5초 길게 누르기", 21f, 800, HaloColors.WHITE).mt(8f) },
+            kit.text("또는 화면 3번 터치", 21f, 800, HaloColors.WHITE),
         ).apply {
             gravity = Gravity.CENTER
             background = kit.oval(HaloColors.SOS)
@@ -592,9 +593,9 @@ class SosHoldView(private val kit: HaloKit, private val onTriggered: () -> Unit)
         holdLeft.text = leftText((HOLD_MS * (1 - fraction)).toLong())
     }
 
-    // 남은 시간 문구. 1.5초라 0.1초 단위로 보인다(예: "0.8초 더 누르세요").
+    // 남은 시간 문구. 1.5초라 0.1초 단위로 보인다(예: "0.8초 남았어요", 시안 09).
     private fun leftText(remainMs: Long): String =
-        String.format(Locale.KOREA, "%.1f초 더 누르세요", remainMs.coerceAtLeast(100L) / 1000f)
+        String.format(Locale.KOREA, "%.1f초 남았어요", remainMs.coerceAtLeast(100L) / 1000f)
 
     /**
      * 앞으로 [ms] 동안 닿은 손가락은 탭으로 세지 않는다. 앱 화면이 다시 보일 때 부른다.
