@@ -392,7 +392,8 @@ object StatusEngine {
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "state failed", e)
-                mapOf("phase" to phase.name, "reasons" to emptyList<Any>(), "error" to (e.message ?: e.javaClass.simpleName))
+                val shown = StatusRules.shownPhase(phase, phaseSince, System.currentTimeMillis(), ZoneId.systemDefault())
+                mapOf("phase" to shown.name, "reasons" to emptyList<Any>(), "error" to (e.message ?: e.javaClass.simpleName))
             }
             callback(result)
         }
