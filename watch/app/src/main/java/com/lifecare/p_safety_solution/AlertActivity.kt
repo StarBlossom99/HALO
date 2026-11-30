@@ -218,7 +218,7 @@ class AlertActivity : Activity() {
         handler.postDelayed({ finish() }, RESULT_SHOW_MS * 2)
     }
 
-    /** W09 관리자에게 알렸어요. '확인'을 누르거나 [SENT_SHOW_MS]가 지나면 닫는다. */
+    /** W09 관리자에게 알렸어요. '확인'을 누르거나 [SENT_SHOW_MS]가 지나면 닫고, 작업자는 앱 SOS 쪽으로 돌아간다. */
     private fun showSent() {
         handler.removeCallbacksAndMessages(null)
         // '관리자 확인 대기'(C-15)는 여기서 켜지 않고 폰이 보낸 값만 따른다(PR #191 리뷰). 시험 알림·디버그로 연 사유·폰이 만료시킨
@@ -239,7 +239,22 @@ class AlertActivity : Activity() {
     /** 결과 화면을 닫는다. 알림이 아직 남아 있으면(폰 닫기 전) 알림·진동도 함께 정리한다. */
     private fun closeScreen() {
         if (alertId != null && alertId == AlertPresenter.currentAlertId) AlertPresenter.close(this) else finish()
+        returnToSos()
         finish()
+    }
+
+    /**
+     * 07을 닫으면 작업자 앱의 SOS 쪽으로 돌아간다(2026-11-30 팀 결정). 이 화면은 따로 된 작업이라 그냥 닫으면 시계 화면으로
+     * 돌아가, SOS 원 안의 '관리자 확인 대기'를 보려면 앱을 다시 열어야 했다. SOS 쪽은 다시 보인 직후 0.5초 동안 탭을 세지 않으므로
+     * ([SosHoldView.ignoreTapsFor]) '확인'을 누르던 손가락이 SOS로 이어지지 않는다. 관리자 워치는 해당 없다.
+     */
+    private fun returnToSos() {
+        if (WatchRole.isManager(this)) return
+        try {
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        } catch (e: Exception) {
+            WatchLifecycleLog.log(applicationContext, "RETURN_TO_SOS_FAILED ${e.javaClass.simpleName}: ${e.message}")
+        }
     }
 
     // 관리자 '확인'을 보낸 횟수. 폰이 서버에 반영하고 닫기를 보내면 화면이 닫힌다.

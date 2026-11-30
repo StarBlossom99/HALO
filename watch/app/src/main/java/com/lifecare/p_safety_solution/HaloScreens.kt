@@ -161,7 +161,7 @@ class HaloScreens(val kit: HaloKit) {
     }
 
     /**
-     * 위에서 86 내려 놓는 안내 화면(W14 맥박 신호 약함, W16 배터리 부족, W17 폰 연결 끊김)과, 같은 모양의 짧은 결과 화면.
+     * 위에서 86 내려 놓는 안내 화면(W16 배터리 부족, W17 폰 연결 끊김)과, 같은 모양의 짧은 결과 화면.
      * [badgeBg]·[badgeFg]로 배지 색을 바꾼다(기본 주황). [hint]는 노란 글자 한 줄이다.
      */
     fun notice(
@@ -233,6 +233,15 @@ class HaloScreens(val kit: HaloKit) {
     fun sosFailed(sub: String = "워치와 폰 연결이 끊겼어요\n폰에서 SOS를 눌러 주세요", onRetry: () -> Unit): View = prompt(
         R.drawable.halo_ic_alert, "SOS를 보내지 못했어요", 28f, sub,
         HaloColors.SOS_BG, HaloColors.SOS_RED, HaloColors.SOS_SUB, "다시 보내기", HaloColors.WHITE, HaloColors.SOS_BTN_INK, onRetry,
+    )
+
+    /**
+     * 추가 시안 11-B SOS를 보낼 수 없어요(근무 밖): 11과 같은 빨간 배경·배지·제목에 [sub](폰 문구 "근무 중에만 SOS를 보낼 수 있어요")만
+     * 두고 '다시 보내기'는 뺀다. 다시 보내도 같은 이유로 막히기 때문이다(2026-11-30).
+     */
+    fun sosRefused(sub: String): View = notice(
+        R.drawable.halo_ic_alert, "SOS를 보내지 못했어요", sub, null,
+        bg = HaloColors.SOS_BG, badgeBg = HaloColors.SOS_RED, badgeFg = HaloColors.WHITE, subColor = HaloColors.SOS_SUB,
     )
 
     /** SOS 진행 단계. 4단계 막대에서 켜지는 칸 수와 같다(순서 = 칸 번호). */

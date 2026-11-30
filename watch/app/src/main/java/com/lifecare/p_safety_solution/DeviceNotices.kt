@@ -19,15 +19,14 @@ import androidx.core.content.ContextCompat
 import com.google.android.gms.wearable.Wearable
 
 /**
- * 작업자 워치의 기기 안내 화면(HALO 시안 W16 배터리 부족, W17 폰 연결 끊김, W14 맥박 신호 약함).
+ * 작업자 워치의 기기 안내 화면(HALO 시안 W16 배터리 부족, W17 폰 연결 끊김).
  *
  * 워치 혼자 알 수 있는 것(배터리, 폰이 근처에 있는지)만 [DeviceNoticeWatcher]가 보고 띄운다. 조건이 풀리면(충전 시작, 다시 연결)
- * 스스로 닫힌다. 맥박 신호 약함은 13단계 신호 품질 판정이 정하므로 지금은 미리보기에서만 보인다.
+ * 스스로 닫힌다. 맥박 신호 약함(W14, 측정 불량 판정)은 워치에 따로 보이지 않기로 했다(2026-11-30 팀 결정, 착용 안내는 폰 알림으로 감).
  */
 object DeviceNotices {
     const val KIND_BATTERY = "BATTERY"
     const val KIND_PHONE = "PHONE"
-    const val KIND_SIGNAL = "SIGNAL"
     const val EXTRA_KIND = "kind"
     const val EXTRA_PERCENT = "percent"
     // 배터리 안내에서 폰이 근처에 있어 관리자에게 배터리 사유가 갔는지. 거짓이면 '알렸어요' 대신 충전만 안내한다.
@@ -148,12 +147,6 @@ class DeviceNoticeActivity : Activity() {
                 "폰과 연결이 끊겼어요",
                 "폰을 가까이 두고\n블루투스를 켜 주세요",
                 "다시 연결되면 자동으로 닫혀요",
-            )
-            DeviceNotices.KIND_SIGNAL -> screens.notice(
-                R.drawable.halo_ic_watch,
-                "워치를 다시 차 주세요",
-                "맥박 신호가 약했어요",
-                "손목뼈 위로 올려 단단히",
             )
             else -> null
         }
