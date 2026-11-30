@@ -258,6 +258,19 @@ def _beta_ok(load: pd.Series, m: pd.Series, st: BaselineSettings) -> bool:
     return int(m.sum()) >= st.min_beta_rests and float(load[m].std(ddof=1)) >= st.min_load_sd
 
 
+def beta_rests(values: pd.Series, slots: pd.Series, load: pd.Series, st: BaselineSettings) -> pd.Series:
+    """지표 하나에서 β 를 구하는 휴식: 지표 값과 출발 %HRR 이 둘 다 있고, 그 휴식으로 센 칸이 δ 를 만드는(min_slot_rests 개 이상) 휴식.
+    주간 현황판(week_board.py)도 이 셈을 쓴다 (PR #200 리뷰)."""
+    hb = values.notna() & load.notna()
+    return hb & slots.isin(_ok_slots(slots, hb, st))
+
+
+def beta_on(values: pd.Series, slots: pd.Series, load: pd.Series, st: BaselineSettings) -> bool:
+    """그 지표의 β 를 켜는지: β 를 구하는 휴식이 min_beta_rests 개 이상이고 출발 %HRR SD 가 min_load_sd 이상."""
+    m = beta_rests(values, slots, load, st)
+    return bool(m.any()) and _beta_ok(load, m, st)
+
+
 def _fit_metric(values: pd.Series, slots: pd.Series, centered: pd.Series | None,
                 st: BaselineSettings) -> tuple[dict[str, float], float | None]:
     """지표 하나: 지표 = 칸 값[칸] + β × (출발 %HRR − load_mean) 최소제곱. (칸 값, β 또는 None)
@@ -269,10 +282,8 @@ def _fit_metric(values: pd.Series, slots: pd.Series, centered: pd.Series | None,
     use_beta = False
     if centered is not None:
         hb = has & centered.notna()
-        ok_b = _ok_slots(slots, hb, st)
-        mb = hb & slots.isin(ok_b)
-        if ok_b and _beta_ok(centered, mb, st):
-            ok, has, use_beta = ok_b, hb, True
+        if beta_on(values, slots, centered, st):
+            ok, has, use_beta = _ok_slots(slots, hb, st), hb, True
     m = has & slots.isin(ok)
     if not m.any():
         return {}, None

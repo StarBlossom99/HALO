@@ -38,7 +38,7 @@ from openpyxl.utils import get_column_letter
 
 import recovery_events
 from analyze import collect_csvs
-from anomaly.baseline import BaselineSettings
+from anomaly.baseline import FIT_METRICS, BaselineSettings, beta_on, beta_rests
 from anomaly.recovery import CANDIDATE, HOLD, LEARNING, LOW_LOAD, NO_REST, NORMAL, RecoverySettings, is_true
 from anomaly.schedule import BASELINE, REST_WINDOW, SLOTS, WORK
 from resilience.config import load_config
@@ -243,9 +243,10 @@ def learning_table(prod: pd.DataFrame, net: pd.DataFrame, st: RecoverySettings, 
         n = int(ev["learning_count"].max()) if len(ev) else 0
         nn = int(net.loc[net["participant"] == who, "learning_count"].max()) if len(net) else n
         slots = counted["slot"].value_counts()
-        load = counted["departure_hrr_pct"].dropna()
-        sd = float(load.std(ddof=1)) if len(load) > 1 else np.nan
-        beta_ok = len(load) >= bst.min_beta_rests and pd.notna(sd) and sd >= bst.min_load_sd
+        # 평균·표준편차는 baseline.py `load_mean` 처럼 학습 휴식 전체의 출발 %HRR (PR #200 리뷰 2번)
+        load = pd.to_numeric(counted["departure_hrr_pct"], errors="coerce")
+        sd = float(load.std(ddof=1)) if load.notna().sum() > 1 else np.nan
+        beta = _beta_state(counted, load, bst)
         left = max(0, st.learning_rests - n)
         short = [SLOT_KO[s] for s in SLOTS if slots.get(s, 0) < bst.min_slot_rests]
         if left:
@@ -255,12 +256,35 @@ def learning_table(prod: pd.DataFrame, net: pd.DataFrame, st: RecoverySettings, 
         out.append({"참가자": who, "판정 가능(제품 기준)": n, "판정 가능(수집 기준)": nn,
                     f"학습 {st.learning_rests}번까지 남음": left,
                     **{f"{SLOT_KO[s]} 칸": int(slots.get(s, 0)) for s in SLOTS},
-                    "출발 %HRR 평균": round(float(load.mean()), 1) if len(load) else np.nan,
+                    "출발 %HRR 평균": round(float(load.mean()), 1) if load.notna().any() else np.nan,
                     "출발 %HRR 표준편차": round(sd, 1) if pd.notna(sd) else np.nan,
-                    "부하 보정 β 켜짐 조건": "충족" if beta_ok else
-                    f"아직 (휴식 {len(load)}/{bst.min_beta_rests}, 표준편차 {_num(sd, '.1f')}/{bst.min_load_sd:g})",
+                    "부하 보정 β 켜짐 조건": beta,
                     "상태": state})
     return pd.DataFrame(out)
+
+
+def _beta_state(counted: pd.DataFrame, load: pd.Series, bst: BaselineSettings) -> str:
+    """지표마다 baseline.py 와 같은 셈(beta_rests·beta_on)으로 β 가 켜지는지. 켜진 지표 수, 없으면 휴식이 가장 많은 지표의 모자란 점
+    (PR #200 리뷰 1번: 출발 %HRR 만 보고 세면 지표 값이 빈 휴식까지 세어 '충족'인데 앱은 그 지표의 β 를 끌 수 있음)."""
+    tr = pd.DataFrame({k: pd.to_numeric(counted[k], errors="coerce") for k in FIT_METRICS if k in counted},
+                      index=counted.index)
+    if "rmssd_ratio" in tr:
+        tr = tr.assign(ln_rmssd_ratio=np.log(tr["rmssd_ratio"].where(tr["rmssd_ratio"] > 0)))
+    slots = counted["slot"].fillna("")
+    per = {}
+    for k in FIT_METRICS:
+        if k not in tr or tr[k].notna().sum() == 0:
+            continue
+        m = beta_rests(tr[k], slots, load, bst)
+        per[k] = (int(m.sum()), float(load[m].std(ddof=1)) if m.sum() > 1 else np.nan, beta_on(tr[k], slots, load, bst))
+    if not per:
+        return "아직 (회복 지표 없음)"
+    on = [k for k, v in per.items() if v[2]]
+    if on:
+        return f"충족 {len(on)}/{len(per)} 지표 ({', '.join(on)})"
+    k = max(per, key=lambda x: per[x][0])
+    n, s, _ = per[k]
+    return f"아직 (휴식이 가장 많은 {k}: {n}/{bst.min_beta_rests}, 표준편차 {_num(s, '.1f')}/{bst.min_load_sd:g})"
 
 
 # ---------------------------------------------------------------- 4. 엑셀
@@ -384,7 +408,10 @@ def write_board(path: Path, prod, net, days, rests, learn, args) -> None:
         "  판정 가능(수집 기준) = 창 앞 안전망과 취소한 감시 알림(--cancelled-alert, 그날을 학습에서 빼지 않음)을 반영한 수."
         " 폰은 취소해도 그날을 빼므로 제품 성능은 제품 기준 열로 센다",
         f"  칸 δ: 오전·점심 직후·오후 칸마다 판정 가능 휴식 {BaselineSettings().min_slot_rests}개가 있어야 그 칸 휴식을 판정함",
-        f"  부하 보정 β: 출발 %HRR 이 있는 학습 휴식 {BaselineSettings().min_beta_rests}개 이상, 표준편차 {BaselineSettings().min_load_sd:g} 이상일 때 켜짐",
+        "  출발 %HRR 평균·표준편차: 판정 가능한 학습 휴식 전체(기준선의 기준 부하와 같은 범위)",
+        f"  부하 보정 β: 지표마다 따로 켜짐. 그 지표 값과 출발 %HRR 이 둘 다 있고 칸 δ 를 만드는 칸(3개 이상)의 학습 휴식이"
+        f" {BaselineSettings().min_beta_rests}개 이상, 그 휴식의 출발 %HRR 표준편차 {BaselineSettings().min_load_sd:g} 이상일 때"
+        " (baseline.py 와 같은 셈). '충족 k/n 지표'는 켜진 지표 수",
         "",
         "늦게 앉으면: T + 1분 50초까지는 7분 창만 빠짐, T + 5분 55초를 넘으면 휴식 미확인",
         "같은 폴더의 로그_제품.txt · 로그_안전망.txt · 로그_품질.txt 에 실행 기록이 있다",
