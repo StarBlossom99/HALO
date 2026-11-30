@@ -104,20 +104,19 @@ class HaloPreviewActivity : Activity() {
 
         /** 미리보기 보드 목록(이름, 화면 만들기). 버튼을 눌러도 폰에 아무것도 보내지 않는다. */
         fun boards(kit: HaloKit, screens: HaloScreens): List<Pair<String, () -> View>> {
-            // 미리보기 홈. 쪽 점은 작업자 2쪽(SOS · 홈)·관리자 2쪽으로 그린다.
+            // 미리보기 홈(관리자). 쪽 점은 관리자 2쪽(홈 · 알림 목록)으로 그린다.
             fun home(manager: Boolean, state: HomeState): View = HomeView(kit, manager) {}.apply {
                 render(state)
-                setDots(2, if (manager) 0 else 1)
+                setDots(2, 0)
             }
             return listOf(
-            "작업자 · 홈" to { home(false, HomeState(true, 78, status = WorkerStatus.NORMAL)) },
             // 추가 시안(2026-11-19): 근무 전·근무 끝, 확인 필요(꺼 둠), 워치 연동.
-            "작업자 · 홈 (근무 전·근무 끝)" to { home(false, HomeState(true, 78, status = WorkerStatus.OFF_DUTY)) },
-            "작업자 · 홈 (확인 필요)" to { home(false, HomeState(true, 78, status = WorkerStatus.CHECK)) },
             "작업자·관리자 · 워치 연동" to { screens.pair {} },
             "작업자 · 나를 지키는 10초" to { Check10View(kit, true, {}, {}).apply { update("회복이 느려요", 7, 0.7f) } },
             "작업자 · 관리자에게 알렸어요" to { screens.sentToManager {} },
             "작업자 · SOS (누르기 전)" to { SosHoldView(kit) {}.apply { setDots(2, 0) } },
+            "작업자 · SOS (확인 필요)" to { SosHoldView(kit) {}.apply { setDots(2, 0); setCheckPending(true) } },
+            "작업자 · 설정 쪽" to { (screens.settingsEntry {} as FrameLayout).apply { addView(kit.pageDots(2, 1)) } },
             "작업자 · SOS 누르는 중" to { SosHoldView(kit) {}.apply { showHoldStill(0.67f) } },
             "작업자 · SOS 보내는 중" to { screens.sosStatus(HaloScreens.SosStep.SENDING, withLocation = false) },
             "작업자 · SOS 전달됨" to { screens.sosStatus(HaloScreens.SosStep.DELIVERED, withLocation = true) },

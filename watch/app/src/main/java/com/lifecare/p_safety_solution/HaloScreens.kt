@@ -23,26 +23,11 @@ import java.util.Locale
  * 화면은 값만 받아 그리고, 메시지를 보내거나 받는 일은 각 Activity가 한다.
  */
 
-/**
- * 작업자 홈 상태 알약(시안 Main). 같은 자리에 하나만 뜬다.
- * - [NORMAL] '정상': 폰 → 워치 상태 경로가 필요해 아직 쓰지 않는다([HaloFeatures.STATUS_PILL]).
- * - [OFF_DUTY] '근무 전': 근무 시작 전·근무 끝(워치의 하루 시간표로 안다, 추가 시안).
- * - [CHECK] '확인 필요': 10초 확인 뒤 관리자에게 알린 다음, 관리자가 확인할 때까지([WatchCheckState], 2026-11-26 C-15로 켬,
- *   [HaloFeatures.CHECK_PENDING], 추가 시안).
- */
-enum class WorkerStatus(val label: String, val bg: Int, val fg: Int, val dot: Int) {
-    NORMAL("정상", HaloColors.OK_BG, HaloColors.OK_FG, HaloColors.OK_DOT),
-    OFF_DUTY("근무 전", HaloColors.OFF_BG, HaloColors.OFF_FG, HaloColors.OFF_DOT),
-    CHECK("확인 필요", HaloColors.WARN_PILL, HaloColors.WARN_TEXT, HaloColors.WARN),
-}
-
 /** 홈 화면에 그릴 값. null은 '아직 모름'이다. */
 data class HomeState(
     val phoneConnected: Boolean?,
     val battery: Int?,
     val charging: Boolean = false,
-    // 작업자 상태 알약. null이면 그리지 않는다(근무 중인데 '정상' 경로가 아직 없을 때).
-    val status: WorkerStatus? = null,
     // 측정(폰 연동)을 켜지 않은 워치면 홈 대신 워치 연동 화면(W00)을 보인다.
     val needsStart: Boolean = false,
     // 관리자: 확인이 필요한 알림 수. 경로를 붙이기 전에는 null이라 폰 연결 알약을 대신 보인다.
@@ -50,12 +35,14 @@ data class HomeState(
 )
 
 /**
- * 홈(시안 Main 작업자 · 근무 전, M01 관리자 · 알림 대기). HALO 글자, 큰 시각, 상태 알약을 세로로 놓는다.
+ * 홈(시안 M01 관리자 · 알림 대기). HALO 글자, 큰 시각, 폰 연결 알약을 세로로 놓는다.
  * 시각은 [TextClock]이라 스스로 바뀐다. [render]로 알약만 다시 그린다.
+ * 작업자는 홈을 쓰지 않고(2026-11-30 팀 결정: 시각은 워치 기본 화면에 있고 기기 알림은 그때그때 뜸), 연동 전에만
+ * 이 뷰의 워치 연동 화면(W00)을 보인다. 그래서 [manager]가 거짓이면 연동 전 화면 외에는 쓰이지 않는다.
  */
 class HomeView(private val kit: HaloKit, private val manager: Boolean, private val onStart: () -> Unit) : FrameLayout(kit.context) {
     private val s = kit.s
-    // 알약은 세로로 쌓는다(상태 알약 위, 폰 연결 아래). 키운 글자로 한 줄에 두 개를 놓으면 둥근 가장자리를 넘는다.
+    // 알약 줄(관리자 '확인 필요 N명' 또는 폰 연결 알약).
     private val pills = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
@@ -134,9 +121,6 @@ class HomeView(private val kit: HaloKit, private val manager: Boolean, private v
             else Triple(HaloColors.OK_BG, HaloColors.OK_FG, HaloColors.OK_DOT)
             pills.addView(kit.pill(label, bg, fg, dot, size = 22f, padV = 9f, padH = 16f, dotSize = 12f), LinearLayout.LayoutParams(-2, -2))
             return
-        }
-        if (!manager && state.status != null) {
-            pills.addView(kit.pill(state.status.label, state.status.bg, state.status.fg, state.status.dot), LinearLayout.LayoutParams(-2, -2))
         }
         // 배터리 칩: 워치 자기 배터리. 충전 중이면 앞에 표시를 붙인다.
         val chip = state.battery?.let {
@@ -231,6 +215,15 @@ class HaloScreens(val kit: HaloKit) {
     fun pair(onStart: () -> Unit): View = prompt(
         R.drawable.halo_ic_link, "폰과 연동해 주세요", 30f, "HALO 폰 앱을 켜 두고\n아래 버튼을 눌러 주세요",
         HaloColors.BLACK, HaloColors.BLUE_BTN, HaloColors.CHIP_FG, "연동 시작", HaloColors.BLUE_BTN, HaloColors.WHITE, onStart,
+    )
+
+    /**
+     * 작업자 설정 쪽(2026-11-30, 작업자 홈을 빼면서 홈 길게 누르기 대신 둠). SOS 다음 쪽이고, '설정 열기'를 누르면
+     * [WatchSettingsActivity](측정 상태·켜기/끄기·버전, 디버그 빌드는 화면 미리보기)를 연다.
+     */
+    fun settingsEntry(onOpen: () -> Unit): View = prompt(
+        R.drawable.halo_ic_watch, "워치 설정", 30f, "측정 상태와 앱 버전을\n볼 수 있어요",
+        HaloColors.BLACK, HaloColors.BLUE_BTN, HaloColors.CHIP_FG, "설정 열기", HaloColors.BLUE_BTN, HaloColors.WHITE, onOpen,
     )
 
     /**
@@ -482,6 +475,12 @@ class SosHoldView(private val kit: HaloKit, private val onTriggered: () -> Unit)
     private val idle: View
     private val hold: View
     private val dots = FrameLayout(context)
+    // 주황 '확인 필요'(C-15): 10초 확인 뒤 관리자에게 알린 다음, 관리자가 확인할 때까지 원 안 맨 위에 보인다.
+    // 작업자 홈을 빼면서 홈에서 이리로 옮겼다(2026-11-30). [setCheckPending]으로 켜고 끈다.
+    private val checkPill: View = kit.pill("확인 필요", HaloColors.WARN_PILL, HaloColors.WARN_TEXT, HaloColors.WARN, size = 18f, padV = 6f, padH = 12f, dotSize = 9f).apply {
+        visibility = GONE
+        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = s.px(4) }
+    }
 
     // 누르는 동안 50ms마다 링과 남은 시간을 고치고, 다 차면 보낸다. [HOLD_SHOW_MS] 뒤 첫 실행에서 W11을 띄운다.
     private val tick = object : Runnable {
@@ -515,6 +514,7 @@ class SosHoldView(private val kit: HaloKit, private val onTriggered: () -> Unit)
         // 안내 문구는 HALO 워치 시안 08(HALO-watch-screens-merged.html)대로 SOS 아래 두 줄이다.
         circle = kit.column(
             4f,
+            checkPill,
             kit.text("SOS", 80f, 900, HaloColors.WHITE, spacing = 0.02f, lineHeight = 1f),
             with(kit) { text("1.5초 길게 누르기", 21f, 800, HaloColors.WHITE).mt(8f) },
             kit.text("또는 화면 3번 터치", 21f, 800, HaloColors.WHITE),
@@ -541,6 +541,11 @@ class SosHoldView(private val kit: HaloKit, private val onTriggered: () -> Unit)
         addView(hold, LayoutParams(-1, -1))
         addView(dots, LayoutParams(-1, -1))
         showIdle()
+    }
+
+    /** 주황 '확인 필요'(C-15)를 [pending]에 맞춰 보이거나 숨긴다. */
+    fun setCheckPending(pending: Boolean) {
+        checkPill.visibility = if (pending) VISIBLE else GONE
     }
 
     /** 쪽 표시 점을 붙인다(처음 화면에서만 보인다). */
