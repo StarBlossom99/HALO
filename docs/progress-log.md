@@ -7,6 +7,7 @@ CLAUDE.md "진행 상황"에 쌓였던 단계별 자세한 기록이다(2026-11-
 
 ## 새 기록
 
+- 워치 측정 알림 이름 HALO로 수정(2026-11-30, 브랜치 `fix/watch-tracking-notification-halo`, 워치 0.1.25): 워치 알림 목록에 측정 서비스의 상시 알림이 옛 이름 "P-Safety Watch"로 보였다(HALO 이름 바꿀 때 빠진 곳). 제목을 "HALO", 채널 이름을 "P-Safety 측정" → "HALO 측정"으로 바꿨다. 채널 ID `samsung_tracking`은 그대로라 업데이트만으로 이름이 바뀐다. 실기기 R935N(0.1.25 release)에서 알림 제목·채널 이름 확인, 사용자가 화면으로도 확인했다.
 - 13단계 완료 기준 2·3·4번 확인, 7번 결과 기록(2026-11-30, 브랜치 `docs/step13-tests-1130`, 문서만): 기준선이 생긴 worker03(작업자 폰 SM-F711N debug 빌드, Galaxy Watch7 BPGP, 수집 P2)의 첫 근무로 휴식마다 행동을 바꿔 시험했다. 근무 09:40:23.753 ~ 16:35:33, 40분 / 10분, 점심 13:40 ~ 14:40, 휴식 6번.
     - **확인 방법:** 근무 종료 뒤 그 폰에서 `DEBUG_ANALYZE --es mode dump --ez values true`로 근무별 판정·뺀 이유·지표를 봤다. 같은 날 CSV(`bio_data/20261130/HALO_worker03_2026-11-30_0930-1635.csv`, git 제외)를 `recovery_events.py` 제품 기준(창 앞 안전망·`--cancelled-alert` 없음)으로도 돌려 맞춰 봤다. Python 이력은 11-25(오전 CSV만 있음), 11-26 오후, 11-27이고, 폰의 11-27 전 학습 셈 5 중 하나는 **11-24 시험 근무의 휴식 1개**였다(dump에서 확인, 이 PC에 그날 CSV 없음). 그래서 Python은 `--learning-rests 11`로 11-27 뒤 기준선이 생기게 맞췄다(폰 기준선 휴식 12개, Python 11개).
     - **휴식별 결과(폰 dump):**
