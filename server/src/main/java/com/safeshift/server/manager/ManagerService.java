@@ -1,6 +1,7 @@
 package com.safeshift.server.manager;
 
 import com.safeshift.server.common.ApiException;
+import com.safeshift.server.schedule.ScheduleService;
 import com.safeshift.server.status.Alert;
 import com.safeshift.server.status.AlertRepository;
 import com.safeshift.server.status.ReasonCode;
@@ -19,6 +20,7 @@ import com.safeshift.server.zone.ZoneRepository;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -317,6 +319,7 @@ public class ManagerService {
         Map<Long, WorkShift> shiftById = shiftIds.isEmpty() ? Map.of()
                 : shifts.findByIdIn(shiftIds).stream().collect(Collectors.toMap(WorkShift::getId, Function.identity()));
         Map<Long, String> zoneNames = zoneNames();
+        LocalDate today = LocalDate.now(clock.withZone(ScheduleService.KOREA));
         List<WorkerView> views = new ArrayList<>();
         for (User worker : workers) {
             WorkerStatus row = statusById.get(worker.getId());
@@ -326,16 +329,30 @@ public class ManagerService {
                         null, null, null, null, null, null));
                 continue;
             }
-            WorkShift shift = row.getShiftId() == null ? null : shiftById.get(row.getShiftId());
+            // 어제 이전에 근무를 끝낸 작업자는 오늘 근무 전으로 보인다. 저장된 단계는 그대로 두고 화면 값만 바꾼다.
+            boolean endedBeforeToday = endedBeforeToday(row.getPhase(), row.getPhaseChangedAt(),
+                    today);
+            WorkShift shift = endedBeforeToday || row.getShiftId() == null ? null : shiftById.get(row.getShiftId());
             Long zoneId = shift == null ? null : shift.getZoneId();
+            WorkPhase phase = endedBeforeToday ? WorkPhase.BEFORE_WORK : row.getPhase();
+            Instant phaseChangedAt = endedBeforeToday ? null : row.getPhaseChangedAt();
             views.add(new WorkerView(worker.getId(), worker.getName(), worker.getEmployeeNo(), worker.getBirthYear(),
                     row.getStatus(),
-                    List.copyOf(row.openReasons()), row.getStatusChangedAt(), row.getPhase(), row.getPhaseChangedAt(),
+                    List.copyOf(row.openReasons()), row.getStatusChangedAt(), phase, phaseChangedAt,
                     row.getLastHeartbeatAt(), row.getWatchConnected(), row.getWatchBattery(), row.getWatchCharging(),
                     row.getWatchBatteryAt(), row.getWatchLastReceivedAt(), zoneId,
                     zoneId == null ? null : zoneNames.get(zoneId), shift == null ? null : shift.getStartedAt()));
         }
         return views;
+    }
+
+    /**
+     * 근무 종료([WorkPhase.OFF_WORK])를 한국 날짜로 [today]보다 앞선 날에 했는지. 그렇다면 관리자 화면은 그 작업자를 근무 전으로
+     * 보여 준다(2026-11-30). 기준은 종료 시각이라, 자정을 넘겨 끝난 근무는 끝난 날 하루 동안 종료로 보인다.
+     */
+    static boolean endedBeforeToday(WorkPhase phase, Instant phaseChangedAt, LocalDate today) {
+        return phase == WorkPhase.OFF_WORK && phaseChangedAt != null
+                && phaseChangedAt.atZone(ScheduleService.KOREA).toLocalDate().isBefore(today);
     }
 
     /** 알림 행을 화면용으로 바꾼다. */

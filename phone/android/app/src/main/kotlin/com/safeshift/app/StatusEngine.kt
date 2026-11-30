@@ -11,6 +11,7 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
+import java.time.ZoneId
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -365,11 +366,14 @@ object StatusEngine {
                     mapOf("phase" to WorkPhase.BEFORE_WORK.name, "reasons" to emptyList<Any>(), "loggedIn" to false)
                 } else {
                     loadPhase(userId)
-                    val dayStart = System.currentTimeMillis() - 24 * 60 * 60_000L
+                    val nowMs = System.currentTimeMillis()
+                    val dayStart = nowMs - 24 * 60 * 60_000L
+                    // 어제 이전에 근무를 끝냈으면 화면에는 근무 전으로 보인다(엔진의 phase는 그대로, 2026-11-30).
+                    val shown = StatusRules.shownPhase(phase, phaseSince, nowMs, ZoneId.systemDefault())
                     mapOf(
                         "loggedIn" to true,
-                        "phase" to phase.name,
-                        "phaseSince" to phaseSince,
+                        "phase" to shown.name,
+                        "phaseSince" to if (shown == phase) phaseSince else null,
                         // 새 SOS를 열 수 있는지(2026-11-26). 화면은 이 값만 쓴다(PR #192 리뷰 5). 없으면 화면이 막지 않는다.
                         "canOpenSos" to SosRules.canOpen(phase),
                         "consent" to WorkerSession.consentOf(appContext, userId),
@@ -388,7 +392,8 @@ object StatusEngine {
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "state failed", e)
-                mapOf("phase" to phase.name, "reasons" to emptyList<Any>(), "error" to (e.message ?: e.javaClass.simpleName))
+                val shown = StatusRules.shownPhase(phase, phaseSince, System.currentTimeMillis(), ZoneId.systemDefault())
+                mapOf("phase" to shown.name, "reasons" to emptyList<Any>(), "error" to (e.message ?: e.javaClass.simpleName))
             }
             callback(result)
         }

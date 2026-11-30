@@ -2,6 +2,7 @@ package com.safeshift.app
 
 import org.json.JSONObject
 import java.time.Instant
+import java.time.ZoneId
 
 /**
  * 근무 단계. 서버 `WorkPhase`와 이름이 같아야 한다(`PUT /api/worker/phase`).
@@ -228,6 +229,18 @@ object StatusRules {
         }
         if (!phase.onDuty || sinceAutoMs == null || sinceAutoMs >= BREAK_BUTTON_GUARD_MS) return BreakButton.PROCEED
         return if (phase == target) BreakButton.ALREADY else BreakButton.TOO_SOON
+    }
+
+    /**
+     * 작업자 화면에 보일 근무 단계. 근무 종료([WorkPhase.OFF_WORK])를 [zone] 날짜로 오늘보다 앞선 날에 했으면 근무 전으로 보인다
+     * (2026-11-30, 서버 관리자 화면 `ManagerService.endedBeforeToday`와 같은 기준). 기준은 종료 시각 [sinceMs]다.
+     * 화면 값만 바꾸고 상태 엔진의 단계·기록은 그대로 둔다(근무 전과 종료는 둘 다 근무 밖이라 수집·사유·SOS 동작이 같다).
+     */
+    fun shownPhase(phase: WorkPhase, sinceMs: Long?, nowMs: Long, zone: ZoneId): WorkPhase {
+        if (phase != WorkPhase.OFF_WORK || sinceMs == null) return phase
+        val ended = Instant.ofEpochMilli(sinceMs).atZone(zone).toLocalDate()
+        val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+        return if (ended.isBefore(today)) WorkPhase.BEFORE_WORK else phase
     }
 
     /** 마지막 기록 [last]로 지금 근무 단계를 정한다. 기록이 없으면 근무 전이다. */

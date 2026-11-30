@@ -311,4 +311,20 @@ class StatusRulesTest {
         // 평소 보고(한 번에 보냄, 하트비트도 잘 감)는 하트비트를 더 보내지 않는다.
         assertEquals(false, StatusRules.heartbeatAfterOutbox(retriedSent = false, heartbeatFailed = false))
     }
+
+    @Test
+    fun workEndedBeforeTodayShowsAsBeforeWork() {
+        // 2026-11-30: 어제 이전에 근무를 끝냈으면 작업자 화면은 근무 전이다. 기준은 종료 시각의 현지 날짜다.
+        val zone = java.time.ZoneId.of("Asia/Seoul")
+        fun at(text: String) = java.time.Instant.parse(text).toEpochMilli()
+        val now = at("2026-11-11T03:00:00Z") // 한국 11-11 12:00
+        fun shown(phase: WorkPhase, since: Long?) = StatusRules.shownPhase(phase, since, now, zone)
+
+        assertEquals(WorkPhase.BEFORE_WORK, shown(WorkPhase.OFF_WORK, at("2026-11-10T14:59:00Z"))) // 11-10 23:59
+        assertEquals(WorkPhase.OFF_WORK, shown(WorkPhase.OFF_WORK, at("2026-11-10T15:00:00Z"))) // 11-11 00:00
+        assertEquals(WorkPhase.OFF_WORK, shown(WorkPhase.OFF_WORK, null))
+        // 근무 중은 날짜가 바뀌어도 그대로다.
+        assertEquals(WorkPhase.WORKING, shown(WorkPhase.WORKING, at("2026-11-09T00:00:00Z")))
+        assertEquals(WorkPhase.BREAK, shown(WorkPhase.BREAK, at("2026-11-09T00:00:00Z")))
+    }
 }
