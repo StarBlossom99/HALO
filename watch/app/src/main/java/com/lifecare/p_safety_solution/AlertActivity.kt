@@ -127,9 +127,18 @@ class AlertActivity : Activity() {
         bind(intent)
     }
 
+    // 이 화면이 지금 앞에 보이는지(onResume ~ onPause). 07을 닫을 때 SOS 쪽으로 돌아갈지 정하는 데 쓴다.
+    private var shownNow = false
+
     override fun onResume() {
         super.onResume()
+        shownNow = true
         WatchLifecycleLog.log(applicationContext, "ALERT_ACTIVITY_SHOWN id=$alertId")
+    }
+
+    override fun onPause() {
+        shownNow = false
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -238,8 +247,10 @@ class AlertActivity : Activity() {
 
     /** 결과 화면을 닫는다. 알림이 아직 남아 있으면(폰 닫기 전) 알림·진동도 함께 정리한다. */
     private fun closeScreen() {
+        // 닫기 전에 본다(닫기를 시작하면 곧 onPause가 불린다).
+        val wasShown = shownNow
         if (alertId != null && alertId == AlertPresenter.currentAlertId) AlertPresenter.close(this) else finish()
-        returnToSos()
+        if (wasShown) returnToSos()
         finish()
     }
 
@@ -247,11 +258,17 @@ class AlertActivity : Activity() {
      * 07을 닫으면 작업자 앱의 SOS 쪽으로 돌아간다(2026-11-30 팀 결정). 이 화면은 따로 된 작업이라 그냥 닫으면 시계 화면으로
      * 돌아가, SOS 원 안의 '관리자 확인 대기'를 보려면 앱을 다시 열어야 했다. SOS 쪽은 다시 보인 직후 0.5초 동안 탭을 세지 않으므로
      * ([SosHoldView.ignoreTapsFor]) '확인'을 누르던 손가락이 SOS로 이어지지 않는다. 관리자 워치는 해당 없다.
+     * 07이 앞에 보일 때만 돌아간다. 측면 버튼으로 나간 뒤 60초 자동 닫힘이 오면 다른 것을 하던 중에 앱이 튀어나오기 때문이다
+     * (PR #211 리뷰 2차 1번). 설정 쪽에 있었어도 SOS 쪽이 보이게 [MainActivity.EXTRA_SHOW_SOS]를 싣는다(같은 리뷰 2번).
      */
     private fun returnToSos() {
         if (WatchRole.isManager(this)) return
         try {
-            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                    .putExtra(MainActivity.EXTRA_SHOW_SOS, true),
+            )
         } catch (e: Exception) {
             WatchLifecycleLog.log(applicationContext, "RETURN_TO_SOS_FAILED ${e.javaClass.simpleName}: ${e.message}")
         }

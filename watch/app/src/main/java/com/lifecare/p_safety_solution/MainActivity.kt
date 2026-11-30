@@ -114,12 +114,22 @@ class MainActivity : Activity() {
         registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let { readBattery(it) }
         render()
         handler.post(refresh)
-        if (backFromOutside) {
+        // 앱 밖에서 돌아왔거나, 07을 닫고 돌아왔으면(EXTRA_SHOW_SOS) 첫 쪽(작업자 SOS)으로 넘긴다. 07은 앱의 다른 화면으로 세어져
+        // backFromOutside가 거짓으로 남으므로, 설정 쪽을 보던 중이었다면 extra가 없으면 설정 쪽에 머문다(PR #211 리뷰 2차 2번).
+        val showSos = intent?.getBooleanExtra(EXTRA_SHOW_SOS, false) == true
+        if (showSos) intent?.removeExtra(EXTRA_SHOW_SOS)
+        if (backFromOutside || showSos) {
             backFromOutside = false
             showFirstPage()
         }
         // 화면이 다시 보인 직후 닿은 탭은 SOS로 세지 않는다(알림 화면에서 연달아 누르던 손가락).
         sosView()?.ignoreTapsFor(TAP_GUARD_MS)
+    }
+
+    // REORDER_TO_FRONT로 다시 열리면 새 인텐트가 여기로 온다. onResume이 extra를 읽도록 바꿔 둔다.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
     }
 
     override fun onStop() {
@@ -251,13 +261,16 @@ class MainActivity : Activity() {
         startActivity(Intent(this, WatchSettingsActivity::class.java).putExtra(WatchSettingsActivity.EXTRA_AUTO_START, true))
     }
 
-    private companion object {
-        const val DOTS_TAG = "halo_dots"
+    companion object {
+        /** 07을 닫고 돌아올 때 싣는 표시. 있으면 지금 쪽과 상관없이 첫 쪽(작업자 SOS)으로 넘긴다. */
+        const val EXTRA_SHOW_SOS = "show_sos"
+
+        private const val DOTS_TAG = "halo_dots"
 
         // 화면이 다시 보인 뒤 이 시간 동안은 SOS 원 탭을 세지 않는다(길게 누르기는 받음).
         private const val TAP_GUARD_MS = 500L
 
         // 폰 연결을 다시 보는 간격.
-        const val REFRESH_MS = 10_000L
+        private const val REFRESH_MS = 10_000L
     }
 }
