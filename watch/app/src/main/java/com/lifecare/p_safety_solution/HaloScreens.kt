@@ -285,47 +285,65 @@ class HaloScreens(val kit: HaloKit) {
         HaloColors.SOS_BG, HaloColors.SOS_RED, HaloColors.SOS_SUB, "다시 보내기", HaloColors.WHITE, HaloColors.SOS_BTN_INK, onRetry,
     )
 
-    /** SOS 진행 단계. 3단계 막대에서 켜지는 칸 수와 같다. */
-    enum class SosStep { SENDING, DELIVERED, ACKNOWLEDGED }
+    /** SOS 진행 단계. 4단계 막대에서 켜지는 칸 수와 같다(순서 = 칸 번호). */
+    enum class SosStep { SENDING, DELIVERED, ACKNOWLEDGED, RESOLVED }
 
     /**
-     * W12 SOS 요청 중 / W13 관리자 확인: 배지, 문구, 3단계 막대, 위치 표시. [step]이 SENDING이면 첫 칸만 켜고
-     * "관리자에게 보내고 있어요"를 보인다(SOS 2차에서 더함, 시안에는 전달됨·관리자 확인만 있음).
+     * SOS 진행 화면(HALO 워치 시안 10-A 보내는 중, 10 전달됨, 12 관리자 확인, 12-A 대응 완료). 배지, 제목, 4단계 막대
+     * (보내는 중 · 전달됨 · 관리자 확인 · 대응 완료)와 단계별 문구를 놓는다. 막대는 시안대로 제목 바로 아래에 두고,
+     * 대응 완료만 시안대로 설명 문구 아래에 둔다. 위치 표시는 전달됨에서만 보인다(시안 10 '위치 함께 보냄').
      */
     fun sosStatus(step: SosStep, withLocation: Boolean): View = with(kit) {
-        val acked = step == SosStep.ACKNOWLEDGED
-        val sending = step == SosStep.SENDING
-        fun step(label: String, on: Boolean): View = LinearLayout(context).apply {
+        val done = step == SosStep.ACKNOWLEDGED || step == SosStep.RESOLVED
+        fun cell(label: String, on: Boolean): View = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             addView(View(context).apply { background = round(if (on) HaloColors.SOS_RED else HaloColors.SOS_STEP_OFF, 4f) }, LinearLayout.LayoutParams(-1, s.px(7)))
-            addView(text(label, 15f, 700, if (on) HaloColors.WHITE else HaloColors.STEP_OFF_TEXT), LinearLayout.LayoutParams(-2, -2).apply { topMargin = s.px(6) })
+            // 4칸이라 칸 폭이 약 72라 '관리자 확인'이 겨우 들어간다. 줄이 바뀌지 않게 한 줄로 묶는다.
+            addView(text(label, 13f, 700, if (on) HaloColors.WHITE else HaloColors.STEP_OFF_TEXT, spacing = -0.04f).apply { maxLines = 1 },
+                LinearLayout.LayoutParams(-2, -2).apply { topMargin = s.px(5) })
         }
-        val steps = LinearLayout(context).apply {
+        val bar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            listOf("보내는 중" to true, "전달됨" to !sending, "관리자 확인" to acked).forEachIndexed { i, (label, on) ->
-                addView(step(label, on), LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > 0) marginStart = s.px(6) })
+            listOf("보내는 중", "전달됨", "관리자 확인", "대응 완료").forEachIndexed { i, label ->
+                addView(cell(label, i <= step.ordinal), LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > 0) marginStart = s.px(4) })
             }
-            layoutParams = LinearLayout.LayoutParams(s.px(286), -2)
+            layoutParams = LinearLayout.LayoutParams(s.px(300), -2)
         }
-        val views = mutableListOf(
-            if (acked) badge(R.drawable.halo_ic_check, 52f, 28f, HaloColors.OK_DOT, HaloColors.OK_INK)
-            else badge(R.drawable.halo_ic_alert, 52f, 28f, HaloColors.SOS_RED, HaloColors.WHITE),
-            text(if (acked) "관리자가 확인했어요" else "SOS 요청 중", 29f, if (acked) 800 else 900, HaloColors.WHITE).mt(8f),
-            text(
-                when (step) {
-                    SosStep.ACKNOWLEDGED -> "곧 도착하거나 연락할 거예요"
-                    SosStep.DELIVERED -> "관리자에게 전달됐어요\n안전한 곳에서 기다려 주세요"
-                    SosStep.SENDING -> "관리자에게 보내고 있어요\n안전한 곳에서 기다려 주세요"
-                },
-                18f, 500,
-                if (acked) HaloColors.MUTED else HaloColors.SOS_SUB, lineHeight = 1.3f).mt(6f),
-            steps.mt(14f),
-        )
-        if (!acked && withLocation) {
-            views += row(5f, icon(R.drawable.halo_ic_pin, 17f, HaloColors.SOS_PIN), text("위치 함께 보냄", 16f, 700, HaloColors.SOS_PIN)).mt(12f)
+        val badgeView = if (done) badge(R.drawable.halo_ic_check, 52f, 28f, HaloColors.OK_DOT, HaloColors.OK_INK)
+        else badge(R.drawable.halo_ic_alert, 52f, 28f, HaloColors.SOS_RED, HaloColors.WHITE)
+        val title = when (step) {
+            SosStep.SENDING -> "SOS 보내는 중"
+            SosStep.DELIVERED -> "SOS 요청 중"
+            SosStep.ACKNOWLEDGED -> "관리자가 확인했어요"
+            SosStep.RESOLVED -> "대응이 완료됐어요"
         }
-        screen(HaloColors.SOS_BG, column(0f, *views.toTypedArray()), top = 58f, padH = 30f)
+        val views = mutableListOf<View>(badgeView, text(title, 29f, if (done) 800 else 900, HaloColors.WHITE).mt(8f))
+        fun sub(value: String) = text(value, 18f, 500, if (done) HaloColors.MUTED else HaloColors.SOS_SUB, lineHeight = 1.3f)
+        when (step) {
+            SosStep.SENDING -> {
+                views += bar.mt(14f)
+                views += text("전송 결과를 확인하고 있어요", 16f, 700, HaloColors.SOS_PIN).mt(12f)
+            }
+            SosStep.DELIVERED -> {
+                views += bar.mt(14f)
+                if (withLocation) {
+                    views += row(5f, icon(R.drawable.halo_ic_pin, 17f, HaloColors.SOS_PIN), text("위치 함께 보냄", 16f, 700, HaloColors.SOS_PIN)).mt(12f)
+                }
+                views += text("관리자에게 전달됐어요", 20f, 800, HaloColors.WHITE).mt(if (withLocation) 6f else 12f)
+                views += sub("안전한 곳에서 기다려 주세요").mt(4f)
+            }
+            SosStep.ACKNOWLEDGED -> {
+                views += bar.mt(14f)
+                views += sub("곧 도착하거나 연락할 거예요").mt(12f)
+            }
+            SosStep.RESOLVED -> {
+                views += sub("관리자가 대응 완료를 기록했어요").mt(6f)
+                views += bar.mt(14f)
+            }
+        }
+        // 단계마다 줄 수가 달라 세로 가운데에 둔다(가장 긴 전달됨도 둥근 가장자리 안에 들어감).
+        screen(HaloColors.SOS_BG, column(0f, *views.toTypedArray()), padH = 30f)
     }
 
     /** 관리자 알림 종류. 시안 M02 일반(진동), M03 SOS, M06 다시 알림. */

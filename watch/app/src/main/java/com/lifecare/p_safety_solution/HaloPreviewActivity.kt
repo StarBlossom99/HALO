@@ -123,6 +123,7 @@ class HaloPreviewActivity : Activity() {
             "작업자 · SOS 보내는 중" to { screens.sosStatus(HaloScreens.SosStep.SENDING, withLocation = false) },
             "작업자 · SOS 전달됨" to { screens.sosStatus(HaloScreens.SosStep.DELIVERED, withLocation = true) },
             "작업자 · SOS 관리자 확인" to { screens.sosStatus(HaloScreens.SosStep.ACKNOWLEDGED, withLocation = true) },
+            "작업자 · SOS 대응 완료" to { screens.sosStatus(HaloScreens.SosStep.RESOLVED, withLocation = true) },
             "작업자 · SOS 전송 실패" to { screens.sosFailed(onRetry = {}) },
             "작업자 · 맥박 신호 약함" to { DeviceNoticeActivity.noticeView(screens, DeviceNotices.KIND_SIGNAL, -1)!! },
             "작업자 · 배터리 부족" to { DeviceNoticeActivity.noticeView(screens, DeviceNotices.KIND_BATTERY, 8)!! },
