@@ -7,6 +7,10 @@ CLAUDE.md "진행 상황"에 쌓였던 단계별 자세한 기록이다(2026-11-
 
 ## 새 기록
 
+- 서버 재배포와 release APK 다시 빌드(`f4e518f`)(2026-11-30, 브랜치 `docs/redeploy-apk-f4e518f`, 문서만): PR #210(근무 종료를 오늘보다 앞선 날에 한 작업자를 근무 전으로 보임)을 관리자 화면과 작업자 홈에 반영하려고 서버를 다시 배포하고 release APK를 다시 만들었다.
+    - **서버:** `scripts/deploy-server.sh`로 `fbc18ec` → `main` `f4e518f`. 그 사이 서버·웹 코드 변경은 PR #210뿐이고 V 파일·시드 변경은 없다(jar만 바뀜). 테스트 포함 빌드 통과, 재시작 20초 뒤 `/api/health` `db` UP. 재시작 때 VM에서 `safeshift.service` 파일이 바뀌었으니 `systemctl daemon-reload`를 하라는 경고가 나왔다(서버는 정상으로 켜짐, 누가 언제 고쳤는지는 확인하지 않음).
+    - **APK:** `main` `f4e518f`에서 `flutter build apk --release --dart-define=API_BASE_URL=https://54-116-227-19.sslip.io`(60.9MB, SHA-256 `4e33882e2e1f57573715a5fc7ed8eedf91b302b46c75020e64ed693edc5e4980`). 팀 키 서명(인증서 SHA-256 `013f471a…0e24e8`, 이전 APK와 같음), `libapp.so`의 서버 주소, debuggable 없음, dex의 `learned on load`·`state failed` 문자열을 확인했다. `DEMO_BUILD`는 넣지 않았다. `6ca1dd9` 뒤 폰 코드 변경은 PR #209(로그인 끝남 알림 문구)·#210이다. 빌드 뒤 병합된 PR #211은 워치 코드만 바꿔 폰 앱 코드는 지금 `main`과 같다. APK는 저장소 밖(빌드한 PC의 `Project_3/repo_밖_보관/safeshift-release-f4e518f-1130.apk`)에 두었다.
+    - **남은 것:** 실기기에 아직 깔지 않았다. 폰 한 대에 `adb install -r`로 덮어 설치해 로그인·워치 연결·근무 시작과 종료·SOS 푸시(이 APK로 관리자 확인·대응 완료도)를 보고 나눠 준다. PR #210은 근무를 종료한 폰을 자정 뒤에 열어 홈이 '근무 전이에요'로 바뀌는지, 관리자 화면에서 그 작업자가 근무 전·구역 없음으로 보이는지 본다.
 - 13단계 완료 기준 2·3·4번 확인, 7번 결과 기록(2026-11-30, 브랜치 `docs/step13-tests-1130`, 문서만): 기준선이 생긴 worker03(작업자 폰 SM-F711N debug 빌드, Galaxy Watch7 BPGP, 수집 P2)의 첫 근무로 휴식마다 행동을 바꿔 시험했다. 근무 09:40:23.753 ~ 16:35:33, 40분 / 10분, 점심 13:40 ~ 14:40, 휴식 6번.
     - **확인 방법:** 근무 종료 뒤 그 폰에서 `DEBUG_ANALYZE --es mode dump --ez values true`로 근무별 판정·뺀 이유·지표를 봤다. 같은 날 CSV(`bio_data/20261130/HALO_worker03_2026-11-30_0930-1635.csv`, git 제외)를 `recovery_events.py` 제품 기준(창 앞 안전망·`--cancelled-alert` 없음)으로도 돌려 맞춰 봤다. Python 이력은 11-25(오전 CSV만 있음), 11-26 오후, 11-27이고, 폰의 11-27 전 학습 셈 5 중 하나는 **11-24 시험 근무의 휴식 1개**였다(dump에서 확인, 이 PC에 그날 CSV 없음). 그래서 Python은 `--learning-rests 11`로 11-27 뒤 기준선이 생기게 맞췄다(폰 기준선 휴식 12개, Python 11개).
     - **휴식별 결과(폰 dump):**
