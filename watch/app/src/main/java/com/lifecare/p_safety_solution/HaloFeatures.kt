@@ -11,22 +11,16 @@ import android.content.pm.ApplicationInfo
  * 꺼진 화면은 디버그 빌드의 '화면 미리보기'([HaloPreviewActivity])에서 예시 값으로 볼 수 있다.
  */
 object HaloFeatures {
-    /** 홈의 작업자 상태 알약('정상'). 폰 → 워치 상태 경로가 필요하다. '근무 전'은 워치 시간표로 알아 이 스위치와 상관없이 뜬다. */
-    const val STATUS_PILL = false
-
     /**
-     * 홈의 주황 '확인 필요'(10초 확인 뒤 관리자에게 알린 다음, 추가 시안). 폰 → 워치 `/psafety/alert/check` 경로
+     * 주황 '확인 필요'(10초 확인 뒤 관리자에게 알린 다음, 추가 시안). 2026-11-30 작업자 홈을 빼면서 SOS 원 안으로 옮기고 문구를 '관리자 확인 대기'로 바꿨다. 폰 → 워치 `/psafety/alert/check` 경로
      * ([WatchCheckState])를 붙여 2026-11-26 켰다(팀 결정 C-15, 워치 0.1.23). 옛 폰 앱은 이 값을 보내지 않으므로 뜨지 않는다.
      */
     const val CHECK_PENDING = true
 
     /**
-     * 작업자 '내 몸의 신호' 쪽. 워치가 가진 값(삼성 심박·IBI, 피부 온도, SpO2, [WatchSignals])으로 보인다(2026-11-19 앱 파트 결정, 담당 허재석).
-     * 폰이 계산한 심박·박동 간격을 보이려면 폰 → 워치 값 경로가 필요하다.
+     * 작업자 워치 SOS 쪽. 워치 → 폰 SOS 요청과 폰 → 워치 진행 단계 경로(SOS 2차, [WatchSos])를 붙여 2026-11-23 켰다.
+     * '관리자 확인 대기'([CHECK_PENDING])는 SOS 원 안에만 보이므로, 이것을 끄면 그 표시도 보일 곳이 없다(PR #211 리뷰 2번).
      */
-    const val SIGNALS_PAGE = true
-
-    /** 작업자 워치 SOS 쪽. 워치 → 폰 SOS 요청과 폰 → 워치 진행 단계 경로(SOS 2차, [WatchSos])를 붙여 2026-11-23 켰다. */
     const val WATCH_SOS = true
 
     /**

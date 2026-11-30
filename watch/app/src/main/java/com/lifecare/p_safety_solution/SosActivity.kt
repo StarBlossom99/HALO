@@ -10,8 +10,8 @@ import android.widget.FrameLayout
 /**
  * 작업자 워치 SOS 진행 화면(SOS 2차, 2026-11-23). [WatchSos]의 상태를 시안대로 그린다.
  *
- * - 보내는 중·전달됨(W12)·관리자 확인(W13): 3단계 막대와 위치 표시.
- * - 보내지 못했어요(W12b): '다시 보내기'를 누르면 요청을 다시 보낸다.
+ * - 보내는 중(시안 10-A)·전달됨(10)·관리자 확인(12)·대응 완료(12-A): 4단계 막대. 전달됨에는 위치 표시.
+ * - 보내지 못했어요(11): '다시 보내기'를 누르면 요청을 다시 보낸다. 근무 밖 거절(11-B)은 버튼 없이 문구만 보인다.
  * - 대응 완료·취소: 결과를 [RESULT_SHOW_MS] 동안 보인 뒤 닫는다.
  *
  * SOS 취소는 폰에서만 한다(워치에 취소 경로를 두지 않음). 화면을 옆으로 밀어 닫아도 SOS는 그대로 진행되고, 진행 중이면
@@ -70,8 +70,12 @@ class SosActivity : Activity() {
             WatchSos.Stage.SENDING -> screens.sosStatus(HaloScreens.SosStep.SENDING, state.withLocation)
             WatchSos.Stage.DELIVERED -> screens.sosStatus(HaloScreens.SosStep.DELIVERED, state.withLocation)
             WatchSos.Stage.ACKNOWLEDGED -> screens.sosStatus(HaloScreens.SosStep.ACKNOWLEDGED, state.withLocation)
-            WatchSos.Stage.FAILED -> screens.sosFailed(state.failText.orEmpty()) { WatchSos.request(this) }
-            WatchSos.Stage.RESOLVED -> closingNotice("대응이 끝났어요", "관리자가 SOS를\n해제했어요")
+            // 근무 밖 거절은 다시 보내도 막히므로 '다시 보내기' 없이 문구만 보인다(추가 시안 11-B).
+            WatchSos.Stage.FAILED -> if (state.retryable) screens.sosFailed(state.failText.orEmpty()) { WatchSos.request(this) }
+            else screens.sosRefused(state.failText.orEmpty())
+            // 시안 12-A: 4칸 막대가 모두 켜진 대응 완료 화면. 잠깐 보인 뒤 닫는다.
+            WatchSos.Stage.RESOLVED -> screens.sosStatus(HaloScreens.SosStep.RESOLVED, state.withLocation)
+                .also { handler.postDelayed({ finish() }, RESULT_SHOW_MS) }
             WatchSos.Stage.CANCELLED -> closingNotice("SOS를 취소했어요", "관리자에게\n취소를 알렸어요")
         }
         root.replaceWith(view)

@@ -24,8 +24,11 @@ object WatchSos {
     /** 워치 화면이 보이는 SOS 단계. */
     enum class Stage { SENDING, DELIVERED, ACKNOWLEDGED, RESOLVED, CANCELLED, FAILED }
 
-    /** 화면에 그릴 SOS 상태. [failText]는 FAILED일 때 설명 문구다. */
-    data class State(val stage: Stage, val withLocation: Boolean, val failText: String?)
+    /**
+     * 화면에 그릴 SOS 상태. [failText]는 FAILED일 때 설명 문구다. [retryable]은 FAILED에서 '다시 보내기'를 보일지다.
+     * 근무 밖이라 거절됐으면(OFF_DUTY) 다시 보내도 같은 이유로 막히므로 거짓이다(2026-11-30).
+     */
+    data class State(val stage: Stage, val withLocation: Boolean, val failText: String?, val retryable: Boolean = true)
 
     // 다시 보내는 간격과, 폰 답을 기다리는 최대 시간.
     private const val RESEND_MS = 2_000L
@@ -123,12 +126,14 @@ object WatchSos {
                 // 폰 문구 뒤에 안내를 붙인다. 문구가 없으면 안내가 이미 들어 있는 기본 문구를 그대로 쓴다(PR #139 리뷰).
                 // 근무 밖이라 거절됐으면(OFF_DUTY, 2026-11-26) 폰에서도 막히므로 안내를 붙이지 않는다.
                 val error = json.optString("error").takeIf { it.isNotEmpty() }
+                val offDuty = json.optString("code") == CODE_OFF_DUTY
                 fail(
                     when {
                         error == null -> TEXT_DISCONNECTED
-                        json.optString("code") == CODE_OFF_DUTY -> error
+                        offDuty -> error
                         else -> error + "\n폰에서 SOS를 눌러 주세요"
                     },
+                    retryable = !offDuty,
                 )
             }
             return
@@ -169,9 +174,9 @@ object WatchSos {
     }
 
     /** 실패 화면으로 바꾼다. */
-    private fun fail(text: String) {
+    private fun fail(text: String, retryable: Boolean = true) {
         stopWaiting()
-        setState(State(Stage.FAILED, false, text))
+        setState(State(Stage.FAILED, false, text, retryable))
     }
 
     /** 다시 보내기와 답 기다리기를 멈춘다. */
