@@ -904,11 +904,13 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
 
     private fun buildNotification(): Notification {
         val manager = getSystemService(NotificationManager::class.java)
+        // 같은 채널 ID로 다시 만들면 이미 설치된 워치에서도 채널 이름이 HALO로 바뀐다.
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "P-Safety 측정", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(CHANNEL_ID, "HALO 측정", NotificationManager.IMPORTANCE_LOW),
         )
         return Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("P-Safety Watch")
+            // 워치 알림 목록에 보이는 제목: 앱 이름 HALO로 맞춘다(옛 이름 P-Safety 표시 수정).
+            .setContentTitle("HALO")
             .setContentText("측정 중")
             // 작은 아이콘은 알파만 쓰이므로 흰 단색 HALO 아이콘을 쓴다(이슈 #108).
             .setSmallIcon(R.drawable.ic_stat_halo)

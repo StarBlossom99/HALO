@@ -7,6 +7,7 @@ CLAUDE.md "진행 상황"에 쌓였던 단계별 자세한 기록이다(2026-11-
 
 ## 새 기록
 
+- 워치 측정 알림 이름 HALO로 수정(2026-11-30, 브랜치 `fix/watch-tracking-notification-halo`, 워치 0.1.25): 워치 알림 목록에 측정 서비스의 상시 알림이 옛 이름 "P-Safety Watch"로 보였다(HALO 이름 바꿀 때 빠진 곳). 제목을 "HALO", 채널 이름을 "P-Safety 측정" → "HALO 측정"으로 바꿨다. 채널 ID `samsung_tracking`은 그대로라 업데이트만으로 이름이 바뀐다. 실기기 R935N(0.1.25 release)에서 알림 제목·채널 이름 확인, 사용자가 화면으로도 확인했다.
 - 서버 재배포와 release APK 다시 빌드(`f4e518f`)(2026-11-30, 브랜치 `docs/redeploy-apk-f4e518f`, 문서만): PR #210(근무 종료를 오늘보다 앞선 날에 한 작업자를 근무 전으로 보임)을 관리자 화면과 작업자 홈에 반영하려고 서버를 다시 배포하고 release APK를 다시 만들었다.
     - **서버:** `scripts/deploy-server.sh`로 `fbc18ec` → `main` `f4e518f`. 그 사이 서버·웹 코드 변경은 PR #210뿐이고 V 파일·시드 변경은 없다(jar만 바뀜). 테스트 포함 빌드 통과, 재시작 20초 뒤 `/api/health` `db` UP. 재시작 때 VM에서 `safeshift.service` 파일이 바뀌었으니 `systemctl daemon-reload`를 하라는 경고가 나왔다(서버는 정상으로 켜짐, 누가 언제 고쳤는지는 확인하지 않음).
     - **APK:** `main` `f4e518f`에서 `flutter build apk --release --dart-define=API_BASE_URL=https://54-116-227-19.sslip.io`(60.9MB, SHA-256 `4e33882e2e1f57573715a5fc7ed8eedf91b302b46c75020e64ed693edc5e4980`). 팀 키 서명(인증서 SHA-256 `013f471a…0e24e8`, 이전 APK와 같음), `libapp.so`의 서버 주소, debuggable 없음, dex의 `learned on load`·`state failed` 문자열을 확인했다. `DEMO_BUILD`는 넣지 않았다. `6ca1dd9` 뒤 폰 코드 변경은 PR #209(로그인 끝남 알림 문구)·#210이다. 빌드 뒤 병합된 PR #211은 워치 코드만 바꿔 폰 앱 코드는 지금 `main`과 같다. APK는 저장소 밖(빌드한 PC의 `Project_3/repo_밖_보관/safeshift-release-f4e518f-1130.apk`)에 두었다.
