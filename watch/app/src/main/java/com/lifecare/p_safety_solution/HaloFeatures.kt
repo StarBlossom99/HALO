@@ -20,12 +20,6 @@ object HaloFeatures {
      */
     const val CHECK_PENDING = true
 
-    /**
-     * 작업자 '내 몸의 신호' 쪽. 워치가 가진 값(삼성 심박·IBI, 피부 온도, SpO2, [WatchSignals])으로 보인다(2026-11-19 앱 파트 결정, 담당 허재석).
-     * 폰이 계산한 심박·박동 간격을 보이려면 폰 → 워치 값 경로가 필요하다.
-     */
-    const val SIGNALS_PAGE = true
-
     /** 작업자 워치 SOS 쪽. 워치 → 폰 SOS 요청과 폰 → 워치 진행 단계 경로(SOS 2차, [WatchSos])를 붙여 2026-11-23 켰다. */
     const val WATCH_SOS = true
 

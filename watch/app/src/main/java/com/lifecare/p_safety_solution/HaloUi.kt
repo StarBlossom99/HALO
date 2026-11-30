@@ -73,9 +73,6 @@ object HaloColors {
     const val STEP_OFF_TEXT = 0xFF8A92A1.toInt()
     const val DOT_OFF = 0xFF4A505C.toInt()        // 쪽 표시 점(꺼짐)
     const val BLUE_BTN = 0xFF3B5BFD.toInt()       // 관리자 '확인' 버튼
-    const val CARD = 0xFF1F2A55.toInt()           // 내 몸의 신호 칸
-    const val CARD_LABEL = 0xFFB4C3FF.toInt()
-    const val UNIT = 0xFFD0D5DD.toInt()
     const val CARD_NOTE = 0xFFD0D9E5.toInt()
     const val LIST_SUB = 0xFFE4E7EC.toInt()
 }

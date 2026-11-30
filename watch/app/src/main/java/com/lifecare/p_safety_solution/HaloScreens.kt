@@ -18,7 +18,7 @@ import android.widget.TextView
 import java.util.Locale
 
 /**
- * HALO 워치 시안의 화면 17개를 조립하는 곳. 화면 이름 앞의 W·M 번호는 시안 보드 이름(W04-signals 등)과 같다.
+ * HALO 워치 시안의 화면을 조립하는 곳. 화면 이름 앞의 W·M 번호는 시안 보드 이름(W08 등)과 같다.
  * 모든 크기는 시안 px(지름 384 원 기준)이고 [HaloKit]가 실제 화면 크기로 바꾼다.
  * 화면은 값만 받아 그리고, 메시지를 보내거나 받는 일은 각 Activity가 한다.
  */
@@ -158,54 +158,9 @@ class HomeView(private val kit: HaloKit, private val manager: Boolean, private v
     }
 }
 
-/** 내 몸의 신호 값(W04). 값이 없으면 '–'로 그린다. */
-data class SignalValues(val hr: Int?, val ibi: Int?, val skinTemp: Double?, val spo2: Int?, val measuredAt: String?)
-
 /** 시안 화면을 만드는 함수 모음. */
 class HaloScreens(val kit: HaloKit) {
     private val s = kit.s
-
-    /** W04 내 몸의 신호: 제목, 측정 시각, 2×2 값 칸. */
-    fun signals(v: SignalValues): View {
-        fun cell(iconRes: Int, label: String, value: String, unit: String): View = LinearLayout(kit.context).apply {
-            orientation = LinearLayout.VERTICAL
-            background = kit.round(HaloColors.CARD, 20f)
-            setPadding(s.px(12), s.px(9), s.px(10), s.px(9))
-            addView(kit.row(4f, kit.icon(iconRes, 17f, HaloColors.CARD_LABEL), kit.text(label, 16f, 700, HaloColors.CARD_LABEL)).apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL })
-            addView(LinearLayout(kit.context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.BOTTOM
-                addView(kit.text(value, 34f, 800, HaloColors.WHITE, lineHeight = 1.15f))
-                addView(kit.text(unit, 15f, 600, HaloColors.UNIT), LinearLayout.LayoutParams(-2, -2).apply { marginStart = s.px(3); bottomMargin = s.px(4) })
-            }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = s.px(2) })
-        }
-        fun grid(a: View, b: View) = LinearLayout(kit.context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(a, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = s.px(6) })
-        }
-        val dash = "–"
-        val table = LinearLayout(kit.context).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(grid(
-                cell(R.drawable.halo_ic_heart, "심박", v.hr?.toString() ?: dash, "bpm"),
-                cell(R.drawable.halo_ic_activity, "박동 간격", v.ibi?.toString() ?: dash, "ms"),
-            ))
-            addView(grid(
-                cell(R.drawable.halo_ic_thermo, "피부 온도", v.skinTemp?.let { "%.1f".format(it) } ?: dash, "°C"),
-                cell(R.drawable.halo_ic_droplet, "산소포화도", v.spo2?.toString() ?: dash, "%"),
-            ), LinearLayout.LayoutParams(-1, -2).apply { topMargin = s.px(6) })
-            layoutParams = LinearLayout.LayoutParams(s.px(292), -2)
-        }
-        val content = kit.column(
-            8f,
-            kit.text("내 몸의 신호", 22f, 800, HaloColors.WHITE),
-            kit.text(v.measuredAt?.let { "$it 측정" } ?: "아직 값이 없어요", 16f, 500, HaloColors.CHIP_FG).apply { layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = -s.px(5) } },
-            table.apply { (layoutParams as LinearLayout.LayoutParams).topMargin = s.px(2) },
-        )
-        // 쪽 표시 점(위 344)과 겹치지 않게 조금 위로 올린다.
-        return kit.screen(HaloColors.BLACK, content, top = 52f, padH = 30f)
-    }
 
     /** W09 관리자에게 알렸어요: 느낌표 배지(시안 07), 문구, '확인' 버튼. */
     fun sentToManager(onConfirm: () -> Unit): View = with(kit) {
@@ -213,7 +168,9 @@ class HaloScreens(val kit: HaloKit) {
             6f,
             badge(R.drawable.halo_ic_alert, 60f, 32f, HaloColors.WARN, HaloColors.WARN_INK),
             text("관리자에게 알렸어요", 28f, 800, HaloColors.WARN_TEXT).mt(6f),
-            text("곧 관리자가 확인해요\n안전한 곳에서 잠시 쉬어 주세요", 19f, 500, HaloColors.WARN_SUB, lineHeight = 1.35f),
+            // 시안 07: 첫 줄은 흰 굵은 글씨로 따로, 그 아래 안내 두 줄.
+            text("곧 관리자가 확인해요", 21f, 800, HaloColors.WHITE),
+            text("안전한 곳에서\n잠시 쉬어 주세요", 19f, 500, HaloColors.WARN_SUB, lineHeight = 1.3f),
             button("확인", 156f, 58f, HaloColors.WARN_PILL, HaloColors.WARN_TEXT, 23f, onConfirm).mt(10f),
         )
         screen(HaloColors.WARN_BG, content, padH = 30f)

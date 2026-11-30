@@ -468,8 +468,6 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
         // 폰은 근무 종료 때 센서 없는 일정을 이 경로로 보낸다. 하루 시간표가 돌고 있으면 끝낸다(10단계).
         noticeWatcher?.onPhoneContact()
         clearDayPlan("set_schedule")
-        // 센서 없는 일정(근무 종료)이면 '내 몸의 신호'에 지난 근무 값이 남지 않게 비운다(PR #114 리뷰).
-        parseSchedule(json)?.let { steps -> if (steps.none { it.sensors.isNotEmpty() }) WatchSignals.clear() }
         if (json == scheduleJson) return
         val steps = parseSchedule(json) ?: return
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_SCHEDULE, json).apply()
@@ -872,13 +870,10 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
      * (see [ppgFlushRunnable]), so this is one message per tick. Runs on an SDK callback thread,
      * hence [guarded]. */
     override fun onHrDeviceBatch(samples: List<SamsungHealthSensorManager.HrDeviceSample>) {
-        // 워치 '내 몸의 신호' 화면용 최신값(폰으로 보내는 것과 별개).
-        guarded("hr signals") { WatchSignals.onHr(samples) }
         guarded("hr relay") { relay.sendHrDeviceBatch(samples) }
     }
 
     override fun onSkinTemperatureBatch(samples: List<SamsungHealthSensorManager.SkinTemperatureSample>) {
-        guarded("temperature signals") { WatchSignals.onSkinTemperature(samples) }
         buffer(temperatureBuffer, samples)
     }
 
@@ -890,7 +885,6 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
      * trigger a 10s ANR ("Input dispatching timed out"). Buffering collapses the whole burst into
      * one message per [FLUSH_INTERVAL_MS], same as the other high-frequency streams. */
     override fun onSpo2Batch(samples: List<SamsungHealthSensorManager.Spo2Sample>) {
-        guarded("spo2 signals") { WatchSignals.onSpo2(samples) }
         // 10-5: 하루 시간표의 SpO2 시도 결과를 센다(값은 남기지 않음).
         spo2Attempt?.let { attempt ->
             attempt.samples += samples.size

@@ -11,17 +11,16 @@ import android.os.Handler
 import android.os.Looper
 import android.app.Application
 import android.view.View
-import android.widget.FrameLayout
 import com.google.android.gms.wearable.Wearable
 
 /**
- * 워치 앱 첫 화면(HALO 시안 홈). 작업자는 (SOS) · 홈 · 내 몸의 신호, 관리자는 홈 · (알림 목록)을 좌우로 넘긴다.
- * 괄호 쪽은 [HaloFeatures]에서 켠 것만 보인다(지금 작업자는 홈 · 내 몸의 신호, 관리자는 홈 하나).
+ * 워치 앱 첫 화면(HALO 시안 홈). 작업자는 (SOS) · 홈, 관리자는 홈 · (알림 목록)을 좌우로 넘긴다.
+ * 괄호 쪽은 [HaloFeatures]에서 켠 것만 보인다(지금 작업자는 SOS · 홈, 관리자는 홈 하나).
+ * 작업자 '내 몸의 신호' 쪽은 2026-11-30 팀 결정으로 뺐다(사용자에게 굳이 필요 없음).
  * 작업자 SOS는 맨 앞 쪽이다(2026-11-20 앱 파트 결정): 홈 버튼 두 번으로 앱을 열면 바로 SOS가 보이게 하려는 것이다.
  * 앱 밖(홈 버튼·다른 앱·화면 꺼짐)에 나갔다 돌아오면 SOS 쪽으로 되돌린다. 이 앱의 다른 화면(설정·미리보기·알림)이
  * 위에 떴다 닫힐 때는 그대로 둔다([onStop]에서 그 화면 수로 가른다). 화면이 다시 보인 직후 잠깐은 SOS 원 탭을
  * 세지 않는다([SosHoldView.ignoreTapsFor], 길게 누르기는 받음). PR #127 리뷰 반영.
- * 내 몸의 신호는 워치 자기 측정값([WatchSignals])을 화면이 보이는 동안 [REFRESH_MS]마다 다시 그린다.
  *
  * - 홈 알약: 폰 연결(근처에 있는 폰이 있는지)과 워치 배터리. 화면이 보이는 동안 [REFRESH_MS]마다 다시 본다.
  * - 측정(폰 연동)을 켜지 않은 워치는 홈 대신 워치 연동 화면(추가 시안 W00)을 보이고, '연동 시작'을 누르면 권한을 받아
@@ -37,8 +36,6 @@ class MainActivity : Activity() {
     private lateinit var screens: HaloScreens
     private lateinit var pager: HaloPager
     private lateinit var home: HomeView
-    // 내 몸의 신호 쪽을 담는 틀(값이 바뀌면 안의 화면만 바꾼다). 꺼져 있거나 관리자면 null.
-    private var signalsPage: FrameLayout? = null
     private val handler = Handler(Looper.getMainLooper())
     // 앱 밖에 나갔다 돌아왔는지(홈 버튼·다른 앱·화면 꺼짐). 돌아오면 SOS 쪽으로 되돌린다.
     // 앱 위에 다른 화면이 뜬 것은 여기에 넣지 않는다. 손으로 세우는 표시 대신 시스템이 알려 주는 화면 시작·멈춤만 본다
@@ -162,14 +159,12 @@ class MainActivity : Activity() {
             }
         }
         val pages = mutableListOf<View>(home)
-        signalsPage = null
         if (!paired) {
-            // 연동 전: 연동 화면(홈이 그림) 한 쪽만. 신호·SOS 쪽은 연동 뒤에 붙는다.
+            // 연동 전: 연동 화면(홈이 그림) 한 쪽만. SOS 쪽은 연동 뒤에 붙는다.
         } else if (!manager) {
-            // 작업자: SOS를 맨 앞(첫 화면)에 두고, 그 뒤로 홈 · 내 몸의 신호.
+            // 작업자: SOS를 맨 앞(첫 화면)에 두고, 그 뒤로 홈.
             // 누르면 폰에 SOS 요청을 보내고 SOS 진행 화면을 연다(SOS 2차, WatchSos).
             if (HaloFeatures.WATCH_SOS) pages.add(0, SosHoldView(kit) { WatchSos.request(this) })
-            if (HaloFeatures.SIGNALS_PAGE) pages += FrameLayout(this).also { signalsPage = it }
         } else if (HaloFeatures.MANAGER_LIST) {
             pages += screens.managerList(0, emptyList())
         }
@@ -191,7 +186,6 @@ class MainActivity : Activity() {
     private fun updateDots(index: Int) {
         val count = pager.childCount
         home.setDots(count, index)
-        renderSignals()
         (0 until count).map { pager.getChildAt(it) }.filterIsInstance<SosHoldView>().forEach { it.setDots(count, index) }
     }
 
@@ -218,18 +212,8 @@ class MainActivity : Activity() {
             }
     }
 
-    /** 내 몸의 신호 쪽을 최신 워치 값으로 다시 그리고, 그 쪽의 쪽 표시 점을 붙인다. */
-    private fun renderSignals() {
-        val page = signalsPage ?: return
-        val view = screens.signals(WatchSignals.current()) as FrameLayout
-        val index = (0 until pager.childCount).indexOfFirst { pager.getChildAt(it) === page }
-        view.addView(kit.pageDots(pager.childCount, index))
-        page.replaceWith(view)
-    }
-
     private fun render() {
         if (!::home.isInitialized) return
-        renderSignals()
         home.render(
             HomeState(
                 phoneConnected = phoneConnected,

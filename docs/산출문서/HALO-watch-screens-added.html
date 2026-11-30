@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HALO 워치 추가 화면</title>
+<style>
+/* HALO-watch-screens-merged.html과 같은 틀·색이다. 크기는 워치 코드의 시안 px(지름 384) ÷ 3.84 = cqw. */
+* { box-sizing: border-box; }
+body { margin: 0; color: #f5f7f8; background: #12161b; font-family: system-ui, "Malgun Gothic", sans-serif; }
+main { width: min(100% - 32px, 840px); margin: auto; padding: 32px 0; }
+header { margin-bottom: 24px; }
+h1 { margin: 0 0 6px; font-size: clamp(24px, 5vw, 34px); }
+header p { margin: 0 0 4px; color: #b8c1cc; font-size: 14px; line-height: 1.5; }
+.group { margin: 28px 4px 12px; color: #9fb0ff; font-size: 15px; font-weight: 800; letter-spacing: .02em; }
+section { margin-block: 0 16px; padding: 16px 12px 20px; border: 1px solid #303944; border-radius: 18px; background: #1a2027; }
+h2 { margin: 0 0 6px; padding-inline: 4px; font-size: 17px; }
+.note { color: #c8d0d9; font-size: 14px; line-height: 1.5; margin: 0 4px 14px; }
+.note code { color: #e3e8ef; font-size: 13px; }
+.views { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); align-items: center; gap: 16px; }
+figure { width: min(100%, var(--diameter)); margin: 0 auto; text-align: center; }
+.watch40 { --diameter: 300px; --bezel: 8px; }
+.watch44 { --diameter: 330px; --bezel: 8.8px; }
+figcaption { margin-bottom: 8px; color: #d4dbe3; font-size: 14px; font-weight: 700; }
+@media (max-width: 660px) {
+  main { width: calc(100% - 16px); }
+  section { padding-inline: 6px; }
+  .views { grid-template-columns: 1fr; }
+}
+
+.watch { display: block; width: 100%; aspect-ratio: 1; border-radius: 50%; box-shadow: 0 8px 16px #0005; }
+.layout {
+  position: relative; display: grid; place-items: center; container-type: inline-size;
+  overflow: hidden; border: var(--bezel) solid #292d33;
+  background: #08090b; --accent: #ffbd39; --copy: #e5d9c7;
+}
+.layout.sos-red { background: #39110f; --accent: #ff5144; --copy: #ffe4df; }
+.layout.worker-check { background: #271a08; --accent: #ffb52f; --copy: #ffead0; }
+.layout.rim::before {
+  content: ""; position: absolute; inset: 2%; border: 1.2cqw solid var(--accent);
+  border-radius: 50%; pointer-events: none;
+}
+.face-content {
+  width: 83%; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 3.1cqw; text-align: center;
+}
+.face-content h3, .face-content p { margin: 0; word-break: keep-all; }
+.face-content h3 { font-size: 7.8cqw; line-height: 1.14; letter-spacing: -.06em; }
+.face-content p { color: var(--copy); font-size: 5.3cqw; line-height: 1.22; }
+.face-content .lead { font-size: 5.9cqw; color: #fff; font-weight: 800; }
+.face-content .tag { font-weight: 700; color: #ffd682; }
+.sos-red .face-content .tag { color: #ffb7aa; }
+.badge {
+  display: grid; place-items: center; width: 13cqw; aspect-ratio: 1;
+  border-radius: 50%; background: var(--accent); color: #1a0d02;
+  font-size: 8cqw; line-height: 1; font-weight: 850;
+}
+.badge.green { background: #36d494; color: #022b1e; }
+.badge.blue { background: #3b5bfd; color: #fff; }
+.badge svg { display: block; width: 62%; height: 62%; }
+.pill { display: grid; place-items: center; min-height: 13.5cqw; min-width: 45cqw; padding: 1.7cqw 5cqw; border-radius: 999px; color: white; background: #384ff2; font-size: 5.6cqw; font-weight: 800; }
+.face-content .memo { padding: 2.4cqw 4.5cqw; border-radius: 4.7cqw; background: #1a1d24; color: #d0d9e5; font-size: 4.3cqw; line-height: 1.38; }
+
+/* 홈(작업자·관리자): HALO 글자, 시각, 알약. 코드 HomeView. */
+.home .face-content { gap: 1.04cqw; margin-bottom: 4.2cqw; }
+.home .brand { padding-left: .16em; color: #adbcff; font-size: 5.73cqw; font-weight: 900; letter-spacing: .16em; }
+.home .clock { color: #fff; font-size: 25cqw; line-height: 1; font-weight: 300; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.pills { display: flex; flex-direction: column; align-items: center; gap: 2.08cqw; }
+.home-pill { display: inline-flex; align-items: center; gap: 2.08cqw; padding: 2.08cqw 3.9cqw; border-radius: 999px; font-size: 5.47cqw; font-weight: 700; white-space: nowrap; }
+.home-pill.tail { padding: 1.3cqw 1.3cqw 1.3cqw 3.9cqw; }
+.home-pill i { width: 2.86cqw; height: 2.86cqw; border-radius: 50%; }
+.home-pill b { padding: 1.04cqw 2.86cqw; border-radius: 999px; background: #1a1d24; color: #c4c9d2; font-size: 4.95cqw; font-weight: 700; }
+.home-pill.ok { background: #163a33; color: #b7f5e2; } .home-pill.ok i { background: #32d583; }
+.home-pill.off { background: #2c313b; color: #d0d5dd; } .home-pill.off i { background: #98a2b3; }
+.home-pill.warn { background: #3d2a0e; color: #fec84b; } .home-pill.warn i { background: #f79009; }
+.dots { position: absolute; top: 89.6%; left: 50%; transform: translateX(-50%); display: flex; gap: 1.3cqw; }
+.dots span { width: 1.56cqw; height: 1.56cqw; border-radius: 99px; background: #4a505c; }
+.dots .on { width: 3.65cqw; background: #fff; }
+
+/* 17 관리자 알림 목록 */
+.list .face-content { gap: 1.3cqw; width: 89%; }
+.list .head { color: #fff; font-size: 4.95cqw; font-weight: 800; }
+.row { display: flex; align-items: center; gap: 2.34cqw; width: 78cqw; padding: 1.8cqw 3.1cqw 1.8cqw 3.65cqw; border-radius: 5.2cqw; text-align: left; }
+.row i { flex: none; width: 2.6cqw; height: 2.6cqw; border-radius: 50%; }
+.row div { flex: 1; min-width: 0; }
+.row .kind { font-size: 4.43cqw; font-weight: 700; }
+.row .name { margin-left: 1.56cqw; color: #fff; font-size: 5.2cqw; font-weight: 800; }
+.row .sub { display: block; color: #e4e7ec; font-size: 3.9cqw; font-weight: 500; }
+.row .state { flex: none; padding: 1.04cqw 2.08cqw; border-radius: 999px; font-size: 3.65cqw; font-weight: 700; }
+.row.sos { background: #4a1c22; } .row.sos i { background: #ff8a80; } .row.sos .kind { color: #ffb4ab; } .row.sos .state { background: #fda29b; color: #3a0d0d; }
+.row.warn { background: #4a3412; } .row.warn i { background: #fdb022; } .row.warn .kind { color: #fec84b; } .row.warn .state { background: #fec84b; color: #2a1600; }
+.row.info { background: #263463; } .row.info i { background: #adbcff; } .row.info .kind { color: #c4cfff; } .row.info .state { background: #adbcff; color: #122140; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>HALO 워치 추가 화면</h1>
+  <p>워치 앱 코드에는 있지만 <code>HALO-watch-screens-merged.html</code>에 없던 화면을 같은 틀로 그린 검토용 시안이에요. 40mm · 44mm 비교.</p>
+  <p>번호는 원래 시안 흐름에 붙였어요. 비어 있던 01–02·17은 자리를 임시로 썼고, 결과 화면은 이어지는 화면 번호에 -A·-B를 붙였어요. 문구는 지금 코드 그대로예요.</p>
+</header>
+
+<p class="group">작업자 · 홈</p>
+
+<section id="screen-01"><h2>01 작업자 홈 · 근무 중</h2><p class="note">근무 중에는 '정상' 알약 경로가 아직 없어 폰 연결 알약만 보여요(<code>HaloFeatures.STATUS_PILL</code> 꺼짐). 아래 점 2개는 SOS · 홈 쪽이에요(내 몸의 신호 쪽은 2026-11-30 팀 결정으로 뺌).</p><div class="views">
+<figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout home"><div class="face-content"><span class="brand">HALO</span><span class="clock">14:32</span><div class="pills"><span class="home-pill ok tail"><i></i>폰 연결됨<b>78%</b></span></div></div><div class="dots"><span></span><span class="on"></span></div></div></figure>
+<figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout home"><div class="face-content"><span class="brand">HALO</span><span class="clock">14:32</span><div class="pills"><span class="home-pill ok tail"><i></i>폰 연결됨<b>78%</b></span></div></div><div class="dots"><span></span><span class="on"></span></div></div></figure>
+</div></section>
+
+<section id="screen-01a"><h2>01-A 작업자 홈 · 근무 전·근무 끝</h2><p class="note">워치의 하루 시간표로 근무 밖인 것을 알아 '근무 전' 알약을 위에 둬요.</p><div class="views">
+<figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout home"><div class="face-content"><span class="brand">HALO</span><span class="clock">08:12</span><div class="pills"><span class="home-pill off"><i></i>근무 전</span><span class="home-pill ok tail"><i></i>폰 연결됨<b>78%</b></span></div></div><div class="dots"><span></span><span class="on"></span></div></div></figure>
+<figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout home"><div class="face-content"><span class="brand">HALO</span><span class="clock">08:12</span><div class="pills"><span class="home-pill off"><i></i>근무 전</span><span class="home-pill ok tail"><i></i>폰 연결됨<b>78%</b></span></div></div><div class="dots"><span></span><span class="on"></span></div></div></figure>
+</div></section>
+
+<section id="screen-01b"><h2>01-B 작업자 홈 · 확인 필요</h2><p class="note">06에서 관리자에게 알린 뒤, 관리자가 확인할 때까지 주황 '확인 필요'를 보여요(폰이 보낸 값만 따름).</p><div class="views">
+<figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout home"><div class="face-content"><span class="brand">HALO</span><span class="clock">14:32</span><div class="pills"><span class="home-pill warn"><i></i>확인 필요</span><span class="home-pill ok tail"><i></i>폰 연결됨<b>78%</b></span></div></div><div class="dots"><span></span><span class="on"></span></div></div></figure>
+<figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout home"><div class="face-content"><span class="brand">HALO</span><span class="clock">14:32</span><div class="pills"><span class="home-pill warn"><i></i>확인 필요</span><span class="home-pill ok tail"><i></i>폰 연결됨<b>78%</b></span></div></div><div class="dots"><span></span><span class="on"></span></div></div></figure>
+</div></section>
+
+<section id="screen-01c"><h2>01-C 작업자 홈 · 폰 연결 끊김</h2><p class="note">근처에 폰이 없으면 연결 알약이 주황으로 바뀌어요. 60초가 넘으면 15번 안내가 따로 떠요.</p><div class="views">
+<figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout home"><div class="face-content"><span class="brand">HALO</span><span class="clock">14:32</span><div class="pills"><span class="home-pill warn tail"><i></i>폰 연결 끊김<b>78%</b></span></div></div><div class="dots"><span></span><span class="on"></span></div></div></figure>
+<figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout home"><div class="face-content"><span class="brand">HALO</span><span class="clock">14:32</span><div class="pills"><span class="home-pill warn tail"><i></i>폰 연결 끊김<b>78%</b></span></div></div><div class="dots"><span></span><span class="on"></span></div></div></figure>
+</div></section>
+
+<section id="screen-02"><h2>02 워치 연동 (작업자·관리자 공통)</h2><p class="note">처음 켤 때와 연동이 풀렸을 때 홈 대신 보여요. '연동 시작'을 누르면 권한을 받고 측정을 켜요.</p><div class="views">
+<figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout"><div class="face-content"><span class="badge blue" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></span><h3>폰과 연동해 주세요</h3><p>HALO 폰 앱을 켜 두고<br>아래 버튼을 눌러 주세요</p><span class="pill">연동 시작</span></div></div></figure>
+<figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout"><div class="face-content"><span class="badge blue" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></span><h3>폰과 연동해 주세요</h3><p>HALO 폰 앱을 켜 두고<br>아래 버튼을 눌러 주세요</p><span class="pill">연동 시작</span></div></div></figure>
+</div></section>
+
+
+<p class="group">작업자 · 10초 확인 결과</p>
+
+<section id="screen-06a"><h2>06-A 취소했어요</h2><p class="note">06에서 '괜찮아요'를 누르고 폰이 취소를 받았을 때. 2초 보이고 닫혀요. 06·07과 같은 주황 배경에 초록 확인 배지를 썼어요.</p><div class="views">
+<figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout worker-check"><div class="face-content"><span class="badge green" aria-hidden="true">✓</span><h3>취소했어요</h3><p>관리자에게 보내지 않았어요</p></div></div></figure>
+<figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout worker-check"><div class="face-content"><span class="badge green" aria-hidden="true">✓</span><h3>취소했어요</h3><p>관리자에게 보내지 않았어요</p></div></div></figure>
+</div></section>
+
+<section id="screen-06b"><h2>06-B 도움 요청을 보내지 못했어요</h2><p class="note">'도움이 필요해요'를 눌렀는데 폰에서 알림이 이미 끝나 있었을 때. 4초 보이고 닫혀요. 11-A와 같은 빨간 실패 틀이에요.</p><div class="views">
+<figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout sos-red"><div class="face-content"><span class="badge" aria-hidden="true">!</span><h3>보내지 못했어요</h3><p>알림이 이미 끝났어요</p><p class="tag">급하면 SOS를 누르세요</p></div></div></figure>
+<figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout sos-red"><div class="face-content"><span class="badge" aria-hidden="true">!</span><h3>보내지 못했어요</h3><p>알림이 이미 끝났어요</p><p class="tag">급하면 SOS를 누르세요</p></div></div></figure>
+</div></section>
+
+<p class="group">작업자 · SOS 결과</p>
+
+<section id="screen-11b"><h2>11-B SOS를 보낼 수 없어요 (근무 밖)</h2><p class="note">근무 밖이라 폰이 SOS를 열지 않았을 때. 폰에서 눌러도 똑같이 막히므로 11의 '다시 보내기' 버튼과 '폰에서 눌러 주세요' 안내를 빼요. 지금 코드는 11 화면에 이 문구를 넣고 버튼도 그대로 보여요.</p><div class="views">
+<figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout sos-red"><div class="face-content"><span class="badge" aria-hidden="true">!</span><h3>SOS를 보내지 못했어요</h3><p>근무 중에만 SOS를<br>보낼 수 있어요</p></div></div></figure>
+<figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout sos-red"><div class="face-content"><span class="badge" aria-hidden="true">!</span><h3>SOS를 보내지 못했어요</h3><p>근무 중에만 SOS를<br>보낼 수 있어요</p></div></div></figure>
+</div></section>
+
+<section id="screen-12b"><h2>12-B SOS 취소함</h2><p class="note">작업자가 폰에서 SOS를 취소했을 때(워치에는 취소 버튼이 없음). 3초 보이고 닫혀요. 12-A와 같은 빨간 배경에 초록 배지, 막대는 없어요.</p><div class="views">
+<figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout sos-red"><div class="face-content"><span class="badge green" aria-hidden="true">✓</span><h3>SOS를 취소했어요</h3><p>관리자에게<br>취소를 알렸어요</p></div></div></figure>
+<figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout sos-red"><div class="face-content"><span class="badge green" aria-hidden="true">✓</span><h3>SOS를 취소했어요</h3><p>관리자에게<br>취소를 알렸어요</p></div></div></figure>
+</div></section>
+
+<p class="group">작업자 · 기기 안내</p>
+
+<section id="screen-14a"><h2>14-A 배터리 부족 (폰이 근처에 없음)</h2><p class="note">폰이 근처에 없으면 관리자에게 배터리 사유가 가지 않아 '알렸어요' 대신 충전만 안내해요.</p><div class="views">
+<figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout"><div class="face-content"><span class="badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6.5" width="17" height="11" rx="2" fill="#fff4dc"/><path d="M21 10v4"/><rect x="4.5" y="9" width="3.2" height="6" rx=".7" fill="#bf1d25" stroke="none"/></svg></span><h3>배터리 8%</h3><p>배터리가 부족해요<br>지금 충전해 주세요</p><p class="tag">충전을 시작하면 알림이 닫혀요</p></div></div></figure>
+<figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout"><div class="face-content"><span class="badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6.5" width="17" height="11" rx="2" fill="#fff4dc"/><path d="M21 10v4"/><rect x="4.5" y="9" width="3.2" height="6" rx=".7" fill="#bf1d25" stroke="none"/></svg></span><h3>배터리 8%</h3><p>배터리가 부족해요<br>지금 충전해 주세요</p><p class="tag">충전을 시작하면 알림이 닫혀요</p></div></div></figure>
+</div></section>
+
+<p class="group">관리자</p>
+
+<section id="screen-16a"><h2>16-A 관리자 홈 · 확인 필요 N명</h2><p class="note">폰 → 워치 미확인 건수 경로가 생기면 폰 연결 알약 대신 보여요(<code>HaloFeatures.MANAGER_LIST</code> 꺼짐, 지금은 16처럼 폰 연결 알약). 모두 확인하면 초록 '모두 확인했어요'.</p><div class="views">
+<figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout home"><div class="face-content"><span class="brand">HALO</span><span class="clock">14:32</span><div class="pills"><span class="home-pill warn"><i></i>확인 필요 2명</span></div></div><div class="dots"><span class="on"></span><span></span></div></div></figure>
+<figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout home"><div class="face-content"><span class="brand">HALO</span><span class="clock">14:32</span><div class="pills"><span class="home-pill ok"><i></i>모두 확인했어요</span></div></div><div class="dots"><span class="on"></span><span></span></div></div></figure>
+</div></section>
+
+<section id="screen-17"><h2>17 관리자 알림 목록</h2><p class="note">관리자 홈 오른쪽 쪽. 최근 알림 3줄까지(SOS 빨강 · 기기 주황 · 정보 파랑). 16-A와 같은 경로가 필요해 지금은 꺼져 있어요.</p><div class="views">
+<figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout list"><div class="face-content"><span class="head">알림 · 확인 필요 2</span><div class="row sos"><i></i><div><span class="kind">SOS</span><span class="name">김현장</span><span class="sub">A동 상차 · 방금</span></div><span class="state">확인 필요</span></div><div class="row warn"><i></i><div><span class="kind">미착용</span><span class="name">정우성</span><span class="sub">C동 출고 · 4분 전</span></div><span class="state">확인 필요</span></div><div class="row info"><i></i><div><span class="kind">배터리</span><span class="name">강태호</span><span class="sub">C동 출고 · 12분 전</span></div><span class="state">대응 중</span></div></div><div class="dots"><span></span><span class="on"></span></div></div></figure>
+<figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout list"><div class="face-content"><span class="head">알림 · 확인 필요 2</span><div class="row sos"><i></i><div><span class="kind">SOS</span><span class="name">김현장</span><span class="sub">A동 상차 · 방금</span></div><span class="state">확인 필요</span></div><div class="row warn"><i></i><div><span class="kind">미착용</span><span class="name">정우성</span><span class="sub">C동 출고 · 4분 전</span></div><span class="state">확인 필요</span></div><div class="row info"><i></i><div><span class="kind">배터리</span><span class="name">강태호</span><span class="sub">C동 출고 · 12분 전</span></div><span class="state">대응 중</span></div></div><div class="dots"><span></span><span class="on"></span></div></div></figure>
+</div></section>
+
+<section id="screen-21a"><h2>21-A 확인함 (일반 알림)</h2><p class="note">SOS가 아닌 알림을 확인했을 때. SOS(21)와 달리 작업자 폰에 알리지 않아 문구가 달라요. 3초 보이고 닫혀요.</p><div class="views">
+<figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout"><div class="face-content"><span class="badge green" aria-hidden="true">✓</span><h3>확인했어요</h3><p class="lead">확인으로 기록했어요</p><p class="memo">대응 완료는 메모와 함께<br>폰에서 기록해요</p></div></div></figure>
+<figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout"><div class="face-content"><span class="badge green" aria-hidden="true">✓</span><h3>확인했어요</h3><p class="lead">확인으로 기록했어요</p><p class="memo">대응 완료는 메모와 함께<br>폰에서 기록해요</p></div></div></figure>
+</div></section>
+
+<section id="screen-21b"><h2>21-B 폰에서 확인해 주세요</h2><p class="note">18·19·20에서 '확인'을 3번 보냈는데 9초 안에 폰 답이 없을 때. 화면을 누르면 닫혀요.</p><div class="views">
+<figure class="watch40"><figcaption>40mm</figcaption><div class="watch layout"><div class="face-content"><span class="badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18h2"/></svg></span><h3>폰에서 확인해 주세요</h3><p>워치에서 보낸 확인이<br>폰에 닿지 않았어요</p><p class="tag">화면을 누르면 닫혀요</p></div></div></figure>
+<figure class="watch44"><figcaption>44mm</figcaption><div class="watch layout"><div class="face-content"><span class="badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18h2"/></svg></span><h3>폰에서 확인해 주세요</h3><p>워치에서 보낸 확인이<br>폰에 닿지 않았어요</p><p class="tag">화면을 누르면 닫혀요</p></div></div></figure>
+</div></section>
+</main>
+</body>
+</html>
