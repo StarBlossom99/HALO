@@ -69,7 +69,7 @@ COLUMNS = ["kind", "rule", "start", "fired_at", "end", "segment", "threshold", "
 @dataclass(frozen=True)
 class MonitorSettings:
     hr_ceiling_base: int = 180          # 최소 안전선 = 180 − 나이 (ACGIH 열 스트레스 기준)
-    long_s: float = 300                 # 5분 이어서 넘으면 (2026-12-01 제안, 11-17의 10분에서 처음 값으로 되돌림)
+    long_s: float = 300                 # 5분 이어서 넘으면 (2026-12-01 팀 결정, 11-17의 10분에서 처음 값으로 되돌림)
     still_s: float = 60                 # 정지·가벼움 분에서는 1분 (2026-11-18)
     still_grades: tuple[int, ...] = (0, 1)
     max_gap_s: float = 60               # 유효 HR 이 이보다 오래 비면 줄을 끊음 (임시값, 체크리스트 B-5)
