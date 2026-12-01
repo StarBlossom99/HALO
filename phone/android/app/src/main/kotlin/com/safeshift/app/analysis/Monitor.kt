@@ -8,7 +8,7 @@ package com.safeshift.app.analysis
 
 data class MonitorSettings(
     val hrCeilingBase: Int = 180,
-    val longS: Double = 600.0,
+    val longS: Double = 300.0,
     val stillS: Double = 60.0,
     val stillGrades: Set<Int> = setOf(0, 1),
     val maxGapS: Double = 60.0,

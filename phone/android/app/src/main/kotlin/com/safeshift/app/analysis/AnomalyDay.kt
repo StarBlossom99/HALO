@@ -65,6 +65,8 @@ object AnomalyDay {
      * 하루 분석. rows 는 그날 원시 줄(시각 순), shiftEnd 가 있으면 그 전 줄만 쓴다.
      * priorDays: 앞 근무일 정보(대체 기준선용), learnedBefore: 앞까지 쌓인 판정 가능한 휴식 수,
      * baseline: 전날까지로 학습한 개인 기준선(없으면 null), extraAlertDay: SOS 처럼 분석기 밖의 상시 감시 알림이 난 날.
+     * forgiven: 찾은 상시 감시 사건 중 '알림 난 근무'로 세지 않을 것(폰: 작업자가 취소한 맥박 신호 소실, 2026-12-01).
+     * 기본값은 모두 셈이라 Python 과 같다.
      */
     fun run(
         rowsAll: List<RawRow>,
@@ -78,6 +80,7 @@ object AnomalyDay {
         baseline: PersonalBaseline? = null,
         extraAlertDay: Boolean = false,
         cfg: AnalyzerConfig = AnalyzerConfig(),
+        forgiven: (MonitorEvent) -> Boolean = { false },
     ): DayResult {
         val date = WallClock.date(shiftStart)
         val intervals = Schedule.day(shiftStart, workMin, restMin, shiftEnd, cfg.schedule)
@@ -92,7 +95,7 @@ object AnomalyDay {
         val minutes = WindowFeatures.compute(list, cfg.ibi, cfg.accel, cfg.window, intervals, birthYear, shiftStart)
         val grades = minutes.associate { it.minute to it.grade }
         val mon = Monitor.events(list, sig, birthYear, grades, intervals, cfg.accel, cfg.monitor, acc10)
-        val alertDay = mon.isNotEmpty() || extraAlertDay
+        val alertDay = mon.any { !forgiven(it) } || extraAlertDay
         val (learnedEv, learned) = Recovery.applyLearning(ev, learnedBefore, cfg.recovery, alertDay)
         ev = learnedEv
         val info = Recovery.workdayInfo(intervals, ev, sig, cfg.ibi, cfg.recovery, cfg.windows)
@@ -164,8 +167,9 @@ class WorkerAnalyzer(val birthYear: Int?, val cfg: AnalyzerConfig = AnalyzerConf
         preview(rows, shiftStart, shiftEnd, workMin, restMin, extraAlertDay).also { commit(it) }
 
     /** 지금까지 확정한 상태로 하루를 분석만 한다. 상태는 바꾸지 않는다. */
-    fun preview(rows: List<RawRow>, shiftStart: Long, shiftEnd: Long?, workMin: Int, restMin: Int, extraAlertDay: Boolean = false): DayResult =
-        AnomalyDay.run(rows, shiftStart, shiftEnd, workMin, restMin, birthYear, dayInfos, learned, baseline, extraAlertDay, cfg)
+    fun preview(rows: List<RawRow>, shiftStart: Long, shiftEnd: Long?, workMin: Int, restMin: Int, extraAlertDay: Boolean = false,
+                forgiven: (MonitorEvent) -> Boolean = { false }): DayResult =
+        AnomalyDay.run(rows, shiftStart, shiftEnd, workMin, restMin, birthYear, dayInfos, learned, baseline, extraAlertDay, cfg, forgiven)
 
     /**
      * 근무 종료 뒤 하루 결과 [r] 을 이력에 넣고, 학습 기간이 찼으면 오늘까지의 기록으로 개인 기준선을 다시 만든다

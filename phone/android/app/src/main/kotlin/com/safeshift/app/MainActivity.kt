@@ -197,6 +197,19 @@ class MainActivity : FlutterActivity() {
                             }
                         }
                     }
+                    // '내 기록' 지난 근무와 반응 속도 검사(WorkHistory). 작업자로 로그인하지 않았으면 빈 목록이다.
+                    "workHistory" -> {
+                        val limit = call.argument<Number>("limit")?.toInt() ?: WORK_HISTORY_LIMIT
+                        onDatabase(result) {
+                            val userId = AuthSession.get(applicationContext).current()
+                                ?.takeIf { it.role == WatchService.WORKER_ROLE }?.userId
+                            if (userId == null) {
+                                mapOf("shifts" to emptyList<Any>(), "reactions" to emptyList<Any>())
+                            } else {
+                                WorkHistory.read(applicationContext, userId, limit)
+                            }
+                        }
+                    }
                     // 아래는 디버그 메뉴 '수집 기록' 화면의 라벨(CollectLabelStore).
                     // 블록 시작. at(ms)이 없으면 지금 시각이다. 진행 중이던 블록은 같은 시각에 끝난다. 시작 시각(ms)을 돌려준다.
                     "labelStartBlock" -> {
@@ -566,5 +579,8 @@ class MainActivity : FlutterActivity() {
 
         // '내 기록' 그래프의 평균 간격. 8시간이면 신호마다 약 480점이라 화면에 그리기에 충분하다.
         const val TREND_BUCKET_MS = 60_000L
+
+        /** '내 기록' 지난 근무·반응 검사를 몇 개까지 보일지(새것부터). */
+        const val WORK_HISTORY_LIMIT = 14
     }
 }
