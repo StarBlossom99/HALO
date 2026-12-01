@@ -99,9 +99,11 @@ object ShiftSchedule {
     /**
      * [userId] 계정이 지금 진행 중인 근무의 시간표. [active]는 계정을 가리지 않고 로그아웃해도 남으므로, 근무 중이고 이 계정의
      * 마지막 근무 시작과 맞을 때만 돌려준다. 분석 실행기와 '내 기록'이 같은 근무를 '근무 중'으로 보게 한 곳에 둔다(PR #230 리뷰).
+     * 근무 단계는 [StatusEngine.phaseNow]로 본다. '내 기록'은 앱이 켜진 직후 상태 엔진이 단계를 읽기 전에도 부를 수 있어,
+     * 기본값(근무 전)을 쓰면 진행 중인 근무가 끝 시각 모르는 지난 근무로 보이기 때문이다(PR #230 리뷰 2차).
      */
     fun activeFor(context: Context, userId: Long): Active? = active(context)?.takeIf {
-        StatusEngine.phase.onDuty && StatusStore.lastWorkStartAt(context, userId) == it.startMs
+        StatusEngine.phaseNow(context)?.onDuty == true && StatusStore.lastWorkStartAt(context, userId) == it.startMs
     }
 
     /**
