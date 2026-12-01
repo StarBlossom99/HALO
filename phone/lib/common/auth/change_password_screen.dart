@@ -97,7 +97,8 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
     return SetupScaffold(
       eyebrow: widget.fromMenu ? '비밀번호 변경' : '처음 오셨네요',
       title: widget.fromMenu ? '새 비밀번호로\n바꿔 주세요' : '새 비밀번호를\n만들어 주세요',
-      description: '처음 받은 비밀번호는 내 비밀번호로 바꿔야 해요.',
+      // 메뉴에서 열 때는 첫 로그인 안내가 맞지 않아 따로 둔다(2026-12-01).
+      description: widget.fromMenu ? '지금 비밀번호를 넣고 새 비밀번호를 정해 주세요.' : '처음 받은 비밀번호는 내 비밀번호로 바꿔야 해요.',
       canLeave: widget.fromMenu,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

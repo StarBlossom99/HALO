@@ -230,10 +230,17 @@ class _WorkStartScreenState extends State<WorkStartScreen> {
                     const SizedBox(height: 8),
                     if (private)
                       Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Icon(Icons.lock_outline, size: 14, color: AppColors.sub),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Icon(Icons.lock_outline, size: 14, color: AppColors.sub),
+                          ),
                           SizedBox(width: 4),
-                          Text('이 폰에만 저장 · 관리자에게 공유되지 않아요', style: TextStyle(fontSize: 13, color: AppColors.sub)),
+                          // 글자를 키운 폰에서 넘치지 않게 줄을 바꾼다(2026-12-01).
+                          Expanded(
+                            child: Text('이 폰에만 저장 · 관리자에게 공유되지 않아요', style: TextStyle(fontSize: 13, color: AppColors.sub)),
+                          ),
                         ],
                       )
                     else if (_step == _Step.zone)

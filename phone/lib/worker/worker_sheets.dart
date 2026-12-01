@@ -291,7 +291,7 @@ Future<void> showBaselineSheet(BuildContext context) {
           ),
         ),
         Text(
-          '휴식 미확인·신호 보류·부하 미달인 휴식은 세지 않고, 기본 안전 감시 알림이 난 날의 휴식도 빼요. '
+          '휴식 미확인·신호 보류·부하 미달인 휴식은 세지 않고, 기본 안전 감시 알림이 난 근무의 휴식도 빼요. '
           '$baselineLearnRests번은 임시 값이에요.',
           style: AppTextStyles.caption,
         ),

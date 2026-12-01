@@ -18,6 +18,18 @@ Future<void> exportVitalsCsv(BuildContext context) async {
     helpText: '내보낼 날짜',
     cancelText: '취소',
     confirmText: '내보내기',
+    // 한국어 제목('12월 1일 (화)')이 기본 글씨(32)로는 글자를 키운 폰에서 '12월 1일 …'로 잘렸다. 조금 줄인다(2026-12-01).
+    builder: (context, child) {
+      final theme = Theme.of(context);
+      return Theme(
+        data: theme.copyWith(
+          datePickerTheme: theme.datePickerTheme.copyWith(
+            headerHeadlineStyle: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
+          ),
+        ),
+        child: child!,
+      );
+    },
   );
   if (day == null || !context.mounted) return;
 

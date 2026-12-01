@@ -550,7 +550,14 @@ class _Signal extends StatelessWidget {
             children: [
               Icon(icon, size: 16, color: AppColors.sub),
               const SizedBox(width: 5),
-              Text(label, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppColors.sub)),
+              // 글자를 키운 폰에서 '산소포화도'가 칸을 넘치지 않게, 넓으면 글자를 줄여 한 줄에 다 보인다(2026-12-01).
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(label, maxLines: 1, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppColors.sub)),
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 6),
