@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 /// 워치 연결 확인 결과. 네이티브 `WatchLink.Reachability`와 같은 세 가지다.
@@ -92,6 +95,143 @@ class VitalsTrend {
 
   /// 피부 온도(°C) 1분 평균.
   final List<TrendPoint> temperature;
+}
+
+/// '내 기록' 지난 근무의 휴식 하나. 네이티브 `WorkHistory.Rest`(`analysis.db` `recovery_events`)의 한 행이다.
+class RestRecord {
+  const RestRecord({
+    required this.restNo,
+    required this.verdict,
+    this.clock,
+    this.holdReason,
+    this.frac3min,
+    this.alerted,
+    this.alertResult,
+    this.alertState,
+  });
+
+  factory RestRecord.fromMap(Map<Object?, Object?> map) => RestRecord(
+        restNo: (map['restNo'] as num).toInt(),
+        verdict: map['verdict'] as String? ?? '',
+        clock: map['clock'] as String?,
+        holdReason: map['holdReason'] as String?,
+        frac3min: (map['frac3min'] as num?)?.toDouble(),
+        alerted: map['alerted'] as String?,
+        alertResult: map['alertResult'] as String?,
+        alertState: map['alertState'] as String?,
+      );
+
+  final int restNo;
+
+  /// 휴식 예정 시각 T("HH:mm"). 모르면 null.
+  final String? clock;
+
+  /// 분석기 판정(정상·후보·보류·부하 미달·휴식 미확인·학습 중). 기준값이 없어 정상/후보를 정하지 않았으면 빈 글자다.
+  final String verdict;
+
+  /// 보류 이유(접촉·박동 불규칙·미착용).
+  final String? holdReason;
+
+  /// 3분 회복 분율(0~1). 못 구했으면 null.
+  final double? frac3min;
+
+  /// 알림 여부(없음·알림·취소). 취소는 작업자가 '괜찮아요'를 누른 것이다.
+  final String? alerted;
+
+  /// 폰이 후보를 알린 결과(RAISED·BLOCKED: 이유·STALE). 알리지 않은 휴식은 null.
+  final String? alertResult;
+
+  /// 올린 알림의 지금 상태(PENDING·CANCELLED_BY_WORKER·SENT·EXPIRED, `local_alerts.state`). 알림이 없거나 기록이 없으면 null.
+  /// [alerted]는 올린 순간 '알림'으로 적히고 늦게 바뀌므로 화면은 이 값을 먼저 본다.
+  final String? alertState;
+}
+
+/// '내 기록' 지난 근무 하나의 근무 시작 체크인(`daily_surveys`)과 그때 한 반응 검사 평균.
+class ShiftCheckin {
+  const ShiftCheckin({
+    required this.sleepMinutes,
+    required this.fatigue,
+    required this.stress,
+    required this.symptoms,
+    this.zoneName,
+    this.symptomNote,
+    this.pvtMeanMs,
+  });
+
+  factory ShiftCheckin.fromMap(Map<Object?, Object?> map) {
+    // 증상 JSON이 깨졌거나 배열이 아니어도 체크인 전체를 버리지 않는다(PR #230 리뷰).
+    List<String> symptoms;
+    try {
+      final decoded = jsonDecode(map['symptoms'] as String? ?? '[]');
+      symptoms = decoded is List ? decoded.whereType<String>().toList() : const [];
+    } on FormatException {
+      symptoms = const [];
+    }
+    return ShiftCheckin(
+      zoneName: map['zoneName'] as String?,
+      sleepMinutes: (map['sleepMinutes'] as num).toInt(),
+      fatigue: (map['fatigue'] as num).toInt(),
+      stress: (map['stress'] as num).toInt(),
+      symptoms: symptoms,
+      symptomNote: map['symptomNote'] as String?,
+      pvtMeanMs: (map['pvtMeanMs'] as num?)?.toInt(),
+    );
+  }
+
+  final String? zoneName;
+
+  /// 고른 수면 블록의 대표값(분): 180, 300, 420, 540.
+  final int sleepMinutes;
+
+  /// 1 낮음, 2 보통, 3 높음.
+  final int fatigue;
+  final int stress;
+
+  /// 증상 코드(NONE·DIZZINESS·SHORT_OF_BREATH·PAIN·OTHER).
+  final List<String> symptoms;
+  final String? symptomNote;
+  final int? pvtMeanMs;
+}
+
+/// '내 기록' 지난 근무 하나. [end]가 없으면 근무 중이거나([ongoing]) 끝 시각을 모르는 근무다.
+class ShiftRecord {
+  const ShiftRecord({required this.start, required this.ongoing, required this.rests, this.end, this.checkin});
+
+  factory ShiftRecord.fromMap(Map<Object?, Object?> map) {
+    final end = (map['endAt'] as num?)?.toInt();
+    final checkin = map['checkin'] as Map<Object?, Object?>?;
+    return ShiftRecord(
+      start: DateTime.fromMillisecondsSinceEpoch((map['startAt'] as num).toInt()),
+      end: end == null ? null : DateTime.fromMillisecondsSinceEpoch(end),
+      ongoing: map['ongoing'] as bool? ?? false,
+      checkin: checkin == null ? null : ShiftCheckin.fromMap(checkin),
+      rests: [
+        for (final rest in (map['rests'] as List<Object?>? ?? const []).cast<Map<Object?, Object?>>()) RestRecord.fromMap(rest),
+      ],
+    );
+  }
+
+  final DateTime start;
+  final DateTime? end;
+  final bool ongoing;
+  final ShiftCheckin? checkin;
+  final List<RestRecord> rests;
+}
+
+/// '내 기록' 반응 속도 검사 한 번.
+class ReactionRecord {
+  const ReactionRecord({required this.at, required this.meanMs});
+
+  final DateTime at;
+  final int meanMs;
+}
+
+/// '내 기록'의 지난 근무(새것부터)와 반응 속도 검사(새것부터). 모두 이 폰 DB에만 있는 기록이다.
+class WorkHistory {
+  const WorkHistory({required this.shifts, required this.reactions});
+
+  final List<ShiftRecord> shifts;
+  final List<ReactionRecord> reactions;
 }
 
 /// '수집 기록' 화면의 블록이나 메모 하나. 네이티브 `CollectLabelStore.kt`의 한 행이다.
@@ -535,6 +675,33 @@ class WatchLink {
             ),
         ];
     return VitalsTrend(hr: points(result?['hr']), temperature: points(result?['temperature']));
+  }
+
+  /// '내 기록' 지난 근무(근무 시작 체크인 + 휴식별 회복 판정)와 반응 속도 검사를 읽는다. 폰 DB에서만 읽는다.
+  /// 근무 하나의 값이 예상과 다르면(빈 필드 등) 그 근무만 빼고 나머지는 보인다(PR #230 리뷰).
+  Future<WorkHistory> workHistory() async {
+    final result = await _channel.invokeMapMethod<String, Object?>('workHistory');
+    ShiftRecord? readShift(Object? shift) {
+      try {
+        return ShiftRecord.fromMap(shift as Map<Object?, Object?>);
+      } on TypeError catch (e) {
+        debugPrint('workHistory: skipped a shift that could not be read: $e');
+        return null;
+      }
+    }
+
+    return WorkHistory(
+      shifts: [
+        for (final shift in result?['shifts'] as List<Object?>? ?? const []) ?readShift(shift),
+      ],
+      reactions: [
+        for (final r in (result?['reactions'] as List<Object?>? ?? const []).cast<Map<Object?, Object?>>())
+          ReactionRecord(
+            at: DateTime.fromMillisecondsSinceEpoch((r['at'] as num).toInt()),
+            meanMs: (r['meanMs'] as num).toInt(),
+          ),
+      ],
+    );
   }
 
   /// '수집 기록': [kind] 블록을 [at] 시각(없으면 지금)에 시작한다. 진행 중이던 블록은 같은 시각에 끝난다.

@@ -334,6 +334,16 @@ step-plan 13단계 "SQI는 ①·③ 구간에서 계산·기록만"의 Python �
   .\.venv\Scripts\python safety_line_gap.py $d --run data/run/2026-11-15 --run-pid P1 --run-window 06:35-08:00
   ```
 
+## 회복 규칙 비교 (12-01 '지금 규칙 유지' 결정의 근거)
+
+[rule_compare.py](rule_compare.py)는 지금 앱 규칙(유지)과 11-19에 정했던 규칙(3분 회복분율, 없으면 RMSSD 회복률)을 같은 휴식에 나란히 돌린다. 이미 만든 휴식 요약만 읽고 판정 코드는 바꾸지 않으며, 결과는 화면에만 찍는다. 정의는 파일 맨 위, 결과와 한계, 지금 규칙을 유지하기로 한 결정은 [분석설계_결정사항](../docs/분석관련문서/분석설계_결정사항.md) 8-8에 있다. `--sets`는 `occupational_baseline.py`의 `세트별.csv`, `--halo`는 `week_board.py`의 `제품` 폴더다.
+
+```powershell
+.\.venv\Scripts\python rule_compare.py --sets reports/occupational/세트별.csv --halo reports/week_board_1125-1130/제품 --skip P2:2026-11-30:3,4,6 --replay P1:2026-11-29 --replay P2:2026-11-30 --alert-day P1:2026-11-25 --alert-day P2:2026-11-25 --learning-rests 11 --cancel-sim
+```
+
+11-30의 P1·P3는 하루 두 근무라 오전은 2026-11-28, 오후는 2026-11-29로 날짜를 바꾼 복사본으로 돌린 요약이다(원본은 그대로, [트러블슈팅 11-30](troubleshooting/README.md)). `--learning-rests 11`은 앱이 세는 11-24 시범 휴식 1번이 이 폴더에 없어서다.
+
 ## 공개 데이터셋 GalaxyPPG (PPG 박동 정확도 검증, 11-19~)
 
 기준 장비(가슴 스트랩·심전도)가 없어 우리 비교는 일치도뿐이다. 갤럭시 워치 5 원시 PPG·삼성 HR·IBI와 Polar H10 가슴 스트랩(RR 간격·심전도)을 함께 기록한 공개 데이터셋 GalaxyPPG(24명, CC BY 4.0)로 우리 PPG 박동 코드와 삼성 IBI의 정확도를 잰다. 계획·0단계 결과는 [공개데이터셋_PPG박동_검증계획](../docs/분석관련문서/공개데이터셋_PPG박동_검증계획.md).

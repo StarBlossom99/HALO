@@ -456,6 +456,68 @@ object StatusStore {
             }.asReversed()
         }
 
+    /**
+     * '내 기록' 지난 근무용: [userId] 계정의 근무 시작·종료·거절 기록을 기록 순서(id 순)로 돌려준다(휴식 기록은 뺀다).
+     * 근무 기록은 하루 몇 개라 다 읽어도 작다. 모르는 종류는 건너뛴다.
+     */
+    fun shiftEvents(context: Context, userId: Long): List<WorkHistory.Event> =
+        database(context).rawQuery(
+            "SELECT id, type, at_millis FROM work_events WHERE user_id = ? AND type IN (?, ?, ?) ORDER BY id",
+            arrayOf(
+                userId.toString(),
+                WorkEventType.WORK_START.name,
+                WorkEventType.WORK_END.name,
+                WorkEventType.WORK_START_REJECTED.name,
+            ),
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    val type = runCatching { WorkEventType.valueOf(cursor.getString(1)) }.getOrNull() ?: continue
+                    add(WorkHistory.Event(cursor.getLong(0), type, cursor.getLong(2)))
+                }
+            }
+        }
+
+    /**
+     * '내 기록' 지난 근무용: 근무 시작 기록 [eventIds]마다 근무 시작 체크인(`daily_surveys`)과 그 근무 시작에 이은 반응 검사
+     * 평균(`pvt_results`, 여러 번이면 마지막). 체크인 없이 시작한 근무(디버그 경로)는 빠진다.
+     */
+    fun checkins(context: Context, userId: Long, eventIds: List<Long>): Map<Long, WorkHistory.Checkin> {
+        if (eventIds.isEmpty()) return emptyMap()
+        val marks = eventIds.joinToString(",") { "?" }
+        return database(context).rawQuery(
+            "SELECT s.work_event_id, s.zone_name, s.sleep_minutes, s.fatigue_level, s.stress_level, s.symptoms, s.symptom_note, " +
+                "(SELECT p.mean_ms FROM pvt_results p WHERE p.user_id = s.user_id AND p.work_event_id = s.work_event_id " +
+                "ORDER BY p.taken_at DESC LIMIT 1) " +
+                "FROM daily_surveys s WHERE s.user_id = ? AND s.work_event_id IN ($marks)",
+            (listOf(userId.toString()) + eventIds.map { it.toString() }).toTypedArray(),
+        ).use { cursor ->
+            buildMap {
+                while (cursor.moveToNext()) {
+                    put(
+                        cursor.getLong(0),
+                        WorkHistory.Checkin(
+                            zoneName = if (cursor.isNull(1)) null else cursor.getString(1),
+                            sleepMinutes = cursor.getInt(2),
+                            fatigue = cursor.getInt(3),
+                            stress = cursor.getInt(4),
+                            symptomsJson = cursor.getString(5),
+                            symptomNote = if (cursor.isNull(6)) null else cursor.getString(6),
+                            pvtMeanMs = if (cursor.isNull(7)) null else cursor.getInt(7),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /** '내 기록' 반응 속도 검사: [userId] 계정의 최근 반응 검사 [limit]개를 새것부터 (잰 시각, 평균 ms)로 돌려준다. */
+    fun recentPvt(context: Context, userId: Long, limit: Int): List<Pair<Long, Int>> =
+        database(context).rawQuery(
+            "SELECT taken_at, mean_ms FROM pvt_results WHERE user_id = ? ORDER BY taken_at DESC LIMIT ?",
+            arrayOf(userId.toString(), limit.toString()),
+        ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getLong(0) to cursor.getInt(1)) } }
+
     /** [since] 이후의 근무 기록을 오래된 것부터 {type, at} 목록으로 돌려준다. 디버그 화면용이다. */
     fun workEvents(context: Context, userId: Long, since: Long): List<Map<String, Any>> =
         database(context).rawQuery(

@@ -216,9 +216,7 @@ object AnalysisRunner {
         val now = System.currentTimeMillis()
 
         // 지금 진행 중인 이 계정의 근무. 시간표는 계정을 가리지 않으므로 마지막 근무 시작과 맞는지 본다.
-        val active = ShiftSchedule.active(appContext)?.takeIf {
-            StatusEngine.phase.onDuty && StatusStore.lastWorkStartAt(appContext, userId) == it.startMs
-        }
+        val active = ShiftSchedule.activeFor(appContext, userId)
         if (active != null) {
             val p = active.params
             val record = WorkdayRecord.started(WallClock.fromEpoch(active.startMs), p.workMinutes, p.breakMinutes,
@@ -269,6 +267,7 @@ object AnalysisRunner {
                     return true
                 }
                 if (now < ending.endEpoch + AnalysisRules.DATA_DELAY_MS) return false
+                if (AnalysisRules.waitForPendingCancel(pulseLossAlertStates(userId, open.record.shiftStart), now, ending.endEpoch)) return false
                 val ok = guardedPart("commit") { commit(userId, analyzer, open, ending.endEpoch, now); true } == true
                 if (ok) {
                     commitFailures.remove(open.startEpoch)
@@ -333,7 +332,7 @@ object AnalysisRunner {
         forcePreview = false
         val end = minOf(now, open.startEpoch + AnalysisRules.MAX_SHIFT_MS)
         val sos = rec.extraAlertDay || sosDuring(userId, open.startEpoch, end)
-        val r = analyze("preview", analyzer, open, end, sos)
+        val r = analyze("preview", userId, analyzer, open, end, sos)
         val record = WorkdayRecord.of(r, rec.shiftStart, null, rec.workMin, rec.restMin, sos,
             analyzer.learned, AnalysisRecords.baselineVersion(analyzer.baseline))
         AnalysisStore.saveOpenDay(appContext, userId, record, open.startEpoch, r.events, now)
@@ -380,7 +379,7 @@ object AnalysisRunner {
     private fun commit(userId: Long, analyzer: WorkerAnalyzer, open: AnalysisStore.OpenDay, endEpoch: Long, now: Long) {
         val rec = open.record
         val sos = rec.extraAlertDay || sosDuring(userId, open.startEpoch, endEpoch)
-        val r = analyze("commit", analyzer, open, endEpoch, sos)
+        val r = analyze("commit", userId, analyzer, open, endEpoch, sos)
         val learnedBefore = analyzer.learned
         val version = AnalysisRecords.baselineVersion(analyzer.baseline)
         // 마지막 결과로 휴식 행을 먼저 쓰고(아직 OPEN), 알리지 못한 후보를 '지남'으로 적은 뒤 알림 결과를 덮어 이력에 넣는다.
@@ -539,18 +538,38 @@ object AnalysisRunner {
         }
     }
 
+    /**
+     * 근무 [shiftStart]에서 작업자가 '괜찮아요'로 취소한 맥박 신호 소실 사건. 그 근무를 '알림 난 근무'로 세지 않는다
+     * ([AnalysisRules.cancelKeepsLearning], 2026-12-01).
+     */
+    private fun cancelledPulseLoss(userId: Long, shiftStart: Long): List<MonitorEvent> =
+        AnalysisStore.monitorAlerts(appContext, userId, shiftStart)
+            .filter { (e, key, result) -> AnalysisRules.cancelKeepsLearning(e.kind, result, key?.let { StatusStore.alert(appContext, it)?.state }) }
+            .map { it.first }
+
+    /** 근무 [shiftStart]에서 올린 맥박 신호 소실 알림들의 지금 상태(취소 창 안이면 PENDING). */
+    private fun pulseLossAlertStates(userId: Long, shiftStart: Long): List<CancelRules.State?> =
+        AnalysisStore.monitorAlerts(appContext, userId, shiftStart)
+            .filter { (e, key, result) -> e.kind == Monitor.PULSE_LOSS && result == AnalysisRules.RESULT_RAISED && key != null }
+            .map { (_, key, _) -> StatusStore.alert(appContext, key!!)?.state }
+
     /** 근무 시작부터 [endEpoch]까지 원시값을 읽어 그날을 분석한다. 상태는 바꾸지 않는다. */
-    private fun analyze(kind: String, analyzer: WorkerAnalyzer, open: AnalysisStore.OpenDay, endEpoch: Long, sosDay: Boolean): DayResult {
+    private fun analyze(kind: String, userId: Long, analyzer: WorkerAnalyzer, open: AnalysisStore.OpenDay, endEpoch: Long, sosDay: Boolean): DayResult {
         val rec = open.record
+        val cancelled = cancelledPulseLoss(userId, rec.shiftStart)
         val t0 = System.nanoTime()
         val rows = VitalsStore.analysisRows(appContext, open.startEpoch, endEpoch)
         val t1 = System.nanoTime()
-        val r = analyzer.preview(rows, rec.shiftStart, WallClock.fromEpoch(endEpoch), rec.workMin, rec.restMin, sosDay)
+        val r = analyzer.preview(rows, rec.shiftStart, WallClock.fromEpoch(endEpoch), rec.workMin, rec.restMin, sosDay) {
+            AnalysisRules.cancelledIncident(it, cancelled)
+        }
         val t2 = System.nanoTime()
         val rt = Runtime.getRuntime()
         val verdicts = r.events.groupingBy { it.verdict.ifEmpty { "-" } }.eachCount()
         VitalsLog.write(appContext, "analysis $kind ${WallClock.iso(rec.shiftStart)} to ${WallClock.iso(WallClock.fromEpoch(endEpoch))}: " +
-            "rows ${rows.size}, rests ${r.events.size} $verdicts, monitor ${r.monitor.size}, minutes ${r.minutes.size}, " +
+            "rows ${rows.size}, rests ${r.events.size} $verdicts, monitor ${r.monitor.size} " +
+            "(cancelled pulse loss ${r.monitor.count { AnalysisRules.cancelledIncident(it, cancelled) }}, alertDay ${r.alertDay}), " +
+            "minutes ${r.minutes.size}, " +
             "read ${(t1 - t0) / 1_000_000}ms, analyze ${(t2 - t1) / 1_000_000}ms, " +
             "heap ${(rt.totalMemory() - rt.freeMemory()) / 1_048_576}/${rt.maxMemory() / 1_048_576}MB, last $lastLive")
         return r
