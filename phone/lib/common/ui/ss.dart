@@ -540,25 +540,29 @@ class SsKv extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 값은 제 폭만큼(최대 55%) 쓰고 이름은 남은 폭에서 줄을 바꾼다. 이름을 한 줄로 다 그리면 화면 크기를 키운 폰(좁은 폭)에서
+    // 값이 한 글자씩 세로로 꺾였다(2026-12-01 SM-A908N, '내 데이터는 어디에 있나요?').
     return Padding(
       padding: EdgeInsets.symmetric(vertical: 13),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: TextStyle(fontSize: 14.5, color: AppColors.sub)),
-          SizedBox(width: 12),
-          Expanded(
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: valueWidget ??
-                  Text(
-                    value,
-                    textAlign: TextAlign.right,
-                    style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: valueColor ?? AppColors.ink),
-                  ),
-            ),
-          ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, box) => Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: Text(label, style: TextStyle(fontSize: 14.5, color: AppColors.sub))),
+            if (valueWidget != null || value.isNotEmpty) ...[
+              SizedBox(width: 12),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: box.maxWidth * 0.55),
+                child: valueWidget ??
+                    Text(
+                      value,
+                      textAlign: TextAlign.right,
+                      style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: valueColor ?? AppColors.ink),
+                    ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

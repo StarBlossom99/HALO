@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../common/api/api_client.dart';
 import '../common/auth/account_setup.dart';
+import '../common/auth/me.dart';
 import '../common/config/app_config.dart';
 import '../common/theme/app_colors.dart';
 import '../common/theme/app_text_styles.dart';
@@ -28,8 +29,29 @@ bool baselineLearning() => !WorkController.instance.state.baselineReady;
 /// 판정 가능한 휴식 수. 네이티브 분석기(13단계 `AnalysisRunner`)가 센 값을 상태 엔진 상태로 받는다. 아직 모르면 0이다.
 int baselineRestCount() => WorkController.instance.state.learnedRests ?? 0;
 
-/// '내 데이터는 어디에 있나요?' 시트. [consentText]는 '11월 3일 동의함'처럼 지금 동의 상태다.
+/// 마지막 동의 시각(서버 `GET /api/me`의 `consentAgreedAt`). 시트를 열 때마다 읽고, 읽지 못하거나 동의한 적이 없으면 null이다.
+Future<DateTime?> _loadConsentAt() async {
+  try {
+    return (await ApiClient.instance.get('/api/me', Me.fromJson)).consentAgreedAt;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// '11월 3일'.
+String _dayKo(DateTime at) => '${at.month}월 ${at.day}일';
+
+/// 동의 시각을 읽는 동안·읽은 뒤의 값을 그린다. [build]에 읽은 시각(없으면 null)과 다 읽었는지를 넘긴다.
+Widget _withConsentAt(Future<DateTime?> at, Widget Function(DateTime? at, bool done) build) => FutureBuilder<DateTime?>(
+      future: at,
+      builder: (_, snap) => build(snap.data, snap.connectionState == ConnectionState.done),
+    );
+
+/// '내 데이터는 어디에 있나요?' 시트. [consentText]는 '동의함'·'다시 동의 필요'처럼 지금 동의 상태이고,
+/// 동의한 상태면 서버의 마지막 동의 시각을 붙여 '11월 3일 동의함'으로 보인다(14단계, 시안 v9).
 Future<void> showPrivacySheet(BuildContext context, {required String consentText}) {
+  final agreed = WorkController.instance.state.consent;
+  final consentAt = agreed ? _loadConsentAt() : Future<DateTime?>.value();
   return showSsSheet<void>(
     context,
     title: '내 데이터는 어디에 있나요?',
@@ -37,7 +59,14 @@ Future<void> showPrivacySheet(BuildContext context, {required String consentText
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SizedBox(height: 4),
-        SsCard(flat: true, padding: const EdgeInsets.symmetric(horizontal: 16), child: SsKv('수집 동의', consentText)),
+        SsCard(
+          flat: true,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: _withConsentAt(
+            consentAt,
+            (at, _) => SsKv('수집 동의', agreed && at != null ? '${_dayKo(at)} $consentText' : consentText),
+          ),
+        ),
         const _SheetSection(pill: SsPill('이 폰에만', tone: SsTone.ok), text: '서버로 보내지 않아요'),
         const SsCard(
           flat: true,
@@ -87,6 +116,8 @@ Future<void> showPrivacySheet(BuildContext context, {required String consentText
 /// '수집 동의 관리' 시트(14단계 동의 철회). 동의한 상태면 철회 버튼을, 철회했거나 동의서가 바뀌어 동의가 없으면 '다시 동의하기'를 보인다.
 Future<void> showConsentManageSheet(BuildContext context, {required String consentText}) {
   final agreed = WorkController.instance.state.consent;
+  // 최근 동의일. 철회해도 서버가 마지막 동의 시각을 지우지 않으므로 철회한 뒤에도 보인다.
+  final consentAt = _loadConsentAt();
   // 철회 처리 중(서버 호출·폰 기록 지우기)인지. 그동안 버튼을 막고 돌림표를 보인다.
   var withdrawing = false;
   // 철회하지 못한 이유. 토스트(SnackBar)는 이 시트 뒤에 그려져 보이지 않으므로 시트 안 경고 상자로 보인다.
@@ -100,7 +131,15 @@ Future<void> showConsentManageSheet(BuildContext context, {required String conse
         children: [
           Text('개인정보·민감정보 수집 동의를 확인하고 철회할 수 있어요.', style: AppTextStyles.caption),
           const SizedBox(height: 16),
-          SsCard(flat: true, padding: const EdgeInsets.symmetric(horizontal: 16), child: SsKv('동의 상태', consentText)),
+          SsCard(
+            flat: true,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: SsKvList([
+              SsKv('동의 상태', consentText),
+              // 읽는 동안은 '…', 동의한 적이 없거나 서버에 닿지 못했거나 옛 서버(값 없음)면 '-'. '없음'은 동의한 적 없는 것처럼 읽혀 쓰지 않는다.
+              _withConsentAt(consentAt, (at, done) => SsKv('최근 동의일', at != null ? _dayKo(at) : (done ? '-' : '…'))),
+            ]),
+          ),
           Padding(
             padding: EdgeInsets.fromLTRB(4, 2, 0, 14),
             child: Text(

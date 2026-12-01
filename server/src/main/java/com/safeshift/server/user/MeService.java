@@ -19,7 +19,7 @@ public class MeService {
         this.zoneRepository = zoneRepository;
     }
 
-    /** [userId] 계정의 이름, 사번, 첫 로그인 상태, 등록 워치, 출생연도, 담당 구역을 돌려준다. */
+    /** [userId] 계정의 이름, 사번, 첫 로그인 상태, 등록 워치, 출생연도, 담당 구역, 마지막 동의 시각을 돌려준다. */
     public MeResponse getMe(long userId) {
         User user = find(userId);
         // 담당 구역이 꺼졌어도 이름은 그대로 보낸다. '사용 안 함' 표시는 관리자 화면이 구역 목록으로 정한다.
@@ -27,7 +27,7 @@ public class MeService {
                 : zoneRepository.findById(user.getManagedZoneId()).map(Zone::getName).orElse(null);
         return new MeResponse(user.getName(), user.getEmployeeNo(), user.isMustChangePassword(),
                 user.isConsentAgreed(), user.getWatchNodeId(), user.getBirthYear(), user.getManagedZoneId(),
-                zoneName);
+                zoneName, user.getConsentAgreedAt());
     }
 
     /**
