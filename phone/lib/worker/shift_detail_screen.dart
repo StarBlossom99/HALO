@@ -173,7 +173,7 @@ String shiftSubtitle(ShiftRecord shift) {
   ].join(' · ');
 }
 
-/// 지난 근무 한 번의 상세(시안 2026-12-01 '바꾸면 · 근무 상세').
+/// 지난 근무 한 번의 상세(2026-12-01 시안 `docs/산출문서/worker-records-history.html` '바꾸면 · 근무 상세').
 class ShiftDetailScreen extends StatelessWidget {
   const ShiftDetailScreen({super.key, required this.shift});
 

@@ -35,7 +35,7 @@ String _hm(DateTime time) => '${time.hour.toString().padLeft(2, '0')}:${time.min
 /// 당겨서 새로고침할 수도 있다. 근무 중이면 시간표의 휴게·점심 구간을 회색으로 칠한다.
 ///
 /// 아래에는 '지난 근무'(근무마다 체크인 수면·피로와 휴식별 회복 판정 점, 누르면 [ShiftDetailScreen])와 '반응 속도 검사' 기록을
-/// 둔다(2026-12-01 시안 '바꾸면 · 기록 탭'). 모두 폰 DB에서 읽고 관리자는 보지 않는다.
+/// 둔다(2026-12-01 시안 `docs/산출문서/worker-records-history.html` '바꾸면 · 기록 탭'). 모두 폰 DB에서 읽고 관리자는 보지 않는다.
 class WorkerRecordsTab extends StatefulWidget {
   const WorkerRecordsTab({super.key});
 
