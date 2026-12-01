@@ -333,7 +333,14 @@ class _WorkStartScreenState extends State<WorkStartScreen> {
                   valueWidget: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(_zone?.name ?? '-', style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
+                      // 값 자리가 최대 55%라(SsKv) 좁은 폰에서 긴 구역 이름이 넘치지 않게 줄을 바꾼다(PR #217 리뷰).
+                      Flexible(
+                        child: Text(
+                          _zone?.name ?? '-',
+                          textAlign: TextAlign.right,
+                          style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+                        ),
+                      ),
                       const SizedBox(width: 6),
                       const SsPill('관리자 공유', tone: SsTone.brand),
                     ],
