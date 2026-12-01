@@ -4,7 +4,8 @@
 설명하기로 한 근거다 (docs/분석관련문서/분석설계_결정사항.md 8-5, 2026-12-01).
 
 [1] 지속 시간(5분·10분) × 줄 끊는 공백(60·120·180·300초)마다 anomaly/monitor.min_safety_line 후보 수.
-    LONG = 지속 시간 규칙, STILL = 정지·가벼움 1분 규칙. 가장 긴 줄도 찍는다.
+    LONG = 지속 시간 규칙, STILL = 정지·가벼움 1분 규칙. 가장 긴 줄도 찍는다(기준 아래 값에서
+    닫힌 줄은 그 값의 시각까지라 최대 한 표본 간격만큼 길게 나온다, PR #243 리뷰).
 [2] 유효 HR 사이가 60초 넘게 빈 곳을 min_safety_line 을 거치지 않고 따로 센다. 빈 곳 앞뒤 유효 HR 이 모두 기준 위(위→위)인
     것만 max_gap_s 가 줄을 끊은 것이다. 미착용(HR 상태 −3)으로 끊기는 것은 보지 않는다.
 [3] 1분 활동 등급(features.activity_grades)이 5분 내내 움직임(2) 또는 정지·가벼움(0·1)인 창에서, 유효 HR 이 60초 넘게 비지
@@ -14,11 +15,12 @@
     (그 시각 앞 1분부터의 줄만 씀. 하루 두 근무면 나중 근무의 시작 분을 준다).
 
 한계: 건강한 4명이고 쓰러진 사례가 없어 '놓침'은 볼 수 없다. 움직일 때 잡힌 유효 HR 도 걸음 박자에 잠긴 값일 수 있다.
-하루 전체 파일을 쓰므로 계단 세트 밖도 들어간다. [1]의 1분 칸은 정각에서 시작한다.
+하루 전체 파일을 쓰므로 계단 세트 밖과 점심 걷기 등 근무 밖 움직임도 들어간다. [1]의 1분 칸은 정각에서 시작한다.
 
 실행 (Analysis 폴더에서. 같은 날 같은 워치의 겹치는 파일은 하나만 준다):
-  .\\.venv\\Scripts\\python safety_line_cover.py data/2026-11-25 data/2026-11-26 data/2026-11-27 data/2026-11-30 data/2026-12-01 ^
+  .\\.venv\\Scripts\\python safety_line_cover.py data/2026-11-26 data/2026-11-27 data/2026-11-30 data/2026-12-01 ^
       --second-sweep P4:2026-12-01T14:03
+  12-01 기록의 57인일은 시범·계단·HALO 를 따로 돌려 더한 것이다. 돌린 날짜와 뺀 파일은 README 명령에 있다.
 출력 (reports/safety_line_cover/): 후보.csv (참가자·날짜·설정별), 공백.csv, 창.csv
 """
 from __future__ import annotations
@@ -147,6 +149,9 @@ def main(argv: list[str] | None = None) -> int:
         for p, at in args.second_sweep:
             if p == key and f"{at:%Y-%m-%d}" == date:
                 used.add((p, at))
+                if not rows["t"].ge(at - pd.Timedelta(minutes=1)).any():
+                    print(f"[경고] --second-sweep {p}:{at:%Y-%m-%dT%H:%M}: 그 시각 뒤에 데이터가 없음")
+                    continue
                 hit = sweep_seconds(rows, at, by, cfg.accel)
                 first = rows.loc[rows["t"] >= at - pd.Timedelta(minutes=1), "t"].min()
                 print(f"[4] {p} {at:%m-%d %H:%M} 1분 칸 시작 초: 후보 나는 초 {len(hit)} / 60 {hit} · 첫 줄 {first:%H:%M:%S}")

@@ -337,8 +337,13 @@ step-plan 13단계 "SQI는 ①·③ 구간에서 계산·기록만"의 Python �
 - **[safety_line_cover.py](safety_line_cover.py) (최소 안전선 5분 재분석, 12-01):** 지속 시간(5·10분) × 줄 끊는 공백(60~300초)별 후보 수, 60초 넘는 공백이 실제로 끊은 줄 수, 움직일 때·가만히 있을 때 5분을 이어서 잰 비율, 1분 칸 시작 초(0~59)에 따른 1분 규칙 후보를 센다. 판정 코드는 바꾸지 않는다. 결과와 '보조 안전망' 설명은 [12-01 기록](troubleshooting/2026-12-01_최소안전선_움직일때는_잴값이_없음·재분석과_폰이_다름.md)
   - 결과: `reports/safety_line_cover/` `후보.csv`·`공백.csv`·`창.csv`
 
+  - 12-01 기록의 57인일은 아래 세 실행을 더한 것이다(시범 11 + 계단 27 + HALO 19). 11-25 폴더에는 오전까지만 담긴 파일 2개(`…BPGP_0906-1243.csv`, `…RETT_0000-1239.csv`)가 하루 파일과 겹쳐 있어, 폴더 대신 파일 3개를 준다
+
   ```powershell
-  .\.venv\Scripts\python safety_line_cover.py data/2026-11-26 data/2026-11-27 data/2026-11-30 data/2026-12-01 --second-sweep P4:2026-12-01T14:03
+  $d = "data/2026-11-25/galaxy_watch_full_2026-11-25"
+  .\.venv\Scripts\python safety_line_cover.py data/2026-11-09 data/2026-11-10 data/2026-11-11 --out reports/safety_line_cover/시범
+  .\.venv\Scripts\python safety_line_cover.py data/2026-11-12 data/2026-11-13 data/2026-11-16 data/2026-11-18 data/2026-11-19 data/2026-11-20 data/2026-11-21 --out reports/safety_line_cover/계단
+  .\.venv\Scripts\python safety_line_cover.py "${d}_GalaxyWatch6-H24T_0917-1236.csv" "${d}_GalaxyWatch7-BPGP_0906-1737.csv" "${d}_GalaxyWatch8-RETT_0000-1740.csv" data/2026-11-26 data/2026-11-27 data/2026-11-30 data/2026-12-01 --second-sweep P4:2026-12-01T14:03 --second-sweep P4:2026-11-30T09:40 --out reports/safety_line_cover/HALO
   ```
 
 ## 회복 규칙 비교 (12-01 '지금 규칙 유지' 결정의 근거)

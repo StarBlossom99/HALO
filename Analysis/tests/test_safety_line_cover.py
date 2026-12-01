@@ -1,7 +1,10 @@
 """safety_line_cover: 공백 세기와 5분 이어서 잰 창."""
+from pathlib import Path
+
 import pandas as pd
 import pytest
 
+import safety_line_cover as slc
 from safety_line_cover import cover_windows, gap_kinds, main
 
 T0 = pd.Timestamp("2026-12-01 10:00")
@@ -60,3 +63,18 @@ def test_bad_second_sweep_is_an_error(tmp_path, capsys, bad):
     with pytest.raises(SystemExit) as e:
         main([str(tmp_path), "--second-sweep", bad])
     assert e.value.code == 2 and "--second-sweep" in capsys.readouterr().err
+
+
+def test_second_sweep_after_data_only_warns(tmp_path, monkeypatch, capsys):
+    """그 시각 뒤에 줄이 없으면 NaT 로 멈추지 않고 경고만 낸다 (PR #243 리뷰)."""
+    cfg = slc.load_config(Path(slc.__file__).with_name("config.yaml"))
+    cfg.birth_years["P9"] = 1990
+    t = pd.date_range(T0, periods=600, freq="s")
+    rows = pd.DataFrame({"t": t, "hr_device": 90.0, "hr_device_status": 1, "acc_x": 0.0, "acc_y": 0.0, "acc_z": 4096.0,
+                         "label_block": None, "label_posture": None, "memo": None})
+    monkeypatch.setattr(slc, "load_config", lambda *_: cfg)
+    monkeypatch.setattr(slc, "collect_csvs", lambda *_: [tmp_path / "x.csv"])
+    monkeypatch.setattr(slc, "iter_days", lambda *_: [("P9", "P9", "2026-12-01", None, rows)])
+    assert main([str(tmp_path), "--out", str(tmp_path), "--second-sweep", "P9:2026-12-01T18:00"]) == 0
+    out = capsys.readouterr().out
+    assert "그 시각 뒤에 데이터가 없음" in out and "[4]" not in out
