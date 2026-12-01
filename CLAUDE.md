@@ -99,7 +99,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **13단계 분석기**(분석 담당, Python `Analysis/` → Kotlin `phone/.../analysis/`, 앱 연결 ①~⑦ 완료). 정의는 `Analysis/anomaly/baseline.py`·`recovery.py` 맨 위, 사용법은 [Analysis/README.md](Analysis/README.md), 분석 쪽 문제 기록은 [Analysis/troubleshooting/](Analysis/troubleshooting/README.md).
     - 완료 기준: 실제 품질 보류로 실기기 확인, 5번(팀 목표값 필요), 6번(칸 기준값이 있는 오전 휴식에서 다시), 7번(기준 문장 해석 팀 확인 대기)이 남았다.
     - 팀 결정·임시값: 측정 불량(근무일마다 새로 셀지, "다시 찬 뒤 1분 가만히" 안내가 필요한지), 상시 감시 임시값(B-5 줄 끊는 공백 60초는 보류, A-3 맥박 소실 60초·벽시계 90초, 무센서 공백 30초), 학습 기간 12번·IF contamination 0.05·5분 중 3분, 품질 보류 규칙(A 지표별·B 슬라이딩 창·C 2~5분만, [분석툴_개선안](docs/분석관련문서/분석툴_개선안.md) 5절 4번).
-    - 코드 반영: 11-19 회의 결정(회복 규칙 = 3분 회복 분율 우선·없으면 RMSSD 회복률·20% 유지, IF 운동 직후 제외·점심 직후 IF 칸, [분석설계_결정사항](docs/분석관련문서/분석설계_결정사항.md) 8-6). 다음 순서는 [분석툴_개선안](docs/분석관련문서/분석툴_개선안.md).
+    - 코드 반영: 11-19 회의 결정(IF 운동 직후 제외·점심 직후 IF 칸, [분석설계_결정사항](docs/분석관련문서/분석설계_결정사항.md) 8-6). 회복 규칙은 2026-12-01 지금 앱 규칙(RMSSD 회복률·1분 회복 분율 중 하나라도 20%)을 유지하기로 정해 남은 일에서 뺌(같은 문서 8-8). 다음 순서는 [분석툴_개선안](docs/분석관련문서/분석툴_개선안.md).
     - 회복탄력성 수집은 2026-11-25부터 HALO 앱 50분 / 10분 "시간표 하루"로 한다(수집에만 씀. 현장 시간표 1시간 40분 / 20분은 그대로, [수집계획](docs/분석관련문서/수집계획.md)).
     - **`anomaly/`·`resilience/` 정의를 바꾸면 `kotlin_fixture.py`로 기준값을 다시 만든다.** `analysis.db` 시각은 분석기 시각(현지 벽시계를 UTC로 본 ms)이다. 디버그 빌드는 adb `com.safeshift.app.DEBUG_ANALYZE`(`--es mode now|bench|dump|off|on`)로 바로 분석·합성 측정·근무별 판정 기록·분석기 끄고 켜기를 한다.
 - **점심 알림 유예**(PR #171): 실제 길이(1시간) 점심에서 점심 중에 벗고 점심 끝 + 5분이 지날 때까지 벗은 채로 두는 경우 확인이 남았다(다음 시범 때 한 사람, 경위는 [진행 기록](docs/progress-log.md)).

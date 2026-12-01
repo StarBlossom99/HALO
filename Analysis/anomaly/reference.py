@@ -35,7 +35,7 @@
 회복 규칙 두 가지
   - judge (recovery.judge): 지금 코드의 RecoverySettings.rule_metrics (RMSSD 회복률·1분 회복분율, 하나라도 20% 나쁨)
   - judge_3min_first: 11-19 팀 결정(분석설계_결정사항 8-6). 3분 회복분율을 쓰고, 그 값이나 기준값이 없을 때만
-    RMSSD 회복률. recovery.py 의 rule_metrics 를 바꾸기 전까지 여기 검증에서만 쓴다
+    RMSSD 회복률. 2026-12-01 에 지금 규칙을 유지하기로 해(8-8) 여기 검증·비교에서만 쓴다
   - 판정 대상(기준값 세트·판정할 휴식)은 규칙마다 그 규칙의 지표(rule_metrics_of)로 고른다 (PR #141 리뷰). 휴식 요약의
     judgeable 은 recovery_events 의 rule_metrics 로 정해지므로, 두 규칙을 같이 볼 때는 두 규칙 지표를 합친
     rule_metrics 로 채점한 뒤(occupational_baseline.collect_sets) 규칙마다 다시 거른다. 그러지 않으면 3분 회복분율만
