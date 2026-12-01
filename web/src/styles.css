@@ -2198,6 +2198,43 @@ a {
     --al-closed-bg: #2a313b;
   }
 }
+.al-elsewhere {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--al-ack-border);
+  border-radius: 10px;
+  background: var(--al-sel-bg);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.al-elsewhere-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--al-ack-border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--al-ack-ink);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.al-elsewhere-button:hover {
+  background: var(--hover);
+}
+.al-elsewhere-button:focus-visible {
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
+}
+.al-elsewhere-button .ico {
+  width: 16px;
+  height: 16px;
+}
 .al-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.75fr) minmax(300px, 1fr);
@@ -2512,6 +2549,72 @@ button.al-day:hover {
 }
 
 /* 근무 시간표 탭(HALO 시안 work_table.png, 2026-12-01). 색은 위험 알림 탭 토큰을 같이 쓴다. */
+.sc-tabs {
+  display: flex;
+  gap: 6px;
+  border-bottom: 2px solid var(--al-line);
+}
+.sc-tab {
+  margin-bottom: -2px;
+  padding: 9px 20px;
+  border: 1px solid var(--al-line);
+  border-bottom: 2px solid var(--al-line);
+  border-radius: 8px 8px 0 0;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.sc-tab:hover {
+  background: var(--hover);
+}
+.sc-tab[aria-selected='true'] {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-text);
+}
+.sc-tab:focus-visible {
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
+}
+.sc-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sc-zones h2 {
+  margin-bottom: 6px;
+}
+.sc-zones .table {
+  margin: 10px 0 14px;
+}
+.sc-zones td {
+  word-break: keep-all;
+}
+/* 좁은 화면: 구역 표의 버튼 두 개를 위아래로 쌓아 이름 칸이 한 글자씩 끊기지 않게 한다. */
+@media (max-width: 600px) {
+  .sc-zones .table th,
+  .sc-zones .table td {
+    padding: 8px 5px;
+  }
+  .sc-zones td:last-child {
+    white-space: normal;
+  }
+  .sc-zones td:last-child .button {
+    display: block;
+    width: 100%;
+    margin: 3px 0;
+    white-space: nowrap;
+  }
+  .sc-zones .row {
+    flex-wrap: wrap;
+  }
+  .sc-zones .row .input {
+    flex: 1;
+    min-width: 0;
+  }
+}
 .sc-filter {
   display: flex;
   flex-wrap: wrap;
