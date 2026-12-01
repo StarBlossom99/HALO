@@ -33,7 +33,7 @@ const List<String> _weekdays = ['월', '화', '수', '목', '금', '토', '일']
 /// 시각을 HH:mm으로 적는다.
 String _hm(DateTime time) => '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
 
-/// 작업자 홈 탭. [onOpenMe]는 오른쪽 위 내 정보 단추를 눌렀을 때 '내 정보' 탭으로 옮긴다.
+/// 작업자 홈 탭. [onOpenMe]는 날짜 아래 이름을 눌렀을 때 '내 정보' 탭으로 옮긴다.
 class WorkerHomeTab extends StatefulWidget {
   const WorkerHomeTab({super.key, this.onOpenMe});
 
@@ -341,7 +341,7 @@ class _HomeHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final name = AuthService.instance.name ?? '';
     return Padding(
-      padding: const EdgeInsets.fromLTRB(2, 6, 2, 14),
+      padding: const EdgeInsets.fromLTRB(2, 6, 2, 0),
       child: Row(
         children: [
           Expanded(
@@ -358,9 +358,18 @@ class _HomeHeader extends StatelessWidget {
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: onOpenMe,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: Text('$name님', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppColors.ink)),
+                    // 누르는 범위를 최소 48로 넓힌다(PR #221 리뷰: 글자 높이 약 31). 글자는 위에 붙이고 넓힌 몫은 아래 여백으로
+                    // 쓰므로(바깥 아래 여백 14 → 0) 보이는 위치는 전과 같다.
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Align(
+                        alignment: Alignment.topLeft,
+                        widthFactor: 1,
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text('$name님', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppColors.ink)),
+                        ),
+                      ),
                     ),
                   ),
                 ),
