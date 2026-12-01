@@ -34,6 +34,15 @@ const fullFormat = new Intl.DateTimeFormat('sv-SE', {
   hour12: false,
 });
 
+// 한국 날짜("2026-11-23")와 시·분("14:05") 형식.
+const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: TIME_ZONE });
+const hourMinuteFormat = new Intl.DateTimeFormat('ko-KR', {
+  timeZone: TIME_ZONE,
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
 /** 서버 시각을 "11. 23. 14:05"로. 없으면 '-'. */
 export function formatDateTime(iso: string | null | undefined): string {
   return iso ? dateTimeFormat.format(new Date(iso)) : '-';
@@ -42,6 +51,16 @@ export function formatDateTime(iso: string | null | undefined): string {
 /** 서버 시각을 "14:05:09"로. 없으면 '-'. */
 export function formatTime(iso: string | null | undefined): string {
   return iso ? timeFormat.format(new Date(iso)) : '-';
+}
+
+/** 서버 시각을 "14:05"로. 없으면 '-'. */
+export function formatHourMinute(iso: string | null | undefined): string {
+  return iso ? hourMinuteFormat.format(new Date(iso)) : '-';
+}
+
+/** 서버 시각의 한국 날짜("2026-11-23"). 달력에서 알림을 날짜별로 나눌 때 쓴다. */
+export function kstDateOf(iso: string): string {
+  return dateFormat.format(new Date(iso));
 }
 
 /** CSV용 "2026-11-23 14:05:09"(한국 시간). 없으면 빈칸. */
@@ -61,14 +80,19 @@ export function formatAgo(iso: string | null | undefined, now: number = Date.now
 
 /** 오늘 한국 날짜("2026-11-23"). 날짜 입력칸 기본값과 시간표 조회에 쓴다. */
 export function todayKst(): string {
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: TIME_ZONE }).format(new Date());
+  return dateFormat.format(new Date());
 }
 
 /** 한국 날짜 문자열에 [days]일을 더한다. 한국은 서머타임이 없어 +09:00 고정으로 계산한다. */
 export function addDays(date: string, days: number): string {
   const base = new Date(`${date}T00:00:00+09:00`);
   base.setUTCDate(base.getUTCDate() + days);
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: TIME_ZONE }).format(base);
+  return dateFormat.format(base);
+}
+
+/** 한국 날짜 문자열의 요일 번호(0 = 일요일). */
+export function weekdayOf(date: string): number {
+  return new Date(`${date}T00:00:00Z`).getUTCDay();
 }
 
 /** 한국 날짜의 0시를 서버로 보낼 UTC ISO 문자열로. 기간 조회(from 이상 to 미만)에 쓴다. */
