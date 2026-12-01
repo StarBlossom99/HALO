@@ -100,14 +100,14 @@
 </div>
 
 <div class="item both">
-  <div class="head"><div class="cb"></div><div class="title"><span class="no">A-3</span>맥박 신호 소실 시간 기준<span class="tag t-api">다른 파트 영향</span></div></div>
+  <div class="head"><div class="cb on">✓</div><div class="title"><span class="no">A-3</span>맥박 신호 소실 시간 기준<span class="tag t-api">다른 파트 영향</span></div></div>
   <dl>
     <dt>배경</dt><dd>착용 중인데 움직임 없이 HR·IBI가 함께 사라지면 쓰러짐 등을 의심해 알림 후보로 보냅니다. 사양은 "30~60초"로 폭만 정해져 있습니다. 끊긴 시간은 두 가지로 셀 수 있습니다: <b>실제 흐른 시간</b>(측정 쉼까지 포함한 시계 시간, 코드·주말 시범 문서의 "벽시계", <code>wall_s</code>)과 <b>잰 시간</b>(워치가 실제로 측정하던 초만, <code>measured_s</code>). 예를 들어 50초 동안 HR·IBI가 없었고 그중 15초가 측정 쉼이면 실제 흐른 시간 50초, 잰 시간 35초입니다. 주말 평상시 시범(6일치)에서 실제 흐른 시간 30초로 세면 <b>측정 쉼(15초)마다 후보가 생겼고</b>, 잰 시간 30초도 <b>식사 중에 2번 걸렸습니다</b>. 점심에도 이 감시는 돌기 때문에 점심마다 오경보가 날 수 있습니다.</dd>
     <dt>정할 것</dt><dd><ul class="opts"><li>분석 쪽 제안: "워치가 잰 시간 60초 또는 실제 흐른 시간 90초 중 먼저"(SpO2 재는 시간은 실제 흐른 시간에서 뺌). 제안 규칙은 6일 모두 0건</li><li>"잰 시간"은 1분 요약처럼 가속도 줄이 들어온 초로 센다는 전제(PR #93, <code>measured_s</code>). 새 앱은 작업·휴식 후반·점심(105/15)에 원시 PPG를 폰으로 보내지 않고 SpO2 구간에는 PPG를 꺼서, PPG 줄로 세면 작업 중 잰 시간이 늘 0초가 됩니다</li></ul></dd>
     <dt class="eve">새 결과</dt><dd class="eve">PR #116(11-19 병합): 분석 코드 <code>Analysis/anomaly/monitor.py</code>에 위 제안(잰 시간 60초 또는 실제 흐른 시간 90초)을 <b>임시값으로</b> 넣었습니다. 리뷰에서 두 가지를 고쳤습니다: ① 잰 시간에서도 SpO2 구간을 뺌(가속도가 계속 오면 정상 휴식마다 후보가 날 수 있었음) ② 센서 줄이 <b>30초 넘게 없으면</b> 간격을 끊음(연결 끊김을 맥박 소실로 내던 것, 새 임시값 <code>max_silence_s</code>). <code>bio_data/</code> 근무일 28개에서 후보 0건, 기준을 30초로 낮추면 P1 11-12 계단 44초 구간을 잡았습니다. 후보가 난 날은 학습 기간 셈·기준선 학습에서 자동으로 뺍니다</dd>
     <dt>출처</dt><dd class="src">주말평상시기록_시범결과 "13단계 사양에 반영할 것" · step-plan.md 13단계 "맥박 신호 소실" · Analysis/README.md "상시 감시" · PR #116</dd>
   </dl>
-  <div class="memo dec hold">회의(11-19): <b>보류</b></div>
+  <div class="memo dec">회의(11-19): 보류 → 결정(12-01): <b>잰 시간 60초 유지</b>(실제 흐른 시간 90초도 그대로). 심정지를 잡는 안전선이라 늦게 잡지 않는다. 대신 작업자가 '괜찮아요'로 취소한 맥박 신호 소실은 학습 제외로 세지 않는다(PR #237). 같은 회의에서 최소 안전선 작업 중 지속 시간도 10분 → 5분으로 정함(PR #238). 계기: 12-01 P1 타자 중 맥박 신호 소실 4번(Analysis/troubleshooting 12-01 기록, 분석설계_결정사항 8-6)</div>
 </div>
 
 <div class="item both">
