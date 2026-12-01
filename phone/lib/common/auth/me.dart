@@ -9,6 +9,7 @@ class Me {
     this.birthYear,
     this.managedZoneId,
     this.managedZoneName,
+    this.consentAgreedAt,
   });
 
   /// 서버 응답의 `data`로 만든다.
@@ -23,6 +24,7 @@ class Me {
       birthYear: (json['birthYear'] as num?)?.toInt(),
       managedZoneId: (json['managedZoneId'] as num?)?.toInt(),
       managedZoneName: json['managedZoneName'] as String?,
+      consentAgreedAt: json['consentAgreedAt'] is String ? DateTime.parse(json['consentAgreedAt'] as String).toLocal() : null,
     );
   }
 
@@ -46,4 +48,8 @@ class Me {
   /// 관리자의 담당 구역 번호와 이름(7단계). 담당 구역이 없거나 작업자면 null이다.
   final int? managedZoneId;
   final String? managedZoneName;
+
+  /// 마지막으로 수집에 동의한 시각(14단계 개인정보 화면, 폰 현지 시각). 동의한 적이 없거나 옛 서버면 null이다.
+  /// 철회해도 서버가 지우지 않으므로, 동의 여부는 [consentAgreed]로 본다.
+  final DateTime? consentAgreedAt;
 }

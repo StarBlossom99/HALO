@@ -6,6 +6,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
 import com.safeshift.server.zone.ZoneRepository;
+import java.time.Instant;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
@@ -28,5 +29,22 @@ class MeServiceTest {
 
         service.clearFcmToken(9L);
         assertThat(manager.getFcmToken()).isNull();
+    }
+
+    /** 개인정보 화면(14단계)의 동의 시각. 철회해도 마지막 동의 시각은 그대로 보낸다(동의 여부는 consentAgreed로 본다). */
+    @Test
+    void meCarriesLastConsentTimeEvenAfterWithdraw() {
+        User worker = new User(3L, "W0001", "작업자", "worker01", "hash", Role.WORKER);
+        given(users.findById(3L)).willReturn(Optional.of(worker));
+        assertThat(service.getMe(3L).consentAgreedAt()).isNull();
+
+        Instant at = Instant.parse("2026-11-03T01:00:00Z");
+        worker.agreeConsent(at);
+        assertThat(service.getMe(3L).consentAgreedAt()).isEqualTo(at);
+
+        worker.withdrawConsent();
+        MeResponse me = service.getMe(3L);
+        assertThat(me.consentAgreed()).isFalse();
+        assertThat(me.consentAgreedAt()).isEqualTo(at);
     }
 }

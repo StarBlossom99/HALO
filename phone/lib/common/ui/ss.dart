@@ -239,9 +239,13 @@ class SsListItem extends StatelessWidget {
     this.onTap,
     this.chevron = false,
     this.titleStyle,
+    this.titleMaxLines = 1,
   });
 
   final String title;
+
+  /// 제목 최대 줄 수. 기본은 한 줄이고 넘치면 끝을 줄인다. 잘리면 누구인지 알 수 없는 줄(관리자 근무 기록)은 2를 준다.
+  final int titleMaxLines;
   final String? subtitle;
   final Widget? leading;
   final Widget? trailing;
@@ -262,7 +266,7 @@ class SsListItem extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: titleStyle ?? AppTextStyles.listTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  Text(title, style: titleStyle ?? AppTextStyles.listTitle, maxLines: titleMaxLines, overflow: TextOverflow.ellipsis),
                   if (subtitle != null && subtitle!.isNotEmpty)
                     Padding(
                       padding: EdgeInsets.only(top: 3),
@@ -540,25 +544,43 @@ class SsKv extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 값 자리는 "55%와 (전체 폭 − 이름 한 줄 폭 − 사이 12) 중 큰 쪽"까지 쓰고, 이름은 남은 폭에서 줄을 바꾼다.
+    // - 이름을 한 줄로 다 그리면 화면 크기를 키운 폰(좁은 폭)에서 값이 한 글자씩 세로로 꺾였다(2026-12-01 SM-A908N, '내 데이터는 어디에 있나요?').
+    // - 값을 무조건 55%로 막으면 이름이 짧은 줄에서도 값이 줄을 바꿨다('근무 구역'의 'A동 상차'가 두 줄, 2026-12-01 21ae3e2 APK).
+    final labelStyle = TextStyle(fontSize: 14.5, color: AppColors.sub);
+    final labelPainter = TextPainter(
+      text: TextSpan(text: label, style: DefaultTextStyle.of(context).style.merge(labelStyle)),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    // 소수점 아래를 올린다. 잰 폭이 실제 그릴 때보다 조금 작으면 이름이 경계에서 꺾일 수 있다(PR #220 리뷰).
+    final labelWidth = labelPainter.width.ceilToDouble();
+    labelPainter.dispose();
     return Padding(
       padding: EdgeInsets.symmetric(vertical: 13),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: TextStyle(fontSize: 14.5, color: AppColors.sub)),
-          SizedBox(width: 12),
-          Expanded(
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: valueWidget ??
-                  Text(
-                    value,
-                    textAlign: TextAlign.right,
-                    style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: valueColor ?? AppColors.ink),
-                  ),
-            ),
-          ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final valueMax = math.max(box.maxWidth * 0.55, box.maxWidth - labelWidth - 12);
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: Text(label, style: labelStyle)),
+              if (valueWidget != null || value.isNotEmpty) ...[
+                SizedBox(width: 12),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: valueMax),
+                  child: valueWidget ??
+                      Text(
+                        value,
+                        textAlign: TextAlign.right,
+                        style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: valueColor ?? AppColors.ink),
+                      ),
+                ),
+              ],
+            ],
+          );
+        },
       ),
     );
   }

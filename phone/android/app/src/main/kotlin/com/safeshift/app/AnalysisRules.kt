@@ -140,6 +140,34 @@ object AnalysisRules {
         else -> Verdict.ALERT_SENT
     }
 
+    /**
+     * 상시 감시 사건 [kind]의 알림을 작업자가 '괜찮아요'로 취소해, 그 근무를 학습에서 빼는 이유로 치지 않는지(2026-12-01).
+     * 맥박 신호 소실만 해당한다: 심정지를 잡으려는 안전선이라 60초 그대로 울리되, 작업자가 취소했으면 맥박이 있었던 것(신호만
+     * 끊김)이므로 그날 휴식을 버리지 않는다. 최소 안전선은 심박이 실제로 높았던 것이라 취소해도 뺀다. 관리자에게 간 알림
+     * (마감 뒤 취소 포함)·올리지 못한 사건도 뺀다.
+     */
+    fun cancelKeepsLearning(kind: String, result: String?, state: CancelRules.State?): Boolean =
+        kind == Monitor.PULSE_LOSS && alertedOf(result, state) == Verdict.ALERT_CANCELLED
+
+    /** 맥박 신호 소실 알림이 아직 10초 취소 창 안이면 근무 확정을 근무 끝에서 이만큼까지 미룬다([waitForPendingCancel]). */
+    const val PENDING_CANCEL_WAIT_MS = 10 * 60_000L
+
+    /**
+     * 근무 확정을 미룰지(PR #237 리뷰 1). 확정한 근무는 다시 계산하지 않으므로, 이 근무의 맥박 신호 소실 알림 중 아직 취소 창
+     * 안([CancelRules.State.PENDING])인 것이 있으면 작업자가 취소할 수 있게 기다린다. [pendingStates]는 그 근무에서 올린
+     * 맥박 신호 소실 알림들의 지금 상태. 앱이 죽어 PENDING 으로 남는 경우를 막으려고 근무 끝 + [PENDING_CANCEL_WAIT_MS] 뒤에는
+     * 기다리지 않는다.
+     */
+    fun waitForPendingCancel(pendingStates: List<CancelRules.State?>, now: Long, endEpoch: Long): Boolean =
+        pendingStates.any { it == CancelRules.State.PENDING } && now < endEpoch + PENDING_CANCEL_WAIT_MS
+
+    /**
+     * 다시 분석해 찾은 상시 감시 사건 [e]가 작업자가 취소한 사건([cancelled], [cancelKeepsLearning]을 통과한 기록) 중 하나와
+     * 같은 사건인지([LiveMonitor.sameIncident]). 같으면 그 근무를 '알림 난 근무'로 세지 않는다.
+     */
+    fun cancelledIncident(e: MonitorEvent, cancelled: List<MonitorEvent>): Boolean =
+        e.kind == Monitor.PULSE_LOSS && cancelled.any { com.safeshift.app.analysis.LiveMonitor.sameIncident(it, e) }
+
     /** SOS를 [startEpoch]~[endEpoch] 근무 중에 눌렀는지(그날 휴식은 개인 기준선 학습에서 뺀다, step-plan 13단계 6번). */
     fun sosInShift(sosOpenedAt: Long?, startEpoch: Long, endEpoch: Long): Boolean =
         sosOpenedAt != null && sosOpenedAt in startEpoch..endEpoch

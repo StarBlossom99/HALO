@@ -18,13 +18,13 @@ import 'worker_vitals_controller.dart';
 
 // 작업자 '홈' 탭(2026-11-17, 화면 시안 v8 wHome). 6단계 근무 카드와 3단계 '내 몸의 신호'를 시안 배치로 다시 그렸다.
 //
-// - 위: 날짜·이름, 워치 표시(연결·배터리), 내 정보 단추
+// - 위: 날짜·이름(누르면 내 정보), 워치 표시(연결·배터리)
 // - 큰 상태 카드: 근무 전·정상·확인 필요(사유)·SOS·점심·근무 끝
 // - 경고 상자: 다시 동의, 등록되지 않은 워치, 권한·전체 화면 알림
 // - 근무 시작 체크인 버튼(근무 전), 내 몸의 신호 카드, 기준선 학습 카드(13단계), 근무 종료 버튼
 // - 아래: SOS 줄(늘 보이고, 새 SOS는 근무 중에만 보냄)
 //
-// 시안과 다른 점: 폰이 시간표대로 휴게를 자동 기록하지만(2026-11-25) 휴게 버튼은 당분간 '휴게 기록' 작은 버튼으로 남긴다(계획: 휴게 버튼 없앰).
+// 휴게 버튼은 없다: 폰이 시간표대로 휴식·점심을 자동 기록한다(2026-11-25). 당분간 남겼던 임시 휴게 버튼은 2026-12-01에 뺐다.
 // 시안의 홈 반응 검사 카드는 팀 결정 전이라 넣지 않았다(산출문서 README "시안과 다르게 구현하는 점").
 
 /// 요일 이름(월요일 = 1).
@@ -33,7 +33,7 @@ const List<String> _weekdays = ['월', '화', '수', '목', '금', '토', '일']
 /// 시각을 HH:mm으로 적는다.
 String _hm(DateTime time) => '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
 
-/// 작업자 홈 탭. [onOpenMe]는 오른쪽 위 내 정보 단추를 눌렀을 때 '내 정보' 탭으로 옮긴다.
+/// 작업자 홈 탭. [onOpenMe]는 날짜 아래 이름을 눌렀을 때 '내 정보' 탭으로 옮긴다.
 class WorkerHomeTab extends StatefulWidget {
   const WorkerHomeTab({super.key, this.onOpenMe});
 
@@ -186,18 +186,7 @@ class _WorkerHomeTabState extends State<WorkerHomeTab> {
                     ),
                   _SignalsCard(vitals: vitals, now: now),
                   _BaselineCard(onTap: () => showBaselineSheet(context)),
-                  if (onDuty) ...[
-                    SsButton('근무 종료', onPressed: WorkController.instance.busy ? null : _endWork),
-                    const SizedBox(height: 8),
-                    // 당분간 남기는 휴게 버튼. 시안은 휴게 버튼이 없고, 폰이 시간표대로 자동 기록한다(2026-11-25).
-                    SsButton(
-                      work.phase == WorkPhase.onBreak ? '휴게 끝 기록' : '휴게 시작 기록',
-                      kind: SsButtonKind.ghost,
-                      onPressed: WorkController.instance.busy
-                          ? null
-                          : () => _act(work.phase == WorkPhase.onBreak ? WorkAction.endBreak : WorkAction.startBreak),
-                    ),
-                  ],
+                  if (onDuty) SsButton('근무 종료', onPressed: WorkController.instance.busy ? null : _endWork),
                 ],
               ),
             ),
@@ -352,7 +341,7 @@ class _HomeHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final name = AuthService.instance.name ?? '';
     return Padding(
-      padding: const EdgeInsets.fromLTRB(2, 6, 2, 14),
+      padding: const EdgeInsets.fromLTRB(2, 6, 2, 0),
       child: Row(
         children: [
           Expanded(
@@ -361,16 +350,33 @@ class _HomeHeader extends StatelessWidget {
               children: [
                 Text('${now.month}월 ${now.day}일 ${_weekdays[now.weekday - 1]}요일',
                     style: TextStyle(fontSize: 13, color: AppColors.sub)),
-                Text('$name님', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppColors.ink)),
+                // 이름을 누르면 '내 정보'로 간다. 오른쪽 위 이름 첫 글자 칸은 뺐다(2026-12-01 요청).
+                Semantics(
+                  button: true,
+                  label: '$name님, 내 정보 열기',
+                  excludeSemantics: true,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onOpenMe,
+                    // 누르는 범위를 최소 48로 넓힌다(PR #221 리뷰: 글자 높이 약 31). 글자는 위에 붙이고 넓힌 몫은 아래 여백으로
+                    // 쓰므로(바깥 아래 여백 14 → 0) 보이는 위치는 전과 같다.
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Align(
+                        alignment: Alignment.topLeft,
+                        widthFactor: 1,
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text('$name님', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppColors.ink)),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
           WatchIndicator(vitals: vitals, now: now),
-          const SizedBox(width: 8),
-          GestureDetector(
-            onTap: onOpenMe,
-            child: SsAvatar(text: name.isEmpty ? '' : name.characters.first, size: 32),
-          ),
         ],
       ),
     );
@@ -561,7 +567,14 @@ class _Signal extends StatelessWidget {
             children: [
               Icon(icon, size: 16, color: AppColors.sub),
               const SizedBox(width: 5),
-              Text(label, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppColors.sub)),
+              // 글자를 키운 폰에서 '산소포화도'가 칸을 넘치지 않게, 넓으면 글자를 줄여 한 줄에 다 보인다(2026-12-01).
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(label, maxLines: 1, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppColors.sub)),
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 6),

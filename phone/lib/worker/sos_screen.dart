@@ -131,8 +131,11 @@ class _SosDockState extends State<SosDock> with SingleTickerProviderStateMixin {
             : active
                 ? 'SOS 진행 중 · 눌러서 보기'
                 : disabled
-                    ? '근무 중에만 SOS를 보낼 수 있어요'
-                    : '1.5초 동안 길게 눌러 도움 요청';
+                    // 바로 앞에 'SOS' 표시가 있어 'SOS를'은 뺀다. 넣으면 1.0배에서도 두 줄로 꺾였다(2026-12-01).
+                    ? '근무 중에만 보낼 수 있어요'
+                    // '동안'을 뺐다. 넣으면 글자 1.0배에서도 '도움 요 / 청'으로 꺾였다(2026-12-01, 1486e30 APK).
+                    // 근무 밖 문구 '근무 중에만 보낼 수 있어요'보다 짧아 1.0배에서 한 줄이다.
+                    : '1.5초 길게 눌러 도움 요청';
         return Container(
           color: AppColors.bg,
           padding: const EdgeInsets.fromLTRB(ssPad, 10, ssPad, 12),
@@ -174,6 +177,7 @@ class _SosDockState extends State<SosDock> with SingleTickerProviderStateMixin {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
+                              const SizedBox(width: 14),
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                                 decoration: BoxDecoration(
@@ -191,14 +195,23 @@ class _SosDockState extends State<SosDock> with SingleTickerProviderStateMixin {
                                 ),
                               ),
                               const SizedBox(width: 10),
-                              Text(
-                                label,
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w800,
-                                  color: pressing ? AppColors.onStrong : disabled ? AppColors.sub : AppColors.sosInk,
+                              // 글자를 키운 폰에서 줄 밖으로 넘치지 않게 두 줄까지 쓴다(2026-12-01, 글자 1.3배. 한 줄로 끝을
+                              // 줄이면 '근무 중에만 SOS를 …'처럼 뜻이 잘렸다). 버튼 높이 60에 1.3배 두 줄이 들어간다.
+                              Flexible(
+                                child: Text(
+                                  label,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    height: 1.15,
+                                    fontWeight: FontWeight.w800,
+                                    color: pressing ? AppColors.onStrong : disabled ? AppColors.sub : AppColors.sosInk,
+                                  ),
                                 ),
                               ),
+                              const SizedBox(width: 14),
                             ],
                           ),
                         ],

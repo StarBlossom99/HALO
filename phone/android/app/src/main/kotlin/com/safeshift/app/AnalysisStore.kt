@@ -434,6 +434,25 @@ object AnalysisStore {
             }
         }
 
+    /** 근무 [shiftStart]의 상시 감시 사건마다 알림 번호(`alert_key`)와 알림 결과(`alert_result`). 없으면 null. */
+    fun monitorAlerts(context: Context, userId: Long, shiftStart: Long): List<Triple<MonitorEvent, String?, String?>> =
+        database(context).rawQuery(
+            "SELECT * FROM $MONITOR WHERE user_id = ? AND shift_start = ? ORDER BY start",
+            arrayOf(userId.toString(), shiftStart.toString()),
+        ).use { c ->
+            val key = c.getColumnIndexOrThrow("alert_key")
+            val result = c.getColumnIndexOrThrow("alert_result")
+            buildList {
+                while (c.moveToNext()) {
+                    add(Triple(
+                        AnalysisRecords.monitor(read(c, AnalysisRecords.MONITOR_COLUMNS)),
+                        if (c.isNull(key)) null else c.getString(key),
+                        if (c.isNull(result)) null else c.getString(result),
+                    ))
+                }
+            }
+        }
+
     /** [merge] 결과를 쓴다: 새 사건은 더하고, 같은 사건은 끝 시각만 고친다. */
     fun saveMonitor(context: Context, userId: Long, shiftStart: Long, merge: LiveMonitor.Merge, now: Long) {
         if (merge.added.isEmpty() && merge.updated.isEmpty()) return

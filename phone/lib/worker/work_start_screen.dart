@@ -230,10 +230,17 @@ class _WorkStartScreenState extends State<WorkStartScreen> {
                     const SizedBox(height: 8),
                     if (private)
                       Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Icon(Icons.lock_outline, size: 14, color: AppColors.sub),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Icon(Icons.lock_outline, size: 14, color: AppColors.sub),
+                          ),
                           SizedBox(width: 4),
-                          Text('이 폰에만 저장 · 관리자에게 공유되지 않아요', style: TextStyle(fontSize: 13, color: AppColors.sub)),
+                          // 글자를 키운 폰에서 넘치지 않게 줄을 바꾼다(2026-12-01).
+                          Expanded(
+                            child: Text('이 폰에만 저장 · 관리자에게 공유되지 않아요', style: TextStyle(fontSize: 13, color: AppColors.sub)),
+                          ),
                         ],
                       )
                     else if (_step == _Step.zone)
@@ -333,7 +340,14 @@ class _WorkStartScreenState extends State<WorkStartScreen> {
                   valueWidget: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(_zone?.name ?? '-', style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
+                      // 값 자리가 최대 55%라(SsKv) 좁은 폰에서 긴 구역 이름이 넘치지 않게 줄을 바꾼다(PR #217 리뷰).
+                      Flexible(
+                        child: Text(
+                          _zone?.name ?? '-',
+                          textAlign: TextAlign.right,
+                          style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+                        ),
+                      ),
                       const SizedBox(width: 6),
                       const SsPill('관리자 공유', tone: SsTone.brand),
                     ],

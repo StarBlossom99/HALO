@@ -25,7 +25,7 @@ class _WorkerShellState extends State<WorkerShell> {
   // 동의 화면으로 보내는 확인을 하고 있는지. 2초마다 오는 상태 갱신이 겹쳐 여러 번 보내지 않게 한다.
   bool _checkingConsent = false;
 
-  // 홈 오른쪽 위 내 정보 단추로 '내 정보' 탭으로 옮길 때 쓴다.
+  // 홈의 이름(날짜 아래)을 눌러 '내 정보' 탭으로 옮길 때 쓴다.
   final GlobalKey<RoleShellState> _shell = GlobalKey<RoleShellState>();
 
   @override

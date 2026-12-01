@@ -214,6 +214,9 @@ object WatchVitals {
     fun init(context: Context) {
         appContext = context.applicationContext
         worker.post { guarded("open existing vitals.db") { VitalsStore.openIfPresent(appContext) } }
+        // 앱이 켜질 때 지난 0시 알람을 놓쳤어도 바로 지우고(파일이 있을 때만), 다음 0시 알람을 다시 건다(2026-12-01).
+        worker.post { guarded("prune expired vitals") { VitalsStore.pruneExpiredIfPresent(appContext) } }
+        RetentionAlarm.schedule(appContext)
     }
 
     /**

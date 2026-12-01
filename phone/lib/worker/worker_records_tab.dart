@@ -477,6 +477,8 @@ class _HatchSwatch extends CustomPainter {
     final paint = Paint()
       ..color = color
       ..strokeWidth = 1;
+    // 칸 밖으로 그리지 않는다. 자르지 않으면 빗금 끝이 옆 범례 글자('심박')에 붙었다(2026-12-01).
+    canvas.clipRect(Offset.zero & size);
     for (double x = -size.height; x < size.width; x += 4) {
       canvas.drawLine(Offset(x, size.height), Offset(x + size.height, 0), paint);
     }

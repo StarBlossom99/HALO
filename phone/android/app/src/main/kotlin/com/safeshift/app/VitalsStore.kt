@@ -52,7 +52,10 @@ object VitalsStore {
     const val KEY_SCHEDULE = "schedule"
 
     // 보관 기간 3일(2026-11-13 팀 결정, 2026-11-10 7일에서 줄임). 동의서(assets/consent/collection_consent.txt)에 같은 기간을 적었으므로 바꾸면 함께 고친다.
-    private const val RETENTION_MS = 3L * 24 * 60 * 60 * 1000
+    // 2026-12-01부터는 측정한 날짜(폰 시간대) + 3일의 0시에 지운다. 12월 1일 근무 값은 12월 4일 0시에 지운다([retentionCutoff]).
+    // 자정을 넘는 근무는 다루지 않으므로(근무 날짜 = 근무 시작 날짜) 측정한 날짜가 곧 근무를 끝낸 날짜다.
+    // 동의서의 "측정한 때부터 3일이 지나면"보다 일찍 지우는 쪽이라 동의서 문구는 그대로 둔다(문구를 바꾸면 다시 동의를 받아야 함).
+    internal const val RETENTION_DAYS = 3
 
     // 청크 번호를 남기는 기간. 워치 보관 기간(12시간)보다 넉넉하게 둔다.
     private const val CHUNK_RETENTION_MS = 2L * 24 * 60 * 60 * 1000
@@ -338,13 +341,60 @@ object VitalsStore {
         put("received_at", receivedAt)
     }
 
-    /** 보관 기간이 지난 행을 [PRUNE_INTERVAL_MS]에 한 번 지운다. */
+    /**
+     * [nowMs]에 지워야 하는 측정값의 경계 시각. 이보다 먼저 측정한 행을 지운다.
+     * 측정한 날짜 + [RETENTION_DAYS]일의 0시에 지우므로, 경계는 오늘 0시에서 ([RETENTION_DAYS] − 1)일 앞의 0시다.
+     * 예: 12월 4일 0시 이후면 12월 2일 0시 → 12월 1일까지 측정한 값을 지운다. 12월 3일 23:59에는 12월 1일 0시라 12월 1일 값은 남는다.
+     */
+    internal fun retentionCutoff(nowMs: Long, zone: TimeZone = TimeZone.getDefault()): Long {
+        val cal = java.util.Calendar.getInstance(zone).apply {
+            timeInMillis = nowMs
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+            add(java.util.Calendar.DAY_OF_MONTH, -(RETENTION_DAYS - 1))
+        }
+        return cal.timeInMillis
+    }
+
+    /** 보관 기간이 지난 행을 [PRUNE_INTERVAL_MS]에 한 번 지운다(저장할 때 덤으로 확인, 자정 알람이 늦거나 빠졌을 때 메움). */
     private fun pruneIfDue(database: SQLiteDatabase) {
         val now = System.currentTimeMillis()
         if (now - lastPruneAt < PRUNE_INTERVAL_MS) return
+        prune(database, now)
+    }
+
+    /** 자정 알람·앱 시작에서 지운 결과를 지운 행이 없어도 남긴다(확인용, 측정값은 남기지 않고 개수와 경계 시각만). */
+    private fun pruneAndLog(database: SQLiteDatabase, now: Long) {
+        val before = lastPruneLog
+        prune(database, now)
+        Log.i(TAG, "prune check cutoff=${retentionCutoff(now)} deleted=${lastPruneLog - before}")
+    }
+
+    // 지금까지 지운 행 수의 합. [pruneAndLog]가 이번에 지운 수를 셀 때 쓴다.
+    private var lastPruneLog = 0L
+
+    /** 경계 이전에 측정한 행과 오래된 청크 번호를 지금 지운다. */
+    private fun prune(database: SQLiteDatabase, now: Long) {
         lastPruneAt = now
-        val deleted = database.delete(TABLE, "measured_at < ?", arrayOf((now - RETENTION_MS).toString()))
+        val deleted = database.delete(TABLE, "measured_at < ?", arrayOf(retentionCutoff(now).toString()))
+        lastPruneLog += deleted
         if (deleted > 0) Log.i(TAG, "pruned $deleted rows")
         database.delete(CHUNK_TABLE, "received_at < ?", arrayOf((now - CHUNK_RETENTION_MS).toString()))
+    }
+
+    /**
+     * 자정 알람([RetentionAlarm])과 앱 시작에서 부른다. `vitals.db`가 있을 때만 열어 보관 기간이 지난 행을 바로 지운다.
+     * 파일이 없으면(관리자 폰, 측정한 적 없는 폰) 만들지 않는다(이슈 #157). 근무가 없어도 기간이 지나면 지우기 위한 것이다.
+     */
+    fun pruneExpiredIfPresent(context: Context) {
+        if (!PhoneDb.exists(context, DB_NAME)) return
+        try {
+            val database = database(context)
+            synchronized(this) { pruneAndLog(database, System.currentTimeMillis()) }
+        } catch (e: Exception) {
+            Log.w(TAG, "prune at midnight failed", e)
+        }
     }
 }
