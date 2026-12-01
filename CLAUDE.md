@@ -91,7 +91,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - **현재 단계: 15단계(통합 테스트·평가 지표 측정).** 14단계는 2026-12-01 끝났다. 13단계 분석기는 분석 담당이 나란히 진행하고, 10단계는 SpO2 성공률 기록만 남았다.
 - 공용 DB는 v12다(V10 다시 동의·보관 3일·SpO2, V11 미확인 알림 다시 푸시, V12 refresh 토큰 계열 `family_id`). V12 이전 코드로 공용 서버를 켜지 않는다(로그인 때 `family_id`가 비어 오류가 날 수 있음). 옛 앱에서 다시 동의한 계정은 그 계정만 다시 동의 상태로 되돌린다(공용 DB 변경이라 확인 후).
-- 공용 서버는 `https://54-116-227-19.sslip.io`(AWS Lightsail 서울, 서버 `090b0f5`, 2026-12-01 관리자 웹 PR #229·#232 반영)이고 최종 시연도 이 서버로 한다(C-17). **팀원 폰에 나눠 줄 release APK는 `ab675de`**(SHA-256 `ddf50c7b…2f10fa`)이다. 로그인 화면은 같은 커밋을 다시 빌드한 다른 파일로만 봤고, 배포 원본으로 한 번 더 보는 일이 남았다(원본을 가진 사람). 빌드·확인 이력은 [진행 기록](docs/progress-log.md).
+- 공용 서버는 `https://54-116-227-19.sslip.io`(AWS Lightsail 서울, 서버 `090b0f5`, 2026-12-01 관리자 웹 PR #229·#232 반영)이고 최종 시연도 이 서버로 한다(C-17). **팀원 폰에 나눠 줄 release APK는 `cb8488e`**(SHA-256 `cb10606a…560df1`, 2026-12-01)이다. 앞 APK `ab675de`에 없던 PR #230·#231·#235·#237·#238(최소 안전선 5분 포함)이 들어 있다. 나눠 주기 전에 폰 한 대로 덮어 설치·로그인·워치 연결·근무 시작과 종료·SOS 푸시를 보는 일이 남았다. 빌드·확인 이력은 [진행 기록](docs/progress-log.md).
 
 ### 진행 중
 
@@ -107,8 +107,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **원시값 0시 삭제**(PR #235, 폰만): 매일 0시 알람(`RetentionAlarm`)이 실제로 울려 지우는지 확인이 남았다(0시를 지난 아침에 `logcat`의 `VitalsStore: prune check`, [진행 기록](docs/progress-log.md) "원시값 0시 삭제").
 - **점심 알림 유예**(PR #171): 실제 길이(1시간) 점심에서 점심 중에 벗고 점심 끝 + 5분이 지날 때까지 벗은 채로 두는 경우 확인이 남았다(다음 시범 때 한 사람, 경위는 [진행 기록](docs/progress-log.md)).
 - **10단계 남은 시험**(다른 팀원): 실제 시간표로 근무하는 날 SpO2 성공률과 다른 신호 품질 비교(1차 11-17은 2회 중 1회 성공).
-- **HALO 워치 화면**(담당: 허재석, 워치 0.1.25): [이슈 #214](https://github.com/StarBlossom99/safe_shift/issues/214)(11-A 전송 실패 기준·06 화면 순서·대응 완료 화면 시간 팀 결정)와 검토용 시안 `HALO-watch-screens-added.html` 검토가 남았다. 새 워치↔폰 경로가 필요한 화면(홈 '정상', 관리자 건수·목록)은 `HaloFeatures`로 꺼 두었다.
-- **HALO 웹 디자인**(로그인·메뉴·현장 현황·맵 카드·위험 알림·근무 시간표 완료): 작업자·근무 기록 탭, 실제 근무 데이터로 지도 확인, 지도 그림 출처 확인과 시안 HTML을 `docs/산출문서/`에 올리기가 남았다. 문제는 [troubleshooting.md](docs/troubleshooting.md) "HALO 웹 디자인", 보류한 것은 [진행 기록](docs/progress-log.md) "HALO 웹 디자인".
+- **HALO 워치 화면**(담당: 허재석, 워치 0.1.25): [이슈 #214](https://github.com/StarBlossom99/safe_shift/issues/214)(11-A 전송 실패 기준 팀 결정)와 검토용 시안 `HALO-watch-screens-added.html` 검토가 남았다. 새 워치↔폰 경로가 필요한 화면(홈 '정상', 관리자 건수·목록)은 `HaloFeatures`로 꺼 두었다. 2026-12-01 팀 결정: 06(10초 취소) 화면은 시안이 아닌 지금 코드 순서(사유 → '괜찮으세요?' → 남은 초 → '괜찮아요')로 두고, 대응 완료(12-A) 화면은 지금처럼 3초 보이고 닫는다(코드 변경 없음).
+- **HALO 웹 디자인**(로그인·메뉴·현장 현황·맵 카드·위험 알림·근무 시간표 완료): 작업자·근무 기록 탭, 실제 근무 데이터로 지도 확인, 지도 그림 출처 확인과 시안 HTML을 `docs/산출문서/`에 올리기가 남았다. 보류했던 두 가지는 2026-12-01 팀 결정으로 서버 그대로 둔다: SOS 위치는 시안의 방 이름 대신 위도·경도만 보이고, 근무 기록 CSV는 시안(오늘 출근·근무 단계)이 아닌 지금 서버 형식(기간별 근무의 시작·종료·휴게)을 따른다(서버·DB 변경 없음). 문제는 [troubleshooting.md](docs/troubleshooting.md) "HALO 웹 디자인", 결정 경위는 [진행 기록](docs/progress-log.md) "HALO 웹 디자인".
 
 ### 남은 일·결정 대기
 
