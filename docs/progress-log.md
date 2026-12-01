@@ -7,6 +7,10 @@ CLAUDE.md "진행 상황"에 쌓였던 단계별 자세한 기록이다(2026-11-
 
 ## 새 기록
 
+- 취소한 맥박 신호 소실은 학습 제외로 세지 않음(2026-12-01, 브랜치 `fix/pulse-loss-cancel-keeps-learning`, 폰만): 12-01 P1이 타자 중 맥박 신호 소실을 4번 받고(PR #233 기록) 그날 휴식이 학습에서 빠진 데서 나와 12-01 팀 회의에서 정했다. 맥박 신호 소실은 심정지 안전선이라 잰 시간 60초 그대로 울리고(A-3 60초 유지), 작업자가 '괜찮아요'로 취소한 맥박 신호 소실만 '알림 난 근무'로 세지 않는다. 최소 안전선(취소해도)·관리자에게 간 맥박 신호 소실·올리지 못한 사건·SOS는 그대로 뺀다.
+    - **구현:** `AnalysisRules.cancelKeepsLearning`(종류·알림 결과·`local_alerts` 상태) → `AnalysisRunner`가 다시 분석·확정 때마다 취소한 사건을 골라 `WorkerAnalyzer.preview(..., forgiven)` → `AnomalyDay.run`의 `alertDay = 세지 않을 것을 뺀 감시 사건이 있음 || SOS`. 같은 사건은 `LiveMonitor.sameIncident`(맥박 신호 소실은 시작 시각). 분석 기록 줄에 `cancelled pulse loss n, alertDay` 를 더했다. `forgiven` 기본값은 모두 셈이라 Python 비교 기준값은 그대로다.
+    - **확인:** JVM `AnalysisRulesTest`(새 2개), `AnalyzerForgivenAlertTest`(합성 여러 날: 봐주면 알림 난 근무가 없어지고 학습 셈이 같거나 많음, 감시 사건 자체는 같음), Kotlin 단위 테스트 전체 216개 통과(6개 원래 건너뜀). 실기기 확인 전.
+    - **남은 것:** 이미 확정한 지난 근무는 다시 계산하지 않는다. 수집 분석 `--cancelled-alert`(종류 안 가림)와 주간 현황판 제품 기준을 맞추는 일은 분석 담당 후속.
 - 원시값 0시 삭제(2026-12-01, 브랜치 `feat/retention-midnight`, 폰만, 담당: 허재석): 원시 측정값(`raw_samples`)을 측정한 날짜 + 3일의 0시에 지운다(사용자 요청: 12월 1일에 근무를 끝냈으면 12월 4일 0시에 삭제). 자정을 넘는 근무는 다루지 않으므로(근무 날짜 = 근무 시작 날짜) 측정한 날짜가 곧 근무를 끝낸 날짜다.
     - **전에는:** 새 측정값을 저장할 때만(1시간에 한 번) 측정 시각부터 3일 지난 행을 지워, 근무가 없으면 3일이 지나도 남았다(12-01 SM-S926N에서 11-27 값이 그날 근무 저장 때 지워진 것으로 확인).
     - **바꾼 것:** 삭제 경계를 '지금 − 3일'에서 '오늘 0시 − 2일'로(`VitalsStore.retentionCutoff`, 12월 4일 0시부터 12월 1일까지 측정한 값을 지움). 매일 0시 알람(`RetentionAlarm`·`RetentionReceiver`)이 근무와 상관없이 지우고, 앱 시작(`WatchVitals.init`)과 저장 때의 확인이 늦거나 빠진 알람을 메운다. `vitals.db`가 없으면(관리자 폰) 만들지 않는다(이슈 #157). 재부팅하면 `BootReceiver`가 알람을 다시 건다.
