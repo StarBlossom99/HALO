@@ -18,7 +18,7 @@ import 'worker_vitals_controller.dart';
 
 // 작업자 '홈' 탭(2026-11-17, 화면 시안 v8 wHome). 6단계 근무 카드와 3단계 '내 몸의 신호'를 시안 배치로 다시 그렸다.
 //
-// - 위: 날짜·이름, 워치 표시(연결·배터리), 내 정보 단추
+// - 위: 날짜·이름(누르면 내 정보), 워치 표시(연결·배터리)
 // - 큰 상태 카드: 근무 전·정상·확인 필요(사유)·SOS·점심·근무 끝
 // - 경고 상자: 다시 동의, 등록되지 않은 워치, 권한·전체 화면 알림
 // - 근무 시작 체크인 버튼(근무 전), 내 몸의 신호 카드, 기준선 학습 카드(13단계), 근무 종료 버튼
@@ -350,16 +350,24 @@ class _HomeHeader extends StatelessWidget {
               children: [
                 Text('${now.month}월 ${now.day}일 ${_weekdays[now.weekday - 1]}요일',
                     style: TextStyle(fontSize: 13, color: AppColors.sub)),
-                Text('$name님', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppColors.ink)),
+                // 이름을 누르면 '내 정보'로 간다. 오른쪽 위 이름 첫 글자 칸은 뺐다(2026-12-01 요청).
+                Semantics(
+                  button: true,
+                  label: '$name님, 내 정보 열기',
+                  excludeSemantics: true,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onOpenMe,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Text('$name님', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppColors.ink)),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
           WatchIndicator(vitals: vitals, now: now),
-          const SizedBox(width: 8),
-          GestureDetector(
-            onTap: onOpenMe,
-            child: SsAvatar(text: name.isEmpty ? '' : name.characters.first, size: 32),
-          ),
         ],
       ),
     );
