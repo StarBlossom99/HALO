@@ -132,6 +132,17 @@ class AnalysisRulesTest {
         assertEquals(false, AnalysisRules.cancelKeepsLearning(Monitor.PULSE_LOSS, null, null))
     }
 
+    /** 맥박 신호 소실 알림이 아직 취소 창 안이면 근무 확정을 기다리되, 근무 끝 + 10분 뒤에는 기다리지 않는다(PR #237 리뷰 1). */
+    @Test
+    fun commitWaitsWhilePulseLossCanStillBeCancelled() {
+        val end = start
+        val pending = listOf(CancelRules.State.SENT, CancelRules.State.PENDING)
+        assertTrue(AnalysisRules.waitForPendingCancel(pending, end + 2 * min, end))
+        assertEquals(false, AnalysisRules.waitForPendingCancel(pending, end + AnalysisRules.PENDING_CANCEL_WAIT_MS, end))
+        assertEquals(false, AnalysisRules.waitForPendingCancel(listOf(CancelRules.State.CANCELLED_BY_WORKER, CancelRules.State.SENT, null), end + 2 * min, end))
+        assertEquals(false, AnalysisRules.waitForPendingCancel(emptyList(), end + 2 * min, end))
+    }
+
     /** 다시 분석해 찾은 맥박 신호 소실은 시작 시각이 같으면 취소한 그 사건이다. 다른 시작·다른 종류는 아니다. */
     @Test
     fun cancelledIncidentMatchesPulseLossByStart() {

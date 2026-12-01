@@ -47,13 +47,21 @@ class AnalyzerForgivenAlertTest {
         assertTrue(forgiving.learned >= plain.learned)
     }
 
+    /** 기본값은 아무것도 봐주지 않는다. 상시 감시 사건이 있는 날로 봐야 의미가 있다(PR #237 리뷰 4). */
     @Test
     fun defaultForgivesNothing() {
-        val o = objs(fx.getJSONArray("chain")).first()
+        val o = objs(fx.getJSONArray("chain")).first { o ->
+            val rows = csv(o.getString("file"))
+            WorkerAnalyzer(birthYear).preview(rows, o.getLong("shift_start"), o.getLong("shift_end"), o.getInt("work_min"), o.getInt("rest_min"))
+                .monitor.isNotEmpty()
+        }
         val rows = csv(o.getString("file"))
-        val args = arrayOf(o.getLong("shift_start"), o.getLong("shift_end"))
-        val a = WorkerAnalyzer(birthYear).preview(rows, args[0], args[1], o.getInt("work_min"), o.getInt("rest_min"))
-        val b = WorkerAnalyzer(birthYear).preview(rows, args[0], args[1], o.getInt("work_min"), o.getInt("rest_min")) { false }
+        val start = o.getLong("shift_start")
+        val end = o.getLong("shift_end")
+        val a = WorkerAnalyzer(birthYear).preview(rows, start, end, o.getInt("work_min"), o.getInt("rest_min"))
+        val b = WorkerAnalyzer(birthYear).preview(rows, start, end, o.getInt("work_min"), o.getInt("rest_min")) { false }
+        assertTrue(a.monitor.isNotEmpty())
+        assertTrue(a.alertDay)
         assertEquals(a.alertDay, b.alertDay)
         assertEquals(a.learnedAfter, b.learnedAfter)
     }

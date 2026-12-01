@@ -269,6 +269,7 @@ object AnalysisRunner {
                     return true
                 }
                 if (now < ending.endEpoch + AnalysisRules.DATA_DELAY_MS) return false
+                if (AnalysisRules.waitForPendingCancel(pulseLossAlertStates(userId, open.record.shiftStart), now, ending.endEpoch)) return false
                 val ok = guardedPart("commit") { commit(userId, analyzer, open, ending.endEpoch, now); true } == true
                 if (ok) {
                     commitFailures.remove(open.startEpoch)
@@ -547,6 +548,12 @@ object AnalysisRunner {
         AnalysisStore.monitorAlerts(appContext, userId, shiftStart)
             .filter { (e, key, result) -> AnalysisRules.cancelKeepsLearning(e.kind, result, key?.let { StatusStore.alert(appContext, it)?.state }) }
             .map { it.first }
+
+    /** 근무 [shiftStart]에서 올린 맥박 신호 소실 알림들의 지금 상태(취소 창 안이면 PENDING). */
+    private fun pulseLossAlertStates(userId: Long, shiftStart: Long): List<CancelRules.State?> =
+        AnalysisStore.monitorAlerts(appContext, userId, shiftStart)
+            .filter { (e, key, result) -> e.kind == Monitor.PULSE_LOSS && result == AnalysisRules.RESULT_RAISED && key != null }
+            .map { (_, key, _) -> StatusStore.alert(appContext, key!!)?.state }
 
     /** 근무 시작부터 [endEpoch]까지 원시값을 읽어 그날을 분석한다. 상태는 바꾸지 않는다. */
     private fun analyze(kind: String, userId: Long, analyzer: WorkerAnalyzer, open: AnalysisStore.OpenDay, endEpoch: Long, sosDay: Boolean): DayResult {

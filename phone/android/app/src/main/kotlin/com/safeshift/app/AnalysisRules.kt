@@ -149,6 +149,18 @@ object AnalysisRules {
     fun cancelKeepsLearning(kind: String, result: String?, state: CancelRules.State?): Boolean =
         kind == Monitor.PULSE_LOSS && alertedOf(result, state) == Verdict.ALERT_CANCELLED
 
+    /** 맥박 신호 소실 알림이 아직 10초 취소 창 안이면 근무 확정을 근무 끝에서 이만큼까지 미룬다([waitForPendingCancel]). */
+    const val PENDING_CANCEL_WAIT_MS = 10 * 60_000L
+
+    /**
+     * 근무 확정을 미룰지(PR #237 리뷰 1). 확정한 근무는 다시 계산하지 않으므로, 이 근무의 맥박 신호 소실 알림 중 아직 취소 창
+     * 안([CancelRules.State.PENDING])인 것이 있으면 작업자가 취소할 수 있게 기다린다. [pendingStates]는 그 근무에서 올린
+     * 맥박 신호 소실 알림들의 지금 상태. 앱이 죽어 PENDING 으로 남는 경우를 막으려고 근무 끝 + [PENDING_CANCEL_WAIT_MS] 뒤에는
+     * 기다리지 않는다.
+     */
+    fun waitForPendingCancel(pendingStates: List<CancelRules.State?>, now: Long, endEpoch: Long): Boolean =
+        pendingStates.any { it == CancelRules.State.PENDING } && now < endEpoch + PENDING_CANCEL_WAIT_MS
+
     /**
      * 다시 분석해 찾은 상시 감시 사건 [e]가 작업자가 취소한 사건([cancelled], [cancelKeepsLearning]을 통과한 기록) 중 하나와
      * 같은 사건인지([LiveMonitor.sameIncident]). 같으면 그 근무를 '알림 난 근무'로 세지 않는다.
