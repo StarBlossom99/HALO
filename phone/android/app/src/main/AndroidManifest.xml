@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <!-- 재부팅 뒤 작업자 수신을 다시 시작한다. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- 원시 측정값 보관 기간 삭제를 0시 정각에 돌리는 알람(2026-12-01, RetentionAlarm.kt). 허용되지 않은 폰은 일반 알람으로 내려간다. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
     <!-- 9단계 SOS: 누른 때의 위도·경도(알림 기록에만 남김)와 SOS 버튼의 짧은 진동. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
@@ -91,6 +93,10 @@
         <!-- PR #139 리뷰: 관리자 SOS 알람 알림을 쓸어 지우면 올려 둔 알람 음량을 되돌린다(AlarmDismissReceiver.kt). -->
         <receiver
             android:name=".AlarmDismissReceiver"
+            android:exported="false"/>
+        <!-- 원시 측정값 보관 기간 삭제를 매일 0시에 돌리는 알람(2026-12-01, RetentionAlarm.kt). 앱 안에서만 부른다. -->
+        <receiver
+            android:name=".RetentionReceiver"
             android:exported="false"/>
         <receiver
             android:name=".BootReceiver"
