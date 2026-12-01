@@ -35,6 +35,7 @@ object WorkHistory {
      * 휴식 하나의 회복 판정. [restTime]은 분석기 시각(현지 벽시계를 UTC로 본 ms)의 휴식 예정 시각 T, [verdict]는
      * [com.safeshift.app.analysis.Verdict] 값(근무 시작 기준선이나 그 시간대 기준값이 없어 정상/후보를 정하지 않았으면 빈 글자.
      * 근무 중 미리보기에서도 같은 뜻이고 '아직 판정 전'이 아니다), [frac3min]은 3분 회복 분율(0~1, 못 구했으면 null).
+     * [alertKey]는 상태 엔진에 올린 알림 번호(`status.db` `local_alerts.alert_key`)이고, 알림의 지금 상태를 읽는 데 쓴다.
      */
     data class Rest(
         val restNo: Int,
@@ -44,6 +45,7 @@ object WorkHistory {
         val frac3min: Double?,
         val alerted: String?,
         val alertResult: String?,
+        val alertKey: String? = null,
     )
 
     /**
@@ -77,8 +79,12 @@ object WorkHistory {
     /** 분석기 시각 [t]를 "HH:mm"으로. */
     fun clock(t: Long): String = WallClock.of(t).let { "%02d:%02d".format(it.hour, it.minute) }
 
-    /** 휴식 하나를 Flutter로 넘길 Map으로. */
-    fun restMap(r: Rest): Map<String, Any?> = mapOf(
+    /**
+     * 휴식 하나를 Flutter로 넘길 Map으로. [alertState]는 그 휴식 알림의 지금 상태([CancelRules.State] 이름, 알림이 없거나
+     * 기록이 없으면 null)다. 휴식 요약의 `alerted`는 알림을 올린 순간 '알림'으로 적히고 1분 주기에야 '취소'로 바뀌며, 로그아웃으로
+     * 만료된 알림(관리자에게 가지 않음)도 '알림'으로 남으므로 화면은 이 상태를 먼저 본다(PR #230 리뷰).
+     */
+    fun restMap(r: Rest, alertState: String? = null): Map<String, Any?> = mapOf(
         "restNo" to r.restNo,
         "clock" to r.restTime?.let(::clock),
         "verdict" to r.verdict,
@@ -86,6 +92,7 @@ object WorkHistory {
         "frac3min" to r.frac3min,
         "alerted" to r.alerted,
         "alertResult" to r.alertResult,
+        "alertState" to alertState,
     )
 
     /**
@@ -115,7 +122,9 @@ object WorkHistory {
                             "pvtMeanMs" to it.pvtMeanMs,
                         )
                     },
-                    "rests" to rests[s.startAt].orEmpty().map(::restMap),
+                    "rests" to rests[s.startAt].orEmpty().map { r ->
+                        restMap(r, r.alertKey?.let { StatusStore.alert(context, it)?.state?.name })
+                    },
                 )
             },
             "reactions" to StatusStore.recentPvt(context, userId, limit).map { (at, mean) -> mapOf("at" to at, "meanMs" to mean) },

@@ -53,6 +53,17 @@ String _notJudgedReason(RestRecord rest) {
   };
 }
 
+/// 올린 알림이 어떻게 됐는지. 알림의 지금 상태(`local_alerts.state`)를 먼저 본다: 휴식 요약의 `alerted`는 올린 순간
+/// '알림'으로 적히고 1분 주기에야 '취소'로 바뀌며, 로그아웃으로 만료된 알림(관리자에게 가지 않음)도 '알림'으로 남는다(PR #230 리뷰).
+/// 만료된 알림은 아무것도 붙이지 않는다. 상태를 모르면(알림 기록이 없음) `alerted`를 쓴다.
+String? _alertLabel(RestRecord rest) => switch (rest.alertState) {
+      'PENDING' => '알림 확인 중',
+      'CANCELLED_BY_WORKER' => '괜찮아요 누름',
+      'SENT' => '관리자에게 알림',
+      'EXPIRED' => null,
+      _ => rest.alerted == '취소' ? '괜찮아요 누름' : '관리자에게 알림',
+    };
+
 /// 상세 줄 부제: 휴식 시각과 회복 정도, 알림 결과나 판정 못 한 이유.
 String restDetail(RestRecord rest) {
   final kind = restKindOf(rest);
@@ -61,7 +72,7 @@ String restDetail(RestRecord rest) {
     if (rest.clock != null) '${rest.clock} 휴식',
     if (frac != null && (kind == RestKind.ok || kind == RestKind.slow || kind == RestKind.learning))
       '3분 회복 ${(frac * 100).round()}%',
-    if (kind == RestKind.slow && rest.alertResult == 'RAISED') rest.alerted == '취소' ? '괜찮아요 누름' : '관리자에게 알림',
+    if (kind == RestKind.slow && rest.alertResult == 'RAISED') ?_alertLabel(rest),
     if (kind == RestKind.notJudged) _notJudgedReason(rest),
   ].join(' · ');
 }
@@ -121,7 +132,8 @@ const List<String> _weekdays = ['월', '화', '수', '목', '금', '토', '일']
 /// "11월 30일 (월)".
 String shiftDateLabel(DateTime d) => '${d.month}월 ${d.day}일 (${_weekdays[d.weekday - 1]})';
 
-String _hm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+/// "08:03".
+String hmLabel(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
 /// 수면 대표값(분) → 체크인에서 고른 블록 글자(work_start_screen.dart `_sleepOptions`와 같음).
 String sleepLabel(int minutes) => switch (minutes) {
@@ -171,7 +183,7 @@ class ShiftDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = shift.checkin;
     final end = shift.end;
-    final when = shift.ongoing ? '${_hm(shift.start)}– 근무 중' : '${_hm(shift.start)}–${end == null ? '?' : _hm(end)}';
+    final when = shift.ongoing ? '${hmLabel(shift.start)}– 근무 중' : '${hmLabel(shift.start)}–${end == null ? '?' : hmLabel(end)}';
     return SsPage(
       scaffold: true,
       header: SsHeader(title: '${shiftDateLabel(shift.start)} 근무', back: true),

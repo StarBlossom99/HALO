@@ -5,8 +5,17 @@ import 'package:safe_shift/worker/shift_detail_screen.dart';
 
 // '내 기록' 지난 근무: 분석기 판정 → 작업자 화면 글자 규칙.
 
-RestRecord rest(String verdict, {String? hold, double? frac, String? alerted, String? result, String? clock = '14:00'}) =>
-    RestRecord(restNo: 1, verdict: verdict, clock: clock, holdReason: hold, frac3min: frac, alerted: alerted, alertResult: result);
+RestRecord rest(String verdict,
+        {String? hold, double? frac, String? alerted, String? result, String? state, String? clock = '14:00'}) =>
+    RestRecord(
+        restNo: 1,
+        verdict: verdict,
+        clock: clock,
+        holdReason: hold,
+        frac3min: frac,
+        alerted: alerted,
+        alertResult: result,
+        alertState: state);
 
 ShiftRecord shift(List<RestRecord> rests, {bool ongoing = false}) =>
     ShiftRecord(start: DateTime(2026, 11, 30, 8), end: ongoing ? null : DateTime(2026, 11, 30, 17), ongoing: ongoing, rests: rests);
@@ -29,6 +38,12 @@ void main() {
     expect(restDetail(rest('후보', frac: 0.58, alerted: '알림', result: 'RAISED')), '14:00 휴식 · 3분 회복 58% · 관리자에게 알림');
     // 상태 엔진이 막은 후보(근무 밖 등)는 알림 결과를 쓰지 않는다.
     expect(restDetail(rest('후보', frac: 0.58, alerted: '없음', result: 'BLOCKED: OFF_DUTY')), '14:00 휴식 · 3분 회복 58%');
+    // 알림의 지금 상태가 있으면 그것을 따른다(PR #230 리뷰): 10초 취소 창 동안, 취소 뒤 1분 주기 전, 로그아웃으로 만료.
+    expect(restDetail(rest('후보', frac: 0.58, alerted: '알림', result: 'RAISED', state: 'PENDING')), '14:00 휴식 · 3분 회복 58% · 알림 확인 중');
+    expect(restDetail(rest('후보', frac: 0.58, alerted: '알림', result: 'RAISED', state: 'CANCELLED_BY_WORKER')),
+        '14:00 휴식 · 3분 회복 58% · 괜찮아요 누름');
+    expect(restDetail(rest('후보', frac: 0.58, alerted: '알림', result: 'RAISED', state: 'SENT')), '14:00 휴식 · 3분 회복 58% · 관리자에게 알림');
+    expect(restDetail(rest('후보', frac: 0.58, alerted: '알림', result: 'RAISED', state: 'EXPIRED')), '14:00 휴식 · 3분 회복 58%');
     expect(restDetail(rest('보류', hold: '접촉')), '14:00 휴식 · 워치가 손목에 잘 닿지 않았어요');
     expect(restDetail(rest('보류', hold: '미착용')), '14:00 휴식 · 워치를 벗고 있었어요');
     expect(restDetail(rest('부하 미달', frac: 0.9)), '14:00 휴식 · 쉬기 전 활동이 적었어요');
@@ -51,6 +66,7 @@ void main() {
 
   test('date and checkin labels', () {
     expect(shiftDateLabel(DateTime(2026, 11, 30)), '11월 30일 (월)');
+    expect(hmLabel(DateTime(2026, 11, 30, 8, 3)), '08:03');
     expect(sleepLabel(300), '4–6시간');
     expect(levelLabel(3), '높음');
     final s = ShiftRecord(
@@ -60,5 +76,13 @@ void main() {
       checkin: const ShiftCheckin(sleepMinutes: 300, fatigue: 3, stress: 2, symptoms: ['NONE']),
     );
     expect(shiftSubtitle(s), '근무 중 · 수면 4–6시간 · 피로 높음');
+  });
+
+  test('a broken symptoms value does not drop the check-in', () {
+    ShiftCheckin read(String symptoms) =>
+        ShiftCheckin.fromMap({'sleepMinutes': 300, 'fatigue': 2, 'stress': 2, 'symptoms': symptoms});
+    expect(read('["DIZZINESS","PAIN"]').symptoms, ['DIZZINESS', 'PAIN']);
+    expect(read('{}').symptoms, isEmpty);
+    expect(read('not json').symptoms, isEmpty);
   });
 }

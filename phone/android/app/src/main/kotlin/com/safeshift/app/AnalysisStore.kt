@@ -256,7 +256,7 @@ object AnalysisStore {
         if (startEpochs.isEmpty()) return emptyMap()
         val marks = startEpochs.joinToString(",") { "?" }
         return database(context).rawQuery(
-            "SELECT w.start_epoch, e.rest_no, e.rest_time, e.verdict, e.hold_reason, e.frac_3min, e.alerted, e.alert_result " +
+            "SELECT w.start_epoch, e.rest_no, e.rest_time, e.verdict, e.hold_reason, e.frac_3min, e.alerted, e.alert_result, e.alert_key " +
                 "FROM $WORKDAYS w JOIN $EVENTS e ON e.user_id = w.user_id AND e.shift_start = w.shift_start " +
                 "WHERE w.user_id = ? AND w.start_epoch IN ($marks) ORDER BY w.start_epoch, e.rest_no",
             (listOf(userId.toString()) + startEpochs.map { it.toString() }).toTypedArray(),
@@ -274,6 +274,7 @@ object AnalysisStore {
                         frac3min = frac,
                         alerted = text(6),
                         alertResult = text(7),
+                        alertKey = text(8),
                     ),
                 )
             }

@@ -97,6 +97,11 @@ class _WorkerRecordsTabState extends State<WorkerRecordsTab> {
     } on PlatformException catch (e) {
       if (!mounted) return;
       setState(() => _historyError = '지난 근무를 불러오지 못했어요: ${e.message ?? e.code}');
+    } catch (e) {
+      // 기록 값이 예상과 달라 읽다가 실패해도 칸이 끝없이 도는 대신 오류를 보인다(PR #230 리뷰).
+      debugPrint('workHistory failed: $e');
+      if (!mounted) return;
+      setState(() => _historyError = '지난 근무를 불러오지 못했어요');
     }
   }
 
@@ -178,7 +183,8 @@ class _WorkerRecordsTabState extends State<WorkerRecordsTab> {
           const SsEmpty(icon: Icons.bolt_outlined, text: '근무 시작 체크인에서 반응 검사를 하면 여기에 남아요', compact: true),
         for (final r in reactions)
           SsListItem(
-            title: shiftDateLabel(r.at),
+            // 같은 날 여러 번 한 검사를 가르도록 시각도 붙인다(PR #230 리뷰).
+            title: '${shiftDateLabel(r.at)} ${hmLabel(r.at)}',
             trailing: Text(
               '${r.meanMs}ms',
               style: TextStyle(

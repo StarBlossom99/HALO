@@ -66,6 +66,17 @@ class WorkHistoryTest {
     }
 
     @Test
+    fun restMapCarriesAlertStateForScreen() {
+        // 화면은 복사해 둔 alerted보다 알림의 지금 상태를 먼저 본다(PR #230 리뷰).
+        val r = WorkHistory.Rest(1, WallClock.parse("2026-11-30T14:00:00"), "후보", null, 0.58, "알림", "RAISED", alertKey = "k1")
+        val m = WorkHistory.restMap(r, CancelRules.State.CANCELLED_BY_WORKER.name)
+        assertEquals("CANCELLED_BY_WORKER", m["alertState"])
+        assertEquals("알림", m["alerted"])
+        assertEquals("14:00", m["clock"])
+        assertEquals(null, WorkHistory.restMap(r)["alertState"])
+    }
+
+    @Test
     fun clockIsWallClockTime() {
         assertEquals("14:05", WorkHistory.clock(WallClock.parse("2026-11-30T14:05:59")))
         assertEquals("09:00", WorkHistory.clock(WallClock.parse("2026-11-30T09:00:00")))

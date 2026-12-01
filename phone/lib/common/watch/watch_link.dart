@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 /// 워치 연결 확인 결과. 네이티브 `WatchLink.Reachability`와 같은 세 가지다.
@@ -106,6 +107,7 @@ class RestRecord {
     this.frac3min,
     this.alerted,
     this.alertResult,
+    this.alertState,
   });
 
   factory RestRecord.fromMap(Map<Object?, Object?> map) => RestRecord(
@@ -116,6 +118,7 @@ class RestRecord {
         frac3min: (map['frac3min'] as num?)?.toDouble(),
         alerted: map['alerted'] as String?,
         alertResult: map['alertResult'] as String?,
+        alertState: map['alertState'] as String?,
       );
 
   final int restNo;
@@ -137,6 +140,10 @@ class RestRecord {
 
   /// 폰이 후보를 알린 결과(RAISED·BLOCKED: 이유·STALE). 알리지 않은 휴식은 null.
   final String? alertResult;
+
+  /// 올린 알림의 지금 상태(PENDING·CANCELLED_BY_WORKER·SENT·EXPIRED, `local_alerts.state`). 알림이 없거나 기록이 없으면 null.
+  /// [alerted]는 올린 순간 '알림'으로 적히고 늦게 바뀌므로 화면은 이 값을 먼저 본다.
+  final String? alertState;
 }
 
 /// '내 기록' 지난 근무 하나의 근무 시작 체크인(`daily_surveys`)과 그때 한 반응 검사 평균.
@@ -152,9 +159,11 @@ class ShiftCheckin {
   });
 
   factory ShiftCheckin.fromMap(Map<Object?, Object?> map) {
+    // 증상 JSON이 깨졌거나 배열이 아니어도 체크인 전체를 버리지 않는다(PR #230 리뷰).
     List<String> symptoms;
     try {
-      symptoms = (jsonDecode(map['symptoms'] as String? ?? '[]') as List<Object?>).whereType<String>().toList();
+      final decoded = jsonDecode(map['symptoms'] as String? ?? '[]');
+      symptoms = decoded is List ? decoded.whereType<String>().toList() : const [];
     } on FormatException {
       symptoms = const [];
     }
@@ -669,12 +678,21 @@ class WatchLink {
   }
 
   /// '내 기록' 지난 근무(근무 시작 체크인 + 휴식별 회복 판정)와 반응 속도 검사를 읽는다. 폰 DB에서만 읽는다.
+  /// 근무 하나의 값이 예상과 다르면(빈 필드 등) 그 근무만 빼고 나머지는 보인다(PR #230 리뷰).
   Future<WorkHistory> workHistory() async {
     final result = await _channel.invokeMapMethod<String, Object?>('workHistory');
+    ShiftRecord? readShift(Object? shift) {
+      try {
+        return ShiftRecord.fromMap(shift as Map<Object?, Object?>);
+      } on TypeError catch (e) {
+        debugPrint('workHistory: skipped a shift that could not be read: $e');
+        return null;
+      }
+    }
+
     return WorkHistory(
       shifts: [
-        for (final shift in (result?['shifts'] as List<Object?>? ?? const []).cast<Map<Object?, Object?>>())
-          ShiftRecord.fromMap(shift),
+        for (final shift in result?['shifts'] as List<Object?>? ?? const []) ?readShift(shift),
       ],
       reactions: [
         for (final r in (result?['reactions'] as List<Object?>? ?? const []).cast<Map<Object?, Object?>>())
