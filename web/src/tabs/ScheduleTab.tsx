@@ -4,11 +4,13 @@
 // - 현재 적용값은 서버 ScheduleService.forWorker와 같은 규칙으로 웹에서 고른다: 그날까지의 가장 최근 구역 값과 전체 값 중
 //   날짜가 늦은 쪽(같은 날이면 구역 값), 둘 다 없으면 기본값. 조회 API가 366일까지만 주므로 1년 넘게 입력이 없으면
 //   기본값으로 보인다(서버는 더 옛 값을 쓸 수 있음).
-// - 시안의 '최근 저장 이력'과 '근무 구역 관리' 탭은 넣지 않는다(2026-12-01 결정). 구역 관리는 폰 관리자 화면에서 한다.
+// - 시안처럼 위쪽 탭으로 '시간표 설정'과 '근무 구역 관리'를 나눈다. 구역 관리는 PR #229에서 뺐다가 같은 날 되살렸다
+//   (2026-12-01, 폰 관리자 화면과 같은 기능을 둔다는 팀 결정). 시안의 '최근 저장 이력'은 넣지 않는다(2026-12-01 결정).
+// - 근무 구역 관리: 추가, 이름·순서 바꾸기, 사용 끄기·켜기. 지우지는 않는다(지난 근무 기록이 구역을 가리킴).
 
 import { useEffect, useState } from 'react';
 import { api, query } from '../api';
-import { ErrorBox, ZoneSelect } from '../components';
+import { Empty, ErrorBox, ZoneSelect } from '../components';
 import type { Schedule, Zone } from '../types';
 import { SCHEDULE_RULES } from '../types';
 import { addDays, errorText, todayKst, usePolling } from '../util';
@@ -78,7 +80,44 @@ const SOURCE_LABELS: Record<Effective['source'], string> = {
   DEFAULT: '기본값',
 };
 
-export function ScheduleTab({ zones }: { zones: Zone[] }) {
+/** 위쪽 탭(시안 순서). */
+const SECTIONS = [
+  { key: 'schedule', label: '시간표 설정' },
+  { key: 'zones', label: '근무 구역 관리' },
+] as const;
+type Section = (typeof SECTIONS)[number]['key'];
+
+export function ScheduleTab({ zones, onZonesChanged }: { zones: Zone[]; onZonesChanged: () => void }) {
+  const [section, setSection] = useState<Section>('schedule');
+  return (
+    <div className="tab sc">
+      <div className="tab-head">
+        <h1>근무 시간표</h1>
+      </div>
+      <div className="sc-tabs" role="tablist" aria-label="근무 시간표 메뉴">
+        {SECTIONS.map((item) => (
+          <button
+            key={item.key}
+            role="tab"
+            id={`sc-tab-${item.key}`}
+            aria-selected={section === item.key}
+            aria-controls={`sc-panel-${item.key}`}
+            className="sc-tab"
+            onClick={() => setSection(item.key)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      <div role="tabpanel" id={`sc-panel-${section}`} aria-labelledby={`sc-tab-${section}`} className="sc-section">
+        {section === 'schedule' ? <ScheduleSettings zones={zones} /> : <ZonesCard zones={zones} onChanged={onZonesChanged} />}
+      </div>
+    </div>
+  );
+}
+
+/** 시간표 설정: 고른 날짜·구역의 적용값과 변경. */
+function ScheduleSettings({ zones }: { zones: Zone[] }) {
   const today = todayKst();
   const [date, setDate] = useState(today);
   // null = 전체 구역 값.
@@ -135,11 +174,7 @@ export function ScheduleTab({ zones }: { zones: Zone[] }) {
   };
 
   return (
-    <div className="tab sc">
-      <div className="tab-head">
-        <h1>근무 시간표</h1>
-      </div>
-
+    <>
       <section className="sc-panel sc-filter">
         <label className="sc-field">
           <span>적용 날짜</span>
@@ -248,6 +283,156 @@ export function ScheduleTab({ zones }: { zones: Zone[] }) {
         작업 {SCHEDULE_RULES.minWork}~{SCHEDULE_RULES.maxWork}분(10분 단위), 휴식 {SCHEDULE_RULES.minBreak}~{SCHEDULE_RULES.maxBreak}분(5분 단위)이에요.
         작업자는 고른 구역의 값을 쓰고, 없으면 전체 값을, 그것도 없으면 기본값(50분 / 10분)을 써요. 입력하지 않은 날은 직전 날짜 값을 써요.
       </p>
-    </div>
+    </>
+  );
+}
+
+/** 구역 목록과 추가·수정. */
+function ZonesCard({ zones, onChanged }: { zones: Zone[]; onChanged: () => void }) {
+  const [newName, setNewName] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // 이름을 고치는 중인 구역 번호와 입력값.
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editName, setEditName] = useState('');
+
+  /** 서버 호출 하나를 감싼다(오류 표시·목록 다시 불러오기). */
+  const run = async (action: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+      onChanged();
+      return true;
+    } catch (e) {
+      setError(errorText(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** 새 구역을 맨 뒤 순서로 더한다. */
+  const create = async () => {
+    const name = newName.trim();
+    if (!name) return;
+    const nextOrder = zones.reduce((max, z) => Math.max(max, z.sortOrder), 0) + 1;
+    if (await run(() => api('POST', '/api/manager/zones', { zoneName: name, sortOrder: nextOrder }))) setNewName('');
+  };
+
+  /**
+   * 이웃한 구역과 순서를 바꾼다. 순서 값이 겹치거나 비어 있을 수 있어, 바꾼 목록 전체를 1부터 다시 매기고
+   * 값이 달라진 구역만 서버에 보낸다.
+   */
+  const move = (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= zones.length) return;
+    const reordered = [...zones];
+    [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
+    run(async () => {
+      for (const [position, zone] of reordered.entries()) {
+        if (zone.sortOrder !== position + 1) {
+          await api('PATCH', `/api/manager/zones/${zone.zoneId}`, { sortOrder: position + 1 });
+        }
+      }
+    });
+  };
+
+  return (
+    <section className="sc-panel sc-zones">
+      <h2>근무 구역 관리</h2>
+      <p className="muted small">
+        작업자는 근무 시작 설문에서 사용 중인 구역 하나를 골라요. 지난 근무 기록이 구역을 가리키므로 지우지 않고 '사용 안 함'으로 꺼요.
+      </p>
+      <ErrorBox text={error} />
+      {zones.length === 0 ? (
+        <Empty text="구역이 없어요" />
+      ) : (
+        <table className="table">
+          <thead>
+            <tr>
+              <th>순서</th>
+              <th>이름</th>
+              <th>사용</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {zones.map((zone, index) => (
+              <tr key={zone.zoneId} className={zone.active ? '' : 'row-muted'}>
+                <td className="nowrap">
+                  <button className="icon-button" disabled={busy || index === 0} onClick={() => move(index, -1)} aria-label="위로">
+                    ▲
+                  </button>
+                  <button
+                    className="icon-button"
+                    disabled={busy || index === zones.length - 1}
+                    onClick={() => move(index, 1)}
+                    aria-label="아래로"
+                  >
+                    ▼
+                  </button>
+                </td>
+                <td>
+                  {editingId === zone.zoneId ? (
+                    <span className="row">
+                      <input className="input" maxLength={50} value={editName} onChange={(e) => setEditName(e.target.value)} />
+                      <button
+                        className="button"
+                        disabled={busy || editName.trim() === ''}
+                        onClick={async () => {
+                          if (await run(() => api('PATCH', `/api/manager/zones/${zone.zoneId}`, { zoneName: editName.trim() })))
+                            setEditingId(null);
+                        }}
+                      >
+                        저장
+                      </button>
+                      <button className="button" onClick={() => setEditingId(null)}>
+                        취소
+                      </button>
+                    </span>
+                  ) : (
+                    zone.zoneName
+                  )}
+                </td>
+                <td>{zone.active ? '사용 중' : '사용 안 함'}</td>
+                <td className="nowrap">
+                  <button
+                    className="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setEditingId(zone.zoneId);
+                      setEditName(zone.zoneName);
+                    }}
+                  >
+                    이름 바꾸기
+                  </button>{' '}
+                  <button
+                    className="button"
+                    disabled={busy}
+                    onClick={() => run(() => api('PATCH', `/api/manager/zones/${zone.zoneId}`, { active: !zone.active }))}
+                  >
+                    {zone.active ? '사용 끄기' : '다시 사용'}
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="row">
+        <input
+          className="input"
+          placeholder="새 구역 이름"
+          maxLength={50}
+          value={newName}
+          onChange={(e) => setNewName(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && create()}
+        />
+        <button className="button button-primary" disabled={busy || newName.trim() === ''} onClick={create}>
+          구역 추가
+        </button>
+      </div>
+    </section>
   );
 }
