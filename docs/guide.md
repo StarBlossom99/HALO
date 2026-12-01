@@ -385,7 +385,7 @@ access 토큰은 30분(`JWT_ACCESS_TTL`), refresh 토큰은 14일(`JWT_REFRESH_T
 
 한계: `raw_samples`에는 계정 번호가 없다. 1인 1폰이 전제라, 근무 종료 없이 로그아웃한 뒤 다른 계정이 같은 폰으로 근무하면 앞 계정의 근무를 근무 시작 + 12시간으로 확정할 때 뒤 계정의 값이 섞일 수 있다. 하루치 원시값(9시간이면 80만 줄 안팎)을 메모리에 올리므로 원시 줄(`RawRow`)은 25Hz 가속도·PPG만 바로 두고 드문 값은 따로 담아 줄였다(실측 9시간 120만 줄 143MB → 80MB, 하루 분석 약 0.7초, JVM).
 
-**근무 시작 설문(2026-11-10, 7단계):** '근무 시작'을 누르면 설문을 띄우고, 제출하면 한 트랜잭션에서 `work_events`에 `WORK_START`를 먼저 넣고, 받은 `id`로 `daily_surveys`를 넣고, outbox에 근무 시작 보고(`zoneId` 포함)를 넣는다. 설문만 남거나 근무만 시작되는 일이 없게 하기 위해서다. 설문 쪽에 `work_event_id`를 두므로 `work_events`는 바꾸지 않고, 새 테이블이라 `CREATE TABLE IF NOT EXISTS`만으로 기존 설치 폰에도 생긴다(DB 버전 올림 없음). 관리자는 설문 값을 보지 않는다. 문항은 safe-shift-v5 시안대로 정했다(2026-11-10).
+**근무 시작 설문(2026-11-10, 7단계):** '근무 시작'을 누르면 설문을 띄우고, 제출하면 한 트랜잭션에서 `work_events`에 `WORK_START`를 먼저 넣고, 받은 `id`로 `daily_surveys`를 넣고, outbox에 근무 시작 보고(`zoneId` 포함)를 넣는다. 설문만 남거나 근무만 시작되는 일이 없게 하기 위해서다. 설문 쪽에 `work_event_id`를 두므로 `work_events`는 바꾸지 않고, 새 테이블이라 `CREATE TABLE IF NOT EXISTS`만으로 기존 설치 폰에도 생긴다(DB 버전 올림 없음). 관리자는 설문 값을 보지 않는다. 문항은 safe-shift-v5 시안대로 정했다(2026-11-10). 작업자 본인은 '내 기록' 지난 근무에서 근무마다 체크인 값과 휴식별 회복 판정을 함께 본다(2026-12-01, 네이티브 `WorkHistory`가 `daily_surveys`·`pvt_results`와 `analysis.db` `recovery_events`를 근무 시작 시각(`analysis_workdays.start_epoch` = `work_events.at_millis`)으로 묶어 MethodChannel `workHistory`로 넘김). 폰 안에서 읽기만 하고 서버로 보내지 않으며, 판정·분석에는 여전히 쓰지 않는다.
 
 | 문항 | 저장 | 초안 |
 | --- | --- | --- |

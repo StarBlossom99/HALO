@@ -5,9 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../common/theme/app_colors.dart';
+import '../common/theme/app_text_styles.dart';
 import '../common/ui/ss.dart';
 import '../common/watch/watch_link.dart';
 import 'day_segments.dart';
+import 'shift_detail_screen.dart';
 import 'worker_home_tab.dart';
 import 'work_controller.dart';
 import 'worker_vitals_controller.dart';
@@ -32,8 +34,8 @@ String _hm(DateTime time) => '${time.hour.toString().padLeft(2, '0')}:${time.min
 /// 앱을 다시 켜도 DB에서 읽으므로 오늘 추이가 그대로 나온다. 탭은 계속 만들어진 채로 있으므로 1분마다 다시 읽고,
 /// 당겨서 새로고침할 수도 있다. 근무 중이면 시간표의 휴게·점심 구간을 회색으로 칠한다.
 ///
-/// 시안의 '지난 근무'(휴식별 판정 점)와 '반응 속도 검사' 기록은 화면만 두었다. 휴식 판정은 13단계 분석기, 반응 검사 기록은 폰 DB를
-/// 읽는 채널이 생기면 연결한다.
+/// 아래에는 '지난 근무'(근무마다 체크인 수면·피로와 휴식별 회복 판정 점, 누르면 [ShiftDetailScreen])와 '반응 속도 검사' 기록을
+/// 둔다(2026-12-01 시안 `docs/산출문서/worker-records-history.html` '바꾸면 · 기록 탭'). 모두 폰 DB에서 읽고 관리자는 보지 않는다.
 class WorkerRecordsTab extends StatefulWidget {
   const WorkerRecordsTab({super.key});
 
@@ -54,6 +56,12 @@ class _WorkerRecordsTabState extends State<WorkerRecordsTab> {
   // 읽기 실패 문구. 성공하면 null이다.
   String? _error;
 
+  // 지난 근무와 반응 속도 검사. 처음 읽기 전에는 null이다.
+  WorkHistory? _history;
+
+  // 지난 근무 읽기 실패 문구. 그래프와 따로 둔다(한쪽이 실패해도 다른 쪽은 보이게).
+  String? _historyError;
+
   // 주기적으로 다시 읽는 타이머.
   Timer? _timer;
 
@@ -70,8 +78,35 @@ class _WorkerRecordsTabState extends State<WorkerRecordsTab> {
     super.dispose();
   }
 
-  /// 오늘 0시부터 지금까지의 추이와 시간표를 읽는다.
+  /// 오늘 0시부터 지금까지의 추이와 시간표, 지난 근무를 읽는다.
   Future<void> _load() async {
+    await Future.wait([_loadTrend(), _loadHistory()]);
+  }
+
+  /// 지난 근무(체크인 + 휴식별 판정)와 반응 속도 검사를 읽는다.
+  Future<void> _loadHistory() async {
+    try {
+      final history = await WatchLink.instance.workHistory();
+      if (!mounted) return;
+      setState(() {
+        _history = history;
+        _historyError = null;
+      });
+    } on MissingPluginException {
+      // 네이티브가 없는 위젯 테스트
+    } on PlatformException catch (e) {
+      if (!mounted) return;
+      setState(() => _historyError = '지난 근무를 불러오지 못했어요: ${e.message ?? e.code}');
+    } catch (e) {
+      // 기록 값이 예상과 달라 읽다가 실패해도 칸이 끝없이 도는 대신 오류를 보인다(PR #230 리뷰).
+      debugPrint('workHistory failed: $e');
+      if (!mounted) return;
+      setState(() => _historyError = '지난 근무를 불러오지 못했어요');
+    }
+  }
+
+  /// 오늘 0시부터 지금까지의 추이와 시간표를 읽는다.
+  Future<void> _loadTrend() async {
     final now = DateTime.now();
     try {
       final trend = await WatchLink.instance.vitalsTrend(DateTime(now.year, now.month, now.day), now);
@@ -93,6 +128,75 @@ class _WorkerRecordsTabState extends State<WorkerRecordsTab> {
       if (!mounted) return;
       setState(() => _error = '기록을 불러오지 못했어요: ${e.message ?? e.code}');
     }
+  }
+
+  /// '지난 근무'와 '반응 속도 검사' 칸.
+  List<Widget> _historySections(BuildContext context) {
+    final history = _history;
+    final error = _historyError;
+    final shifts = history?.shifts ?? const <ShiftRecord>[];
+    final reactions = history?.reactions ?? const <ReactionRecord>[];
+    return [
+      const SsSection('지난 근무'),
+      if (error != null)
+        SsAlertBox(icon: Icons.error_outline, child: Text(error))
+      else if (history == null)
+        const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
+      else if (shifts.isEmpty)
+        const SsList(children: [
+          SsEmpty(icon: Icons.event_note_outlined, text: '근무를 시작하면 휴식마다 회복 결과가 여기에 쌓여요', compact: true),
+        ])
+      else ...[
+        SsList(children: [
+          for (final shift in shifts)
+            _ShiftRow(
+              shift: shift,
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ShiftDetailScreen(shift: shift))),
+            ),
+        ]),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
+          child: Wrap(
+            spacing: 14,
+            runSpacing: 6,
+            children: [
+              for (final kind in const [RestKind.ok, RestKind.slow, RestKind.notJudged, RestKind.learning])
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  RestDot(kind, size: 10),
+                  const SizedBox(width: 5),
+                  Text(restKindLabel(kind), style: TextStyle(fontSize: 12, color: AppColors.sub)),
+                ]),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+          child: Text(
+            '점 하나가 휴식 한 번이에요. 근무 시작 때 고른 수면·피로를 함께 보여 줘요.',
+            style: TextStyle(fontSize: 12, color: AppColors.sub),
+          ),
+        ),
+      ],
+      const SsSection('반응 속도 검사'),
+      SsList(children: [
+        if (history != null && reactions.isEmpty)
+          const SsEmpty(icon: Icons.bolt_outlined, text: '근무 시작 체크인에서 반응 검사를 하면 여기에 남아요', compact: true),
+        for (final r in reactions)
+          SsListItem(
+            // 같은 날 여러 번 한 검사를 가르도록 시각도 붙인다(PR #230 리뷰).
+            title: '${shiftDateLabel(r.at)} ${hmLabel(r.at)}',
+            trailing: Text(
+              '${r.meanMs}ms',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: AppColors.ink,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+      ]),
+    ];
   }
 
   /// 오늘 근무의 휴게·점심 구간(시각). 근무 중이 아니면 빈 목록이다.
@@ -142,23 +246,63 @@ class _WorkerRecordsTabState extends State<WorkerRecordsTab> {
                   _SignalChartCard(title: '피부 온도', unit: '°C', decimals: 1, points: trend.temperature, breaks: _breaks(),
                       defaultLow: 32.5, defaultHigh: 34.5),
                 ],
-                const SsSection('지난 근무'),
-                // 휴식별 회복 판정은 폰 analysis.db에 있지만 이 화면에 보일지는 팀이 정하지 않았다(산출문서 README "시안과 다르게").
-                // 그래서 기능이 곧 생긴다고 말하지 않고 지금 사실만 적는다(2026-12-01).
-                const SsList(children: [
-                  SsEmpty(icon: Icons.event_note_outlined, text: '휴식별 회복 판정 기록은 아직 이 화면에서 볼 수 없어요', compact: true),
-                ]),
-                const SsSection('반응 속도 검사'),
-                // 근무 시작 때 한 반응 검사 결과는 폰 pvt_results에 있다. 화면에서 읽는 채널은 없고, 보일지는 팀이 정하지 않았다.
-                // 그래서 '준비 중'이라고 하지 않고 지금 사실만 적는다(2026-12-01).
-                const SsList(children: [
-                  SsEmpty(icon: Icons.bolt_outlined, text: '근무 시작 체크인에서 한 반응 검사 기록은 아직 이 화면에서 볼 수 없어요', compact: true),
-                ]),
+                ..._historySections(context),
               ],
             ),
           ),
         ),
       ],
+    );
+  }
+}
+
+/// '지난 근무' 한 줄: 날짜, 수면·피로, 휴식별 판정 점, 오른쪽 요약 알약. 누르면 근무 상세를 연다.
+class _ShiftRow extends StatelessWidget {
+  const _ShiftRow({required this.shift, required this.onTap});
+
+  final ShiftRecord shift;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final (summary, tone) = shiftSummary(shift);
+    final kinds = [for (final r in shift.rests) restKindOf(r)];
+    return Semantics(
+      button: true,
+      label: '${shiftDateLabel(shift.start)} 근무, $summary',
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(shiftDateLabel(shift.start), style: AppTextStyles.listTitle),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Text(shiftSubtitle(shift), style: AppTextStyles.listSub, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ),
+                    if (kinds.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 9),
+                        child: Wrap(spacing: 5, runSpacing: 5, children: [for (final k in kinds) RestDot(k)]),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              SsPill(summary, tone: tone),
+              Padding(
+                padding: const EdgeInsets.only(left: 6),
+                child: Icon(Icons.chevron_right, size: 18, color: AppColors.sub),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

@@ -97,6 +97,16 @@ object ShiftSchedule {
     }
 
     /**
+     * [userId] 계정이 지금 진행 중인 근무의 시간표. [active]는 계정을 가리지 않고 로그아웃해도 남으므로, 근무 중이고 이 계정의
+     * 마지막 근무 시작과 맞을 때만 돌려준다. 분석 실행기와 '내 기록'이 같은 근무를 '근무 중'으로 보게 한 곳에 둔다(PR #230 리뷰).
+     * 근무 단계는 [StatusEngine.phaseNow]로 본다. '내 기록'은 앱이 켜진 직후 상태 엔진이 단계를 읽기 전에도 부를 수 있어,
+     * 기본값(근무 전)을 쓰면 진행 중인 근무가 끝 시각 모르는 지난 근무로 보이기 때문이다(PR #230 리뷰 2차).
+     */
+    fun activeFor(context: Context, userId: Long): Active? = active(context)?.takeIf {
+        StatusEngine.phaseNow(context)?.onDuty == true && StatusStore.lastWorkStartAt(context, userId) == it.startMs
+    }
+
+    /**
      * 화면에 보일 시간표(2026-11-17 시안 v8 홈의 회복 리듬 바). 근무 중이면 그 근무의 시작 시각과 값을, 아니면 마지막으로 받은
      * 값(없으면 기본값)을 돌려준다. 근무 전에는 시작 시각이 없다(null). 서버를 부르지 않고 저장된 값만 읽는다.
      */
