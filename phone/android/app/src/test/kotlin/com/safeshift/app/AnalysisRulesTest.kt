@@ -116,6 +116,33 @@ class AnalysisRulesTest {
         assertEquals(Verdict.ALERT_NONE, AnalysisRules.alertedOf(AnalysisRules.RESULT_STALE, null))
     }
 
+    /**
+     * 작업자가 취소한 맥박 신호 소실만 그 근무를 학습에서 빼는 이유로 치지 않는다(2026-12-01). 최소 안전선은 취소해도,
+     * 맥박 신호 소실도 관리자에게 갔거나 올리지 못했으면 그대로 뺀다.
+     */
+    @Test
+    fun onlyCancelledPulseLossKeepsLearning() {
+        val raised = AnalysisRules.RESULT_RAISED
+        val cancelled = CancelRules.State.CANCELLED_BY_WORKER
+        assertTrue(AnalysisRules.cancelKeepsLearning(Monitor.PULSE_LOSS, raised, cancelled))
+        assertEquals(false, AnalysisRules.cancelKeepsLearning(Monitor.MIN_SAFETY, raised, cancelled))
+        assertEquals(false, AnalysisRules.cancelKeepsLearning(Monitor.PULSE_LOSS, raised, CancelRules.State.SENT))
+        assertEquals(false, AnalysisRules.cancelKeepsLearning(Monitor.PULSE_LOSS, raised, CancelRules.State.PENDING))
+        assertEquals(false, AnalysisRules.cancelKeepsLearning(Monitor.PULSE_LOSS, AnalysisRules.RESULT_STALE, null))
+        assertEquals(false, AnalysisRules.cancelKeepsLearning(Monitor.PULSE_LOSS, null, null))
+    }
+
+    /** 다시 분석해 찾은 맥박 신호 소실은 시작 시각이 같으면 취소한 그 사건이다. 다른 시작·다른 종류는 아니다. */
+    @Test
+    fun cancelledIncidentMatchesPulseLossByStart() {
+        val t = start
+        val cancelled = listOf(watch(Monitor.PULSE_LOSS, t, t + min))
+        assertTrue(AnalysisRules.cancelledIncident(watch(Monitor.PULSE_LOSS, t, t + 2 * min), cancelled))
+        assertEquals(false, AnalysisRules.cancelledIncident(watch(Monitor.PULSE_LOSS, t + 5 * min, t + 6 * min), cancelled))
+        assertEquals(false, AnalysisRules.cancelledIncident(watch(Monitor.MIN_SAFETY, t, t + min), cancelled))
+        assertEquals(false, AnalysisRules.cancelledIncident(watch(Monitor.PULSE_LOSS, t, t + min), emptyList()))
+    }
+
     /** 상시 감시 사건은 잠깐 막힌 경우(다른 알림 대기·취소 직후 3분)에만 다시 올리고, 회복 판정 후보는 버린다(PR #132 리뷰 3). */
     @Test
     fun onlyMonitorEventsRetryAfterTemporaryBlocks() {

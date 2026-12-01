@@ -333,7 +333,7 @@ object AnalysisRunner {
         forcePreview = false
         val end = minOf(now, open.startEpoch + AnalysisRules.MAX_SHIFT_MS)
         val sos = rec.extraAlertDay || sosDuring(userId, open.startEpoch, end)
-        val r = analyze("preview", analyzer, open, end, sos)
+        val r = analyze("preview", userId, analyzer, open, end, sos)
         val record = WorkdayRecord.of(r, rec.shiftStart, null, rec.workMin, rec.restMin, sos,
             analyzer.learned, AnalysisRecords.baselineVersion(analyzer.baseline))
         AnalysisStore.saveOpenDay(appContext, userId, record, open.startEpoch, r.events, now)
@@ -380,7 +380,7 @@ object AnalysisRunner {
     private fun commit(userId: Long, analyzer: WorkerAnalyzer, open: AnalysisStore.OpenDay, endEpoch: Long, now: Long) {
         val rec = open.record
         val sos = rec.extraAlertDay || sosDuring(userId, open.startEpoch, endEpoch)
-        val r = analyze("commit", analyzer, open, endEpoch, sos)
+        val r = analyze("commit", userId, analyzer, open, endEpoch, sos)
         val learnedBefore = analyzer.learned
         val version = AnalysisRecords.baselineVersion(analyzer.baseline)
         // 마지막 결과로 휴식 행을 먼저 쓰고(아직 OPEN), 알리지 못한 후보를 '지남'으로 적은 뒤 알림 결과를 덮어 이력에 넣는다.
@@ -539,18 +539,32 @@ object AnalysisRunner {
         }
     }
 
+    /**
+     * 근무 [shiftStart]에서 작업자가 '괜찮아요'로 취소한 맥박 신호 소실 사건. 그 근무를 '알림 난 근무'로 세지 않는다
+     * ([AnalysisRules.cancelKeepsLearning], 2026-12-01).
+     */
+    private fun cancelledPulseLoss(userId: Long, shiftStart: Long): List<MonitorEvent> =
+        AnalysisStore.monitorAlerts(appContext, userId, shiftStart)
+            .filter { (e, key, result) -> AnalysisRules.cancelKeepsLearning(e.kind, result, key?.let { StatusStore.alert(appContext, it)?.state }) }
+            .map { it.first }
+
     /** 근무 시작부터 [endEpoch]까지 원시값을 읽어 그날을 분석한다. 상태는 바꾸지 않는다. */
-    private fun analyze(kind: String, analyzer: WorkerAnalyzer, open: AnalysisStore.OpenDay, endEpoch: Long, sosDay: Boolean): DayResult {
+    private fun analyze(kind: String, userId: Long, analyzer: WorkerAnalyzer, open: AnalysisStore.OpenDay, endEpoch: Long, sosDay: Boolean): DayResult {
         val rec = open.record
+        val cancelled = cancelledPulseLoss(userId, rec.shiftStart)
         val t0 = System.nanoTime()
         val rows = VitalsStore.analysisRows(appContext, open.startEpoch, endEpoch)
         val t1 = System.nanoTime()
-        val r = analyzer.preview(rows, rec.shiftStart, WallClock.fromEpoch(endEpoch), rec.workMin, rec.restMin, sosDay)
+        val r = analyzer.preview(rows, rec.shiftStart, WallClock.fromEpoch(endEpoch), rec.workMin, rec.restMin, sosDay) {
+            AnalysisRules.cancelledIncident(it, cancelled)
+        }
         val t2 = System.nanoTime()
         val rt = Runtime.getRuntime()
         val verdicts = r.events.groupingBy { it.verdict.ifEmpty { "-" } }.eachCount()
         VitalsLog.write(appContext, "analysis $kind ${WallClock.iso(rec.shiftStart)} to ${WallClock.iso(WallClock.fromEpoch(endEpoch))}: " +
-            "rows ${rows.size}, rests ${r.events.size} $verdicts, monitor ${r.monitor.size}, minutes ${r.minutes.size}, " +
+            "rows ${rows.size}, rests ${r.events.size} $verdicts, monitor ${r.monitor.size} " +
+            "(cancelled pulse loss ${r.monitor.count { AnalysisRules.cancelledIncident(it, cancelled) }}, alertDay ${r.alertDay}), " +
+            "minutes ${r.minutes.size}, " +
             "read ${(t1 - t0) / 1_000_000}ms, analyze ${(t2 - t1) / 1_000_000}ms, " +
             "heap ${(rt.totalMemory() - rt.freeMemory()) / 1_048_576}/${rt.maxMemory() / 1_048_576}MB, last $lastLive")
         return r
