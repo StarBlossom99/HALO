@@ -133,7 +133,9 @@ class _SosDockState extends State<SosDock> with SingleTickerProviderStateMixin {
                 : disabled
                     // 바로 앞에 'SOS' 표시가 있어 'SOS를'은 뺀다. 넣으면 1.0배에서도 두 줄로 꺾였다(2026-12-01).
                     ? '근무 중에만 보낼 수 있어요'
-                    : '1.5초 동안 길게 눌러 도움 요청';
+                    // '동안'을 뺐다. 넣으면 글자 1.0배에서도 '도움 요 / 청'으로 꺾였다(2026-12-01, 1486e30 APK).
+                    // 근무 밖 문구 '근무 중에만 보낼 수 있어요'보다 짧아 1.0배에서 한 줄이다.
+                    : '1.5초 길게 눌러 도움 요청';
         return Container(
           color: AppColors.bg,
           padding: const EdgeInsets.fromLTRB(ssPad, 10, ssPad, 12),
