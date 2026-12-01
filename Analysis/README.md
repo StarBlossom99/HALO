@@ -334,6 +334,13 @@ step-plan 13단계 "SQI는 ①·③ 구간에서 계산·기록만"의 Python �
   .\.venv\Scripts\python safety_line_gap.py $d --run data/run/2026-11-15 --run-pid P1 --run-window 06:35-08:00
   ```
 
+- **[safety_line_cover.py](safety_line_cover.py) (최소 안전선 5분 재분석, 12-01):** 지속 시간(5·10분) × 줄 끊는 공백(60~300초)별 후보 수, 60초 넘는 공백이 실제로 끊은 줄 수, 움직일 때·가만히 있을 때 5분을 이어서 잰 비율, 1분 칸 시작 초(0~59)에 따른 1분 규칙 후보를 센다. 판정 코드는 바꾸지 않는다. 결과와 '보조 안전망' 설명은 [12-01 기록](troubleshooting/2026-12-01_최소안전선_움직일때는_잴값이_없음·재분석과_폰이_다름.md)
+  - 결과: `reports/safety_line_cover/` `후보.csv`·`공백.csv`·`창.csv`
+
+  ```powershell
+  .\.venv\Scripts\python safety_line_cover.py data/2026-11-26 data/2026-11-27 data/2026-11-30 data/2026-12-01 --second-sweep P4:2026-12-01T14:03
+  ```
+
 ## 회복 규칙 비교 (12-01 '지금 규칙 유지' 결정의 근거)
 
 [rule_compare.py](rule_compare.py)는 지금 앱 규칙(유지)과 11-19에 정했던 규칙(3분 회복분율, 없으면 RMSSD 회복률)을 같은 휴식에 나란히 돌린다. 이미 만든 휴식 요약만 읽고 판정 코드는 바꾸지 않으며, 결과는 화면에만 찍는다. 정의는 파일 맨 위, 결과와 한계, 지금 규칙을 유지하기로 한 결정은 [분석설계_결정사항](../docs/분석관련문서/분석설계_결정사항.md) 8-8에 있다. `--sets`는 `occupational_baseline.py`의 `세트별.csv`, `--halo`는 `week_board.py`의 `제품` 폴더다.
