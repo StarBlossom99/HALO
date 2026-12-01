@@ -15,7 +15,7 @@
       계단 부하 블록에서는 연속 무효가 120초를 넘는 경우가 있어 60초면 운반 중 줄이 끊길 수 있다(safety_line_gap.py, 11-19)
     - 그 사이 미착용 줄(HR status −3)이 있으면 끊는다
   후보 (줄마다 한 번, 먼저 오는 쪽):
-    LONG   줄이 long_s(10분) 이어짐
+    LONG   줄이 long_s(5분) 이어짐
     STILL  1분 요약 활동 등급 0·1(정지·가벼움) 분에 든 표본만 이어서 still_s(1분) 넘음 (2026-11-18).
            등급 2(활동)·−1(칸 모자람) 분의 표본이 오면 이 셈만 새로 시작한다(줄은 이어짐)
   후보가 난 뒤 같은 줄이 이어져도 다시 내지 않는다(계속 넘을 때 다시 알릴지는 팀 결정 대기, 체크리스트 C-2).
@@ -69,7 +69,7 @@ COLUMNS = ["kind", "rule", "start", "fired_at", "end", "segment", "threshold", "
 @dataclass(frozen=True)
 class MonitorSettings:
     hr_ceiling_base: int = 180          # 최소 안전선 = 180 − 나이 (ACGIH 열 스트레스 기준)
-    long_s: float = 600                 # 10분 이어서 넘으면 (2026-11-17, 5분에서 바꿈)
+    long_s: float = 300                 # 5분 이어서 넘으면 (2026-12-01 팀 결정, 11-17의 10분에서 처음 값으로 되돌림)
     still_s: float = 60                 # 정지·가벼움 분에서는 1분 (2026-11-18)
     still_grades: tuple[int, ...] = (0, 1)
     max_gap_s: float = 60               # 유효 HR 이 이보다 오래 비면 줄을 끊음 (임시값, 체크리스트 B-5)

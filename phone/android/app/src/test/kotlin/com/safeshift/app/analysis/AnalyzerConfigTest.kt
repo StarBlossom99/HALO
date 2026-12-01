@@ -20,9 +20,9 @@ class AnalyzerConfigTest {
 
     @Test
     fun accelEdgesSetMonitorStillSd() {
-        val cfg = AnalyzerConfig.of(accel = AccelSettings(gradeEdges = 80.0 to 300.0), monitor = MonitorSettings(longS = 300.0))
+        val cfg = AnalyzerConfig.of(accel = AccelSettings(gradeEdges = 80.0 to 300.0), monitor = MonitorSettings(longS = 600.0))
         assertEquals(80.0, cfg.monitor.stillSd, 0.0)
-        assertEquals(300.0, cfg.monitor.longS, 0.0)
+        assertEquals(600.0, cfg.monitor.longS, 0.0)   // 기본값(300)이 아닌 값을 넘겨 그대로인지 본다
     }
 
     /** copy 는 따라가는 값을 다시 맞추지 않는다 — 그래서 설정을 바꿀 때는 of 를 쓴다. */
