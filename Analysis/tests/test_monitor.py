@@ -49,7 +49,7 @@ def grades(seconds: int, grade: int) -> pd.DataFrame:
 
 # ---------------------------------------------------------------- 최소 안전선
 
-def test_long_rule_fires_once_after_10_minutes_with_rest_gaps():
+def test_long_rule_fires_once_after_5_minutes_with_rest_gaps():
     # 작업(활동 등급 2) 중 HR 170 > 154. 2분마다 측정 쉼 15초(HR 줄 없음)가 있어도 이어 센다
     n = 12 * 60
     rows = make_rows(n, hr=lambda s: None if s % 120 >= 105 else 170, moving=lambda s: True)
@@ -57,18 +57,19 @@ def test_long_rule_fires_once_after_10_minutes_with_rest_gaps():
     assert len(ev) == 1
     r = ev.iloc[0]
     assert (r.kind, r.rule, r.threshold) == (MIN_SAFETY, LONG, 154)
-    assert 600 <= r.wall_s < 602 and r.start == T0 + pd.Timedelta(milliseconds=500)
+    assert 300 <= r.wall_s < 302 and r.start == T0 + pd.Timedelta(milliseconds=500)
 
 
-def test_long_rule_needs_10_minutes():
-    n = 9 * 60
+def test_long_rule_needs_5_minutes():
+    n = 4 * 60
     rows = make_rows(n, hr=lambda s: 170, moving=lambda s: True)
     assert min_safety_line(rows, BIRTH, grades(n, 2)).empty
 
 
 def test_value_at_or_below_threshold_breaks_run():
-    n = 12 * 60
-    rows = make_rows(n, hr=lambda s: 154 if s == 300 else 170, moving=lambda s: True)   # 기준과 같으면 '넘음'이 아님
+    # 8분 중 4분째 한 번 기준과 같음 → 앞뒤 줄 모두 5분이 안 됨
+    n = 8 * 60
+    rows = make_rows(n, hr=lambda s: 154 if s == 240 else 170, moving=lambda s: True)   # 기준과 같으면 '넘음'이 아님
     assert min_safety_line(rows, BIRTH, grades(n, 2)).empty
 
 
@@ -82,8 +83,8 @@ def test_still_rule_fires_after_1_minute():
 
 
 def test_still_count_restarts_on_active_minute():
-    # 분마다 등급이 활동 → 가벼움을 번갈아 오면 정지·가벼움 표본이 이어서 1분이 되지 않는다 (줄은 10분 안 됨)
-    n = 8 * 60
+    # 분마다 등급이 활동 → 가벼움을 번갈아 오면 정지·가벼움 표본이 이어서 1분이 되지 않는다 (줄은 5분 안 됨)
+    n = 4 * 60
     rows = make_rows(n, hr=lambda s: 165)
     g = grades(n, 0)
     g["grade"] = [2 if i % 2 == 0 else 1 for i in range(len(g))]
@@ -98,9 +99,9 @@ def test_unknown_grade_is_not_still():
 
 
 def test_long_gap_breaks_run():
-    # 5분 넘음 → 유효 HR 90초 없음(움직임 오류) → 6분 넘음: max_gap_s 60 을 넘어 두 줄로 끊겨 10분이 안 됨
-    n = 12 * 60
-    rows = make_rows(n, hr=lambda s: 170, hr_status=lambda s: -2 if 300 <= s < 390 else 1, moving=lambda s: True)
+    # 4분 넘음 → 유효 HR 90초 없음(움직임 오류) → 3분 반 넘음: max_gap_s 60 을 넘어 두 줄로 끊겨 5분이 안 됨
+    n = 9 * 60
+    rows = make_rows(n, hr=lambda s: 170, hr_status=lambda s: -2 if 240 <= s < 330 else 1, moving=lambda s: True)
     assert min_safety_line(rows, BIRTH, grades(n, 2)).empty
     # 같은 데이터라도 끊는 기준을 늘리면 이어 센다 (체크리스트 B-5 비교용)
     ev = min_safety_line(rows, BIRTH, grades(n, 2), settings=MonitorSettings(max_gap_s=120))
@@ -108,8 +109,8 @@ def test_long_gap_breaks_run():
 
 
 def test_off_wrist_breaks_run():
-    n = 12 * 60
-    rows = make_rows(n, hr=lambda s: 170, hr_status=lambda s: -3 if s == 300 else 1, moving=lambda s: True)
+    n = 9 * 60
+    rows = make_rows(n, hr=lambda s: 170, hr_status=lambda s: -3 if s == 270 else 1, moving=lambda s: True)
     assert min_safety_line(rows, BIRTH, grades(n, 2)).empty
 
 
