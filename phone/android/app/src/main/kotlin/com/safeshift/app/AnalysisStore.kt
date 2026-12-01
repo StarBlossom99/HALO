@@ -248,6 +248,39 @@ object AnalysisStore {
             arrayOf(userId.toString(), shiftStart.toString(), Verdict.CANDIDATE),
         ).use { c -> buildList { while (c.moveToNext()) add(AnalysisRecords.event(read(c, AnalysisRecords.EVENT_COLUMNS))) } }
 
+    /**
+     * '내 기록' 지난 근무용: 근무 시작 epoch ms [startEpochs]마다 휴식별 판정(휴식 번호 순). 확정 전(근무 중) 미리보기도 넣는다.
+     * 분석 기록이 없는 근무는 빠진다. 화면 스레드가 아닌 곳에서 부른다(읽기만 함).
+     */
+    fun restViews(context: Context, userId: Long, startEpochs: List<Long>): Map<Long, List<WorkHistory.Rest>> {
+        if (startEpochs.isEmpty()) return emptyMap()
+        val marks = startEpochs.joinToString(",") { "?" }
+        return database(context).rawQuery(
+            "SELECT w.start_epoch, e.rest_no, e.rest_time, e.verdict, e.hold_reason, e.frac_3min, e.alerted, e.alert_result " +
+                "FROM $WORKDAYS w JOIN $EVENTS e ON e.user_id = w.user_id AND e.shift_start = w.shift_start " +
+                "WHERE w.user_id = ? AND w.start_epoch IN ($marks) ORDER BY w.start_epoch, e.rest_no",
+            (listOf(userId.toString()) + startEpochs.map { it.toString() }).toTypedArray(),
+        ).use { c ->
+            fun text(i: Int) = if (c.isNull(i)) null else c.getString(i)
+            val out = LinkedHashMap<Long, MutableList<WorkHistory.Rest>>()
+            while (c.moveToNext()) {
+                val frac = if (c.isNull(5)) null else c.getDouble(5).takeUnless { it.isNaN() }
+                out.getOrPut(c.getLong(0)) { mutableListOf() }.add(
+                    WorkHistory.Rest(
+                        restNo = c.getInt(1),
+                        restTime = if (c.isNull(2)) null else c.getLong(2),
+                        verdict = text(3) ?: "",
+                        holdReason = text(4),
+                        frac3min = frac,
+                        alerted = text(6),
+                        alertResult = text(7),
+                    ),
+                )
+            }
+            out
+        }
+    }
+
     /** 확정 전 근무 하나와 그 근무 시작의 폰 epoch ms(`work_events.at_millis`). */
     data class OpenDay(val record: WorkdayRecord, val startEpoch: Long)
 
