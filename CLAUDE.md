@@ -147,9 +147,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - [ ] **HR1(`hr_raw`)을 쓸지(B-13):** 옛 수집 앱의 폰 계산 HR1이 기대 개수의 22~93%만 나왔다. 새 앱에는 추정기가 없어 확인할 수 없으니, 삼성 HR만 쓸지 휴식 창에서만 쓸지(추정기를 새 앱으로 옮겨야 함) 정한다.
 - [ ] **하루 시간표(`set_day_plan`) 빠짐**(2026-11-25 고침, [troubleshooting](docs/troubleshooting.md) 10단계): 고친 앱으로 Watch7·Watch8 첫 근무 확인과, Watch7의 근무 종료 뒤 심박 수신 확인이 남았다.
-- [ ] **공용 서버 계정 생년이 실제와 다를 수 있음:** 2026-11-25 P1 계정의 `users.birth_year`가 10년 틀려 폰의 최소 안전선 기준(180 − 나이)이 분석과 달랐다(그날 걸음 박자 심박 오알람을 폰은 안 냄). 서버 값을 고치고, 다른 계정도 관리자 화면 나이로 확인한다([기록](Analysis/troubleshooting/2026-11-25_HALO_50-10_첫날_학습셈_적음.md) "오후 결과"). 작업자 '내 정보'에 나이가 안 보이는 것도 같은 날 확인
+- [ ] **작업자 '내 정보' 나이 표시(P1 폰):** 11-26 P1 폰에서 나이가 안 보였다. 12-01 SM-S926N(worker01)에서는 '29세'로 정상이라 P1 폰(SM-S931N)에서 다시 본다. (계정 생년은 12-01 맞춤, [진행 기록](docs/progress-log.md) "계정 출생연도 확인")
 - [ ] **폰 분석 다시 읽기 시간**(PR #175로 고침): P1 폰(SM-S931N)에서 #175가 든 앱으로 하루 근무한 뒤 `analysis preview … read`가 늘지 않는지 본다.
-- 확인을 마친 항목(Watch8 `green_status` −1, EDA 미수집, 워치 매니페스트 리스너)의 결과는 아래 "Sensor SDK 참고 사항"·"워치·폰 통신 규칙"과 [진행 기록](docs/progress-log.md)에 있다.
+- 확인을 마친 항목(Watch8 `green_status` −1, EDA 미수집, 워치 매니페스트 리스너, 계정 생년)의 결과는 아래 "Sensor SDK 참고 사항"·"워치·폰 통신 규칙"과 [진행 기록](docs/progress-log.md)에 있다.
 
 ## 산출문서와 화면 시안
 
