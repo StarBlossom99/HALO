@@ -32,7 +32,7 @@ const TABS = [
 ] as const satisfies readonly NavItem<string>[];
 type TabKey = (typeof TABS)[number]['key'];
 
-/** 옛 주소 값. 즐겨찾기한 #settings는 시간표·구역 관리가 옮겨 간 '근무 시간표'로 연다. */
+/** 옛 주소 값. 즐겨찾기한 #settings는 시간표가 옮겨 간 '근무 시간표'로 연다. */
 const OLD_TAB_KEYS: Record<string, TabKey> = { settings: 'schedule' };
 
 /** 브라우저 탭 제목. */
@@ -411,7 +411,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
           ) : tab === 'records' ? (
             <RecordsTab zones={zones} refreshKey={refreshKey} />
           ) : (
-            <ScheduleTab zones={zones} onZonesChanged={loadZones} />
+            <ScheduleTab zones={zones} />
           )}
           <footer className="privacy-foot">
             <Icon name="lock" />
