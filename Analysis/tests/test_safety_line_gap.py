@@ -36,12 +36,12 @@ def test_inject_invalid_ratio_and_seed():
 
 
 def test_first_long_gap_setting_breaks_or_keeps_run():
-    # 9분 동안 기준 위, 4~5분 반(240~329초) 90초 동안 HR 이 무효 (최소 안전선 5분, 2026-12-01)
-    rows = make_rows(540, hr=lambda s: 170.0, hr_status=lambda s: INVALID_STATUS if 240 <= s < 330 else 1)
+    # 9분 동안 기준 위, 3분 20초~4분 50초(200~289초) 90초 동안 HR 이 무효 (최소 안전선 5분, 2026-12-01)
+    rows = make_rows(540, hr=lambda s: 170.0, hr_status=lambda s: INVALID_STATUS if 200 <= s < 290 else 1)
     kept = first_long(rows, BIRTH, None)                          # 끊지 않음 → 300초에 후보
     assert kept is not None and (kept - T0).total_seconds() < 310
     assert first_long(rows, BIRTH, 120) == kept                   # 90초 공백은 120초 기준으로 안 끊김
-    assert first_long(rows, BIRTH, 60) is None                    # 60초 기준이면 끊겨 앞 4분·뒤 3분 반으로는 안 닿음
+    assert first_long(rows, BIRTH, 60) is None                    # 60초 기준이면 끊겨 앞 3분 20초·뒤 4분 10초로는 안 닿음
 
 
 def test_window_alert_needs_valid_share():
