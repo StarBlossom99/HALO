@@ -8,7 +8,7 @@ import pytest
 import anomaly.baseline as B
 from anomaly.recovery import CANDIDATE, RecoverySettings, judge
 from anomaly.reference import DAY_FATIGUE, USUAL, judge_3min_first
-from rule_compare import (NEW, OLD, auc, cancel_sim, change, hits, judge_shift, mcnemar, reference_of, score_halo,
+from rule_compare import (NEW, OLD, auc, both_judged, cancel_sim, change, hits, judge_shift, mcnemar, reference_of, score_halo,
                           score_sets, use_rule)
 
 REF = {"rmssd_ratio": 0.7, "frac_1min": 0.5, "frac_3min": 0.8}
@@ -80,6 +80,21 @@ def test_judge_shift_rules_and_trend_restore():
     assert new["verdict"].eq(CANDIDATE).tolist() == [False, False, True] and new["triggers"].iloc[2] == B.TREND
     assert judge_shift(OLD, day, hist.iloc[:11], 12) is None            # 학습 모자람
     assert judge_shift(OLD, day, hist, 12, alert_days=["2026-01-02"]) is None
+
+
+def test_replay_keeps_candidates_and_cancels_out_of_learning():
+    hist = pd.concat([_days([0.8] * 6, "2026-01-01"), _days([0.8] * 7, "2026-01-02")], ignore_index=True).assign(
+        verdict="학습 중", alerted="없음")
+    day = _days([0.8], "2026-01-03")
+    assert judge_shift(OLD, day, hist, 13, keep_status=True) is not None
+    hist.loc[3, ["verdict", "alerted"]] = [CANDIDATE, "취소"]              # 앱처럼 학습에서 빠짐 → 12개뿐
+    assert judge_shift(OLD, day, hist, 13, keep_status=True) is None
+    assert judge_shift(OLD, day, hist, 13) is not None                    # 기본(그 근무 빼기)은 모두 넣음
+
+
+def test_both_judged_uses_same_denominator():
+    d = pd.DataFrame({OLD: [-0.3, np.nan, 0.1], NEW: [-0.1, -0.5, np.nan]})
+    assert list(both_judged(d).index) == [0]
 
 
 def test_use_rule_restores_after_error():

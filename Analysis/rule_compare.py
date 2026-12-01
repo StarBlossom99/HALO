@@ -1,4 +1,5 @@
-"""회복 규칙 비교 — 지금 코드(옛)와 11-19 결정(새)을 같은 휴식에 나란히 돌린다. 판정 코드는 바꾸지 않는다.
+"""회복 규칙 비교 — 지금 앱 규칙(옛)과 11-19에 정했던 규칙(새)을 같은 휴식에 나란히 돌린다. 판정 코드는 바꾸지 않는다.
+2026-12-01 팀 결정: 지금 앱 규칙을 유지한다(분석설계_결정사항 8-8). 이 파일은 그 근거를 다시 내는 용도다.
 
   옛 = RMSSD 회복률·1분 회복분율 중 하나라도 20% 이상 나쁨 (RecoverySettings.rule_metrics, 폰 앱과 같음)
   새 = 3분 회복분율, 그 값이나 기준값이 없을 때만 RMSSD 회복률 (reference.judge_3min_first, 체크리스트 B-1)
@@ -8,10 +9,12 @@
   [1] 계단 세트 (occupational_baseline.py 의 세트별.csv): 기준값 = 본인의 다른 평소 휴식 평균(자기 빼기, 3개 이상).
       '평소' 후보(오알림)·피로 잡음·기준을 바꿨을 때·구분력(AUC = 피로 휴식이 평소 휴식보다 나쁘게 나올 확률, 0.5 = 못 가름)
   [2] HALO 하루 수집 (week_board.py 제품 폴더의 휴식요약): 모두 평상시 휴식으로 본다(가정). 기준값 = 그 근무를 뺀
-      본인의 같은 시간대 칸 휴식 평균(3개 이상). 옛 규칙으로 판정 가능한 휴식끼리 짝지어 비교한다
+      본인의 같은 시간대 칸 휴식 평균(3개 이상). 옛 규칙으로 판정 가능하고(judgeable) 두 규칙 모두 기준값이 있는 같은
+      휴식끼리 비교한다. '판정 지표 있음: 옛 · 새'(품질 통과 휴식 수)는 이 비교의 분모와 다르다
   [3] 같은 HALO 휴식에 회복 규칙 + 마할라노비스 + 추세를 모두 켠 판정(judge_personal). 개인 기준선은 그 근무를 뺀 나머지로
       배운다. 근무를 빼면 12번이 안 되므로 min_rests 6 으로 낮춘다. Isolation Forest 주의는 끈다(1분 요약을 안 읽음)
   [4] --replay 작업자:날짜  그 근무 앞까지 배운 기준선으로 그 근무를 판정 (실제로 알림이 난 날 다시 보기).
+      휴식 요약의 판정·알림 상태를 그대로 써서 후보·취소된 휴식은 앱처럼 학습에서 빠진다.
       --alert-day 로 상시 감시 알림이 난 날을 학습에서 빼고 --learning-rests 로 학습 횟수를 앱과 맞춘다
   [5] --cancel-sim  가상 실험: 모든 휴식이 건강하고 알림은 모두 취소된다고 볼 때, 지금처럼 후보를 학습에서 빼면 알림 비율이
       날마다 어떻게 되나. 흔들림은 [2] 오전 칸의 사람 안 CV 중앙값. 지표끼리 독립으로 두고, 새 규칙은 3분이 늘 있다고 본다
@@ -19,8 +22,9 @@
 짝 비교의 p 는 정확 McNemar 검정이다. 같은 사람의 휴식이 여러 번이라 서로 독립이 아니므로 참고만 한다.
 
 실행 (Analysis 폴더에서, occupational_baseline.py 와 week_board.py 를 먼저 돌린다):
-  .\\.venv\\Scripts\\python rule_compare.py --sets reports/occupational/세트별.csv --halo reports/week_board/제품 \\
-      --skip P2:2026-11-30:3,4,6 --cancel-sim
+  .\\.venv\\Scripts\\python rule_compare.py --sets reports/occupational/세트별.csv
+      --halo reports/week_board_1125-1130/제품 --skip P2:2026-11-30:3,4,6 --replay P1:2026-11-29 --replay P2:2026-11-30
+      --alert-day P1:2026-11-25 --alert-day P2:2026-11-25 --learning-rests 11 --cancel-sim   (한 줄로, README 와 같음)
 출력: 화면에만 찍는다 (참가자별 생체 값이 든 파일을 만들지 않음)
 """
 from __future__ import annotations
@@ -136,12 +140,15 @@ def use_rule(rule: str):
         B.judge, B._trend_hit = orig_judge, orig_trend
 
 
-def judge_shift(rule: str, day: pd.DataFrame, history: pd.DataFrame, min_rests: int, alert_days=()) -> pd.DataFrame | None:
+def judge_shift(rule: str, day: pd.DataFrame, history: pd.DataFrame, min_rests: int, alert_days=(),
+                keep_status: bool = False) -> pd.DataFrame | None:
     """history 로 기준선을 배워 day 의 판정 가능 휴식을 판정한다. 학습 휴식이 모자라면 None.
-    history 휴식은 모두 '학습 중'으로 보고 넣는다(후보 제외 없음)."""
+    keep_status 가 참이면 history 의 verdict·alerted 를 그대로 써서 후보·알림·취소된 휴식을 앱처럼 학습에서 뺀다.
+    거짓이면 모두 '학습 중'으로 보고 넣는다(그 근무 빼기에서는 뒤 근무의 판정도 섞이므로)."""
+    if not keep_status:
+        history = history.assign(verdict="학습 중", alerted="없음")
     bst = B.BaselineSettings(min_rests=min_rests)
-    bl = B.learn_baseline(history.assign(verdict="학습 중", alerted="없음"), sorted(history["date"].unique()),
-                          alert_days=alert_days, settings=bst)
+    bl = B.learn_baseline(history, sorted(history["date"].unique()), alert_days=alert_days, settings=bst)
     if bl is None:
         return None
     ok = day["judgeable"].eq(True)
@@ -192,8 +199,13 @@ def _frac(t: tuple[int, int]) -> str:
     return f"{t[0]}/{t[1]}"
 
 
+def both_judged(d: pd.DataFrame) -> pd.DataFrame:
+    """두 규칙 모두 판정한 휴식만. 규칙마다 NaN 을 따로 빼면 분모가 달라진다 (PR #223 리뷰)."""
+    return d[d[OLD].notna() & d[NEW].notna()]
+
+
 def _paired(d: pd.DataFrame) -> str:
-    d = d[d[OLD].notna() & d[NEW].notna()]
+    d = both_judged(d)
     a, b, p = mcnemar(d[OLD].round(9) <= -0.20, d[NEW].round(9) <= -0.20)
     return f"같은 휴식 {len(d)}개: 옛만 {a} · 새만 {b} (p {p:.3f})"
 
@@ -244,14 +256,16 @@ def main(argv=None) -> None:
         skip = {(w, d): {int(x) for x in n.split(",")} for w, d, n in _pairs(a.skip, ":", 3)}
         h = load_halo(Path(a.halo), skip)
         j = score_halo(h)
+        same = both_judged(j)
         print("[2] HALO 하루 수집 (그 근무 빼기, 모두 평상시로 봄)")
         good = h[h["hold_reason"].isna() & ~h["verdict"].fillna("").isin(["보류", "부하 미달", "휴식 미확인"])]
         n_old = int((good["frac_1min"].notna() | good["rmssd_ratio"].notna()).sum())
         n_new = int((good["frac_3min"].notna() | good["rmssd_ratio"].notna()).sum())
         print(f"  품질 통과 휴식 {len(good)}개 중 판정 지표 있음: 옛 {n_old} · 새 {n_new}")
         for rule in (OLD, NEW):
-            print(f"  {rule}: 오알림 {_frac(hits(j[rule]))} | 기준별 " + " · ".join(f"{d:.0%} {_frac(hits(j[rule], d))}" for d in DROPS))
-        print(" ", _paired(j))
+            print(f"  {rule}: 오알림 {_frac(hits(same[rule]))} | 기준별 " + " · ".join(f"{d:.0%} {_frac(hits(same[rule], d))}" for d in DROPS))
+        only = int(j[OLD].notna().sum() + j[NEW].notna().sum() - 2 * len(same))
+        print(" ", _paired(j) + f" | 한 규칙만 판정해 뺀 휴식 {only}개")
         cv = within_cv(j)
         print("  사람 안 흔들림(오전 칸 CV 중앙값): " + " · ".join(f"{k} {v:.2f}" for k, v in cv.items()))
         print("[3] 회복 규칙 + 마할라노비스 + 추세 (그 근무 빼기, min_rests 6, IF 끔)")
@@ -265,7 +279,7 @@ def main(argv=None) -> None:
         for who, date in _pairs(a.replay, ":", 2):
             g = h[h["who"].eq(who)]
             res = {r: judge_shift(r, g[g["date"].eq(date)], g[g["date"].lt(date)], a.learning_rests,
-                                  [d for w, d in alert if w == who]) for r in (OLD, NEW)}
+                                  [d for w, d in alert if w == who], keep_status=True) for r in (OLD, NEW)}
             print(f"  {who} {date}: " + " · ".join(
                 f"{r} {'학습 모자람' if x is None else _frac((int(x['verdict'].eq(CANDIDATE).sum()), len(x)))}" for r, x in res.items()))
         if a.cancel_sim:
