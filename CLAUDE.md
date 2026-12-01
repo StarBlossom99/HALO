@@ -91,7 +91,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - **현재 단계: 15단계(통합 테스트·평가 지표 측정).** 14단계는 2026-12-01 끝났다. 13단계 분석기는 분석 담당이 나란히 진행하고, 10단계는 SpO2 성공률 기록만 남았다.
 - 공용 DB는 v12다(V10 다시 동의·보관 3일·SpO2, V11 미확인 알림 다시 푸시, V12 refresh 토큰 계열 `family_id`). V12 이전 코드로 공용 서버를 켜지 않는다(로그인 때 `family_id`가 비어 오류가 날 수 있음). 옛 앱에서 다시 동의한 계정은 그 계정만 다시 동의 상태로 되돌린다(공용 DB 변경이라 확인 후).
-- 공용 서버는 `https://54-116-227-19.sslip.io`(AWS Lightsail 서울, 서버 `21ae3e2`)이고 최종 시연도 이 서버로 한다(C-17). **팀원 폰에 나눠 줄 release APK는 `ab675de`**(SHA-256 `ddf50c7b…2f10fa`)이고, 이 APK로 로그인 화면만 아직 안 봤다. 빌드·확인 이력은 [진행 기록](docs/progress-log.md).
+- 공용 서버는 `https://54-116-227-19.sslip.io`(AWS Lightsail 서울, 서버 `21ae3e2`)이고 최종 시연도 이 서버로 한다(C-17). **팀원 폰에 나눠 줄 release APK는 `ab675de`**(SHA-256 `ddf50c7b…2f10fa`)이다(남은 확인은 모두 마침, 로그인 화면은 같은 커밋을 다시 빌드한 APK로 확인). 빌드·확인 이력은 [진행 기록](docs/progress-log.md).
 
 ### 진행 중
 
@@ -104,7 +104,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     - **`anomaly/`·`resilience/` 정의를 바꾸면 `kotlin_fixture.py`로 기준값을 다시 만든다.** `analysis.db` 시각은 분석기 시각(현지 벽시계를 UTC로 본 ms)이다. 디버그 빌드는 adb `com.safeshift.app.DEBUG_ANALYZE`(`--es mode now|bench|dump|off|on`)로 바로 분석·합성 측정·근무별 판정 기록·분석기 끄고 켜기를 한다.
 - **점심 알림 유예**(PR #171): 실기기로 점심 중에 새로 벗거나 끊긴 경우와 점심 끝 + 5분 뒤에도 벗고 있는 경우가 남았다.
 - **10단계 남은 시험**(다른 팀원): 실제 시간표로 근무하는 날 SpO2 성공률과 다른 신호 품질 비교(1차 11-17은 2회 중 1회 성공).
-- **HALO 워치 화면**(담당: 허재석, 워치 0.1.24): [이슈 #214](https://github.com/StarBlossom99/safe_shift/issues/214)(40mm 워치 화면 확인, 11-A 전송 실패 기준·06 화면 순서·대응 완료 화면 시간 팀 결정)와 검토용 시안 `HALO-watch-screens-added.html` 검토가 남았다. 새 워치↔폰 경로가 필요한 화면(홈 '정상', 관리자 건수·목록)은 `HaloFeatures`로 꺼 두었다.
+- **HALO 워치 화면**(담당: 허재석, 워치 0.1.24): [이슈 #214](https://github.com/StarBlossom99/safe_shift/issues/214)(40mm 확인은 12-01 마침, 11-A 전송 실패 기준·06 화면 순서·대응 완료 화면 시간 팀 결정)와 검토용 시안 `HALO-watch-screens-added.html` 검토가 남았다. 새 워치↔폰 경로가 필요한 화면(홈 '정상', 관리자 건수·목록)은 `HaloFeatures`로 꺼 두었다.
 - **HALO 웹 디자인**(로그인·메뉴·현장 현황·맵 카드 완료): 위험 알림·작업자·근무 기록 탭, 실제 근무 데이터로 지도 확인, 지도 그림 출처 확인과 시안 HTML을 `docs/산출문서/`에 올리기가 남았다. 문제는 [troubleshooting.md](docs/troubleshooting.md) "HALO 웹 디자인", 보류한 것은 [진행 기록](docs/progress-log.md) "HALO 웹 디자인".
 
 ### 남은 일·결정 대기
