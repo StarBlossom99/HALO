@@ -407,7 +407,13 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
           ) : tab === 'workers' ? (
             <WorkersTab zones={zones} zoneId={zoneValue} onZoneChange={setZoneId} onOpenWorker={setOpenWorkerId} refreshKey={refreshKey} />
           ) : tab === 'alerts' ? (
-            <AlertsTab key={alertsKey} preset={alertsPreset} onOpenAlert={setOpenAlertId} refreshKey={refreshKey} />
+            <AlertsTab
+              key={alertsKey}
+              preset={alertsPreset}
+              openAlerts={openAlerts?.items ?? null}
+              onOpenAlert={setOpenAlertId}
+              refreshKey={refreshKey}
+            />
           ) : tab === 'records' ? (
             <RecordsTab zones={zones} refreshKey={refreshKey} />
           ) : (
