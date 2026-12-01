@@ -255,6 +255,7 @@ flutter build apk --debug --dart-define=API_BASE_URL=https://54-116-227-19.sslip
    - 웹 빌드, 서버 테스트와 `bootJar`, jar 안에 관리자 웹이 있는지 확인(`unzip`이 없으면 JDK의 `jar`로 보고, 둘 다 없으면 경고).
    - 확인 질문(`y`) 뒤에 jar를 올리고 `server.prev.jar`로 백업한 뒤 재시작, `DEPLOYED_COMMIT` 기록. 이미 배포된 커밋을 다시 배포할 때는 백업을 덮어쓰지 않는다(덮어쓰면 바로 전 버전으로 되돌릴 수 없음).
    - https health가 `db` UP이 될 때까지 최대 2분 기다린다. 안 되면 서버 로그 60줄을 보이고 멈춘다.
+   - 확인 질문은 표준 입력으로 받는다. 터미널 없이 `echo y |`로 넘기면 앞의 빌드(npm·Gradle)가 그 입력을 먼저 읽어, 질문에는 빈 답이 가서 '아니오'로 멈춘다(2026-12-01, 아무것도 바꾸지 않음). 터미널에서 직접 `y`를 누른다.
    - SSH 대상과 키는 환경 변수 `SAFESHIFT_SSH`(기본 `ubuntu@54.116.227.19`), `SAFESHIFT_SSH_KEY`(기본 `~/keys/LightsailDefaultKey-ap-northeast-2.pem`, 없으면 ssh 설정을 따름)로 바꾼다.
 3. 폰 앱으로 로그인과 SOS를 한 번 본다. 폰 끊김 시험은 서버가 켜지고 3분 뒤에 한다([5. 확인](#5-확인)).
 4. 문제가 있으면 `scripts/deploy-server.sh --rollback`으로 바로 전 jar로 되돌린다. 두 커밋 사이에 V 파일이 바뀌었으면 경고를 보이고 다시 묻는다. **새 V 파일이 적용된 뒤에는 옛 jar로 되돌리지 않는다.** 옛 코드는 새 스키마에서 켜지지 않거나 오동작할 수 있다(V12 이전 코드로 켜면 로그인 오류). 그때는 고친 코드로 다시 배포한다.
