@@ -19,7 +19,8 @@ void main() {
     expect(restKindLabel(restKindOf(rest('부하 미달'))), '판정 못 함');
     expect(restKindLabel(restKindOf(rest('휴식 미확인'))), '판정 못 함');
     expect(restKindLabel(restKindOf(rest('학습 중'))), '평소 익히는 중');
-    expect(restKindLabel(restKindOf(rest(''))), '판정 전');
+    // 빈 판정은 기준값이 없어 정하지 않은 것이고 근무가 끝나도 그대로라 '판정 전'이 아니다(PR #230 리뷰).
+    expect(restKindLabel(restKindOf(rest(''))), '판정 못 함');
   });
 
   test('rest detail shows recovery and what the worker did', () {
@@ -32,6 +33,7 @@ void main() {
     expect(restDetail(rest('보류', hold: '미착용')), '14:00 휴식 · 워치를 벗고 있었어요');
     expect(restDetail(rest('부하 미달', frac: 0.9)), '14:00 휴식 · 쉬기 전 활동이 적었어요');
     expect(restDetail(rest('휴식 미확인', clock: null)), '쉬는 모습을 찾지 못했어요');
+    expect(restDetail(rest('', frac: 0.7)), '14:00 휴식 · 비교할 기준 값이 없었어요');
   });
 
   test('shift summary pill', () {
@@ -40,6 +42,9 @@ void main() {
     expect(shiftSummary(shift([rest('정상'), rest('보류')])), ('잘 회복함 1', SsTone.ok));
     expect(shiftSummary(shift([rest('학습 중'), rest('학습 중')])), ('평소 익히는 중', SsTone.mute));
     expect(shiftSummary(shift([rest('보류')])), ('판정 못 함', SsTone.mute));
+    // 기준값 없는 휴식만 있는 지난 근무를 '근무 중'으로 보이지 않는다.
+    expect(shiftSummary(shift([rest(''), rest('')])), ('판정 못 함', SsTone.mute));
+    expect(shiftSummary(shift([rest('학습 중'), rest('')])), ('판정 못 함', SsTone.mute));
     expect(shiftSummary(shift([], ongoing: true)), ('근무 중', SsTone.brand));
     expect(shiftSummary(shift([])), ('휴식 기록 없음', SsTone.mute));
   });

@@ -15,22 +15,19 @@ enum RestKind {
   /// 분석기 '후보'(평소보다 회복이 느림).
   slow,
 
-  /// 보류·부하 미달·휴식 미확인: 판정할 수 없었던 휴식.
+  /// 보류·부하 미달·휴식 미확인·기준값 없음: 판정할 수 없었던 휴식.
   notJudged,
 
   /// 학습 중: 개인 기준선(평소)을 익히는 동안이라 판정하지 않는다.
   learning,
-
-  /// 근무 중 아직 판정하지 않은 휴식.
-  pending,
 }
 
-/// 분석기 판정 글자(`Verdict`) → 갈래.
+/// 분석기 판정 글자(`Verdict`) → 갈래. 빈 글자는 '아직 판정 전'이 아니라 근무 시작 기준선이나 그 시간대 기준값이 없어
+/// 정상/후보를 정하지 않은 휴식이다(근무가 끝나도 그대로, PR #230 리뷰). 휴식 기록은 분석한 뒤에만 생기므로 판정 전 휴식은 없다.
 RestKind restKindOf(RestRecord rest) => switch (rest.verdict) {
       '정상' => RestKind.ok,
       '후보' => RestKind.slow,
       '학습 중' => RestKind.learning,
-      '' => RestKind.pending,
       _ => RestKind.notJudged,
     };
 
@@ -40,7 +37,6 @@ String restKindLabel(RestKind kind) => switch (kind) {
       RestKind.slow => '회복 느림',
       RestKind.notJudged => '판정 못 함',
       RestKind.learning => '평소 익히는 중',
-      RestKind.pending => '판정 전',
     };
 
 /// 판정할 수 없었던 이유를 작업자가 알아들을 말로.
@@ -49,6 +45,7 @@ String _notJudgedReason(RestRecord rest) {
   return switch (rest.verdict) {
     '부하 미달' => '쉬기 전 활동이 적었어요',
     '휴식 미확인' => '쉬는 모습을 찾지 못했어요',
+    '' => '비교할 기준 값이 없었어요',
     _ when hold.contains('미착용') => '워치를 벗고 있었어요',
     _ when hold.contains('접촉') => '워치가 손목에 잘 닿지 않았어요',
     _ when hold.contains('박동') => '심박 신호가 고르지 않았어요',
@@ -66,7 +63,6 @@ String restDetail(RestRecord rest) {
       '3분 회복 ${(frac * 100).round()}%',
     if (kind == RestKind.slow && rest.alertResult == 'RAISED') rest.alerted == '취소' ? '괜찮아요 누름' : '관리자에게 알림',
     if (kind == RestKind.notJudged) _notJudgedReason(rest),
-    if (kind == RestKind.pending) '분석 중이에요',
   ].join(' · ');
 }
 
@@ -75,7 +71,7 @@ Color restColor(RestKind kind) => switch (kind) {
       RestKind.ok => AppColors.ok,
       RestKind.slow => AppColors.warn,
       RestKind.notJudged => AppColors.hold,
-      RestKind.learning || RestKind.pending => AppColors.faint,
+      RestKind.learning => AppColors.faint,
     };
 
 /// 상세 줄 번호 칸 톤.
@@ -85,7 +81,7 @@ SsTone restTone(RestKind kind) => switch (kind) {
       _ => SsTone.mute,
     };
 
-/// 휴식 점 하나. 학습 중·판정 전은 속이 빈 원이다.
+/// 휴식 점 하나. 학습 중은 속이 빈 원이다.
 class RestDot extends StatelessWidget {
   const RestDot(this.kind, {super.key, this.size = 14});
 
@@ -94,7 +90,7 @@ class RestDot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hollow = kind == RestKind.learning || kind == RestKind.pending;
+    final hollow = kind == RestKind.learning;
     return Container(
       width: size,
       height: size,
@@ -116,9 +112,7 @@ class RestDot extends StatelessWidget {
   if (slow > 0) return ('회복 느림 $slow', SsTone.warn);
   if (ok > 0 && ok == kinds.length) return ('모두 잘 회복', SsTone.ok);
   if (ok > 0) return ('잘 회복함 $ok', SsTone.ok);
-  if (kinds.every((k) => k == RestKind.learning || k == RestKind.pending)) {
-    return kinds.contains(RestKind.learning) ? ('평소 익히는 중', SsTone.mute) : ('근무 중', SsTone.brand);
-  }
+  if (kinds.every((k) => k == RestKind.learning)) return ('평소 익히는 중', SsTone.mute);
   return ('판정 못 함', SsTone.mute);
 }
 

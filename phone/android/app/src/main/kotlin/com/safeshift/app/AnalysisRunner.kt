@@ -216,9 +216,7 @@ object AnalysisRunner {
         val now = System.currentTimeMillis()
 
         // 지금 진행 중인 이 계정의 근무. 시간표는 계정을 가리지 않으므로 마지막 근무 시작과 맞는지 본다.
-        val active = ShiftSchedule.active(appContext)?.takeIf {
-            StatusEngine.phase.onDuty && StatusStore.lastWorkStartAt(appContext, userId) == it.startMs
-        }
+        val active = ShiftSchedule.activeFor(appContext, userId)
         if (active != null) {
             val p = active.params
             val record = WorkdayRecord.started(WallClock.fromEpoch(active.startMs), p.workMinutes, p.breakMinutes,
