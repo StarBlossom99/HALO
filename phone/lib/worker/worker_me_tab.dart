@@ -69,7 +69,7 @@ class _WorkerMeTabState extends State<WorkerMeTab> {
                     SsCard(
                       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
                       child: SsKvList([
-                        _WatchRow(),
+                        WatchRow(unregistered: WorkerVitalsController.instance.unregisteredWatch),
                         SsKv('수집 동의', consentText,
                             valueColor: WorkController.instance.state.consent ? null : AppColors.warnInk),
                       ]),
@@ -207,13 +207,31 @@ class _ProfileCard extends StatelessWidget {
 }
 
 /// '등록된 워치' 줄. 지금 연결된 워치가 등록 워치면 그 이름을 보인다.
-class _WatchRow extends StatefulWidget {
+///
+/// 부모가 [WorkerVitalsController]를 듣고 다시 그리며 [unregistered]를 넘긴다. 연결된 워치는 [readConnected]로
+/// 읽어 두기만 하고, '등록 안 된 워치 연결됨'인지는 그릴 때마다 [unregistered]로 정한다. 그래서 로그인 직후
+/// 등록 워치 id가 비어 있던 틈의 판정이 풀리면 바로 워치 이름으로 바뀐다(이슈 #231).
+@visibleForTesting
+class WatchRow extends StatefulWidget {
+  const WatchRow({super.key, required this.unregistered, this.readConnected});
+
+  /// 컨트롤러가 '등록 안 됨'으로 본 워치. 등록 워치가 연결됐거나 연결된 워치가 없으면 null.
+  final ConnectedWatch? unregistered;
+
+  /// 연결된 워치를 읽는 함수. 테스트에서 바꿔 끼우고, 없으면 [WatchLink.connectedWatch]를 쓴다.
+  final Future<ConnectedWatch?> Function()? readConnected;
+
   @override
-  State<_WatchRow> createState() => _WatchRowState();
+  State<WatchRow> createState() => _WatchRowState();
 }
 
-class _WatchRowState extends State<_WatchRow> {
-  String _name = '확인 중';
+class _WatchRowState extends State<WatchRow> {
+  // 마지막으로 읽은 연결된 워치. 아직 못 읽었으면 [_loaded]가 거짓이다.
+  ConnectedWatch? _connected;
+  bool _loaded = false;
+
+  // 읽기에 실패했을 때 보일 글자('-' 또는 '확인 못 함'). 성공하면 null.
+  String? _error;
 
   @override
   void initState() {
@@ -221,27 +239,48 @@ class _WatchRowState extends State<_WatchRow> {
     _load();
   }
 
-  /// 연결된 워치를 읽는다. 등록 워치가 아니면 '등록 안 된 워치 연결됨'으로 보인다.
+  @override
+  void didUpdateWidget(covariant WatchRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 부모는 측정값이 들어올 때마다 다시 그리므로, 등록 판정의 워치가 바뀐 때만 연결된 워치를 다시 읽는다.
+    if (oldWidget.unregistered?.nodeId != widget.unregistered?.nodeId) _load();
+  }
+
+  /// 연결된 워치를 읽어 둔다.
   Future<void> _load() async {
-    String name;
+    ConnectedWatch? watch;
+    String? error;
     try {
-      final watch = await WatchLink.instance.connectedWatch();
-      final unregistered = WorkerVitalsController.instance.unregisteredWatch;
-      name = watch == null
-          ? '연결 안 됨'
-          : unregistered != null
-              ? '등록 안 된 워치 연결됨'
-              : watch.name;
+      watch = await (widget.readConnected ?? WatchLink.instance.connectedWatch)();
     } on MissingPluginException {
-      name = '-';
+      error = '-';
     } on PlatformException {
-      name = '확인 못 함';
+      error = '확인 못 함';
     }
-    if (mounted) setState(() => _name = name);
+    if (!mounted) return;
+    setState(() {
+      _connected = watch;
+      _error = error;
+      _loaded = true;
+    });
   }
 
   @override
-  Widget build(BuildContext context) => SsKv('등록된 워치', _name);
+  Widget build(BuildContext context) {
+    final String name;
+    if (!_loaded) {
+      name = '확인 중';
+    } else if (_error != null) {
+      name = _error!;
+    } else if (_connected == null) {
+      name = '연결 안 됨';
+    } else if (widget.unregistered != null) {
+      name = '등록 안 된 워치 연결됨';
+    } else {
+      name = _connected!.name;
+    }
+    return SsKv('등록된 워치', name);
+  }
 }
 
 /// 앱 권한 화면(시안 wPermissions, 4단계 권한 흐름). 버튼을 누르면 Android 권한 창을 띄운다.
