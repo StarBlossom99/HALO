@@ -4,10 +4,13 @@
 // - 15초마다, 그리고 알림을 처리할 때마다 보고 있는 달의 알림을 모두 다시 받는다. 일부만 옛 상태로 남으면 이미 처리된
 //   알림이 '확인 필요'로 보여 다른 관리자가 다시 처리하려다 409를 받기 때문이다(PR #142 리뷰).
 // - 날짜는 서버 수신 시각(receivedAt)의 한국 날짜다. 서버 기간 조회(from 이상 to 미만)도 수신 시각 기준이다.
-// - 처리 단계 필터와 CSV 저장은 시안에 없지만 그대로 둔다(7단계 기능, 2026-12-01 결정). CSV는 보고 있는 달을 저장한다.
+// - 처리 단계 필터와 CSV 저장은 시안에 없지만 그대로 둔다(7단계 기능, 2026-12-01 결정). CSV는 보고 있는 달을 저장하고,
+//   처리 단계를 골랐으면 파일 이름에 붙인다(PR #229 리뷰 3).
+// - 보고 있는 달 밖에 아직 처리되지 않은 알림(확인 필요·대응 중)이 있으면 달력 위에 달별로 알리고 누르면 그 달로 간다.
+//   확인 필요는 SOS 띠·현장 현황에도 보이지만, 대응 중은 그 달을 열어야만 보였기 때문이다(PR #229 리뷰 2).
 
 import { useState } from 'react';
-import { api, query } from '../api';
+import { allAlerts, api, query } from '../api';
 import { ErrorBox } from '../components';
 import { Icon, type IconName } from '../icons';
 import type { Alert, AlertPage, AlertStatus } from '../types';
@@ -91,6 +94,45 @@ function dayBadges(counts: DayCounts | undefined): { tone: string; label: string
   ].filter((badge) => badge.count > 0);
 }
 
+/** 보고 있는 달 밖의 처리 안 된 알림 한 달치. [alerts]는 그 달의 알림이고 [counts]는 안내에 보일 건수다. */
+interface OtherMonth {
+  month: string;
+  alerts: Alert[];
+  counts: DayCounts;
+}
+
+/**
+ * 확인 필요(App이 받음)와 대응 중(이 탭이 받음) 목록을 합친다. 둘은 따로 받으므로 '확인'한 직후에는 같은 알림이
+ * 양쪽에 있을 수 있어, 번호로 거르고 겹치면 대응 중 쪽을 남긴다(PR #232 리뷰).
+ */
+function mergeUnclosed(open: Alert[], acknowledged: Alert[]): Alert[] {
+  const byId = new Map<number, Alert>();
+  for (const alert of open) byId.set(alert.alertId, alert);
+  for (const alert of acknowledged) byId.set(alert.alertId, alert);
+  return [...byId.values()];
+}
+
+/** 보고 있는 달([month]) 밖의 알림을 달별로 묶는다(최근 달 먼저). */
+function otherMonths(items: Alert[], month: string): OtherMonth[] {
+  const months = new Map<string, Alert[]>();
+  for (const alert of items) {
+    const key = kstDateOf(alert.receivedAt).slice(0, 7);
+    if (key === month) continue;
+    months.set(key, [...(months.get(key) ?? []), alert]);
+  }
+  return [...months.entries()]
+    .map(([key, alerts]) => {
+      const counts: DayCounts = { sos: 0, open: 0, acknowledged: 0, closed: 0 };
+      for (const day of countByDay(alerts).values()) {
+        counts.sos += day.sos;
+        counts.open += day.open;
+        counts.acknowledged += day.acknowledged;
+      }
+      return { month: key, alerts, counts };
+    })
+    .sort((a, b) => b.month.localeCompare(a.month));
+}
+
 /** 카드 순서: 닫히지 않은 SOS → 확인 필요 → 대응 중 → 종료, 같은 단계는 최신 먼저. */
 function rank(alert: Alert): number {
   if (isClosed(alert.alertStatus)) return 3;
@@ -127,11 +169,14 @@ interface MonthAlerts {
 
 export function AlertsTab({
   preset,
+  openAlerts,
   onOpenAlert,
   refreshKey,
 }: {
   /** 처음 필터(현황의 '오늘 대응 완료 보기' 등). from 날짜를 고른 채로 연다. App이 key를 바꿔 새로 연다. */
   preset?: { status: AlertStatus | ''; from: string } | null;
+  /** App이 15초마다 받는 '확인 필요' 알림 전체(같은 목록을 두 번 받지 않게 넘겨받음). 받기 전이면 null. */
+  openAlerts: Alert[] | null;
   onOpenAlert: (alertId: number) => void;
   refreshKey: number;
 }) {
@@ -176,6 +221,24 @@ export function AlertsTab({
     refreshKey,
   );
 
+  // '대응 중' 알림 전체. 확인 필요(openAlerts)와 합쳐 보고 있는 달 밖의 처리 안 된 알림을 찾는다.
+  const { data: acknowledged } = usePolling(() => allAlerts('ACKNOWLEDGED'), REFRESH_MS, [], refreshKey);
+  const elsewhere = otherMonths(mergeUnclosed(openAlerts ?? [], acknowledged ?? []), month);
+
+  /**
+   * 다른 달로 가서 가장 최근 알림 날짜를 고른다. 처리 단계 필터는 그 달 알림의 실제 처리 단계로 판단해, 맞는 알림이
+   * 있으면 두고 그중 가장 최근 날짜를 고르며, 없으면 푼다(SOS 건수는 확인 필요·대응 중을 함께 세므로 건수로 판단하면
+   * 필터가 남아 빈 날짜가 열림, PR #232 리뷰).
+   */
+  const goOtherMonth = (other: OtherMonth) => {
+    const matching = status === '' ? [] : other.alerts.filter((alert) => alert.alertStatus === status);
+    if (status !== '' && matching.length === 0) setStatus('');
+    const targets = matching.length > 0 ? matching : other.alerts;
+    const latest = targets.map((alert) => kstDateOf(alert.receivedAt)).reduce((a, b) => (b > a ? b : a));
+    setMonth(other.month);
+    setSelected(latest);
+  };
+
   const counts = countByDay(data?.items ?? []);
   const dayAlerts = (data?.items ?? [])
     .filter((alert) => kstDateOf(alert.receivedAt) === selected)
@@ -197,7 +260,7 @@ export function AlertsTab({
         cursor = page.nextCursor;
       } while (cursor !== null && all.length < CSV_MAX_ROWS);
       downloadCsv(
-        `알림처리기록_${month}.csv`,
+        `알림처리기록_${month}${status ? `_${ALERT_STATUS_LABELS[status].replace(/\s/g, '')}` : ''}.csv`,
         ['알림 번호', '작업자', '사유', '구분', '발생(작업자 폰)', '수신(서버)', '처리 단계', '확인 시각', '확인자', '완료 시각', '완료자', '처리 결과', '처리 메모', '작업자 취소 시각', '위도', '경도'],
         all.map((a) => [
           a.alertId,
@@ -260,6 +323,25 @@ export function AlertsTab({
         <p className="muted small">
           이 달 알림이 {MONTH_MAX_PAGES * MAX_PAGE_SIZE}건을 넘어 최근 {MONTH_MAX_PAGES * MAX_PAGE_SIZE}건만 보여요. 처리 단계를 골라 좁혀 주세요.
         </p>
+      )}
+
+      {elsewhere.length > 0 && (
+        <div className="al-elsewhere" role="status">
+          <span>다른 달에 처리되지 않은 알림이 있어요</span>
+          {elsewhere.map((other) => {
+            const [otherYear, otherMon] = other.month.split('-').map(Number);
+            const summary = dayBadges(other.counts)
+              .map((b) => `${b.label} ${b.count}건`)
+              .join(' · ');
+            return (
+              <button key={other.month} className="al-elsewhere-button" onClick={() => goOtherMonth(other)}>
+                {otherYear !== year ? `${otherYear}년 ` : ''}
+                {otherMon}월 · {summary}
+                <Icon name="chevronRight" />
+              </button>
+            );
+          })}
+        </div>
       )}
 
       <div className="al-grid">
