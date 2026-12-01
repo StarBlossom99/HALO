@@ -143,14 +143,16 @@ class _WorkerRecordsTabState extends State<WorkerRecordsTab> {
                       defaultLow: 32.5, defaultHigh: 34.5),
                 ],
                 const SsSection('지난 근무'),
-                // 휴식별 회복 판정(잘 회복함·회복 느림·판정 보류)은 13단계 분석기가 생기면 연결한다.
+                // 휴식별 회복 판정은 폰 analysis.db에 있지만 이 화면에 보일지는 팀이 정하지 않았다(산출문서 README "시안과 다르게").
+                // 그래서 기능이 곧 생긴다고 말하지 않고 지금 사실만 적는다(2026-12-01).
                 const SsList(children: [
-                  SsEmpty(icon: Icons.event_note_outlined, text: '휴식별 회복 판정은 분석 기능이 생기면 보여요', compact: true),
+                  SsEmpty(icon: Icons.event_note_outlined, text: '휴식별 회복 판정 기록은 아직 이 화면에서 볼 수 없어요', compact: true),
                 ]),
                 const SsSection('반응 속도 검사'),
-                // 근무 시작 때 한 반응 검사 결과는 폰 pvt_results에 있다. 화면에서 읽는 채널은 아직 없다.
+                // 근무 시작 때 한 반응 검사 결과는 폰 pvt_results에 있다. 화면에서 읽는 채널은 없고, 보일지는 팀이 정하지 않았다.
+                // 그래서 '준비 중'이라고 하지 않고 지금 사실만 적는다(2026-12-01).
                 const SsList(children: [
-                  SsEmpty(icon: Icons.bolt_outlined, text: '근무 시작 체크인에서 한 반응 검사 기록은 준비 중이에요', compact: true),
+                  SsEmpty(icon: Icons.bolt_outlined, text: '근무 시작 체크인에서 한 반응 검사 기록은 아직 이 화면에서 볼 수 없어요', compact: true),
                 ]),
               ],
             ),
@@ -331,6 +333,8 @@ class _HatchSwatch extends CustomPainter {
     final paint = Paint()
       ..color = color
       ..strokeWidth = 1;
+    // 칸 밖으로 그리지 않는다. 자르지 않으면 빗금 끝이 옆 범례 글자('심박')에 붙었다(2026-12-01).
+    canvas.clipRect(Offset.zero & size);
     for (double x = -size.height; x < size.width; x += 4) {
       canvas.drawLine(Offset(x, size.height), Offset(x + size.height, 0), paint);
     }

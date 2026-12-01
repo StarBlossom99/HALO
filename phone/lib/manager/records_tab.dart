@@ -252,6 +252,8 @@ class _ShiftRow extends StatelessWidget {
     return SsListItem(
       leading: SsAvatar(text: shift.workerName.isEmpty ? '' : shift.workerName.characters.first),
       title: '${shift.workerName} · ${shift.zoneName ?? '구역 없음'}',
+      // 글자를 키운 폰에서 이름·구역이 '시험 작업자…'로 잘려 누구의 근무인지 알 수 없었다(2026-12-01, 글자 1.3배).
+      titleMaxLines: 2,
       subtitle: '$span · 휴게 ${durationKo(shift.breakSeconds)}',
       trailing: end == null ? const SsPill('진행 중', tone: SsTone.ok) : null,
     );

@@ -239,9 +239,13 @@ class SsListItem extends StatelessWidget {
     this.onTap,
     this.chevron = false,
     this.titleStyle,
+    this.titleMaxLines = 1,
   });
 
   final String title;
+
+  /// 제목 최대 줄 수. 기본은 한 줄이고 넘치면 끝을 줄인다. 잘리면 누구인지 알 수 없는 줄(관리자 근무 기록)은 2를 준다.
+  final int titleMaxLines;
   final String? subtitle;
   final Widget? leading;
   final Widget? trailing;
@@ -262,7 +266,7 @@ class SsListItem extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: titleStyle ?? AppTextStyles.listTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  Text(title, style: titleStyle ?? AppTextStyles.listTitle, maxLines: titleMaxLines, overflow: TextOverflow.ellipsis),
                   if (subtitle != null && subtitle!.isNotEmpty)
                     Padding(
                       padding: EdgeInsets.only(top: 3),
@@ -550,7 +554,8 @@ class SsKv extends StatelessWidget {
       textScaler: MediaQuery.textScalerOf(context),
       maxLines: 1,
     )..layout();
-    final labelWidth = labelPainter.width;
+    // 소수점 아래를 올린다. 잰 폭이 실제 그릴 때보다 조금 작으면 이름이 경계에서 꺾일 수 있다(PR #220 리뷰).
+    final labelWidth = labelPainter.width.ceilToDouble();
     labelPainter.dispose();
     return Padding(
       padding: EdgeInsets.symmetric(vertical: 13),

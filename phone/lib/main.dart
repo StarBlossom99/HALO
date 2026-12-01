@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'common/auth/auth_service.dart';
 import 'common/auth/splash_screen.dart';
@@ -70,6 +71,10 @@ class _SafeShiftAppState extends State<SafeShiftApp> with WidgetsBindingObserver
     return MaterialApp(
       title: 'HALO',
       theme: AppTheme.current,
+      // 앱은 한국어만 쓴다. 이 설정이 없으면 날짜 고르기 창(CSV 내보내기) 같은 기본 화면이 영어로 나왔다(2026-12-01).
+      locale: const Locale('ko'),
+      supportedLocales: const [Locale('ko')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       // 스플래시 → 로그인 → 역할별 탭 순서로 이동한다.
       home: const SplashScreen(),
     );

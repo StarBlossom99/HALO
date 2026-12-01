@@ -304,10 +304,13 @@ class _CollectScreenState extends State<CollectScreen> {
                 for (final (kind, posture) in collectBlocks)
                   OutlinedButton(
                     onPressed: _busy ? null : () => _startBlock(kind, posture),
-                    style: running?.kind == kind
-                        ? OutlinedButton.styleFrom(backgroundColor: AppColors.primaryContainer)
-                        : null,
-                    child: Text(kind, textAlign: TextAlign.center),
+                    // 기본 좌우 여백(24)이 커서 '선 채 팔 작업'이 '선 채 팔 작 / 업'으로 꺾였다. 여백을 줄이고 한 줄로 두되,
+                    // 그래도 넓으면 글자를 줄인다(2026-12-01).
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      backgroundColor: running?.kind == kind ? AppColors.primaryContainer : null,
+                    ),
+                    child: FittedBox(fit: BoxFit.scaleDown, child: Text(kind, maxLines: 1)),
                   ),
               ],
             ),
