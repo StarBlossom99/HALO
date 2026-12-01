@@ -94,35 +94,43 @@ function dayBadges(counts: DayCounts | undefined): { tone: string; label: string
   ].filter((badge) => badge.count > 0);
 }
 
-/** 보고 있는 달 밖의 처리 안 된 알림 한 달치. [latest]는 그 달에서 가장 최근 알림의 날짜다. */
+/** 보고 있는 달 밖의 처리 안 된 알림 한 달치. [alerts]는 그 달의 알림이고 [counts]는 안내에 보일 건수다. */
 interface OtherMonth {
   month: string;
+  alerts: Alert[];
   counts: DayCounts;
-  latest: string;
+}
+
+/**
+ * 확인 필요(App이 받음)와 대응 중(이 탭이 받음) 목록을 합친다. 둘은 따로 받으므로 '확인'한 직후에는 같은 알림이
+ * 양쪽에 있을 수 있어, 번호로 거르고 겹치면 대응 중 쪽을 남긴다(PR #232 리뷰).
+ */
+function mergeUnclosed(open: Alert[], acknowledged: Alert[]): Alert[] {
+  const byId = new Map<number, Alert>();
+  for (const alert of open) byId.set(alert.alertId, alert);
+  for (const alert of acknowledged) byId.set(alert.alertId, alert);
+  return [...byId.values()];
 }
 
 /** 보고 있는 달([month]) 밖의 알림을 달별로 묶는다(최근 달 먼저). */
 function otherMonths(items: Alert[], month: string): OtherMonth[] {
-  const months = new Map<string, OtherMonth>();
-  for (const [date, counts] of countByDay(items)) {
-    const key = date.slice(0, 7);
+  const months = new Map<string, Alert[]>();
+  for (const alert of items) {
+    const key = kstDateOf(alert.receivedAt).slice(0, 7);
     if (key === month) continue;
-    const entry = months.get(key) ?? { month: key, counts: { sos: 0, open: 0, acknowledged: 0, closed: 0 }, latest: date };
-    entry.counts.sos += counts.sos;
-    entry.counts.open += counts.open;
-    entry.counts.acknowledged += counts.acknowledged;
-    if (date > entry.latest) entry.latest = date;
-    months.set(key, entry);
+    months.set(key, [...(months.get(key) ?? []), alert]);
   }
-  return [...months.values()].sort((a, b) => b.month.localeCompare(a.month));
-}
-
-/** 처리 단계 필터가 그 달 알림을 가리는지. 가리면 달을 옮길 때 필터를 푼다. */
-function hidesMonth(status: AlertStatus | '', counts: DayCounts): boolean {
-  if (status === '') return false;
-  if (status === 'OPEN') return counts.open === 0 && counts.sos === 0;
-  if (status === 'ACKNOWLEDGED') return counts.acknowledged === 0 && counts.sos === 0;
-  return true;
+  return [...months.entries()]
+    .map(([key, alerts]) => {
+      const counts: DayCounts = { sos: 0, open: 0, acknowledged: 0, closed: 0 };
+      for (const day of countByDay(alerts).values()) {
+        counts.sos += day.sos;
+        counts.open += day.open;
+        counts.acknowledged += day.acknowledged;
+      }
+      return { month: key, alerts, counts };
+    })
+    .sort((a, b) => b.month.localeCompare(a.month));
 }
 
 /** 카드 순서: 닫히지 않은 SOS → 확인 필요 → 대응 중 → 종료, 같은 단계는 최신 먼저. */
@@ -215,13 +223,20 @@ export function AlertsTab({
 
   // '대응 중' 알림 전체. 확인 필요(openAlerts)와 합쳐 보고 있는 달 밖의 처리 안 된 알림을 찾는다.
   const { data: acknowledged } = usePolling(() => allAlerts('ACKNOWLEDGED'), REFRESH_MS, [], refreshKey);
-  const elsewhere = otherMonths([...(openAlerts ?? []), ...(acknowledged ?? [])], month);
+  const elsewhere = otherMonths(mergeUnclosed(openAlerts ?? [], acknowledged ?? []), month);
 
-  /** 다른 달로 가서 그 달의 가장 최근 알림 날짜를 고른다. 필터가 그 알림을 가리면 푼다. */
+  /**
+   * 다른 달로 가서 가장 최근 알림 날짜를 고른다. 처리 단계 필터는 그 달 알림의 실제 처리 단계로 판단해, 맞는 알림이
+   * 있으면 두고 그중 가장 최근 날짜를 고르며, 없으면 푼다(SOS 건수는 확인 필요·대응 중을 함께 세므로 건수로 판단하면
+   * 필터가 남아 빈 날짜가 열림, PR #232 리뷰).
+   */
   const goOtherMonth = (other: OtherMonth) => {
-    if (hidesMonth(status, other.counts)) setStatus('');
+    const matching = status === '' ? [] : other.alerts.filter((alert) => alert.alertStatus === status);
+    if (status !== '' && matching.length === 0) setStatus('');
+    const targets = matching.length > 0 ? matching : other.alerts;
+    const latest = targets.map((alert) => kstDateOf(alert.receivedAt)).reduce((a, b) => (b > a ? b : a));
     setMonth(other.month);
-    setSelected(other.latest);
+    setSelected(latest);
   };
 
   const counts = countByDay(data?.items ?? []);
