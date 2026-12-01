@@ -240,7 +240,7 @@ flowchart TD
 | `POST /api/auth/logout` | 로그인 | 없음 | 없음. 그 계정의 refresh 토큰을 모두 지운다 |
 | `POST /api/auth/logout/session` | 로그인 | `refreshToken` | 없음. 그 refresh 토큰의 계열(같은 로그인에서 회전으로 이어진 토큰, 30분 유예 중인 옛 토큰 포함, V12)을 모두 지우고 FCM 토큰은 남긴다. 관리자 웹 대시보드 로그아웃용이며, 같은 관리자의 폰 로그인·푸시는 그대로다(폰은 다른 계열, 2026-11-23). 다른 계정의 토큰이나 없는 토큰이면 아무것도 하지 않는다 |
 | `POST /api/auth/password` | 로그인 | `currentPassword`, `newPassword` | 없음. 새 비밀번호는 8~64자, 영문과 숫자를 각각 1개 이상, 현재와 달라야 한다. 현재 비밀번호가 틀리거나 규칙을 어기면 400. 성공하면 `mustChangePassword`가 거짓이 되고 지금 로그인은 유지된다(5단계) |
-| `GET /api/me` | 로그인 | 없음 | `name`, `employeeNo`, `mustChangePassword`, `consentAgreed`, `watchNodeId`(등록 전 null). 폰은 이 값으로 첫 로그인 흐름 중 어디부터 보여 줄지 정한다(5단계). 구역(`zones`)은 2026-11-06에 뺐다. 7단계부터 `birthYear`(없으면 null), 관리자는 `managedZoneId`·`managedZoneName`(담당 구역 없으면 null, 구역이 꺼졌어도 이름은 그대로)을 더했다(V6) |
+| `GET /api/me` | 로그인 | 없음 | `name`, `employeeNo`, `mustChangePassword`, `consentAgreed`, `watchNodeId`(등록 전 null). 폰은 이 값으로 첫 로그인 흐름 중 어디부터 보여 줄지 정한다(5단계). 구역(`zones`)은 2026-11-06에 뺐다. 7단계부터 `birthYear`(없으면 null), 관리자는 `managedZoneId`·`managedZoneName`(담당 구역 없으면 null, 구역이 꺼졌어도 이름은 그대로)을 더했다(V6). 14단계(2026-12-01)에 `consentAgreedAt`(마지막 동의 시각, 동의한 적 없으면 null, 철회해도 남음)을 더해 개인정보·동의 관리 시트에 동의 날짜를 보인다 |
 | `PUT /api/me/fcm-token` | 로그인 | `token`(FCM 등록 토큰, 512자까지) | 없음. 그 계정 폰의 FCM 토큰을 등록한다. 같은 토큰을 가진 다른 계정의 값은 지운다(한 폰에서 계정을 바꾼 경우). 폰 네이티브가 로그인·앱 시작·토큰 교체 때 부른다(8단계) |
 | `DELETE /api/me/fcm-token` | 로그인 | 없음 | 없음. 그 계정의 FCM 토큰을 지운다. `POST /api/auth/logout`도 같이 지운다(8단계) |
 | `POST /api/worker/consent` | WORKER | 없음 | 없음. 수집 동의와 시각을 남긴다. 거절은 폰이 로그아웃하므로 기록하지 않는다(5단계) |
