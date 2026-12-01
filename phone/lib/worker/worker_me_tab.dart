@@ -215,9 +215,30 @@ class _WatchRow extends StatefulWidget {
 class _WatchRowState extends State<_WatchRow> {
   String _name = '확인 중';
 
+  // 마지막으로 읽었을 때 '등록 안 된 워치'로 본 워치의 노드 id(등록 워치면 null). 이 값이 바뀔 때만 다시 읽는다.
+  String? _seenUnregistered;
+
   @override
   void initState() {
     super.initState();
+    _seenUnregistered = WorkerVitalsController.instance.unregisteredWatch?.nodeId;
+    // 탭은 IndexedStack에 계속 남아 initState가 로그인 직후 한 번만 돈다. 그때 등록 워치 id를 아직 못 받아
+    // '등록 안 된 워치'로 본 값이 남지 않도록, 컨트롤러가 판정을 바꾸면 다시 읽는다(이슈 #231).
+    WorkerVitalsController.instance.addListener(_onControllerChanged);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    WorkerVitalsController.instance.removeListener(_onControllerChanged);
+    super.dispose();
+  }
+
+  /// 컨트롤러는 측정값마다 알리므로, 등록 워치 판정이 바뀐 때만 연결된 워치를 다시 읽는다.
+  void _onControllerChanged() {
+    final now = WorkerVitalsController.instance.unregisteredWatch?.nodeId;
+    if (now == _seenUnregistered) return;
+    _seenUnregistered = now;
     _load();
   }
 
