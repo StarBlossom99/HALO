@@ -105,7 +105,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     - **`anomaly/`·`resilience/` 정의를 바꾸면 `kotlin_fixture.py`로 기준값을 다시 만든다.** `analysis.db` 시각은 분석기 시각(현지 벽시계를 UTC로 본 ms)이다. 디버그 빌드는 adb `com.safeshift.app.DEBUG_ANALYZE`(`--es mode now|bench|dump|off|on`)로 바로 분석·합성 측정·근무별 판정 기록·분석기 끄고 켜기를 한다.
 - **'내 기록' 지난 근무 회복 결과**(PR #230, 폰만): 근무마다 체크인 수면·피로와 휴식별 회복 판정 점, 근무 상세, 반응 검사 기록을 폰 DB에서 읽어 보인다(`WorkHistory`, 서버로 안 보냄). 작업자에게 판정과 3분 회복 %를 그대로 보이기로 2026-12-01 정했다. 남은 것: 실기기 화면 확인([진행 기록](docs/progress-log.md)).
 - **원시값 0시 삭제**(PR #235, 폰만): 매일 0시 알람(`RetentionAlarm`)이 실제로 울려 지우는지 확인이 남았다(0시를 지난 아침에 `logcat`의 `VitalsStore: prune check`, [진행 기록](docs/progress-log.md) "원시값 0시 삭제").
-- **점심 알림 유예**(PR #171): 실제 길이(1시간) 점심에서 점심 중에 벗고 점심 끝 + 5분이 지날 때까지 벗은 채로 두는 경우 확인이 남았다(다음 시범 때 한 사람, 경위는 [진행 기록](docs/progress-log.md)).
+- **점심 알림 유예**(PR #171): 실제 길이(1시간) 점심에서 점심 전에 벗은 경우(유지 → 다시 차면 자동 해제)는 11-30·12-01에 확인했다. 점심 중에 벗고 점심 끝 + 5분이 지날 때까지 벗은 채로 두는 경우 확인이 남았다(다음 시범 때 한 사람, 경위는 [진행 기록](docs/progress-log.md)).
 - **10단계 남은 시험**(다른 팀원): 실제 시간표로 근무하는 날 SpO2 성공률과 다른 신호 품질 비교(1차 11-17은 2회 중 1회 성공).
 - **HALO 워치 화면**(담당: 허재석, 워치 0.1.25): [이슈 #214](https://github.com/StarBlossom99/safe_shift/issues/214)(11-A 전송 실패 기준·06 화면 순서·대응 완료 화면 시간 팀 결정)와 검토용 시안 `HALO-watch-screens-added.html` 검토가 남았다. 새 워치↔폰 경로가 필요한 화면(홈 '정상', 관리자 건수·목록)은 `HaloFeatures`로 꺼 두었다.
 - **HALO 웹 디자인**(로그인·메뉴·현장 현황·맵 카드·위험 알림·근무 시간표 완료): 작업자·근무 기록 탭, 실제 근무 데이터로 지도 확인, 지도 그림 출처 확인과 시안 HTML을 `docs/산출문서/`에 올리기가 남았다. 문제는 [troubleshooting.md](docs/troubleshooting.md) "HALO 웹 디자인", 보류한 것은 [진행 기록](docs/progress-log.md) "HALO 웹 디자인".
