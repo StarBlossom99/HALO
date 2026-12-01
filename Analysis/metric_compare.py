@@ -1,4 +1,5 @@
-"""회복 판정 지표 고르기 — 체크리스트 B-1 (판정 지표와 위험 기준). 판정 코드는 바꾸지 않는다.
+"""회복 판정 지표 고르기 — 팀 결정 B-1 (판정 지표와 위험 기준, 분석설계_결정사항 8-6. 2026-12-01 8-8로 지금 앱 규칙 유지).
+판정 코드는 바꾸지 않는다.
 
 계단 세트(본 수집 D1~D3 + 매일 한 세트 D4~)를 occupational_baseline.collect_sets 로 모아(13단계 휴식 요약 정의:
 근무 시작 기준선, 회복 시작 = 걷기 뒤 60초 정지, 출발 심박 −10~+30초) 지표마다 아래를 낸다.
@@ -178,7 +179,7 @@ def _frac(n, d) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="계단 세트 → 회복 판정 지표 안정성·기준별 오알림 비교 (체크리스트 B-1)")
+    ap = argparse.ArgumentParser(description="계단 세트 → 회복 판정 지표 안정성·기준별 오알림 비교 (팀 결정 B-1)")
     ap.add_argument("inputs", nargs="+", help="계단 세트 CSV 파일 또는 날짜 폴더")
     ap.add_argument("--config", default=str(Path(__file__).with_name("config.yaml")))
     ap.add_argument("--out", help="출력 폴더 (기본 <reports_dir>/metric_compare)")

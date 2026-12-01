@@ -130,7 +130,11 @@ JudgeFn = Callable[[dict, dict, RecoverySettings], tuple[str, str]]
 
 
 def judge_3min_first(row: dict, reference: dict, st: RecoverySettings) -> tuple[str, str]:
-    """11-19 팀 결정 회복 규칙: 3분 회복분율, 그 값이나 기준값이 없을 때만 RMSSD 회복률. 기준 st.rule_drop (맨 위)."""
+    """11-19에 정했던 회복 규칙: 3분 회복분율, 그 값이나 기준값이 없을 때만 RMSSD 회복률. 기준 st.rule_drop (맨 위).
+
+    2026-12-01 팀 결정으로 앱은 지금 규칙(recovery.judge)을 유지하므로(분석설계_결정사항 8-8) 판정에는 쓰지 않고,
+    rule_compare.py 비교(그 결정의 근거)에만 쓴다.
+    """
     ref3 = (reference or {}).get("frac_3min", np.nan)
     has = pd.notna(row.get("frac_3min")) and pd.notna(ref3) and ref3 != 0     # judge 는 기준값 0 을 건너뜀
     return judge(row, reference, replace(st, rule_metrics=("frac_3min",) if has else ("rmssd_ratio",)))
