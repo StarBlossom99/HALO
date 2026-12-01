@@ -17,6 +17,9 @@ const PATHS = {
   check: 'm4 12 5 5L20 6',
   refresh: 'M20 5v5h-5 M4 19v-5h5 M20 10A8 8 0 0 0 6 6 M4 14a8 8 0 0 0 14 4',
   lock: 'M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3',
+  chevronRight: 'M9.5 6l6 6-6 6',
+  phoneOff: 'M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M11 18h2 M3 3l18 18',
+  battery: 'M3 8h15v8H3z M21 11v2 M6 11v2',
 } as const;
 
 export type IconName = keyof typeof PATHS;
