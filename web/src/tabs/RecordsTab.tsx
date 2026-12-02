@@ -38,6 +38,15 @@ function shiftMinutes(shift: Shift): number | null {
   return Math.round((new Date(shift.endedAt).getTime() - new Date(shift.startedAt).getTime()) / 60000);
 }
 
+/** 근무 종료 시각 글자. 시작 날짜와 같으면 시각만, 다음 날이면 '다음 날', 그보다 뒤면 날짜를 붙인다(PR #252 리뷰). */
+function endText(startDate: string, endedAt: string): string {
+  const endDate = kstDateOf(endedAt);
+  const time = formatHourMinute(endedAt);
+  if (endDate === startDate) return time;
+  if (endDate === addDays(startDate, 1)) return `다음 날 ${time}`;
+  return `${Number(endDate.slice(5, 7))}월 ${Number(endDate.slice(8))}일 ${time}`;
+}
+
 /** "2026-12"에 [delta]달을 더한다. */
 function addMonths(month: string, delta: number): string {
   const [y, m] = month.split('-').map(Number);
@@ -167,8 +176,10 @@ export function RecordsTab({ zones, refreshKey }: { zones: Zone[]; refreshKey: n
       <div className="tab-head">
         <h1>근무 기록</h1>
       </div>
+      {/* 태블릿·폰에서는 툴팁이 보이지 않으므로 저장 화면에 한 줄로 둔다(step-plan "CSV 저장", PR #252 리뷰 1). */}
+      <p className="muted small">저장한 CSV에는 작업자 이름이 들어 있습니다. 팀 밖으로 보내지 말고, 과제가 끝나면 지워 주세요.</p>
       <ErrorBox text={error ?? notice} />
-      {data?.truncated && <ErrorBox text="이 달 근무 기록이 많아 앞쪽만 보여요. 구역을 골라 보세요." />}
+      {data?.truncated && <p className="muted small">이 달 근무 기록이 많아 앞쪽만 보여요. 구역을 골라 보세요.</p>}
 
       <section className="rc-panel" aria-label="월간 근무 기록표">
         <div className="rc-head">
@@ -323,11 +334,7 @@ export function RecordsTab({ zones, refreshKey }: { zones: Zone[]; refreshKey: n
                   <small>근무 종료</small>
                   <b>
                     {shift.endedAt ? (
-                      kstDateOf(shift.endedAt) === selected.date ? (
-                        formatHourMinute(shift.endedAt)
-                      ) : (
-                        `${addDays(selected.date, 1) === kstDateOf(shift.endedAt) ? '다음 날 ' : ''}${formatHourMinute(shift.endedAt)}`
-                      )
+                      endText(selected.date, shift.endedAt)
                     ) : (
                       <span className="muted">진행 중 또는 종료 미수신</span>
                     )}

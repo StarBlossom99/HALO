@@ -109,12 +109,10 @@ a {
 }
 .side-mark {
   flex: none;
-  border-radius: 10px;
-  box-shadow: 0 2px 10px #2f6bff40;
-}
-.side-mark {
   width: 48px;
   height: 48px;
+  border-radius: 10px;
+  box-shadow: 0 2px 10px #2f6bff40;
 }
 .side-name {
   font-size: 1.55rem;
@@ -2822,7 +2820,7 @@ button.al-day:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 18px;
-  padding: 10px 18px;
+  padding: 12px 18px;
   color: var(--muted);
   font-size: 0.85rem;
 }
@@ -2917,7 +2915,7 @@ button.al-day:hover {
   font-size: 0.75rem;
 }
 .rc-cell {
-  height: 50px;
+  height: 72px;
   color: var(--muted);
 }
 .rc-cell.weekend {
@@ -2930,12 +2928,12 @@ button.al-day:hover {
 .rc-cell.worked button {
   width: 100%;
   height: 100%;
-  min-height: 50px;
+  min-height: 72px;
   border: 2px solid transparent;
   background: transparent;
   color: var(--normal);
   font: inherit;
-  font-size: 1.05rem;
+  font-size: 1.25rem;
   font-weight: 800;
   cursor: pointer;
 }
@@ -3028,9 +3026,9 @@ button.al-day:hover {
 }
 .wk-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr);
+  grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr);
   gap: 14px;
-  align-items: start;
+  align-items: stretch;
 }
 .wk-list-head {
   padding: 16px 18px 12px;
@@ -3068,11 +3066,16 @@ button.al-day:hover {
   background: var(--urgent-bg);
   color: var(--urgent);
 }
+.wk-pill.muted {
+  background: var(--al-closed-bg);
+  color: var(--al-closed-ink);
+}
 .wk-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 62vh;
+  max-height: calc(100vh - 290px);
+  min-height: 320px;
   margin: 0;
   padding: 10px 12px 12px;
   overflow-y: auto;
@@ -3137,7 +3140,7 @@ button.al-day:hover {
 }
 .wk-kv > div {
   display: grid;
-  grid-template-columns: 110px 1fr;
+  grid-template-columns: 160px 1fr;
   gap: 10px;
   padding: 11px 0;
   border-bottom: 1px solid var(--al-line);
@@ -3226,8 +3229,7 @@ button.al-day:hover {
 .al-bar-tools .button {
   min-height: 42px;
 }
-.al .al-grid,
-.wk-grid {
+.al .al-grid {
   grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr);
   align-items: stretch;
 }
@@ -3239,22 +3241,11 @@ button.al-day:hover {
   min-width: 42px;
   height: 42px;
 }
-.wk-list {
-  max-height: calc(100vh - 290px);
-  min-height: 320px;
-}
 .wk-row b {
   font-size: 1.02rem;
 }
-.wk-row.active .badge {
-  border-color: transparent;
-  background: none;
-}
 .wk-side-head h2 {
   font-size: 1.45rem;
-}
-.wk-kv > div {
-  grid-template-columns: 160px 1fr;
 }
 .wk-alerts-title {
   font-size: 1.15rem;
@@ -3265,16 +3256,8 @@ button.al-day:hover {
   justify-content: flex-end;
   gap: 10px;
 }
-.rc-legend {
-  padding: 12px 18px;
-}
-.rc-table tbody th,
-.rc-table tbody td {
+.rc-table tbody .rc-name {
   height: 72px;
-}
-.rc-cell.worked button {
-  min-height: 72px;
-  font-size: 1.25rem;
 }
 .rc-table tbody .rc-name b {
   font-size: 0.95rem;
@@ -3304,4 +3287,11 @@ button.al-day:hover {
 }
 .sc .sc-select-row .select {
   min-height: 48px;
+}
+
+/* 현장 현황: 데이터가 없을 때(불러오는 중·실패) 새로고침 버튼 줄 */
+.ov-loading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
 }

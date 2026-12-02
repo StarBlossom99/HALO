@@ -304,6 +304,8 @@ export function AlertsTab({
       <div className="tab-head">
         <h1>위험 알림</h1>
       </div>
+      {/* 태블릿·폰에서는 툴팁이 보이지 않으므로 저장 화면에 한 줄로 둔다(step-plan "CSV 저장", PR #252 리뷰 1). */}
+      <p className="muted small">저장한 CSV에는 작업자 이름이 들어 있습니다. 팀 밖으로 보내지 말고, 과제가 끝나면 지워 주세요.</p>
       <ErrorBox text={error ?? notice} />
       {data?.truncated && (
         <p className="muted small">

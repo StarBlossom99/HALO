@@ -258,7 +258,15 @@ export function DashboardTab({
       <ErrorBox text={error ?? openError} />
 
       {!data || !view ? (
-        !error && !openError && <p className="muted">불러오는 중…</p>
+        // 데이터가 없으면 맵 카드(새로고침 버튼 자리)가 그려지지 않으므로 여기 버튼을 둔다. 첫 불러오기가 실패해도
+        // 15초를 기다리지 않고 바로 다시 받을 수 있게 한다(PR #252 리뷰 2).
+        <div className="ov-loading">
+          {!error && !openError && <p className="muted">불러오는 중…</p>}
+          <button className="ov-btn" onClick={onRefresh}>
+            <Icon name="refresh" />
+            새로고침
+          </button>
+        </div>
       ) : (
         <>
           <div className="ov-main-grid">

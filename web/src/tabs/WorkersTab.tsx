@@ -47,9 +47,12 @@ export function WorkersTab({
   // 고른 작업자가 목록에 없으면(검색·구역으로 빠짐) 맨 위 작업자를 보인다.
   const selected = workers.find((w) => w.userId === selectedId) ?? workers[0];
 
+  // 칸 합이 전체 인원과 같도록 한 사람을 한 칸에만 센다. 상태 보고가 아직 없는 작업자(모든 구역일 때 근무 밖 작업자 등,
+  // 배지 '보고 없음')는 따로 센다(PR #252 리뷰 3).
   const sos = workers.filter((w) => w.reasons.includes('SOS')).length;
   const warning = workers.filter((w) => w.status === 'WARNING' && !w.reasons.includes('SOS')).length;
-  const normal = workers.filter((w) => w.status === 'NORMAL').length;
+  const normal = workers.filter((w) => w.status === 'NORMAL' && !w.reasons.includes('SOS')).length;
+  const unreported = workers.length - sos - warning - normal;
 
   return (
     <div className="tab wk">
@@ -77,6 +80,7 @@ export function WorkersTab({
               <span className="wk-pill normal">정상 {normal}명</span>
               <span className="wk-pill warning">확인 필요 {warning}명</span>
               <span className="wk-pill urgent">SOS {sos}명</span>
+              {unreported > 0 && <span className="wk-pill muted">보고 없음 {unreported}명</span>}
             </div>
           </div>
           {!data ? (
