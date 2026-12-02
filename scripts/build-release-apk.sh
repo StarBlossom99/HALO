@@ -41,8 +41,9 @@ APK_DIR="${SAFESHIFT_APK_DIR:-$REPO_DIR/../repo_밖_보관}"
 SIGNING_DIR="$REPO_DIR/../signing"
 
 # 빌드 폴더는 팀 모두 같은 경로를 쓴다(PC 경로가 APK에 남지 않고, 같은 커밋이면 같은 결과를 기대할 수 있게). 바꾸지 않는다.
+IS_WINDOWS=0
 case "$(uname -s)" in
-  MINGW*|MSYS*|CYGWIN*) BUILD_ROOT="/c/safeshift-build" ;;
+  MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1; BUILD_ROOT="/c/safeshift-build" ;;
   *) BUILD_ROOT="/tmp/safeshift-build" ;;
 esac
 BUILD_REPO="$BUILD_ROOT/safe_shift"
@@ -89,12 +90,20 @@ OUT_APK="$APK_DIR/HALO-release-$COMMIT.apk"
 # 이 스크립트가 만든 빌드 폴더만 지운다. 다른 것이 있으면 손대지 않고 멈춘다.
 remove_build_root() {
   git -C "$REPO_DIR" worktree remove --force "$BUILD_REPO" >/dev/null 2>&1 || true
+  # Windows의 signing은 정션이다. rm -rf가 정션 안(팀 키 원본)까지 지우지 않게 먼저 rmdir로 정션만 끊고, 실패하면 지우지 않는다.
+  if (( IS_WINDOWS )) && [[ -e "$BUILD_ROOT/signing" ]]; then
+    cmd //c rmdir "$(cygpath -w "$BUILD_ROOT/signing")" >/dev/null 2>&1 || {
+      echo "✗ $BUILD_ROOT/signing 정션을 끊지 못해 빌드 폴더를 지우지 않았습니다. 탐색기에서 $BUILD_ROOT 를 지우세요." >&2
+      return 0
+    }
+  fi
   rm -rf "$BUILD_ROOT"
   git -C "$REPO_DIR" worktree prune
 }
 if [[ -e "$BUILD_ROOT" ]]; then
   [[ -f "$BUILD_MARK" ]] || fail "$BUILD_ROOT 가 이미 있고 이 스크립트가 만든 폴더가 아닙니다. 확인하고 옮긴 뒤 다시 실행하세요."
   remove_build_root
+  [[ ! -e "$BUILD_ROOT" ]] || fail "지난 빌드 폴더 $BUILD_ROOT 를 지우지 못했습니다."
 fi
 
 step "빌드 폴더 준비 ($BUILD_REPO)"
@@ -102,8 +111,14 @@ mkdir -p "$BUILD_ROOT"
 touch "$BUILD_MARK"
 trap remove_build_root EXIT
 git worktree add --detach "$BUILD_REPO" HEAD
-# Gradle은 phone/android 기준 ../../../signing에서 팀 키를 찾는다. Windows Git Bash의 ln -s는 복사가 되는데, 끝나면 폴더째 지운다.
-ln -s "$(cd "$SIGNING_DIR" && pwd)" "$BUILD_ROOT/signing"
+# Gradle은 phone/android 기준 ../../../signing에서 팀 키를 찾는다. 팀 키를 복사하지 않고 원본을 가리키게 한다.
+# Windows Git Bash의 ln -s는 복사가 되어, 창을 닫는 등으로 정리가 안 되면 키 사본이 남으므로 디렉터리 정션을 쓴다.
+if (( IS_WINDOWS )); then
+  cmd //c mklink /J "$(cygpath -w "$BUILD_ROOT/signing")" "$(cygpath -w "$(cd "$SIGNING_DIR" && pwd)")" >/dev/null \
+    || fail "팀 키 정션을 만들지 못했습니다($BUILD_ROOT/signing)."
+else
+  ln -s "$(cd "$SIGNING_DIR" && pwd)" "$BUILD_ROOT/signing"
+fi
 
 cd "$BUILD_REPO/phone"
 flutter pub get
@@ -173,6 +188,8 @@ if [[ -n "$AAPT2" ]]; then
   fi
 fi
 
+# 기본 보관 폴더면 PC마다 다른 앞부분을 빼고 적는다. SAFESHIFT_APK_DIR로 바꿨으면 실제 위치를 적는다.
+if [[ -z "${SAFESHIFT_APK_DIR:-}" ]]; then SHOWN_APK="Project_3/repo_밖_보관/HALO-release-$COMMIT.apk"; else SHOWN_APK="$OUT_APK"; fi
 echo
 echo "progress-log에 붙일 줄:"
-echo "  \`$COMMIT\`에서 \`flutter build apk --release --dart-define=API_BASE_URL=$API_BASE_URL\`(${SIZE}바이트, SHA-256 \`$SHA\`). 보관: \`Project_3/repo_밖_보관/HALO-release-$COMMIT.apk\`"
+echo "  \`$COMMIT\`에서 \`flutter build apk --release --dart-define=API_BASE_URL=$API_BASE_URL\`(${SIZE}바이트, SHA-256 \`$SHA\`). 보관: \`$SHOWN_APK\`"
