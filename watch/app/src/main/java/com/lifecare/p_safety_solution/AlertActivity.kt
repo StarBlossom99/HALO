@@ -24,6 +24,7 @@ import androidx.core.content.ContextCompat
  * - 관리자 알림(마감 없음): 시안 M02 일반, M03 SOS, M06 다시 알림. '확인'을 누르면 폰이 서버에 반영한 뒤 닫기를 보내고,
  *   그때 M04 '확인했어요'를 잠깐 보인다. 닫기가 오지 않으면 다시 보내고 끝내 안 되면 "폰에서 확인해 주세요"를 띄운다.
  * 버튼은 폰에 `/psafety/alert/cancel`을 보내고(작업자 '괜찮아요', 관리자 '확인'), 폰의 `/psafety/alert/dismiss`로 닫힌다.
+ * 관리자 알림이 떠 있는 동안 온 다른 알림은 [AlertPresenter]가 대기열에 두고, 이 화면은 '다음 알림 N건'만 보인다(2026-12-02).
  * 메시지 형식과 다시 보내기 규칙은 바꾸지 않았다.
  */
 class AlertActivity : Activity() {
@@ -51,8 +52,17 @@ class AlertActivity : Activity() {
                 helpPressed -> showHelpNotSent()
                 // 관리자가 '확인'을 눌러 폰이 서버에 반영하고 닫았다 → '확인했어요'.
                 deadline <= 0L && confirmTries > 0 -> showManagerAck()
+                // 관리자 알림이 폰에서 닫혔다(관리자 폰에서 확인 등). 기다리는 알림이 있으면 이 화면에서 바로 이어 띄운다(2026-12-02).
+                deadline <= 0L && AlertPresenter.showNextNow(this@AlertActivity) -> Unit
                 else -> finish()
             }
+        }
+    }
+
+    // 관리자 알림 대기 건수가 바뀌면([AlertPresenter.ACTION_QUEUE]) 화면의 '다음 알림 N건'을 고친다(2026-12-02).
+    private val queueReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            managerHolder?.setWaiting(intent.getIntExtra(AlertPresenter.EXTRA_WAITING, 0))
         }
     }
 
@@ -116,6 +126,7 @@ class AlertActivity : Activity() {
         root = FrameLayout(this)
         setContentView(root)
         ContextCompat.registerReceiver(this, dismissReceiver, IntentFilter(AlertPresenter.ACTION_DISMISS), ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(this, queueReceiver, IntentFilter(AlertPresenter.ACTION_QUEUE), ContextCompat.RECEIVER_NOT_EXPORTED)
         receiverRegistered = true
         bind(intent)
     }
@@ -143,7 +154,10 @@ class AlertActivity : Activity() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
-        if (receiverRegistered) unregisterReceiver(dismissReceiver)
+        if (receiverRegistered) {
+            unregisterReceiver(dismissReceiver)
+            unregisterReceiver(queueReceiver)
+        }
         super.onDestroy()
     }
 
@@ -188,18 +202,24 @@ class AlertActivity : Activity() {
         val who = if (zone.isEmpty()) name else "$name · $zone"
         val repeat = intent.getIntExtra(AlertPresenter.EXTRA_REPEAT, 0)
         val hasLocation = intent.getBooleanExtra(AlertPresenter.EXTRA_HAS_LOCATION, false)
+        // 대기했다 뜬 알림(2026-12-02)은 '방금' 대신 받은 지 얼마나 됐는지 보인다.
+        val receivedAt = intent.getLongExtra(AlertPresenter.EXTRA_RECEIVED_ELAPSED, 0L)
+        val ageMin = if (receivedAt > 0L) ((SystemClock.elapsedRealtime() - receivedAt) / 60_000L).toInt() else 0
+        val whenText = if (ageMin >= 1) "${ageMin}분 전" else "방금"
         val kind = when {
             reasonCode == "SOS" -> HaloScreens.ManagerKind.SOS
             repeat > 0 -> HaloScreens.ManagerKind.RENOTIFY
             else -> HaloScreens.ManagerKind.NORMAL
         }
         val meta = when (kind) {
-            HaloScreens.ManagerKind.SOS -> if (hasLocation) "위치 첨부됨 · 방금" else "방금"
+            HaloScreens.ManagerKind.SOS -> if (hasLocation) "위치 첨부됨 · $whenText" else whenText
             HaloScreens.ManagerKind.RENOTIFY -> "아직 확인하지 않았어요"
-            HaloScreens.ManagerKind.NORMAL -> "방금 · 진동 알림"
+            HaloScreens.ManagerKind.NORMAL -> "$whenText · 진동 알림"
         }
         val sosTitle = if (kind == HaloScreens.ManagerKind.SOS) "SOS 요청" else title
-        val holder = screens.managerAlert(kind, sosTitle, who, meta, repeat, hasLocation) { onManagerConfirm() }
+        // 화면을 여는 사이에 대기 건수가 바뀌었을 수 있어 실린 값보다 지금 값을 쓴다.
+        val waiting = AlertPresenter.waitingCount()
+        val holder = screens.managerAlert(kind, sosTitle, who, meta, repeat, hasLocation, waiting) { onManagerConfirm() }
         managerHolder = holder
         root.replaceWith(holder.root)
     }
@@ -242,7 +262,8 @@ class AlertActivity : Activity() {
         handler.removeCallbacksAndMessages(null)
         val sub = if (reasonCode == "SOS") "작업자 폰에 알렸어요" else "확인으로 기록했어요"
         root.replaceWith(screens.managerAck(sub))
-        handler.postDelayed({ finish() }, ACK_SHOW_MS)
+        // 기다리는 알림이 있으면 닫지 않고 이 화면에서 다음 알림으로 넘어간다(앞에 보이는 화면이라 열기가 막히지 않음, 2026-12-02).
+        handler.postDelayed({ if (!AlertPresenter.showNextNow(this)) finish() }, ACK_SHOW_MS)
     }
 
     /** 결과 화면을 닫는다. 알림이 아직 남아 있으면(폰 닫기 전) 알림·진동도 함께 정리한다. */

@@ -132,6 +132,9 @@ class HaloPreviewActivity : Activity() {
             "관리자 · 알림 대기" to { home(true, HomeState(true, 64, pendingCount = 2)) },
             "관리자 · 일반 알림" to { screens.managerAlert(HaloScreens.ManagerKind.NORMAL, "워치 미착용", "작업자2 · C동 출고", "방금 · 진동 알림", 0, false) {}.root },
             "관리자 · SOS 알림" to { screens.managerAlert(HaloScreens.ManagerKind.SOS, "SOS 요청", "작업자1 · A동 상차", "위치 첨부됨 · 방금", 0, true) {}.root },
+            // 2026-12-02 대기열: 가장 긴 SOS(위치 핀)·다시 알림 화면에 '다음 알림 N건' 줄을 더해 40mm에서 넘치지 않는지 본다.
+            "관리자 · SOS + 대기 2건" to { screens.managerAlert(HaloScreens.ManagerKind.SOS, "SOS 요청", "작업자1 · A동 상차", "위치 첨부됨 · 방금", 0, true, 2) {}.root },
+            "관리자 · 다시 알림 + 대기 3건" to { screens.managerAlert(HaloScreens.ManagerKind.RENOTIFY, "폰 연결 끊김", "작업자4 · C동 출고", "7분째 확인하지 않았어요", 1, false, 3) {}.root },
             "관리자 · 확인함" to { screens.managerAck("작업자 폰에 알렸어요") },
             "관리자 · 알림 목록" to {
                 screens.managerList(
