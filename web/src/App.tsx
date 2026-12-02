@@ -50,9 +50,9 @@ function tabFromHash(): TabKey {
 }
 
 // 위쪽 줄 시계. 화면의 다른 시각처럼 브라우저 시간대와 상관없이 한국 시간이다(util.ts).
+// 시안처럼 "12월 2일 수 · 09:39"(연도·초 없이)로 보인다.
 const clockDate = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul',
-  year: 'numeric',
   month: 'long',
   day: 'numeric',
   weekday: 'short',
@@ -61,11 +61,16 @@ const clockTime = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul',
   hour: '2-digit',
   minute: '2-digit',
-  second: '2-digit',
   hour12: false,
 });
 
-/** 오늘 날짜와 지금 시각(1초마다). */
+/** "12월 2일 수". ko-KR 형식은 요일을 "(수)"로 감싸므로 조각을 이어 붙인다. */
+function clockDateText(date: Date): string {
+  const parts = Object.fromEntries(clockDate.formatToParts(date).map((p) => [p.type, p.value]));
+  return `${parts.month} ${parts.day}일 ${parts.weekday}`;
+}
+
+/** 오늘 날짜와 지금 시각(분까지, 1초마다 확인해 분이 바뀌면 바로 보인다). */
 function Clock() {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -74,7 +79,9 @@ function Clock() {
   }, []);
   return (
     <time className="now-clock" dateTime={now.toISOString()}>
-      <span>{clockDate.format(now)}</span>
+      <Icon name="calendar" />
+      <span>{clockDateText(now)}</span>
+      <span aria-hidden="true">·</span>
       <b>{clockTime.format(now)}</b>
     </time>
   );
@@ -339,19 +346,6 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
       />
 
       <div className="shell-main">
-        <header className="top">
-          <div className="top-left">
-            {sound === 'off' && (
-              // 누르는 것 자체가 사용자 동작이라 useAlertSound의 pointerdown이 소리를 켠다.
-              <button className="button sound-off" title="브라우저가 알림음을 막고 있어요. 누르면 새 알림 때 소리가 납니다">
-                <Icon name="soundOff" />
-                소리 켜기
-              </button>
-            )}
-          </div>
-          <Clock />
-        </header>
-
         {fresh.length > 0 && (
           <div className={`fresh-bar ${fresh.some((a) => a.urgent) ? 'fresh-urgent' : ''}`}>
             {fresh.map((alert) => (
@@ -366,6 +360,19 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
         )}
 
         <main className="content">
+          {/* 위쪽 흰 줄 없이 제목 줄 오른쪽에 소리 켜기·시계를 둔다(HALO 시안, 2026-12-02). */}
+          <header className="top">
+            <div className="top-left">
+              {sound === 'off' && (
+                // 누르는 것 자체가 사용자 동작이라 useAlertSound의 pointerdown이 소리를 켠다.
+                <button className="button sound-off" title="브라우저가 알림음을 막고 있어요. 누르면 새 알림 때 소리가 납니다">
+                  <Icon name="soundOff" />
+                  소리 켜기
+                </button>
+              )}
+            </div>
+            <Clock />
+          </header>
           {openSos.length > 0 && (
             <section className="sos-banner" aria-label="긴급 SOS">
               <div className="sos-message" role="alert">
@@ -405,7 +412,14 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
               onRefresh={bumpRefresh}
             />
           ) : tab === 'workers' ? (
-            <WorkersTab zones={zones} zoneId={zoneValue} onZoneChange={setZoneId} onOpenWorker={setOpenWorkerId} refreshKey={refreshKey} />
+            <WorkersTab
+              zones={zones}
+              zoneId={zoneValue}
+              onZoneChange={setZoneId}
+              onOpenWorker={setOpenWorkerId}
+              onOpenAlert={setOpenAlertId}
+              refreshKey={refreshKey}
+            />
           ) : tab === 'alerts' ? (
             <AlertsTab
               key={alertsKey}

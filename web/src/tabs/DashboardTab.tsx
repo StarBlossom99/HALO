@@ -38,7 +38,6 @@ export interface AlertsPreset {
 
 // 화면 시각은 한국 시간이다(util.ts와 같은 규칙).
 const hmFormat = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false });
-const dateFormat = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
 const yearFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', year: 'numeric' });
 
 /** 작업자 표시 단계: SOS(빨강), 경고(주황), 정상. */
@@ -254,30 +253,32 @@ export function DashboardTab({
   return (
     <div className="ov">
       <div className="ov-heading">
-        <div>
-          <div className="ov-overline">{dateFormat.format(new Date())}</div>
-          <h1>현장 안전 현황</h1>
-          <p>오늘 현장의 안전 상태와 대응 상황을 확인합니다.</p>
-        </div>
-        <button className="ov-btn" onClick={onRefresh}>
-          <Icon name="refresh" />
-          새로고침
-        </button>
+        <h1>현장 안전 현황</h1>
       </div>
       <ErrorBox text={error ?? openError} />
 
       {!data || !view ? (
-        !error && !openError && <p className="muted">불러오는 중…</p>
+        // 데이터가 없으면 맵 카드(새로고침 버튼 자리)가 그려지지 않으므로 여기 버튼을 둔다. 첫 불러오기가 실패해도
+        // 15초를 기다리지 않고 바로 다시 받을 수 있게 한다(PR #252 리뷰 2).
+        <div className="ov-loading">
+          {!error && !openError && <p className="muted">불러오는 중…</p>}
+          <button className="ov-btn" onClick={onRefresh}>
+            <Icon name="refresh" />
+            새로고침
+          </button>
+        </div>
       ) : (
         <>
           <div className="ov-main-grid">
             {/* 작업자 현황 지도 */}
             <section className="ov-panel ov-map-panel">
               <div className="ov-panel-head">
-                <div>
-                  <h2>작업자 현황 맵</h2>
-                  <p>동을 선택해 작업 공간과 작업자를 확인하세요.</p>
-                </div>
+                <h2>작업자 현황 맵</h2>
+                {/* 새로고침은 시안처럼 맵 카드 머리에 둔다(확인 필요 알림과 현황을 함께 다시 받는 것은 그대로). */}
+                <button className="ov-btn ov-btn-dark" onClick={onRefresh}>
+                  <Icon name="refresh" />
+                  새로고침
+                </button>
               </div>
               <div className="ov-building-tabs" role="group" aria-label="구역 선택">
                 <button className="ov-building-tab" aria-pressed={zoneId === null} onClick={() => onZoneChange(null)}>
@@ -325,7 +326,7 @@ export function DashboardTab({
                 )}
               </div>
               <div className="ov-map-foot">
-                <span>시연용 도면 · 작업 위치 예시</span>
+                <span>시연용 도면</span>
                 <div className="ov-legend">
                   <span className="sos">
                     <i className="ov-dot" />

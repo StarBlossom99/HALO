@@ -303,20 +303,8 @@ export function AlertsTab({
     <div className="tab al">
       <div className="tab-head">
         <h1>위험 알림</h1>
-        <div className="tab-tools">
-          <select className="select" value={status} onChange={(e) => setStatus(e.target.value as AlertStatus | '')} aria-label="처리 단계">
-            <option value="">모든 단계</option>
-            {(Object.keys(ALERT_STATUS_LABELS) as AlertStatus[]).map((value) => (
-              <option key={value} value={value}>
-                {ALERT_STATUS_LABELS[value]}
-              </option>
-            ))}
-          </select>
-          <button className="button" disabled={busy} onClick={exportCsv}>
-            {mon}월 CSV 저장
-          </button>
-        </div>
       </div>
+      {/* 태블릿·폰에서는 툴팁이 보이지 않으므로 저장 화면에 한 줄로 둔다(step-plan "CSV 저장", PR #252 리뷰 1). */}
       <p className="muted small">저장한 CSV에는 작업자 이름이 들어 있습니다. 팀 밖으로 보내지 말고, 과제가 끝나면 지워 주세요.</p>
       <ErrorBox text={error ?? notice} />
       {data?.truncated && (
@@ -325,24 +313,45 @@ export function AlertsTab({
         </p>
       )}
 
-      {elsewhere.length > 0 && (
-        <div className="al-elsewhere" role="status">
-          <span>다른 달에 처리되지 않은 알림이 있어요</span>
-          {elsewhere.map((other) => {
-            const [otherYear, otherMon] = other.month.split('-').map(Number);
-            const summary = dayBadges(other.counts)
-              .map((b) => `${b.label} ${b.count}건`)
-              .join(' · ');
-            return (
-              <button key={other.month} className="al-elsewhere-button" onClick={() => goOtherMonth(other)}>
-                {otherYear !== year ? `${otherYear}년 ` : ''}
-                {otherMon}월 · {summary}
-                <Icon name="chevronRight" />
-              </button>
-            );
-          })}
+      {/* 시안처럼 다른 달 안내와 처리 단계·CSV 저장을 한 줄 띠에 둔다. 다른 달 안내가 없으면 띠 색을 빼고 도구만 오른쪽에 둔다. */}
+      <div className={`al-bar${elsewhere.length > 0 ? ' has-notice' : ''}`}>
+        {elsewhere.length > 0 && (
+          <div className="al-elsewhere" role="status">
+            <span>다른 달에 처리되지 않은 알림이 있어요</span>
+            {elsewhere.map((other) => {
+              const [otherYear, otherMon] = other.month.split('-').map(Number);
+              const summary = dayBadges(other.counts)
+                .map((b) => `${b.label} ${b.count}건`)
+                .join(' · ');
+              return (
+                <button key={other.month} className="al-elsewhere-button" onClick={() => goOtherMonth(other)}>
+                  {otherYear !== year ? `${otherYear}년 ` : ''}
+                  {otherMon}월 · {summary}
+                  <Icon name="chevronRight" />
+                </button>
+              );
+            })}
+          </div>
+        )}
+        <div className="tab-tools al-bar-tools">
+          <select className="select" value={status} onChange={(e) => setStatus(e.target.value as AlertStatus | '')} aria-label="처리 단계">
+            <option value="">모든 단계</option>
+            {(Object.keys(ALERT_STATUS_LABELS) as AlertStatus[]).map((value) => (
+              <option key={value} value={value}>
+                {ALERT_STATUS_LABELS[value]}
+              </option>
+            ))}
+          </select>
+          <button
+            className="button"
+            disabled={busy}
+            onClick={exportCsv}
+            title="저장한 CSV에는 작업자 이름이 들어 있습니다. 팀 밖으로 보내지 말고, 과제가 끝나면 지워 주세요."
+          >
+            {mon}월 CSV 저장
+          </button>
         </div>
-      )}
+      </div>
 
       <div className="al-grid">
         <section className="al-panel al-calendar" aria-label="알림 달력">
