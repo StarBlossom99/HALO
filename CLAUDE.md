@@ -49,7 +49,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | `server/` | 로그인·역할 권한, 작업자 상태, 관리자 알림(FCM) | Spring Boot 4.1, Java 21, MySQL 8 |
 | `web/` | 관리자 웹 대시보드(2026-11-23). 빌드 결과는 `server/src/main/resources/static/`(git 제외) | React + Vite, Node.js |
 | `Analysis/` | 회복탄력성 수집 데이터 분석(CSV → 세트 분할 → 회복 지표 → 현황판 엑셀). 앱과 별개인 오프라인 분석이며 원시 CSV·결과는 git 제외. 사용법은 [Analysis/README.md](Analysis/README.md) | Python 3.14, venv(`Analysis/.venv`) |
-| `scripts/` | 공용 서버 배포 스크립트 `deploy-server.sh`(2026-11-26, [docs/deploy.md](docs/deploy.md) "7. 업데이트") | Bash(Windows는 Git Bash) |
+| `scripts/` | 공용 서버 배포 스크립트 `deploy-server.sh`(2026-11-26, [docs/deploy.md](docs/deploy.md) "7. 업데이트"), release APK 빌드 `build-release-apk.sh`(2026-12-02, 같은 문서 "6. 앱 주소 바꾸기") | Bash(Windows는 Git Bash) |
 | `docs/` | 개발 가이드라인, 단계별 계획, 분석 설계·수집 계획(`docs/분석관련문서/`) | |
 
 ### 빌드와 실행
@@ -60,6 +60,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | --- | --- | --- |
 | 폰 실행 | `cd phone; flutter run` | 같음 |
 | 폰 APK | `cd phone; flutter build apk --debug` | 같음 |
+| 폰 release APK(현장 폰용) | `scripts/build-release-apk.sh` (최신 `main`에서, 결과는 `../repo_밖_보관/HALO-release-<커밋>.apk`, [docs/deploy.md](docs/deploy.md) "6. 앱 주소 바꾸기") | Git Bash에서 같음 |
 | 폰 테스트 | `cd phone; flutter analyze; flutter test` | 같음 |
 | 워치 설치 | `cd watch; ./gradlew :app:installDebug` | `cd watch; .\gradlew.bat :app:installDebug` |
 | 워치 APK | `cd watch; ./gradlew :app:assembleDebug` | `cd watch; .\gradlew.bat :app:assembleDebug` |
@@ -114,7 +115,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **팀 결정(남은 항목):** B-11 그 밖의 분석 임시값(IF·대체 기준선), B-12 HRV 입력(삼성 IBI vs 원시 PPG 박동), B-13 폰 계산 HR1(아래 "확인이 필요한 점"), B-14 수면 부족 조건(4일차) 수집 여부, B-15 13단계 수집 계획 보강, B-16 출발 심박이 낮게 잡힌 휴식을 기준선에 넣을지, B-17 학습이 끝나도 오후 휴식이 판정되지 않음(칸별 휴식 수), B-18 부하 보정 β가 켜질 수 있음, B-20 위험 감지 재현율의 정답 '위험' 정의. C-6 관리자 '학습 중' 표시는 동의서를 고칠 때 함께 정한다. 항목 번호는 11-19 회의용 체크리스트의 것이다(체크리스트 파일은 2026-12-01 삭제, 배경·선택지·근거는 git 기록의 마지막 판 `docs/회의자료/팀결정사항_체크리스트(1119).html`). 정한 항목은 각 문서(CLAUDE.md·guide.md·step-plan.md·분석설계_결정사항)에 반영한다.
 - **워치 측정 멈춤**(PR #164, 2026-12-02 워치 0.1.26에서 기준을 "근처 폰 30분 안 보임" → "폰이 30분 받아 주지 않음"으로 바꿈, [watch/README.md](watch/README.md)): 2026-12-02 3분 시험 빌드로 실기기 5가지를 통과했다(폰 블루투스만 꺼도 안 멈춤, 끊긴 채 종료·로그아웃하면 멈추고 안 풀림, 3분 넘는 끊김에 멈추고 다시 이어 잼, 짧은 끊김은 안 멈춤, [진행 기록](docs/progress-log.md)). 남은 것은 현장 확인: 근무 중 워치를 차고 폰과 멀어졌다가 돌아올 때 블루투스가 저절로 다시 이어지는지, 몇 분 걸리는지 현장에서 몇 번 본다(시험에서 4번 중 3번은 Galaxy Wearable에서 다시 연결해야 했음). 0.1.26부터 근무 중 폰 앱이 죽어 30분 넘게 ACK가 없어도 멈춘다(그사이 값은 원래 저장되지 않고 관리자에게는 폰 끊김·연결 끊김이 감, 앱이 다시 켜져 ACK하면 이어 잼).
 - **관리자 워치 알림 대기열**(2026-12-02, 워치 0.1.27, [watch/README.md](watch/README.md)): 2026-12-02 SM-R870(44mm)으로 쌓임·차례로 띄움·SOS 앞지르기·대기 중 알림 정리를 확인했다([진행 기록](docs/progress-log.md)). 대기했다 뜬 알림의 'N분 전'도 화면 캡처로 확인했다. 40mm 화면은 관리자용 40mm 워치가 없어 보지 않기로 했다(2026-12-02 결정, 44mm에서는 넘치지 않음).
-- **배포 APK에 남는 빌드 경로:** release APK의 `libapp.so`에 빌드한 PC의 절대 경로(사용자 이름 포함)가 들어간다. 중립적인 빌드 폴더에서 빌드할지, CI에서 빌드할지, 그대로 둘지 팀 결정 필요([진행 기록](docs/progress-log.md) 12-01 "같은 커밋인데 APK가 원본과 다른 이유").
+- **배포 APK에 남는 빌드 경로**(2026-12-02 고침, `scripts/build-release-apk.sh`가 고정 폴더 `/tmp/safeshift-build`에서 빌드): Windows에서도 경로가 빠지고 같은 커밋이면 같은 APK가 나오는 것을 확인했다(Windows와 macOS는 빌드 폴더가 달라 SHA-256이 서로 다름). 지금 배포 중인 `cb8488e` APK에는 빌드한 PC 경로가 남아 있다(다음 배포부터 빠짐, [진행 기록](docs/progress-log.md) "release APK 빌드 경로").
 - **5단계:** '다른 워치 경고' 시험(워치를 한 대 더 구하면).
 - **시안 v8과 다른 점**(넓은 화면 폭 제한 없음)과 시안에만 있는 기능은 팀 결정 필요: [산출문서 README](docs/산출문서/README.md) "시안과 다르게 구현하는 점".
 - 기획서·발표자료에 고칠 점은 [산출문서 README](docs/산출문서/README.md)에 모아 두었다.
