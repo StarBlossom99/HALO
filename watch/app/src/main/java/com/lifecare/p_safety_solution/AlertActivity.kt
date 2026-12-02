@@ -289,6 +289,10 @@ class AlertActivity : Activity() {
                 // 폰이 깨어나지 않았거나 서버 반영에 실패했다. 확인이 조용히 사라지지 않게 알린다. 화면을 누르면 닫는다.
                 WatchLifecycleLog.log(applicationContext, "ALERT_CONFIRM_UNANSWERED id=$id")
                 closeOnly = true
+                // 확인을 더 기다리지 않으므로 보낸 횟수를 지운다. 아래에서 화면을 누르면 [AlertPresenter.close]가 닫기 방송을 보내는데,
+                // 횟수가 남아 있으면 dismissReceiver가 이를 폰의 확인 반영으로 보고 '확인했어요'를 띄웠다(확인되지 않았는데도, PR #248 리뷰).
+                // 이 화면에서는 closeOnly가 다시 누르기를 막으므로 0으로 돌려도 확인을 또 보내지 않는다.
+                confirmTries = 0
                 val view = screens.notice(R.drawable.halo_ic_phone, "폰에서 확인해 주세요", "워치에서 보낸 확인이\n폰에 닿지 않았어요", "화면을 누르면 닫혀요")
                 view.setOnClickListener { AlertPresenter.close(this@AlertActivity) }
                 root.replaceWith(view)
