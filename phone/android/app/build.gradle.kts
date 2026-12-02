@@ -61,6 +61,13 @@ android {
     buildTypes.configureEach {
         signingConfig = signingConfigs.getByName("team")
     }
+
+    // AGP는 서명 블록에 Play 스토어용 의존성 정보를 매번 새로 암호화해 넣어, 같은 커밋도 빌드마다 SHA-256이 달라진다.
+    // Play 스토어로 배포하지 않으므로 넣지 않는다(2026-12-02, scripts/build-release-apk.sh).
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
 }
 
 kotlin {
