@@ -36,6 +36,8 @@ object WatchRole {
         val before = current(app)
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_ROLE, role).apply()
         if (before != role) WatchLifecycleLog.log(app, "ROLE $before -> $role")
+        // 관리자가 아니게 되면(로그아웃 NONE·작업자) 대기 중인 관리자 알림이 뒤늦게 차례로 뜨지 않게 버린다(2026-12-02).
+        if (role != MANAGER) AlertPresenter.clearQueue(app, "role $role")
         when (role) {
             // 관리자 워치는 측정하지 않는다. 돌고 있으면 멈춘다.
             MANAGER -> if (SamsungTrackingService.isRunning) {
