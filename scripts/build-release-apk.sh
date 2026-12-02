@@ -115,7 +115,7 @@ git worktree add --detach "$BUILD_REPO" HEAD
 # Windows Git Bash의 ln -s는 복사가 되어, 창을 닫는 등으로 정리가 안 되면 키 사본이 남으므로 디렉터리 정션을 쓴다.
 if (( IS_WINDOWS )); then
   # Git Bash는 /로 시작하는 인자를 경로로 바꿔 /J가 J:\가 되므로 //J로 쓴다(PR #250 Windows 시험).
-  cmd //c mklink //J"$(cygpath -w "$BUILD_ROOT/signing")" "$(cygpath -w "$(cd "$SIGNING_DIR" && pwd)")" >/dev/null \
+  cmd //c mklink //J "$(cygpath -w "$BUILD_ROOT/signing")" "$(cygpath -w "$(cd "$SIGNING_DIR" && pwd)")" >/dev/null \
     || fail "팀 키 정션을 만들지 못했습니다($BUILD_ROOT/signing)."
 else
   ln -s "$(cd "$SIGNING_DIR" && pwd)" "$BUILD_ROOT/signing"
