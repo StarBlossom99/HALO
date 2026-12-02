@@ -20,6 +20,8 @@ const PATHS = {
   chevronRight: 'M9.5 6l6 6-6 6',
   phoneOff: 'M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M11 18h2 M3 3l18 18',
   battery: 'M3 8h15v8H3z M21 11v2 M6 11v2',
+  calendar: 'M4 6h16v15H4z M4 10h16 M8 3v5 M16 3v5',
+  search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M20 20l-4-4',
 } as const;
 
 export type IconName = keyof typeof PATHS;

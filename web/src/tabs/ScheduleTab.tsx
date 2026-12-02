@@ -280,8 +280,9 @@ function ScheduleSettings({ zones }: { zones: Zone[] }) {
       </div>
 
       <p className="muted small">
-        작업 {SCHEDULE_RULES.minWork}~{SCHEDULE_RULES.maxWork}분(10분 단위), 휴식 {SCHEDULE_RULES.minBreak}~{SCHEDULE_RULES.maxBreak}분(5분 단위)이에요.
-        작업자는 고른 구역의 값을 쓰고, 없으면 전체 값을, 그것도 없으면 기본값(50분 / 10분)을 써요. 입력하지 않은 날은 직전 날짜 값을 써요.
+        작업은 {SCHEDULE_RULES.minWork}~{SCHEDULE_RULES.maxWork}분(10분 단위), 휴식은 {SCHEDULE_RULES.minBreak}~{SCHEDULE_RULES.maxBreak}분(5분 단위)으로 설정할 수
+        있어요. 구역 설정이 없으면 전체 설정, 둘 다 없으면 기본값(작업 {DEFAULT_SCHEDULE.workMinutes}분·휴식 {DEFAULT_SCHEDULE.breakMinutes}분)을 써요. 입력하지 않은 날은
+        직전 설정을 적용해요.
       </p>
     </>
   );
