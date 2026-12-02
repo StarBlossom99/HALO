@@ -6,12 +6,17 @@
 #
 # 결과: <보관 폴더>/HALO-release-<짧은 커밋>.apk. 같은 이름이 이미 있으면 덮어쓰지 않고 멈춘다.
 #
+# 빌드는 저장소가 아닌 고정 폴더(macOS·Linux /tmp/safeshift-build, Windows C:/safeshift-build)에 지금 커밋을
+# git worktree로 꺼내서 한다. Dart 컴파일 결과(libapp.so)에 빌드 폴더의 절대 경로가 들어가므로, 저장소에서 빌드하면
+# 빌드한 사람의 PC 경로(사용자 이름 포함)가 배포 APK에 남기 때문이다. 모든 PC가 같은 경로를 쓰니 같은 커밋·같은
+# Flutter 버전이면 같은 libapp.so가 나오기를 기대할 수 있다. 끝나면 그 폴더를 지운다.
+#
 # 환경 변수(없으면 기본값):
 #   SAFESHIFT_DOMAIN   앱에 넣을 서버 주소(기본 54-116-227-19.sslip.io, https로 붙음)
 #   SAFESHIFT_APK_DIR  보관 폴더(기본 저장소 옆 ../repo_밖_보관, 없으면 만든다)
 #
 # macOS·Linux 터미널이나 Windows의 Git Bash에서 실행한다. 팀 키(../signing/)가 있어야 빌드된다.
-# 커밋하지 않은 변경이 있으면 멈춘다. APK 이름의 커밋과 실제 코드가 같아야 하기 때문이다.
+# 커밋하지 않은 변경이 있으면 멈춘다. 빌드에는 커밋된 코드만 들어가므로 이름과 내용이 어긋나지 않게 한다.
 set -euo pipefail
 
 DOMAIN="${SAFESHIFT_DOMAIN:-54-116-227-19.sslip.io}"
@@ -21,7 +26,7 @@ SKIP_TESTS=0
 case "${1:-}" in
   "") ;;
   --skip-tests) SKIP_TESTS=1 ;;
-  -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) echo "모르는 옵션: $1 (--skip-tests, --help)" >&2; exit 2 ;;
 esac
 
@@ -33,7 +38,16 @@ REPO_DIR="$(git rev-parse --show-toplevel 2>/dev/null)" || fail "저장소 폴�
 cd "$REPO_DIR"
 
 APK_DIR="${SAFESHIFT_APK_DIR:-$REPO_DIR/../repo_밖_보관}"
-BUILT_APK="phone/build/app/outputs/flutter-apk/app-release.apk"
+SIGNING_DIR="$REPO_DIR/../signing"
+
+# 빌드 폴더는 팀 모두 같은 경로를 쓴다(PC 경로가 APK에 남지 않고, 같은 커밋이면 같은 결과를 기대할 수 있게). 바꾸지 않는다.
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) BUILD_ROOT="/c/safeshift-build" ;;
+  *) BUILD_ROOT="/tmp/safeshift-build" ;;
+esac
+BUILD_REPO="$BUILD_ROOT/safe_shift"
+BUILD_MARK="$BUILD_ROOT/.made-by-build-release-apk"
+BUILT_APK="$BUILD_REPO/phone/build/app/outputs/flutter-apk/app-release.apk"
 
 command -v flutter >/dev/null || fail "flutter를 찾지 못했습니다. Flutter SDK의 bin을 PATH에 넣으세요(docs/setup.md 2절)."
 
@@ -63,10 +77,7 @@ if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
   git status --short --untracked-files=no
   fail "커밋하지 않은 변경이 있습니다. 커밋하거나 되돌린 뒤 다시 실행하세요."
 fi
-if [[ -n "$(git status --porcelain -- phone)" ]]; then
-  git status --short -- phone
-  fail "phone/ 안에 추적하지 않는 파일이 있습니다. APK에 들어갈 수 있으니 정리한 뒤 다시 실행하세요."
-fi
+[[ -f "$SIGNING_DIR/key.properties" ]] || fail "팀 키가 없습니다: $SIGNING_DIR/key.properties (docs/setup.md)"
 COMMIT="$(git rev-parse --short HEAD)"
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 echo "커밋 $COMMIT ($BRANCH)"
@@ -75,7 +86,26 @@ echo "커밋 $COMMIT ($BRANCH)"
 OUT_APK="$APK_DIR/HALO-release-$COMMIT.apk"
 [[ -e "$OUT_APK" ]] && fail "이미 있습니다: $OUT_APK (같은 커밋을 다시 만들려면 그 파일을 직접 옮기거나 지운 뒤 실행하세요)"
 
-cd phone
+# 이 스크립트가 만든 빌드 폴더만 지운다. 다른 것이 있으면 손대지 않고 멈춘다.
+remove_build_root() {
+  git -C "$REPO_DIR" worktree remove --force "$BUILD_REPO" >/dev/null 2>&1 || true
+  rm -rf "$BUILD_ROOT"
+  git -C "$REPO_DIR" worktree prune
+}
+if [[ -e "$BUILD_ROOT" ]]; then
+  [[ -f "$BUILD_MARK" ]] || fail "$BUILD_ROOT 가 이미 있고 이 스크립트가 만든 폴더가 아닙니다. 확인하고 옮긴 뒤 다시 실행하세요."
+  remove_build_root
+fi
+
+step "빌드 폴더 준비 ($BUILD_REPO)"
+mkdir -p "$BUILD_ROOT"
+touch "$BUILD_MARK"
+trap remove_build_root EXIT
+git worktree add --detach "$BUILD_REPO" HEAD
+# Gradle은 phone/android 기준 ../../../signing에서 팀 키를 찾는다. Windows Git Bash의 ln -s는 복사가 되는데, 끝나면 폴더째 지운다.
+ln -s "$(cd "$SIGNING_DIR" && pwd)" "$BUILD_ROOT/signing"
+
+cd "$BUILD_REPO/phone"
 flutter pub get
 
 if (( SKIP_TESTS )); then
@@ -88,7 +118,6 @@ else
 fi
 
 step "release 빌드 (API_BASE_URL=$API_BASE_URL)"
-rm -f "$REPO_DIR/$BUILT_APK"
 flutter build apk --release --dart-define=API_BASE_URL="$API_BASE_URL"
 cd "$REPO_DIR"
 [[ -f "$BUILT_APK" ]] || fail "빌드는 끝났지만 $BUILT_APK 가 없습니다."
@@ -111,6 +140,17 @@ if command -v unzip >/dev/null; then
     echo "서버 주소 libapp.so에 $DOMAIN 있음"
   else
     echo "✗ libapp.so에서 $DOMAIN 을 찾지 못했습니다. 나눠 주기 전에 확인하세요." >&2
+  fi
+  # libapp.so에 남은 파일 경로가 모두 빌드 폴더 것인지 본다(PC 경로·사용자 이름이 없어야 함).
+  PATHS="$(for abi in arm64-v8a armeabi-v7a x86_64; do
+    unzip -p "$OUT_APK" "lib/$abi/libapp.so" 2>/dev/null | LC_ALL=C grep -ao 'file:///[[:graph:]]\{2,\}' || true
+  done | sort -u)"
+  OTHER="$(grep -v 'safeshift-build/safe_shift/' <<< "$PATHS" || true)"
+  if [[ -z "$OTHER" ]]; then
+    echo "PC 경로  없음(libapp.so 경로 $(grep -c . <<< "$PATHS" || true)개 모두 빌드 폴더)"
+  else
+    echo "✗ libapp.so에 빌드 폴더가 아닌 경로가 있습니다. 나눠 주기 전에 확인하세요:" >&2
+    echo "$OTHER" >&2
   fi
 else
   echo "서버 주소 unzip이 없어 확인하지 못함"
