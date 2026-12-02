@@ -83,16 +83,27 @@ def test_cancelled_alert_parse_and_match():
         parse_cancelled(ap, ["P2-2026-11-25T12:13"])
 
 
-def test_cancelled_alert_only_in_collection_run():
-    # PR #178 리뷰 1번: 폰은 취소한 감시 알림이 있어도 그날을 학습에서 빼므로 제품 기준 실행에는 넣지 않는다
+def test_cancelled_alert_in_both_runs():
+    # 2026-12-01 팀 결정(폰 PR #237): 폰도 작업자가 취소한 맥박 신호 소실은 그날을 학습 제외로 세지 않으므로
+    # 취소 목록은 제품 기준에도 넘긴다(종류는 recovery_events.forgiven_incidents 가 가림). 창 앞 안전망은 수집 기준에만
     from week_board import events_argv
     args = argparse.Namespace(inputs=["data/2026-11-25"], config="config.yaml", shift_start="08:50", shift_end=None,
                               work_min=50, rest_min=10, day_shift=[], no_iforest=False, search_before_min=3.0,
                               cancelled_alert=["P2:2026-11-25T12:13"])
     prod, net = events_argv(args), events_argv(args, collection=True)
-    assert "--cancelled-alert" not in prod and "--search-before-min" not in prod
+    assert prod[prod.index("--cancelled-alert") + 1] == "P2:2026-11-25T12:13"
+    assert "--search-before-min" not in prod
     assert net[net.index("--cancelled-alert") + 1] == "P2:2026-11-25T12:13"
     assert net[net.index("--search-before-min") + 1] == "3"
+
+
+def test_only_cancelled_pulse_loss_is_forgiven():
+    # 2026-12-01 팀 결정: 취소한 맥박 신호 소실만 봐주고, 최소 안전선은 취소해도·취소 안 한 맥박 신호 소실은 그날을 뺀다
+    from anomaly.monitor import MIN_SAFETY, PULSE_LOSS
+    from recovery_events import forgiven_incidents
+    mon = pd.DataFrame({"kind": [PULSE_LOSS, MIN_SAFETY, PULSE_LOSS], "cancelled": [True, True, False]})
+    assert forgiven_incidents(mon).tolist() == [True, False, False]
+    assert forgiven_incidents(mon.drop(columns="cancelled")).tolist() == [False, False, False]   # 취소 목록 없음
 
 
 def test_week_board_smoke(tmp_path):

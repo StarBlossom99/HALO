@@ -22,8 +22,9 @@
 뺀다. 후보는 <out>/<작업자>_<날짜>_상시감시.csv 에 쓴다. 최소 안전선은 생년(birth_years)이 있어야 돈다.
 연속 품질 보류는 anomaly/measurement_poor.py 로 착용 안내(2번째)·측정 불량 MEASUREMENT_POOR(3번째)를 내고
 <out>/<작업자>_<날짜>_측정불량.csv 에 쓴다 (학습 셈에는 영향 없음).
-작업자가 워치·폰에서 '괜찮아요'로 취소한 상시 감시 알림(오알람)은 --cancelled-alert P2:2026-11-25T12:13 으로 주면 그날을
-학습에서 빼지 않는다 (2026-11-25 수집 시험 결정 (나), 기본은 지금 규칙 그대로. 폰은 아직 취소해도 그날을 뺀다).
+작업자가 워치·폰에서 '괜찮아요'로 취소한 상시 감시 알림은 --cancelled-alert P2:2026-11-25T12:13 으로 준다. 그중 맥박 신호
+소실만 오알람으로 보고 그날을 학습 제외로 세지 않는다(2026-12-01 팀 결정, 폰 AnalysisRules.cancelKeepsLearning 과 같음).
+최소 안전선은 취소해도 그날을 뺀다. 그날 후보가 모두 취소한 맥박 신호 소실일 때만 그날을 학습에 넣는다.
 SOS 처럼 CSV 에 없는 상시 감시 알림이 난 날은 --alert-day P1:2026-11-12 로 더 준다. --no-monitor 면 상시 감시를 돌리지 않고
 --alert-day 만 쓴다.
 
@@ -55,7 +56,7 @@ from anomaly.baseline import (BaselineSettings, _plain, if_cautions, judge_perso
                                training_rests)
 from anomaly.features import activity_grades, window_features
 from anomaly.measurement_poor import GUIDE, OPEN, measurement_poor
-from anomaly.monitor import monitor_events
+from anomaly.monitor import PULSE_LOSS, monitor_events
 from anomaly.recovery import (DAY_COLUMNS, VERDICTS, RecoverySettings, apply_learning, check_reference, day_signals,
                               recovery_events, rests_from_labels,
                               rests_from_schedule, workday_info)
@@ -159,6 +160,18 @@ def mark_cancelled(mon: pd.DataFrame, times: list[pd.Timestamp]) -> pd.Series:
     return mon["fired_at"].map(lambda f: any(abs(pd.Timestamp(f) - t) <= tol for t in times))
 
 
+def forgiven_incidents(mon: pd.DataFrame) -> pd.Series:
+    """상시 감시 후보마다 그날을 학습 제외로 세지 않을 것인지 (2026-12-01 팀 결정, PR #237과 같은 규칙).
+
+    작업자가 취소한(cancelled) 맥박 신호 소실만 해당한다. 맥박 신호 소실은 심정지를 잡는 안전선이라 60초 그대로 울리되,
+    작업자가 취소했다면 맥박이 있었던 것(신호만 끊김)이므로 그날 휴식을 버리지 않는다. 최소 안전선은 심박이 실제로 높았던
+    것이라 취소해도 그날을 뺀다. cancelled 열이 없으면 아무것도 봐주지 않는다.
+    """
+    if "cancelled" not in mon:
+        return pd.Series(False, index=mon.index)
+    return mon["cancelled"].astype(bool) & (mon["kind"] == PULSE_LOSS)
+
+
 def warn_unused_alert_days(alert_days: dict[str, set[str]], work_days: dict[str, list[str]]) -> None:
     """--alert-day 의 작업자·날짜가 읽은 데이터에 없으면 알린다 (그 날은 학습에서 빠지지 않은 것이 아니라 원래 없음)."""
     for who, ds in sorted(alert_days.items()):
@@ -182,8 +195,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="상시 감시 알림이 난 날 (학습 셈·기준선 학습에서 뺌, 여러 번 줄 수 있음)")
     ap.add_argument("--cancelled-alert", action="append", default=[], metavar="작업자:YYYY-MM-DDTHH:MM",
                     help="작업자가 '괜찮아요'로 취소한 상시 감시 알림 시각 (여러 번 줄 수 있음). 후보 시각이 이 시각 ±"
-                         f"{CANCEL_MATCH_MIN}분 안이면 오알람으로 보고, 그날을 학습 제외(상시 감시 알림이 난 날)로 세지 않음. "
-                         "2026-11-25 수집 시험용, 폰은 아직 그대로 (취소해도 그날 제외)")
+                         f"{CANCEL_MATCH_MIN}분 안이면 같은 알림으로 본다. 그중 맥박 신호 소실만 오알람으로 보고 그날을 "
+                         "학습 제외(상시 감시 알림이 난 날)로 세지 않음. 최소 안전선은 취소해도 그날 제외 (2026-12-01 팀 결정, 폰과 같음)")
     ap.add_argument("--no-monitor", action="store_true",
                     help="상시 감시(최소 안전선·맥박 신호 소실)를 돌리지 않음 (알림 난 날은 --alert-day 로만)")
     ap.add_argument("--no-iforest", action="store_true", help="Isolation Forest 학습과 IF 주의 판정을 하지 않음 (1분 요약을 안 구해 빠름)")
@@ -281,15 +294,20 @@ def main(argv: list[str] | None = None) -> int:
             if len(mon):
                 times = cancelled.get(key, [])
                 mon["cancelled"] = mark_cancelled(mon, times) if times else False
+                mon["forgiven"] = forgiven_incidents(mon)   # 학습 제외로 세지 않을 후보 (취소한 맥박 신호 소실만)
                 used_cancel |= {(key, t) for t in times
                                 if any(abs(pd.Timestamp(f) - t) <= pd.Timedelta(minutes=CANCEL_MATCH_MIN) for f in mon["fired_at"])}
                 mon.to_csv(mpath, index=False, encoding="utf-8-sig")
                 print(f"  저장: {mpath}")
-                if mon["cancelled"].all():
-                    print(f"  상시 감시 후보 {len(mon)}건 모두 작업자가 취소함(오알람, --cancelled-alert) → 이 날을 학습에서 빼지 않음")
+                if mon["forgiven"].all():
+                    print(f"  상시 감시 후보 {len(mon)}건 모두 작업자가 취소한 맥박 신호 소실(오알람, --cancelled-alert) "
+                          "→ 이 날을 학습에서 빼지 않음")
                 else:   # iter_days 가 날짜별로 나누므로 후보는 모두 이 날 것
                     if mon["cancelled"].any():
-                        print(f"  상시 감시 후보 중 취소 안 한 것 {int((~mon['cancelled']).sum())}건 → 이 날은 학습에서 뺌")
+                        kept = mon[~mon["forgiven"]]
+                        n_safety = int(kept["cancelled"].astype(bool).sum())   # 취소했지만 최소 안전선이라 봐주지 않음
+                        print(f"  상시 감시 후보 중 취소 안 한 것 {int((~kept['cancelled'].astype(bool)).sum())}건, "
+                              f"취소했지만 최소 안전선 {n_safety}건 → 이 날은 학습에서 뺌")
                     alert_days.setdefault(key, set()).add(date)
             elif mpath.exists():   # 설정을 바꿔 다시 돌려 0건이 된 날의 지난 결과를 남기지 않는다 (PR #116 리뷰 4번)
                 mpath.unlink()
