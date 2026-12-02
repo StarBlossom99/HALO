@@ -166,12 +166,18 @@ class DeviceNoticeActivity : Activity() {
  *   폰이 시간표를 보내 주거나([onPlanFromPhone]), 근처 폰이 [PLAN_TRUST_NEARBY_MS] 동안 이어서 보이면 믿는다.
  *   폰은 근무 종료 일정을 못 보냈으면 다음 watch_info(1분마다) 때 다시 보내 옛 시간표를 지우므로, 그 시간을 기다리는 것이다.
  *   대신 근무 중 재부팅 뒤 폰도 멀리 있으면 폰 연결 끊김 안내는 뜨지 않는다(관리자 쪽은 서버 PHONE_OFFLINE이 그대로 간다).
- * - 폰 멀어짐 측정 멈춤(2026-11-25 팀 결정): 하루 시간표가 있는데 근처 폰이 [PHONE_AWAY_PAUSE_MS] 동안 이어서 안 보이면
- *   [onPhoneAway]로 측정을 멈추게 하고, 다시 보이면 이어 재게 한다. 근무 종료를 폰 없이 맞거나(끊긴 채 종료, 방전·재부팅 뒤
- *   옛 시간표를 이어 돎) 퇴근 뒤 폰과 떨어져 있으면 최대 근무 시작 + 12시간까지 재며 배터리를 쓰던 것을 막는다.
- *   근무 중에는 폰과 워치가 가까이 있다는 전제라, 잠깐 끊김(연결 끊김 사유 60초)은 그대로 잰다.
- *   기준은 `isNearby`뿐이라, 폰 블루투스만 꺼지고 Wi-Fi·클라우드로 데이터가 계속 가는 동안에도 30분 뒤 멈춘다(그때부터 폰에
- *   연결 끊김 사유가 열림). 폰 메시지를 접촉으로 셀지는 따로 정한다(PR #164 리뷰 1번, ①안으로 둠).
+ * - 폰 응답 없음 측정 멈춤(2026-11-25 팀 결정, 2026-12-02 기준을 바꿈): 하루 시간표가 있는데 폰이 [PHONE_AWAY_PAUSE_MS] 동안
+ *   이어서 받아 주지 않으면 [onPhoneAway]로 측정을 멈추게 하고, 다시 받아 주면 이어 재게 한다. 근무 종료를 폰 없이 맞거나
+ *   (끊긴 채 종료, 방전·재부팅 뒤 옛 시간표를 이어 돎) 퇴근 뒤 폰과 떨어져 있으면 최대 근무 시작 + 12시간까지 재며 배터리를 쓰던
+ *   것을 막는다. 근무 중 잠깐 끊김(연결 끊김 사유 60초)은 그대로 잰다.
+ *   "받아 줌"은 폰의 청크 ACK, 근무 중 1분마다 오는 상태 요청(`set_interval`), 센서 다시 켜기 요청, 일정(하루 시간표·`set_schedule`)이다
+ *   ([onPhoneActive], [onPhoneContact]). 모두 작업자로 로그인한 폰만 보낸다.
+ *   - 처음(PR #164)에는 근처(`isNearby`) 폰이 보이는지만 봐서, 폰 블루투스만 꺼지고 Wi-Fi·클라우드로 데이터가 계속 가는 동안에도
+ *     30분 뒤 멈췄다. ACK는 청크를 보낸 워치에 바로 답하므로 클라우드로도 와서 이제 멈추지 않는다.
+ *   - 끊긴 채 근무를 끝내고 로그아웃한 폰은 근처에 보여도 ACK·일정을 보내지 않아(동의·로그인이 없으면 저장도 ACK도 안 함), 예전에는
+ *     옛 시간표대로 계속 쟀다. 이제 마지막으로 받아 준 때부터 30분 뒤 멈춘다.
+ *   - 대신 근무 중 폰 앱이 죽어(업데이트 뒤 열지 않음 등) 30분 넘게 받지 못하면 그때부터 멈추고, 앱이 다시 켜져 ACK하면 이어 잰다.
+ *     그사이 값은 원래도 폰에 저장되지 않으며, 관리자에게는 서버 폰 끊김(`PHONE_OFFLINE`)·연결 끊김이 간다.
  */
 class DeviceNoticeWatcher(
     private val context: Context,
@@ -189,10 +195,10 @@ class DeviceNoticeWatcher(
     private var nearbySince = 0L
     // 마지막 확인에서 근처 폰이 보였는지(배터리 안내 문구에 쓴다). 아직 모르면 null.
     private var lastNearby: Boolean? = null
-    // 하루 시간표가 있는 동안 근처 폰이 처음 안 보인 시각(elapsedRealtime). 보이거나 시간표가 없으면 0.
+    // 폰이 마지막으로 받아 준 시각(elapsedRealtime, [onPhoneActive]·[onPhoneContact]). 서비스가 켜진 때부터 센다.
     // 근무 여부([onDuty])와 상관없이 센다. 믿지 못하는 옛 시간표를 이어 도는 때가 바로 멈춰야 하는 경우이기 때문이다.
-    private var awaySince = 0L
-    // 폰 멀어짐으로 측정을 멈추게 했는지.
+    private var lastPhoneActiveAt = SystemClock.elapsedRealtime()
+    // 폰 응답 없음으로 측정을 멈추게 했는지.
     private var awayPaused = false
 
 
@@ -232,12 +238,25 @@ class DeviceNoticeWatcher(
     }
 
     /**
-     * 폰이 일정을 보냈다(하루 시간표·`set_schedule`). 폰과 닿았으므로 멀어짐 시간을 처음부터 다시 센다. 측정 서비스는 이 메시지를
+     * 폰이 일정을 보냈다(하루 시간표·`set_schedule`). 폰이 받아 주므로 응답 없음 시간을 처음부터 다시 센다. 측정 서비스는 이 메시지를
      * 받으면 멈춤을 스스로 푸므로 [onPhoneAway]는 부르지 않는다.
      */
     fun onPhoneContact() {
-        awaySince = 0L
+        lastPhoneActiveAt = SystemClock.elapsedRealtime()
         awayPaused = false
+    }
+
+    /**
+     * 폰이 청크를 ACK했거나 근무 중 상태 요청(`set_interval`)·센서 다시 켜기를 보냈다. 응답 없음 시간을 처음부터 다시 세고,
+     * 그 때문에 멈춰 있었으면 바로 이어 재게 한다. 멈춘 동안에도 ACK받지 못한 청크는 20초마다 다시 보내므로([WatchDataRelay.pump])
+     * 폰이 다시 받기 시작하면 곧 ACK가 와서 풀린다.
+     */
+    fun onPhoneActive() {
+        lastPhoneActiveAt = SystemClock.elapsedRealtime()
+        if (!awayPaused) return
+        awayPaused = false
+        WatchLifecycleLog.log(context, "PHONE_ACTIVE_AGAIN")
+        onPhoneAway(false)
     }
 
     fun stop() {
@@ -277,7 +296,7 @@ class DeviceNoticeWatcher(
             val now = SystemClock.elapsedRealtime()
             lastNearby = nearby
             updatePlanTrust(nearby, now)
-            updatePhoneAway(nearby, now)
+            updatePhoneAway(now)
             if (nearby || !onDuty()) {
                 phoneMissingSince = 0L
                 if (phoneShown) {
@@ -307,18 +326,17 @@ class DeviceNoticeWatcher(
         }
     }
 
-    /** 하루 시간표가 있는데 근처 폰이 [PHONE_AWAY_PAUSE_MS] 동안 이어서 안 보이면 측정을 멈추게 하고, 다시 보이면 풀게 한다. */
-    private fun updatePhoneAway(nearby: Boolean, now: Long) {
-        val paused = if (nearby || planProvider() == null) {
-            awaySince = 0L
-            false
-        } else {
-            if (awaySince == 0L) awaySince = now
-            now - awaySince >= PHONE_AWAY_PAUSE_MS
-        }
-        if (paused == awayPaused) return
-        awayPaused = paused
-        onPhoneAway(paused)
+    /**
+     * 하루 시간표가 있는데 폰이 [PHONE_AWAY_PAUSE_MS] 동안 이어서 받아 주지 않으면 측정을 멈추게 한다. 근처에 보이는지는 보지 않는다.
+     * 푸는 일은 [onPhoneActive]·[onPhoneContact]가 한다(근처에 보이기만 하고 받아 주지 않는 폰으로는 풀지 않음).
+     */
+    private fun updatePhoneAway(now: Long) {
+        if (awayPaused || planProvider() == null) return
+        val silentMs = now - lastPhoneActiveAt
+        if (silentMs < PHONE_AWAY_PAUSE_MS) return
+        awayPaused = true
+        WatchLifecycleLog.log(context, "PHONE_SILENT ${silentMs / 1000}s")
+        onPhoneAway(true)
     }
 
     /** 지금 근무 중이라 기기 사유가 열리는 때인지. 저장해 둔 시간표를 아직 못 믿으면 근무 중으로 보지 않는다. */
