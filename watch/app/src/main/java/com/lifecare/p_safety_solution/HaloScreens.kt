@@ -311,14 +311,20 @@ class HaloScreens(val kit: HaloKit) {
     /** 관리자 알림 종류. 시안 M02 일반(진동), M03 SOS, M06 다시 알림. */
     enum class ManagerKind { NORMAL, SOS, RENOTIFY }
 
-    /** 관리자 알림 화면의 '확인' 버튼을 바꿀 수 있게 돌려준다. */
-    class ManagerAlertHolder(val root: View, val button: TextView)
+    /** 관리자 알림 화면의 '확인' 버튼과 대기 건수 줄을 바꿀 수 있게 돌려준다. */
+    class ManagerAlertHolder(val root: View, val button: TextView, private val waitingView: TextView) {
+        /** 이 알림 뒤에 기다리는 알림 수 [count]를 보인다. 0이면 줄을 숨긴다. */
+        fun setWaiting(count: Int) {
+            waitingView.text = "다음 알림 ${count}건"
+            waitingView.visibility = if (count > 0) View.VISIBLE else View.GONE
+        }
+    }
 
     /**
      * M02·M03·M06 관리자 알림. [title]은 사유('워치 미착용'), [who]는 '이름 · 구역', [meta]는 아래 작은 글자,
-     * [repeat]는 다시 알림 회차(M06 칩).
+     * [repeat]는 다시 알림 회차(M06 칩), [waiting]은 이 알림 뒤에 기다리는 알림 수(시안에 없음, 0이면 줄을 숨김).
      */
-    fun managerAlert(kind: ManagerKind, title: String, who: String, meta: String, repeat: Int, withPin: Boolean, onConfirm: () -> Unit): ManagerAlertHolder = with(kit) {
+    fun managerAlert(kind: ManagerKind, title: String, who: String, meta: String, repeat: Int, withPin: Boolean, waiting: Int = 0, onConfirm: () -> Unit): ManagerAlertHolder = with(kit) {
         val sos = kind == ManagerKind.SOS
         val button = if (sos) button("확인", 180f, 60f, HaloColors.WHITE, HaloColors.SOS_BTN_INK, 25f, onConfirm)
         else button("확인", 180f, 60f, HaloColors.BLUE_BTN, HaloColors.WHITE, 24f, onConfirm)
@@ -331,16 +337,20 @@ class HaloScreens(val kit: HaloKit) {
         // 위치 핀은 위치가 실제로 붙은 SOS([withPin])에만 그린다.
         val metaView: View = if (sos && withPin) row(5f, icon(R.drawable.halo_ic_pin, 17f, HaloColors.SOS_PIN), text(meta, 17f, 600, HaloColors.SOS_PIN))
         else text(meta, 17f, if (sos) 600 else 500, if (sos) HaloColors.SOS_PIN else HaloColors.MUTED)
+        // 대기 건수 줄(2026-12-02). 0건이면 숨겨 시안과 같은 화면이 된다.
+        val waitingView = text("", 16f, 700, if (sos) HaloColors.WHITE else HaloColors.WARN)
         val content = column(
             5f,
             head,
             text(title, if (sos) 34f else 29f, if (sos) 900 else 800, if (sos) HaloColors.WHITE else HaloColors.WARN_TEXT),
             text(who, 21f, 700, HaloColors.WHITE),
             metaView,
+            waitingView,
             button.mt(8f),
         )
         val ring = if (sos) RingView(context, 176f, 10f, HaloColors.SOS_RED, null) else RingView(context, 178f, 6f, HaloColors.WARN, null)
-        ManagerAlertHolder(screen(if (sos) HaloColors.SOS_BG else HaloColors.BLACK, content, null, 34f, ring), button)
+        ManagerAlertHolder(screen(if (sos) HaloColors.SOS_BG else HaloColors.BLACK, content, null, 34f, ring), button, waitingView)
+            .also { it.setWaiting(waiting) }
     }
 
     /** M04 확인했어요: 초록 배지, 문구, '대응 완료는 폰에서' 안내 카드. */
