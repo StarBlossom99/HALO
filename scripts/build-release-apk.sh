@@ -106,7 +106,8 @@ echo "SHA-256  $SHA"
 
 # 서버 주소가 Dart 코드(libapp.so)에 들어갔는지 본다.
 if command -v unzip >/dev/null; then
-  if unzip -p "$OUT_APK" lib/arm64-v8a/libapp.so 2>/dev/null | LC_ALL=C grep -aq "$DOMAIN"; then
+  # grep -q는 찾자마자 끝나 unzip이 SIGPIPE로 실패하고 pipefail에 걸리므로, 끝까지 읽고 개수를 센다.
+  if [[ "$(unzip -p "$OUT_APK" lib/arm64-v8a/libapp.so 2>/dev/null | LC_ALL=C grep -ac "$DOMAIN" || true)" -gt 0 ]]; then
     echo "서버 주소 libapp.so에 $DOMAIN 있음"
   else
     echo "✗ libapp.so에서 $DOMAIN 을 찾지 못했습니다. 나눠 주기 전에 확인하세요." >&2
@@ -125,7 +126,7 @@ fi
 
 AAPT2="$(find_build_tool aapt2)"
 if [[ -n "$AAPT2" ]]; then
-  if "$AAPT2" dump badging "$OUT_APK" 2>/dev/null | grep -q "application-debuggable"; then
+  if [[ "$("$AAPT2" dump badging "$OUT_APK" 2>/dev/null | grep -c "application-debuggable" || true)" -gt 0 ]]; then
     echo "✗ debuggable이 켜져 있습니다. release APK가 아닙니다." >&2
   else
     echo "debuggable 없음"
