@@ -7,6 +7,13 @@ CLAUDE.md "진행 상황"에 쌓였던 단계별 자세한 기록이다(2026-11-
 
 ## 새 기록
 
+- release APK 빌드 경로(2026-12-02, 브랜치 `chore/release-apk-script`, PR #250, 폰 Gradle·스크립트·문서):
+    - **문제:** 12-01 "같은 커밋인데 APK가 원본과 다른 이유"에서 본 것처럼 `libapp.so`(ABI 3개)에 빌드 폴더 절대 경로(`file:///<빌드 폴더>/phone/.dart_tool/flutter_build/dart_plugin_registrant.dart`)가 들어가 배포 APK에 빌드한 사람의 PC 경로·사용자 이름이 남았다. APK 안에서 PC 경로가 있는 곳은 이 한 줄뿐이었다(다른 파일에는 없음).
+    - **고친 것:** `scripts/build-release-apk.sh`가 지금 커밋을 git worktree로 고정 폴더 `/tmp/safeshift-build/safe_shift`(Windows Git Bash `C:/safeshift-build/safe_shift`)에 꺼내 빌드하고, `HALO-release-<짧은 커밋>.apk`로 `Project_3/repo_밖_보관/`에 복사한 뒤 그 폴더를 지운다. 코드·빌드 옵션은 그대로이고, 난독화(`--obfuscate`)는 쓰지 않았다(release에서 시험한 코드가 바뀌지 않게).
+    - **빌드마다 SHA-256이 달랐던 이유:** 고정 폴더에서 같은 커밋을 두 번 빌드하자 APK 안 파일은 모두 같은데 SHA-256이 달랐다. 차이는 파일 끝쪽 APK 서명 블록 약 5.9KB였다. AGP가 Play 스토어용 의존성 정보를 서명 블록에 매번 새로 암호화해 넣기 때문이라, 폰 Gradle에 `dependenciesInfo { includeInApk = false; includeInBundle = false }`를 넣었다(Play로 배포하지 않음). 넣은 뒤 APK가 4,096바이트 줄었고, 두 번 빌드(그중 하나는 다른 폴더의 worktree에서 실행)의 SHA-256이 `cc7b8187…95fa00`로 같았다. 저장소에서 다시 빌드할 때 SHA-256이 같았던 것(`cb10606a…`)은 Gradle이 바뀐 것이 없어 APK를 다시 만들지 않았기 때문으로 본다.
+    - **확인:** 결과 APK의 `libapp.so` 경로는 `file:///private/tmp/safeshift-build/safe_shift/…` 하나뿐이고(macOS는 `/tmp`가 `/private/tmp`로 풀림), 공용 서버 주소 있음, 팀 키 인증서 `013f471a…0e24e8`, debuggable 없음. `flutter analyze`·`flutter test` 통과. 실기기 설치는 하지 않았다(Dart·Kotlin 코드 변경 없음, Gradle은 의존성 정보 끄기만).
+    - **남은 것:** 다른 PC(특히 Windows Git Bash)에서 스크립트 실행과 같은 SHA-256이 나오는지 확인. Windows는 빌드 폴더 경로가 달라 macOS·Linux와 SHA-256이 같지 않다.
+
 - 관리자 워치 알림 대기열(2026-12-02, 브랜치 `fix/manager-watch-alert-queue`, 워치 0.1.27, 워치·문서만):
     - **문제:** 관리자 워치는 알림을 하나만 띄워, 잇달아 온 알림은 뒤 것이 앞 것을 덮고 앞 알림의 닫기는 "다른 번호"라 무시했다(PR #76 리뷰, 10단계 한계). 두 작업자의 SOS가 잇달아 오면 앞 SOS를 워치에서 볼 수 없었다.
     - **고친 것(`AlertPresenter`):** 관리자 알림(마감 없음)이 떠 있는 동안 온 관리자 알림은 대기열에 두고 진동한다(SOS 알람이 울리는 중이면 진동을 건너뜀). 화면에 '다음 알림 N건'(`HaloScreens.managerAlert`의 `waiting`, 0건이면 숨김). 지금 알림이 닫히면 SOS 먼저·받은 순서로 다음 알림을 띄우고, SOS는 SOS가 아닌 지금 알림을 앞지른다(지금 알림은 대기열 맨 앞으로). 대기 중인 알림의 닫기는 대기열에서 빼고, 같은 번호(미확인 다시 알림)는 자리와 처음 받은 시각을 지킨다. 대기했다 뜬 알림은 'N분 전'. 관리자가 아닌 역할을 받으면 대기열을 비운다(`WatchRole`). 받음(`ack`)은 대기열에 둔 알림도 받자마자 그 알림을 보낸 폰에 보낸다. 작업자 10초 알림은 그대로.
