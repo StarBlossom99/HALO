@@ -49,7 +49,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | `server/` | 로그인·역할 권한, 작업자 상태, 관리자 알림(FCM) | Spring Boot 4.1, Java 21, MySQL 8 |
 | `web/` | 관리자 웹 대시보드(2026-11-23). 빌드 결과는 `server/src/main/resources/static/`(git 제외) | React + Vite, Node.js |
 | `Analysis/` | 회복탄력성 수집 데이터 분석(CSV → 세트 분할 → 회복 지표 → 현황판 엑셀). 앱과 별개인 오프라인 분석이며 원시 CSV·결과는 git 제외. 사용법은 [Analysis/README.md](Analysis/README.md) | Python 3.14, venv(`Analysis/.venv`) |
-| `scripts/` | 공용 서버 배포 스크립트 `deploy-server.sh`(2026-11-26, [docs/deploy.md](docs/deploy.md) "7. 업데이트") | Bash(Windows는 Git Bash) |
+| `scripts/` | 공용 서버 배포 스크립트 `deploy-server.sh`(2026-11-26, [docs/deploy.md](docs/deploy.md) "7. 업데이트"), release APK 빌드 `build-release-apk.sh`(2026-12-02, 같은 문서 "6. 앱 주소 바꾸기") | Bash(Windows는 Git Bash) |
 | `docs/` | 개발 가이드라인, 단계별 계획, 분석 설계·수집 계획(`docs/분석관련문서/`) | |
 
 ### 빌드와 실행
@@ -60,6 +60,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | --- | --- | --- |
 | 폰 실행 | `cd phone; flutter run` | 같음 |
 | 폰 APK | `cd phone; flutter build apk --debug` | 같음 |
+| 폰 release APK(현장 폰용) | `scripts/build-release-apk.sh` (최신 `main`에서, 결과는 `../repo_밖_보관/HALO-release-<커밋>.apk`, [docs/deploy.md](docs/deploy.md) "6. 앱 주소 바꾸기") | Git Bash에서 같음 |
 | 폰 테스트 | `cd phone; flutter analyze; flutter test` | 같음 |
 | 워치 설치 | `cd watch; ./gradlew :app:installDebug` | `cd watch; .\gradlew.bat :app:installDebug` |
 | 워치 APK | `cd watch; ./gradlew :app:assembleDebug` | `cd watch; .\gradlew.bat :app:assembleDebug` |

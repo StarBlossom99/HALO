@@ -223,10 +223,22 @@ journalctl -u safeshift -f             # "FCM 발송을 켭니다", Flyway 적�
 
 ## 6. 앱 주소 바꾸기
 
+현장 폰에 나눠 줄 release APK는 저장소에서 스크립트로 만든다(2026-12-02, macOS·Linux 터미널, Windows는 Git Bash).
+
+```bash
+git switch main && git pull
+scripts/build-release-apk.sh
+```
+
+- 커밋하지 않은 변경이 있으면 멈추고, `flutter analyze`·`flutter test`를 돌린 뒤 `flutter build apk --release --dart-define=API_BASE_URL=https://54-116-227-19.sslip.io`로 빌드한다.
+- 결과는 저장소 옆 `Project_3/repo_밖_보관/HALO-release-<짧은 커밋>.apk`에 복사한다. 같은 이름이 이미 있으면 덮어쓰지 않고 멈춘다. 보관 폴더는 `SAFESHIFT_APK_DIR`, 서버 주소는 `SAFESHIFT_DOMAIN`으로 바꿀 수 있다.
+- 마지막에 크기·SHA-256·`libapp.so`의 서버 주소·서명 인증서(팀 키 `013f471a…0e24e8`)·debuggable 여부를 보이고, [progress-log.md](progress-log.md)에 붙일 줄을 출력한다.
+- Flutter 기본 출력(`phone/build/app/outputs/flutter-apk/app-release.apk`)은 그대로 둔다. Gradle 출력 이름을 바꾸면 `flutter build`·`flutter install`이 APK를 찾지 못한다.
+
+시험용 debug는 직접 같은 주소로 만든다.
+
 ```bash
 cd phone
-flutter build apk --release --dart-define=API_BASE_URL=https://54-116-227-19.sslip.io
-# 시험용 debug도 같은 주소로 만들 수 있다
 flutter build apk --debug --dart-define=API_BASE_URL=https://54-116-227-19.sslip.io
 ```
 
