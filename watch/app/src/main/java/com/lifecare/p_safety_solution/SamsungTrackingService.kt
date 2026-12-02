@@ -255,10 +255,15 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
                 WatchDataRelay.PATH_REQUEST_MEASURE -> SamsungHealthSensorManager.requestMeasurement()
                 WatchDataRelay.PATH_PING -> relay.sendPong(event.sourceNodeId)
                 WatchDataRelay.PATH_TIME_REQUEST -> relay.sendTimeReply(event.sourceNodeId, event.data)
-                WatchDataRelay.PATH_ACK -> relay.onAck(event.data)
+                WatchDataRelay.PATH_ACK -> {
+                    relay.onAck(event.data)
+                    // 폰이 받아 주고 있다(로그인·동의한 작업자 폰만 ACK함). 폰 응답 없음 측정 멈춤을 풀거나 미룬다(2026-12-02).
+                    noticeWatcher?.onPhoneActive()
+                }
                 WatchDataRelay.PATH_SET_INTERVAL -> {
                     // 폰은 근무 중에 1분마다, 근무 밖에는 근무 시작을 누를 때만 이 요청을 보낸다(2026-11-25).
-                    // 물어보면 근무 여부와 상관없이 답한다.
+                    // 물어보면 근무 여부와 상관없이 답한다. 작업자로 로그인한 폰만 보내므로 받아 주는 폰으로 센다(2026-12-02).
+                    noticeWatcher?.onPhoneActive()
                     sendState()
                 }
                 WatchDataRelay.PATH_SET_SCHEDULE -> setSchedule(String(event.data, Charsets.UTF_8))
@@ -266,7 +271,11 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
                 WatchDataRelay.PATH_SET_DAY_PLAN -> setDayPlan(String(event.data, Charsets.UTF_8))
                 WatchDataRelay.PATH_SET_PPG_INTERVAL -> setPpgFlushInterval(String(event.data, Charsets.UTF_8).toLongOrNull())
                 WatchDataRelay.PATH_SET_MEASURE_TIMES -> setMeasureTimes(String(event.data, Charsets.UTF_8))
-                WatchDataRelay.PATH_RESTART_SENSORS -> SamsungHealthSensorManager.restartSensors("phone request")
+                WatchDataRelay.PATH_RESTART_SENSORS -> {
+                    // 센서가 멈춰 청크(곧 ACK)가 없는 동안에도 폰이 근무 중이라고 알려 주는 것이므로 측정 멈춤을 풀거나 미룬다.
+                    noticeWatcher?.onPhoneActive()
+                    SamsungHealthSensorManager.restartSensors("phone request")
+                }
                 // 1단계 왕복 시간 측정: 측정 서비스가 받았음을 tracking으로 회신한다.
                 WatchDataRelay.PATH_TEST -> WatchDataRelay.sendTestReply(
                     this, event.sourceNodeId, event.data, WatchDataRelay.RECEIVER_TRACKING,
@@ -508,9 +517,9 @@ class SamsungTrackingService : Service(), SamsungHealthSensorManager.Listener {
     @Volatile
     private var rawPpgEnabled = true
 
-    // 근처 폰이 오래 안 보여 하루 시간표 측정을 멈췄는지([DeviceNoticeWatcher], 2026-11-25 팀 결정). 시간표는 지우지 않고
-    // 센서 없는 일정을 돌리며, 폰이 다시 보이거나 일정을 보내면 지금 구간부터 이어 잰다. 근무가 끝났으면 폰이 센서 없는
-    // 일정을 보내 시간표를 지운다(근무 밖 1분마다).
+    // 폰이 30분 넘게 받아 주지 않아(ACK·상태 요청·일정이 없음) 하루 시간표 측정을 멈췄는지([DeviceNoticeWatcher], 2026-11-25 팀 결정,
+    // 2026-12-02 근처 폰 기준에서 바꿈). 시간표는 지우지 않고 센서 없는 일정을 돌리며, 폰이 다시 ACK하거나 일정을 보내면 지금 구간부터
+    // 이어 잰다. 근무가 끝났으면 폰이 센서 없는 일정을 보내 시간표를 지운다(근무 밖 1분마다). 로그 이름 `phone_away`는 그대로 둔다.
     private var phoneAwayPaused = false
 
     /** 폰 멀어짐 측정 멈춤을 켜거나 끈다. 바뀌면 지금 구간을 다시 적용한다. */
