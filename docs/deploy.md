@@ -235,7 +235,7 @@ scripts/build-release-apk.sh
 - 마지막에 크기·SHA-256·`libapp.so`의 서버 주소·서명 인증서(팀 키 `013f471a…0e24e8`)·debuggable 여부를 보이고, [progress-log.md](progress-log.md)에 붙일 줄을 출력한다.
 - **빌드는 저장소가 아닌 고정 폴더에서 한다**(2026-12-02). 지금 커밋을 git worktree로 `/tmp/safeshift-build/safe_shift`(Windows Git Bash는 `C:/safeshift-build/safe_shift`)에 꺼내 빌드하고 끝나면 지운다. Dart 컴파일 결과 `libapp.so`에 빌드 폴더의 절대 경로가 들어가서, 저장소에서 빌드하면 빌드한 사람의 PC 경로(사용자 이름 포함)가 배포 APK에 남기 때문이다. 스크립트는 `libapp.so`의 경로가 모두 빌드 폴더 것인지 확인해 보인다. 그 폴더에 이 스크립트가 만들지 않은 것이 있으면 손대지 않고 멈춘다.
 - 팀 키는 빌드 폴더에 복사하지 않고 원본(`Project_3/signing`)을 가리키게 한다(macOS·Linux 심볼릭 링크, Windows 디렉터리 정션). 창을 닫는 등으로 중간에 끊겨 빌드 폴더가 남아도 키 사본은 생기지 않고, 다음 실행이 지난 빌드 폴더를 지우고 시작한다. 직접 지울 때는 Windows에서 `rmdir C:\safeshift-build\signing`으로 정션을 먼저 끊고(원본 키는 그대로) `C:\safeshift-build`를 지운다.
-- **같은 커밋이면 같은 APK가 나온다**(2026-12-02, macOS에서 두 번 빌드해 SHA-256 같음). 폰 Gradle에서 Play 스토어용 의존성 정보(`dependenciesInfo`)를 끈 덕분이다. 이 정보는 서명 블록에 매번 새로 암호화되어 들어가 빌드마다 SHA-256을 바꿨다. 그래서 배포 APK를 다시 만들어 SHA-256으로 맞춰 볼 수 있다. 다른 PC·Windows에서도 같은지는 아직 확인하지 않았다(Flutter 3.47.9·JDK 21 같은 버전이 필요하고, Windows는 빌드 폴더 경로가 달라 macOS·Linux와 같지 않다).
+- **같은 커밋이면 같은 APK가 나온다**(2026-12-02, macOS에서 두 번, Windows Git Bash에서 서로 다른 worktree 폴더로 세 번 빌드해 각각 SHA-256 같음). 폰 Gradle에서 Play 스토어용 의존성 정보(`dependenciesInfo`)를 끈 덕분이다. 이 정보는 서명 블록에 매번 새로 암호화되어 들어가 빌드마다 SHA-256을 바꿨다. 그래서 배포 APK를 다시 만들어 SHA-256으로 맞춰 볼 수 있다. Windows는 빌드 폴더 경로(`C:/safeshift-build`)가 달라 macOS·Linux와 SHA-256이 같지 않으므로, 맞춰 볼 때는 같은 OS에서 만든다. 다른 macOS PC에서도 같은 값이 나오는지는 아직 확인하지 않았다(Flutter 3.47.9·JDK 21 같은 버전이 필요).
 
 시험용 debug는 직접 같은 주소로 만든다.
 

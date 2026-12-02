@@ -71,6 +71,8 @@ find_build_tool() {
       [[ -f "$sdk/build-tools/$dir/$name" ]] && { echo "$sdk/build-tools/$dir/$name"; return 0; }
     done
   done
+  # 못 찾아도 성공으로 끝낸다. 마지막 [[ -f ]]의 실패를 돌려주면 호출한 줄이 set -e에 걸려 확인 단계 중간에 끝난다(PR #250 리뷰).
+  return 0
 }
 
 step "저장소 상태 확인"
