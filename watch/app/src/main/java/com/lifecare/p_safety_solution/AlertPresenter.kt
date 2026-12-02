@@ -138,6 +138,9 @@ object AlertPresenter {
     // 관리자 알림 대기 건수. 화면을 열 때 싣고, 바뀌면 [ACTION_QUEUE]로 알린다(닫기 방송과 따로 둬 화면이 닫히지 않게).
     const val EXTRA_WAITING = "waiting"
 
+    // 대기열에 알림이 들어와 지금 알림 화면을 다시 앞으로 띄울 때 붙인다. 같은 알림을 보이는 화면은 다시 그리지 않는다.
+    const val EXTRA_BRING_TO_FRONT = "bringToFront"
+
     // 워치가 알림을 받은 시각(elapsedRealtime). 관리자 화면이 '방금'·'N분 전'을 고르는 데 쓴다.
     const val EXTRA_RECEIVED_ELAPSED = "receivedElapsed"
     const val ACTION_QUEUE = "com.lifecare.p_safety_solution.ALERT_QUEUE"
@@ -209,6 +212,7 @@ object AlertPresenter {
         }
         // 관리자 알림: 띄울지, 대기열에 둘지 정한다.
         var currentIsSos = false
+        var front: Item? = null
         val decision = synchronized(lock) {
             val current = currentItem
             val queued = queue.indexOfFirst { it.alertId == alertId }
@@ -222,6 +226,7 @@ object AlertPresenter {
                 queued >= 0 -> {
                     queue[queued] = item.copy(receivedAt = queue[queued].receivedAt)
                     currentIsSos = current.sos
+                    front = current
                     Decision.UPDATED_IN_QUEUE
                 }
                 // SOS가 SOS 아닌 알림을 앞지른다. 지금 알림은 대기열 맨 앞으로 돌린다.
@@ -233,6 +238,7 @@ object AlertPresenter {
                 else -> {
                     queue.add(item)
                     currentIsSos = current.sos
+                    front = current
                     Decision.QUEUED
                 }
             }
@@ -247,26 +253,47 @@ object AlertPresenter {
             // 새 알림이 왔다는 것을 진동으로 알린다. SOS 알람이 울리는 중이면 그 진동을 끊지 않게 건너뛴다.
             if (!currentIsSos) vibrate(app)
             app.sendBroadcast(Intent(ACTION_QUEUE).setPackage(app.packageName).putExtra(EXTRA_WAITING, waiting))
+            // 화면을 나가 있었어도 지금 알림과 '다음 알림 N건'을 다시 보게 한다.
+            front?.let { bringToFront(app, it) }
         }
         sendToPhone(app, WatchDataRelay.PATH_ALERT_ACK, alertId, sourceNodeId)
     }
 
     /** [item]을 화면에 띄운다(진동·화면 깨우기·화면 열기·시스템 알림). [deadline]이 0이면 관리자 알림이다. */
-    private fun present(app: Context, item: Item, deadline: Long) {
-        val alertId = item.alertId
-        val text = item.text
-        val reason = item.reason
-        val intent = Intent(app, AlertActivity::class.java)
+    /** [item]을 여는 [AlertActivity] 인텐트. [deadline]이 0이면 관리자 알림이다. */
+    private fun alertIntent(app: Context, item: Item, deadline: Long): Intent =
+        Intent(app, AlertActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .putExtra(EXTRA_ALERT_ID, alertId)
-            .putExtra(EXTRA_TEXT, text)
-            .putExtra(EXTRA_REASON, reason)
+            .putExtra(EXTRA_ALERT_ID, item.alertId)
+            .putExtra(EXTRA_TEXT, item.text)
+            .putExtra(EXTRA_REASON, item.reason)
             .putExtra(EXTRA_DEADLINE_ELAPSED, deadline)
             .putExtra(EXTRA_REPEAT, item.repeat)
             .putExtra(EXTRA_ZONE, item.zone)
             .putExtra(EXTRA_HAS_LOCATION, item.hasLocation)
             .putExtra(EXTRA_WAITING, waitingCount())
             .putExtra(EXTRA_RECEIVED_ELAPSED, item.receivedAt)
+
+    /**
+     * 대기열에 알림이 들어왔을 때 지금 관리자 알림 [item]의 화면을 다시 앞으로 띄운다(PR #248 리뷰 1번). 관리자가 '확인' 없이 측면 버튼으로
+     * 시계 화면에 나가 있으면, 예전에는 새 알림이 전체 화면으로 떴는데 대기열 뒤로는 진동만 오고 화면이 뜨지 않았다. 진동은 [show]가
+     * 이미 울렸고 시스템 알림도 그대로라 화면만 깨워 연다. [EXTRA_BRING_TO_FRONT]가 붙어 있어, 같은 알림을 보이고 있는 화면은 다시 그리지
+     * 않고 대기 건수만 고친다('확인'을 보내고 폰의 닫기를 기다리는 중이면 그 재전송 예약이 지워지지 않게).
+     */
+    private fun bringToFront(app: Context, item: Item) {
+        wakeScreen(app)
+        try {
+            app.startActivity(alertIntent(app, item, 0L).putExtra(EXTRA_BRING_TO_FRONT, true))
+        } catch (e: Exception) {
+            WatchLifecycleLog.log(app, "ALERT_FRONT_FAILED ${e.javaClass.simpleName}: ${e.message}")
+        }
+    }
+
+    private fun present(app: Context, item: Item, deadline: Long) {
+        val alertId = item.alertId
+        val text = item.text
+        val reason = item.reason
+        val intent = alertIntent(app, item, deadline)
         val pending = PendingIntent.getActivity(
             app, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )

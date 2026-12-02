@@ -134,6 +134,14 @@ class AlertActivity : Activity() {
     /** 화면이 떠 있는 동안 새 알림이 오면 내용을 바꾼다. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // 대기열에 알림이 들어와 앞으로 다시 불렀고(PR #248 리뷰 1번) 이미 같은 알림을 보이고 있으면, 다시 그리지 않고 대기 건수만 고친다.
+        // 다시 그리면 '확인'을 보내고 폰의 닫기를 기다리던 재전송 예약과 '보내는 중' 버튼이 지워진다.
+        val id = intent.getStringExtra(AlertPresenter.EXTRA_ALERT_ID)
+        if (intent.getBooleanExtra(AlertPresenter.EXTRA_BRING_TO_FRONT, false) && id != null && id == alertId) {
+            WatchLifecycleLog.log(applicationContext, "ALERT_FRONT id=$id waiting=${AlertPresenter.waitingCount()}")
+            managerHolder?.setWaiting(AlertPresenter.waitingCount())
+            return
+        }
         setIntent(intent)
         bind(intent)
     }
