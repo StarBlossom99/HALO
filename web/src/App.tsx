@@ -1,6 +1,6 @@
 // 관리자 웹 대시보드의 뼈대: 로그인 확인, 왼쪽 메뉴·위쪽 줄(HALO 디자인), 상세 창, 새 알림 감시.
 // - 탭은 주소의 #(예: #alerts)로 기억해 새로고침해도 같은 탭이 열린다. 서버는 index.html 하나만 내보내면 된다.
-// - 현황·작업자 탭이 같이 쓰는 구역 필터는 여기서 들고, 처음 값은 관리자의 담당 구역이다(폰과 같음).
+// - 현황 탭의 구역 필터는 여기서 들고, 처음 값은 관리자의 담당 구역이다(폰과 같음). 작업자 탭은 구역 없이 모든 작업자를 보인다.
 //   담당 구역은 사이드바 아래쪽 관리자 이름을 눌러 바꾼다(옛 '설정' 탭에서 옮김, 2026-11-25).
 // - 웹에는 푸시가 없어 '확인 필요' 알림을 15초마다 확인하고, 새로 생기면 위쪽 띠·소리·탭 제목·메뉴 숫자로 알린다.
 //   알림을 놓치지 않는 책임은 여전히 관리자 폰(FCM)에 있다.
@@ -180,7 +180,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
   const [tab, setTab] = useState<TabKey>(tabFromHash);
   const [me, setMe] = useState<Me | null>(null);
   const [zones, setZones] = useState<Zone[]>([]);
-  // 현황·작업자 탭 구역 필터. undefined면 아직 담당 구역으로 정하지 않음.
+  // 현황 탭 구역 필터. undefined면 아직 담당 구역으로 정하지 않음.
   const [zoneId, setZoneId] = useState<number | null | undefined>(undefined);
   // 열려 있는 상세 창.
   const [openAlertId, setOpenAlertId] = useState<number | null>(null);
@@ -413,9 +413,6 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
             />
           ) : tab === 'workers' ? (
             <WorkersTab
-              zones={zones}
-              zoneId={zoneValue}
-              onZoneChange={setZoneId}
               onOpenWorker={setOpenWorkerId}
               onOpenAlert={setOpenAlertId}
               refreshKey={refreshKey}

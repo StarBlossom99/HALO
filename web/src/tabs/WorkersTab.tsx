@@ -1,12 +1,13 @@
-// '작업자' 탭(HALO 시안, 2026-12-02). 위쪽은 구역 필터(현황과 같은 값)와 이름·사번 검색, 왼쪽은 작업자 목록,
+// '작업자' 탭(HALO 시안, 2026-12-02). 위쪽은 이름·사번 검색, 왼쪽은 모든 작업자 목록(근무 밖 작업자 포함),
 // 오른쪽은 고른 작업자의 요약(근무 단계·구역·워치·하트비트)과 최근 알림이다. '전체 상세 보기'는 전과 같은 작업자 상세 창을 연다.
+// 구역 필터는 두지 않는다(2026-12-02 사용자 결정: 근무 중인 사람만이 아니라 전체 작업자를 보는 탭). 구역 필터는 현장 현황에 있다.
 // 서버가 경고인 작업자를 먼저, 나머지는 사번순으로 준다. 처음에는 목록 맨 위 작업자를 고른다.
 
 import { useState } from 'react';
 import { api, query } from '../api';
-import { Empty, ErrorBox, ReasonChips, StatusBadge, ZoneSelect } from '../components';
+import { Empty, ErrorBox, ReasonChips, StatusBadge } from '../components';
 import { Icon } from '../icons';
-import type { AlertPage, Worker, Zone } from '../types';
+import type { AlertPage, Worker } from '../types';
 import { ALERT_STATUS_LABELS, isOnDuty, PHASE_LABELS, reasonLabel } from '../types';
 import { formatAgo, formatDateTime, usePolling } from '../util';
 
@@ -16,16 +17,10 @@ const REFRESH_MS = 15_000;
 const RECENT_ALERTS = 5;
 
 export function WorkersTab({
-  zones,
-  zoneId,
-  onZoneChange,
   onOpenWorker,
   onOpenAlert,
   refreshKey,
 }: {
-  zones: Zone[];
-  zoneId: number | null;
-  onZoneChange: (zoneId: number | null) => void;
   onOpenWorker: (userId: number) => void;
   onOpenAlert: (alertId: number) => void;
   refreshKey: number;
@@ -34,9 +29,9 @@ export function WorkersTab({
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const { data, error } = usePolling(
-    () => api<Worker[]>('GET', `/api/manager/workers${query({ zoneId })}`),
+    () => api<Worker[]>('GET', '/api/manager/workers'),
     REFRESH_MS,
-    [zoneId],
+    [],
     refreshKey,
   );
 
@@ -44,10 +39,10 @@ export function WorkersTab({
   const workers = (data ?? []).filter(
     (w) => keyword === '' || w.name.includes(keyword) || w.employeeNo.includes(keyword),
   );
-  // 고른 작업자가 목록에 없으면(검색·구역으로 빠짐) 맨 위 작업자를 보인다.
+  // 고른 작업자가 목록에 없으면(검색으로 빠짐) 맨 위 작업자를 보인다.
   const selected = workers.find((w) => w.userId === selectedId) ?? workers[0];
 
-  // 칸 합이 전체 인원과 같도록 한 사람을 한 칸에만 센다. 상태 보고가 아직 없는 작업자(모든 구역일 때 근무 밖 작업자 등,
+  // 칸 합이 전체 인원과 같도록 한 사람을 한 칸에만 센다. 상태 보고가 아직 없는 작업자(근무 밖 작업자 등,
   // 배지 '보고 없음')는 따로 센다(PR #252 리뷰 3).
   const sos = workers.filter((w) => w.reasons.includes('SOS')).length;
   const warning = workers.filter((w) => w.status === 'WARNING' && !w.reasons.includes('SOS')).length;
@@ -60,21 +55,18 @@ export function WorkersTab({
         <h1>작업자</h1>
       </div>
       <div className="wk-tools">
-        <ZoneSelect zones={zones} value={zoneId} onChange={onZoneChange} allLabel="전체 구역" />
         <label className="wk-search">
           <Icon name="search" />
           <input placeholder="이름·사번 검색" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="이름·사번 검색" />
         </label>
       </div>
-      {zoneId !== null && <p className="muted small">구역을 고르면 그 구역에서 지금 근무 중인 작업자만 보여요.</p>}
       <ErrorBox text={error} />
 
       <div className="wk-grid">
         <section className="wk-panel wk-list-panel" aria-label="작업자 목록">
           <div className="wk-list-head">
-            {/* 구역을 고르면 서버가 그 구역에서 근무 중인 작업자만 준다. 모든 구역이면 근무 밖 작업자도 들어 있다. */}
             <h2>
-              {zoneId === null ? '전체 작업자' : '근무 중인 작업자'} <span className="wk-count">{workers.length}명</span>
+              전체 작업자 <span className="wk-count">{workers.length}명</span>
             </h2>
             <div className="wk-summary">
               <span className="wk-pill normal">정상 {normal}명</span>

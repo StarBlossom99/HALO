@@ -2988,20 +2988,18 @@ button.al-day:hover {
 }
 
 /* 작업자 탭(HALO 시안, 2026-12-02): 검색 줄 + 왼쪽 목록 + 오른쪽 요약 */
+/* 검색만 한 줄 전체로 둔다(구역 필터 없음, 2026-12-02). */
 .wk-tools {
   display: grid;
-  grid-template-columns: minmax(180px, 280px) 1fr;
-  gap: 10px;
-}
-.wk-tools .select {
-  height: 44px;
+  grid-template-columns: 1fr;
 }
 .wk-search {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 44px;
-  padding: 0 14px;
+  gap: 10px;
+  height: 50px;
+  padding: 0 18px;
+  font-size: 1rem;
   border: 1px solid var(--al-line);
   border-radius: 8px;
   background: var(--surface);
@@ -3074,8 +3072,8 @@ button.al-day:hover {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: calc(100vh - 290px);
-  min-height: 320px;
+  max-height: calc(100vh - 270px);
+  min-height: 360px;
   margin: 0;
   padding: 10px 12px 12px;
   overflow-y: auto;
