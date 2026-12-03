@@ -356,6 +356,14 @@ step-plan 13단계 "SQI는 ①·③ 구간에서 계산·기록만"의 Python �
 
 11-30의 P1·P3는 하루 두 근무라 오전은 2026-11-28, 오후는 2026-11-29로 날짜를 바꾼 복사본으로 돌린 요약이다(원본은 그대로, [트러블슈팅 11-30](troubleshooting/README.md)). `--learning-rests 11`은 앱이 세는 11-24 시범 휴식 1번이 이 폴더에 없어서다.
 
+## IF '주의'가 판정을 바꾸는지 (12-03 B-7·B-8 결정의 근거)
+
+[if_effect_compare.py](if_effect_compare.py)는 같은 데이터·같은 옵션으로 `week_board.py`를 `--no-iforest` 있이·없이 두 번 돌린 출력 폴더 둘을 받아, 휴식마다 `verdict`·`triggers`·`learning_count`가 다른지 세고 켠 쪽 로그의 'IF 주의' 줄을 보인다. 판정 코드는 바꾸지 않는다. 11-25~12-01 결과(다른 휴식 0 / 105, 주의 8번)와 해석은 [분석설계_결정사항.md](../docs/분석관련문서/분석설계_결정사항.md) 8-9.
+
+```powershell
+.\.venv\Scripts\python if_effect_compare.py <IF 끈 출력 폴더> <IF 켠 출력 폴더>
+```
+
 ## 공개 데이터셋 GalaxyPPG (PPG 박동 정확도 검증, 11-19~)
 
 기준 장비(가슴 스트랩·심전도)가 없어 우리 비교는 일치도뿐이다. 갤럭시 워치 5 원시 PPG·삼성 HR·IBI와 Polar H10 가슴 스트랩(RR 간격·심전도)을 함께 기록한 공개 데이터셋 GalaxyPPG(24명, CC BY 4.0)로 우리 PPG 박동 코드와 삼성 IBI의 정확도를 잰다. 계획·0단계 결과는 [공개데이터셋_PPG박동_검증계획](../docs/분석관련문서/공개데이터셋_PPG박동_검증계획.md).
