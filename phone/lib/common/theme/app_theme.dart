@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'app_colors.dart';
 import 'app_text_styles.dart';
 
-/// 앱 전체 테마(2026-11-17, 화면 시안 safe-shift-v8). 폰의 밝은·어두운 모드를 따라 시안의 밝은 테마(:root)나
+/// 앱 전체 테마(2026-11-17, 화면 시안 halo-v8). 폰의 밝은·어두운 모드를 따라 시안의 밝은 테마(:root)나
 /// 어두운 테마(.dark)를 쓴다. 지금 고른 색 한 벌([AppColors.palette])로 만든다.
 class AppTheme {
   const AppTheme._();

@@ -95,7 +95,7 @@ Project_3/
   1.4.1/              Samsung Health Sensor SDK (저장소 밖, 빌드에서 직접 참조)
   signing/            safeshift.jks, key.properties (저장소 밖)
   app/                기존 앱 (참고용, 수정하지 않음, 저장소 밖)
-  safe_shift/         git 저장소 (github.com/StarBlossom99/safe_shift)
+  HALO/               git 저장소 (github.com/StarBlossom99/HALO)
     phone/            새 Flutter 앱 (작업자·관리자 공용)
     watch/            기존 워치 앱 복사본
     server/           Spring Boot

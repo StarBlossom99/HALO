@@ -1,6 +1,6 @@
 # 팀 개발 규칙
 
-SAFE SHIFT를 함께 개발하면서 지킬 규칙이다. 처음 참여하면 [README.md](README.md), 이 문서, [CLAUDE.md](CLAUDE.md) 순서로 읽는다. 이 규칙을 실제 작업 순서대로 따라가 본 설명은 [docs/dev-flow.md](docs/dev-flow.md)에 있다.
+HALO를 함께 개발하면서 지킬 규칙이다. 처음 참여하면 [README.md](README.md), 이 문서, [CLAUDE.md](CLAUDE.md) 순서로 읽는다. 이 규칙을 실제 작업 순서대로 따라가 본 설명은 [docs/dev-flow.md](docs/dev-flow.md)에 있다.
 
 ## 1. 작업을 시작할 때
 
@@ -50,7 +50,7 @@ CLAUDE.md는 모든 대화에 통째로 들어가므로 짧게 유지한다. 긴
 
 ## 5. Claude Code로 작업할 때
 
-- Claude Code는 저장소 폴더(`safe_shift/`)에서 연다. 그래야 CLAUDE.md가 자동으로 읽힌다.
+- Claude Code는 저장소 폴더(`HALO/`)에서 연다. 그래야 CLAUDE.md가 자동으로 읽힌다.
 - 작업을 시작할 때 Claude에게 단계와 맡은 파트를 알려 준다. 예: "step-plan.md 2단계 중 서버 로그인 API를 하자"
 - 작업이 끝나면 Claude에게 4절의 문서 반영을 요청한다. 예: "이번 작업 내용을 CLAUDE.md와 step-plan.md에 반영해 줘"
 - 단계가 끝나면 Claude가 그 단계의 대화와 커밋을 바탕으로 `docs/troubleshooting.md`를 쓴다. Claude는 현재 대화 밖의 일을 모르므로, 다른 대화나 다른 팀원 PC에서 겪은 문제는 직접 알려 주고, 결과를 PR 전에 읽어 본다.

@@ -46,7 +46,7 @@ case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1; BUILD_ROOT="/c/safeshift-build" ;;
   *) BUILD_ROOT="/tmp/safeshift-build" ;;
 esac
-BUILD_REPO="$BUILD_ROOT/safe_shift"
+BUILD_REPO="$BUILD_ROOT/HALO"
 BUILD_MARK="$BUILD_ROOT/.made-by-build-release-apk"
 BUILT_APK="$BUILD_REPO/phone/build/app/outputs/flutter-apk/app-release.apk"
 
@@ -163,7 +163,7 @@ if command -v unzip >/dev/null; then
   PATHS="$(for abi in arm64-v8a armeabi-v7a x86_64; do
     unzip -p "$OUT_APK" "lib/$abi/libapp.so" 2>/dev/null | LC_ALL=C grep -ao 'file:///[[:graph:]]\{2,\}' || true
   done | sort -u)"
-  OTHER="$(grep -v 'safeshift-build/safe_shift/' <<< "$PATHS" || true)"
+  OTHER="$(grep -v 'safeshift-build/HALO/' <<< "$PATHS" || true)"
   if [[ -z "$OTHER" ]]; then
     echo "PC 경로  없음(libapp.so 경로 $(grep -c . <<< "$PATHS" || true)개 모두 빌드 폴더)"
   else

@@ -1,9 +1,9 @@
 {
-  "name": "safeshift-web",
+  "name": "halo-web",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "SAFE SHIFT 관리자 웹 대시보드. 빌드 결과는 server가 같은 주소로 내보낸다.",
+  "description": "HALO 관리자 웹 대시보드. 빌드 결과는 server가 같은 주소로 내보낸다.",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

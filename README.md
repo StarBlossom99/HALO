@@ -1,4 +1,4 @@
-# SAFE SHIFT
+# HALO
 
 갤럭시 워치로 산업 현장 작업자의 생체 신호를 모니터링하고, 이상이 생기면 관리자에게 알리는 서비스다.
 
@@ -39,5 +39,5 @@
 - **서명 키는 저장소에 올리지 않는다:** 키 파일과 `key.properties`는 저장소 옆 `signing/` 폴더에 두고 팀 내부 채널로 주고받는다. `*.jks`, `*.keystore`, `key.properties`는 `.gitignore`에도 들어 있다.
 - **서버와 DB:** 평소 개발은 각자 로컬 MySQL 8.0(`server/compose.yaml`)과 `gradlew bootRun`으로 하고, 폰은 `adb reverse tcp:8081 tcp:8081`로 PC 서버에 붙는다. 팀 공용 서버는 2026-11-25부터 클라우드 VM(`https://54-116-227-19.sslip.io`)에서 돌고, 작업자·관리자 폰을 함께 쓰는 통합 시험은 이 주소로 빌드한 앱으로 한다. 서버 코드가 바뀌면 배포 담당이 `scripts/deploy-server.sh`로 다시 배포한다([docs/deploy.md](docs/deploy.md)). 자세한 내용은 [server/README.md](server/README.md)와 [docs/setup.md](docs/setup.md) "폰에서 PC 서버에 붙기", "같은 Wi-Fi로 공용 서버에 붙기".
 - **실기기가 필요하다:** Samsung Health Sensor SDK는 에뮬레이터에서 동작하지 않는다. Galaxy Watch4 이상이 필요하고, 워치의 Health Platform에서 개발자 모드를 켜야 한다(Health Platform 버전 정보를 여러 번 탭).
-- **산출문서:** 기획서·요구사항 정의서·DB 문서와 화면 시안(`safe-shift-v8.html`)의 최신본은 [docs/산출문서/](docs/산출문서/README.md)에 있다. 고친 내용도 이 폴더에 반영한다.
+- **산출문서:** 기획서·요구사항 정의서·DB 문서와 화면 시안(`halo-v8.html`)의 최신본은 [docs/산출문서/](docs/산출문서/README.md)에 있다. 고친 내용도 이 폴더에 반영한다.
 - **기존 앱 코드:** 기존 P-Safety 폰·워치 앱과 Samsung Sensor SDK는 팀원이 각자 가진 사본을 쓴다. 저장소와 같은 상위 폴더에 `app/`, `1.4.1/`, `signing/`, `docs/`로 둔다. `1.4.1/`과 `signing/`은 빌드가 직접 참조하므로 위치를 지켜야 한다. 기존 앱은 참고용이며, 필요한 파일만 단계마다 이 저장소로 복사해 온다.

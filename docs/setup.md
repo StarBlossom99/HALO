@@ -11,7 +11,7 @@ Project_3/            (Windows 예: C:\project\)
   1.4.1/              Samsung Health Sensor SDK (각자 가진 사본)
   signing/            safeshift.jks, key.properties (팀 채널로 받음)
   safe_shift_secret/  Firebase 서비스 계정 키 (팀 채널로 받음, 8단계부터 서버 FCM 발송용)
-  safe_shift/         git 저장소
+  HALO/               git 저장소
   app/                기존 P-Safety 앱 (참고용, 선택)
 ```
 
@@ -97,9 +97,9 @@ git config --global user.name "홍길동"
 git config --global user.email "github계정@example.com"
 
 cd ~/SMART_AI/Project_3          # Windows: cd C:\project
-git clone https://github.com/StarBlossom99/safe_shift.git
-cd safe_shift
-git remote -v                    # origin이 github.com/StarBlossom99/safe_shift.git이면 정상
+git clone https://github.com/StarBlossom99/HALO.git
+cd HALO
+git remote -v                    # origin이 github.com/StarBlossom99/HALO.git이면 정상
 ```
 
 ## 4. 서명 키
@@ -197,5 +197,5 @@ adb -s <폰-시리얼> reverse --list             # 연결 확인
 
 ## 6. 작업 시작
 
-- VS Code와 Claude Code는 `safe_shift/` 폴더를 열어서 쓴다. 그래야 Claude가 CLAUDE.md를 자동으로 읽는다.
+- VS Code와 Claude Code는 `HALO/` 폴더를 열어서 쓴다. 그래야 Claude가 CLAUDE.md를 자동으로 읽는다.
 - [README.md](../README.md) → [CONTRIBUTING.md](../CONTRIBUTING.md) → [dev-flow.md](dev-flow.md) 순서로 읽는다.

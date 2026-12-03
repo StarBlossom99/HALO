@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'app_colors.dart';
 
 /// 글자 스타일. 폰트를 내려받지 않고 기기 기본 글꼴을 쓴다. 현장 통신이 끊겨도 글자가 바뀌지 않게 하기 위해서다.
-/// 시안은 Pretendard를 쓰지만 크기·굵기·자간만 시안 값으로 맞췄다(2026-11-17, safe-shift-v8).
+/// 시안은 Pretendard를 쓰지만 크기·굵기·자간만 시안 값으로 맞췄다(2026-11-17, halo-v8).
 /// 색이 폰의 밝은·어두운 모드를 따라 바뀌므로([AppColors]) 상수가 아니라 getter다.
 class AppTextStyles {
   const AppTextStyles._();

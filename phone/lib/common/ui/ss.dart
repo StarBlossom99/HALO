@@ -5,9 +5,9 @@ import 'package:flutter/material.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text_styles.dart';
 
-// 화면 시안 safe-shift-v8(docs/산출문서/safe-shift-v8.html)의 공통 부품(2026-11-17).
+// 화면 시안 halo-v8(docs/산출문서/halo-v8.html)의 공통 부품(2026-11-17).
 //
-// 시안 CSS 클래스 하나에 위젯 하나를 대응시켰다. 이름 앞의 Ss는 SAFE SHIFT다. 화면은 이 부품만 조합해 그리고, 색·모서리·여백을
+// 시안 CSS 클래스 하나에 위젯 하나를 대응시켰다. 이름 앞의 Ss는 옛 이름 SAFE SHIFT에서 왔다. 화면은 이 부품만 조합해 그리고, 색·모서리·여백을
 // 화면마다 따로 적지 않는다. 시안 클래스 이름을 각 위젯 주석에 적어 두었으니 시안을 고치면 같은 이름을 찾아 맞춘다.
 
 /// 색의 쓰임(시안의 ok·warn·sos·mute·brand). 알약 표시, 큰 상태 카드, 아이콘 칸이 같은 값을 쓴다.
