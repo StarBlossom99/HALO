@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// 앱 색 한 벌(밝은 테마 또는 어두운 테마). 값은 화면 시안 `docs/산출문서/safe-shift-v8.html`의 CSS 변수
+/// 앱 색 한 벌(밝은 테마 또는 어두운 테마). 값은 화면 시안 `docs/산출문서/halo-v8.html`의 CSS 변수
 /// (`:root`가 밝은 테마, `.dark`가 어두운 테마)를 그대로 옮겼다(2026-11-17).
 class AppPalette {
   const AppPalette({

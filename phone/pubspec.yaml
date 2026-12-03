@@ -1,5 +1,5 @@
 name: safe_shift
-description: "SAFE SHIFT 작업자·관리자 공용 폰 앱"
+description: "HALO 작업자·관리자 공용 폰 앱"
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev

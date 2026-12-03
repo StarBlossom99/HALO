@@ -14,7 +14,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 프로젝트
 
-**SAFE SHIFT** — 갤럭시 워치로 산업 현장 작업자의 생체 신호를 모니터링하고, 이상이 생기면 관리자에게 알리는 서비스다. 팀 "세세한 영재"의 프로젝트이며 원 기획서 이름은 "갤럭시 워치 PPG 신호품질평가(SQI) 기반 산업근로자 오알람 최소화 안전 모니터링 서비스"다.
+**HALO** — 갤럭시 워치로 산업 현장 작업자의 생체 신호를 모니터링하고, 이상이 생기면 관리자에게 알리는 서비스다. 팀 "세세한 영재"의 프로젝트이며 원 기획서 이름은 "갤럭시 워치 PPG 신호품질평가(SQI) 기반 산업근로자 오알람 최소화 안전 모니터링 서비스"다.
 
 설계 근거·위험 요소·DB 설계는 [docs/guide.md](docs/guide.md), 16단계 개발 계획은 [docs/step-plan.md](docs/step-plan.md)에 있다.
 
@@ -107,7 +107,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **'내 기록' 지난 근무 회복 결과**(PR #230, 폰만): 근무마다 체크인 수면·피로와 휴식별 회복 판정 점, 근무 상세, 반응 검사 기록을 폰 DB에서 읽어 보인다(`WorkHistory`, 서버로 안 보냄). 작업자에게 판정과 3분 회복 %를 그대로 보이기로 2026-12-01 정했다. 실기기 화면은 2026-12-01 P1 폰(release `cb8488e`)에서 확인했다([진행 기록](docs/progress-log.md)).
 - **원시값 0시 삭제**(PR #235, 폰만): 0시 알람(`RetentionAlarm`)이 울리고 다음 날 알람을 다시 거는 것은 SM-S926N에서 12-02·12-03 이틀 연속 확인했고(`dumpsys alarm` `[Deliver]`), 보관 기간이 지난 날(11-27)이 지워진 것도 12-02 worker04 폰에서 봤다. 0시에 실제로 지운 행 수와 오류 여부(`logcat`의 `VitalsStore: prune check`)가 남았다. 근무가 있던 날의 값이 지워질 0시(예: 12-04 0시에 12-01 값) 전후로 `logcat`을 받아 둔 폰에서 본다([진행 기록](docs/progress-log.md) "원시값 0시 알람 실기기 확인"·"원시값 0시 알람 이틀째 확인").
 - **10단계 남은 시험**(다른 팀원): 실제 시간표로 근무하는 날 SpO2 성공률과 다른 신호 품질 비교(1차 11-17은 2회 중 1회 성공).
-- **HALO 워치 화면**(담당: 허재석, 워치 0.1.25): [이슈 #214](https://github.com/StarBlossom99/safe_shift/issues/214)(11-A 전송 실패 기준 팀 결정)와 검토용 시안 `HALO-watch-screens-added.html` 검토가 남았다. 새 워치↔폰 경로가 필요한 화면(홈 '정상', 관리자 건수·목록)은 `HaloFeatures`로 꺼 두었다. 2026-12-01 팀 결정: 06(10초 취소) 화면은 시안이 아닌 지금 코드 순서(사유 → '괜찮으세요?' → 남은 초 → '괜찮아요')로 두고, 대응 완료(12-A) 화면은 지금처럼 3초 보이고 닫는다(코드 변경 없음).
+- **HALO 워치 화면**(담당: 허재석, 워치 0.1.25): [이슈 #214](https://github.com/StarBlossom99/HALO/issues/214)(11-A 전송 실패 기준 팀 결정)와 검토용 시안 `HALO-watch-screens-added.html` 검토가 남았다. 새 워치↔폰 경로가 필요한 화면(홈 '정상', 관리자 건수·목록)은 `HaloFeatures`로 꺼 두었다. 2026-12-01 팀 결정: 06(10초 취소) 화면은 시안이 아닌 지금 코드 순서(사유 → '괜찮으세요?' → 남은 초 → '괜찮아요')로 두고, 대응 완료(12-A) 화면은 지금처럼 3초 보이고 닫는다(코드 변경 없음).
 - **HALO 웹 디자인**(로그인·메뉴·현장 현황·맵 카드·위험 알림·근무 시간표 완료, 작업자·근무 기록 탭과 전체 화면 맞춤은 2026-12-02 브랜치 `ui/web-match-screens`): 근무 기록표의 지각·미근무(서버에 예정 시작 시각·근무해야 하는 날이 없어 팀 결정 필요), 실제 근무 데이터로 지도 확인, 지도 그림 출처 확인과 시안 HTML을 `docs/산출문서/`에 올리기가 남았다. 보류했던 두 가지는 2026-12-01 팀 결정으로 서버 그대로 둔다: SOS 위치는 시안의 방 이름 대신 위도·경도만 보이고, 근무 기록 CSV는 시안(오늘 출근·근무 단계)이 아닌 지금 서버 형식(근무마다 시작·종료·휴게, 2026-12-02부터 보고 있는 달·구역)을 따른다(서버·DB 변경 없음). 문제는 [troubleshooting.md](docs/troubleshooting.md) "HALO 웹 디자인", 결정 경위는 [진행 기록](docs/progress-log.md) "HALO 웹 디자인".
 
 ### 남은 일·결정 대기
@@ -159,11 +159,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## 산출문서와 화면 시안
 
 - 기획서, 요구사항 정의서, DB 요구사항 분석서, 테이블 명세서와 화면 시안의 최신본은 [docs/산출문서/](docs/산출문서/README.md)에 둔다(2026-11-06). 설계를 바꾸면 같은 PR에서 이 폴더의 해당 문서를 고치거나, 고칠 문서를 PR에 적는다. 다른 위치에 산출문서를 따로 두지 않는다.
-- 화면 시안: `docs/산출문서/safe-shift-v8.html`(작업자·관리자 화면, 2026-11-17 최신. 계획에 있지만 시안에 없던 화면·동작을 보강함). 문서에서 "safe-shift"는 이 시안을 뜻한다. 시안은 예시 화면이라 계획과 다른 곳은 계획을 따른다. 다르게 구현하는 점은 [산출문서 README](docs/산출문서/README.md) "시안과 다르게 구현하는 점"에 있고, 시안에만 있는 기능·문구 중 '기기 확인' 상태·휴식 5분 단위는 넣었고 '도움이 필요해요'는 넣기로 했으며, 홈의 반응 검사·모든 알림 확인을 작업자에게 알림·점심 시작 때 기기 알림 자동 해제는 넣지 않고, 동의서 전문은 최종 시연 전에 한 번에 고친다(2026-11-26 팀 결정). 앞 시안 `safe-shift-v6.html`은 팀이 v8을 확정할 때까지 비교용으로 남기고, 더 예전 시안(`safe-shift-v3-2.html`~`v5`, 공유되지 않은 v7)은 git 기록에만 남긴다.
+- 화면 시안: `docs/산출문서/halo-v8.html`(작업자·관리자 화면, 2026-11-17 최신. 계획에 있지만 시안에 없던 화면·동작을 보강함). 문서에서 "safe-shift 시안"·"HALO 시안"은 이 시안을 뜻한다(옛 파일 이름 safe-shift-v8.html). 시안은 예시 화면이라 계획과 다른 곳은 계획을 따른다. 다르게 구현하는 점은 [산출문서 README](docs/산출문서/README.md) "시안과 다르게 구현하는 점"에 있고, 시안에만 있는 기능·문구 중 '기기 확인' 상태·휴식 5분 단위는 넣었고 '도움이 필요해요'는 넣기로 했으며, 홈의 반응 검사·모든 알림 확인을 작업자에게 알림·점심 시작 때 기기 알림 자동 해제는 넣지 않고, 동의서 전문은 최종 시연 전에 한 번에 고친다(2026-11-26 팀 결정). 앞 시안 `halo-v6.html`은 팀이 v8을 확정할 때까지 비교용으로 남기고, 더 예전 시안(`safe-shift-v3-2.html`~`v5`, 공유되지 않은 v7)은 git 기록에만 남긴다.
 
 ## 기존 앱(참고용, 저장소 밖)
 
-새 앱은 기존 P-Safety 앱에서 필요한 파일만 단계마다 복사해 온다. 기존 앱, 화면 시안, Samsung SDK는 팀원이 각자 사본을 가지고 있고 저장소에는 없다. 아래 경로는 저장소와 같은 상위 폴더에 두는 배치(`Project_3/app`, `Project_3/1.4.1`, `Project_3/signing`, `Project_3/docs`, `Project_3/safe_shift`) 기준이다. `1.4.1/`과 `signing/`은 빌드가 직접 참조하므로 모든 팀원이 이 배치를 지킨다. 팀원 중 Windows 사용자가 있으므로 명령을 안내할 때는 macOS와 Windows(PowerShell)용을 함께 적는다. 위치가 다르면 Claude에게 실제 경로를 알려 준다. 기존 앱에는 서명 키와 API 키가 코드에 들어 있으므로 통째로 이 저장소에 올리지 않는다.
+새 앱은 기존 P-Safety 앱에서 필요한 파일만 단계마다 복사해 온다. 기존 앱, 화면 시안, Samsung SDK는 팀원이 각자 사본을 가지고 있고 저장소에는 없다. 아래 경로는 저장소와 같은 상위 폴더에 두는 배치(`Project_3/app`, `Project_3/1.4.1`, `Project_3/signing`, `Project_3/docs`, `Project_3/HALO`) 기준이다. `1.4.1/`과 `signing/`은 빌드가 직접 참조하므로 모든 팀원이 이 배치를 지킨다. 팀원 중 Windows 사용자가 있으므로 명령을 안내할 때는 macOS와 Windows(PowerShell)용을 함께 적는다. 위치가 다르면 Claude에게 실제 경로를 알려 준다. 기존 앱에는 서명 키와 API 키가 코드에 들어 있으므로 통째로 이 저장소에 올리지 않는다.
 
 - 폰 앱: `../app/P-Safety-Solution-App/` (Flutter 0.1.71)
     - 워치 수신(네이티브): `android/app/src/main/java/com/lifecare/p_safety_solution/samsung/` — `SamsungManager.kt`, `SamsungConnectionService.kt`, `SamsungFullNativeWriter.kt`, `SamsungPpgHrEstimator.kt`, `SamsungHrvEstimator.kt`

@@ -1,6 +1,6 @@
 # Claude와 함께 개발하는 흐름
 
-SAFE SHIFT 팀원이 Claude Code로 한 단계를 개발하는 과정을 처음부터 끝까지 설명한다. 규칙만 모은 문서는 [CONTRIBUTING.md](../CONTRIBUTING.md)이고, 이 문서는 그 규칙을 실제 순서대로 따라가 본 것이다.
+HALO 팀원이 Claude Code로 한 단계를 개발하는 과정을 처음부터 끝까지 설명한다. 규칙만 모은 문서는 [CONTRIBUTING.md](../CONTRIBUTING.md)이고, 이 문서는 그 규칙을 실제 순서대로 따라가 본 것이다.
 
 ## 한 줄 요약
 
@@ -49,7 +49,7 @@ git pull
 
 ### ② 현황을 확인한다
 
-Claude Code를 `safe_shift/` 폴더에서 열고 물어본다.
+Claude Code를 `HALO/` 폴더에서 열고 물어본다.
 
 > "CLAUDE.md 진행 상황 기준으로 지금 몇 단계이고 누가 무엇을 하고 있는지 알려 줘"
 

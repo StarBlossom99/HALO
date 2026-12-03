@@ -1,6 +1,6 @@
 # 트러블슈팅 기록
 
-SAFE SHIFT를 개발하면서 겪은 문제와 해결 방법을 단계별로 모은 문서다. 같은 문제가 나면 먼저 이 문서를 찾아본다.
+HALO를 개발하면서 겪은 문제와 해결 방법을 단계별로 모은 문서다. 같은 문제가 나면 먼저 이 문서를 찾아본다.
 
 회복탄력성 데이터 수집·분석(`Analysis/`)에서 겪은 문제는 [Analysis/troubleshooting/](../Analysis/troubleshooting/README.md)에 따로 모은다.
 
@@ -190,7 +190,7 @@ DB 문제를 다시 살펴보니 원인이 모두 "최신 `main`이 아닌 코�
 
 | 증상 | 원인 | 해결 | 재발 방지 |
 | --- | --- | --- | --- |
-| 로컬 `main`이 origin보다 7커밋 뒤처져 있었음. 그 상태로 서버를 켜면 옛 시드가 공용 DB에 다시 실행됨 | PR을 합친 뒤 `main`을 받지 않음. 저장소 바깥 폴더(`lastdance`)에서 `git` 명령을 쳐 `not a git repository`로 실패함 | 저장소 폴더에서 `main`을 받음 | 공용 DB는 `bootRunShared`로만 켜고, 이 작업이 `origin/main`과 다르면 멈춤. `git` 명령은 `safe_shift` 폴더에서 친다 |
+| 로컬 `main`이 origin보다 7커밋 뒤처져 있었음. 그 상태로 서버를 켜면 옛 시드가 공용 DB에 다시 실행됨 | PR을 합친 뒤 `main`을 받지 않음. 저장소 바깥 폴더(`lastdance`)에서 `git` 명령을 쳐 `not a git repository`로 실패함 | 저장소 폴더에서 `main`을 받음 | 공용 DB는 `bootRunShared`로만 켜고, 이 작업이 `origin/main`과 다르면 멈춤. `git` 명령은 `HALO` 폴더에서 친다 |
 | 처음 만든 `bootRunShared`가 안전장치 검사 전에 `bootRun`을 먼저 실행해 서버가 켜짐(로컬 DB로만 연결됨을 확인) | `bootRun` 작업에서 `classpath`와 `mainClass`를 빌려 와 Gradle이 `bootRun`을 의존 작업으로 실행함 | `bootRunShared`에 `classpath`와 `mainClass`를 직접 지정. `--dry-run`으로 `bootRun`이 빠진 것을 확인 | 실행 작업을 새로 만들면 `--dry-run`으로 실행될 작업 목록을 먼저 본다 |
 | `bootRun`이어도 환경 변수(`DB_HOST`, `SPRING_DATASOURCE_URL`)나 IDE 직접 실행으로 공용 DB에 붙을 수 있음 | Spring은 OS 환경 변수를 `.env`보다 먼저 보고, Gradle 검사는 `shared` 프로필 이름만 봄. IDE 실행은 Gradle을 거치지 않음 | 서버 시작 맨 앞에서 최종 DB 주소를 검사하는 `SharedDbGuard` 추가. 로컬이 아닌 주소는 `bootRunShared`가 넘기는 승인 표시가 있을 때만 붙음. 로컬 컨테이너를 PC 사설 IP로 가리켜 환경 변수·`SPRING_DATASOURCE_URL`·jar 직접 실행 거부와 승인 시 통과를 확인 | 안전장치는 실행 도구가 아니라 서버 코드 안에 둔다 |
 | 커밋하지 않은 새 마이그레이션(예: `V3__test.sql`)이 있어도 `bootRunShared` 검사를 통과함(PR 리뷰에서 발견) | 작업 트리 검사가 `git status --porcelain --untracked-files=no`라 git에 추가하지 않은 파일을 보지 않음. 그 파일은 classpath에 들어가 공용 DB에 적용됨 | 새 파일까지 보도록 `--untracked-files=all`로 바꾸고, `server/src` 안의 `.gitignore`에 걸린 파일도 거부. `main`과 `origin/main`을 이 커밋으로 둔 임시 복제본에서 새 V 파일, 무시된 파일, 추적 파일 수정, 앞선 커밋은 거부되고 깨끗할 때만 켜지는 것을 확인. 다른 브랜치에서 빌드한 V 파일은 브랜치를 바꾸면 Gradle이 `build/`에서 지움을 확인 | 안전장치는 "classpath에 실릴 수 있는 모든 파일" 기준으로 검사한다 |
@@ -423,7 +423,7 @@ DELETE FROM flyway_schema_history WHERE success = 0;
 
 ## 시안 v8 화면 적용(2026-11-17)
 
-브랜치 `ui/v8-screens`. 작업자 폰 SM-S926N, 관리자 PC 에뮬레이터, 로컬 MySQL. 폰 화면 전체를 `docs/산출문서/safe-shift-v8.html`대로 다시 그리고 폰의 밝은·어두운 모드를 따르게 했다.
+브랜치 `ui/v8-screens`. 작업자 폰 SM-S926N, 관리자 PC 에뮬레이터, 로컬 MySQL. 폰 화면 전체를 `docs/산출문서/halo-v8.html`대로 다시 그리고 폰의 밝은·어두운 모드를 따르게 했다.
 
 | 증상 | 원인 | 해결 | 재발 방지 |
 | --- | --- | --- | --- |

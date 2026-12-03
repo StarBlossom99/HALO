@@ -25,5 +25,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "safe_shift_watch"
+rootProject.name = "halo_watch"
 include(":app")

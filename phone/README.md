@@ -12,7 +12,7 @@
     - 세션은 `shared_prefs/auth_session.xml`에 Android Keystore 키로 암호화해 둔다. 다시는 풀 수 없을 때(백업 복원, 키 분실, 저장값 손상)만 지우고, Keystore가 잠깐 오류를 내면 지우지 않는다. 이때 갱신은 `UNREACHABLE`로 답해 로그아웃되지 않는다. 2026-11-09 이전 버전이 `flutter_secure_storage`에 저장한 세션은 처음 켤 때 옮기고 그 키만 지운다(다시 로그인할 필요 없음).
     - 네이티브 HTTP는 Android의 평문 차단 규칙을 따른다. 예전 Dart `http`는 이 규칙을 받지 않아 release 빌드에서도 `http://`로 로그인됐지만, 이제는 위 규칙대로 debug 빌드에서만 된다.
 - 네이티브 단위 테스트: `cd android && ./gradlew :app:testDebugUnitTest`(Windows: `.\gradlew.bat :app:testDebugUnitTest`). 로그인 세션 판정(`AuthCoreTest`, `HttpAuthServerTest`)을 기기 없이 검사한다. Dart 테스트(`flutter test`)는 네이티브를 가짜 채널로 바꿔 쓴다(`test/auth_test_helpers.dart`).
-- 아이콘: SAFE SHIFT 로고로 교체했다(워치 앱과 같은 이미지).
+- 아이콘: HALO 로고로 교체했다(워치 앱과 같은 이미지).
 - 서명: 디버그·릴리스 모두 저장소 옆 `signing/`의 팀 키를 쓴다(`android/app/build.gradle.kts`).
 - 워치 통신: `play-services-wearable:19.0.0`을 쓴다. 네이티브는 `WatchLink.kt`, Dart는 `lib/common/watch/watch_link.dart`이고 채널은 `com.safeshift.app/watch` 하나다.
 - 생체 신호: `WatchVitals.kt`가 청크 수신·ACK·신호별 최신값을 맡고, `WatchService.kt`(포그라운드 서비스)가 화면이 꺼져도 수신을 이어 간다. 작업자로 로그인하면 켜고 로그인 화면에서 끈다. 재부팅·앱 업데이트 뒤에는 네이티브 작업자 세션이 남아 있을 때만 다시 켠다. Dart는 `lib/worker/worker_vitals_controller.dart`로 최신값을 받는다.
