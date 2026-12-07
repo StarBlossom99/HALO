@@ -34,7 +34,7 @@ object WorkHistory {
     /**
      * 휴식 하나의 회복 판정. [restTime]은 분석기 시각(현지 벽시계를 UTC로 본 ms)의 휴식 예정 시각 T, [verdict]는
      * [com.safeshift.app.analysis.Verdict] 값(근무 시작 기준선이나 그 시간대 기준값이 없어 정상/후보를 정하지 않았으면 빈 글자.
-     * 근무 중 미리보기에서도 같은 뜻이고 '아직 판정 전'이 아니다), [frac3min]은 3분 회복 분율(0~1, 못 구했으면 null).
+     * 근무 중 미리보기에서도 같은 뜻이고 '아직 판정 전'이 아니다), [frac1min]은 1분 회복 분율(0~1, 못 구했으면 null).
      * [alertKey]는 상태 엔진에 올린 알림 번호(`status.db` `local_alerts.alert_key`)이고, 알림의 지금 상태를 읽는 데 쓴다.
      */
     data class Rest(
@@ -42,7 +42,7 @@ object WorkHistory {
         val restTime: Long?,
         val verdict: String,
         val holdReason: String?,
-        val frac3min: Double?,
+        val frac1min: Double?,
         val alerted: String?,
         val alertResult: String?,
         val alertKey: String? = null,
@@ -89,7 +89,7 @@ object WorkHistory {
         "clock" to r.restTime?.let(::clock),
         "verdict" to r.verdict,
         "holdReason" to r.holdReason,
-        "frac3min" to r.frac3min,
+        "frac1min" to r.frac1min,
         "alerted" to r.alerted,
         "alertResult" to r.alertResult,
         "alertState" to alertState,

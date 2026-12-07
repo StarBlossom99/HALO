@@ -104,7 +104,7 @@ class RestRecord {
     required this.verdict,
     this.clock,
     this.holdReason,
-    this.frac3min,
+    this.frac1min,
     this.alerted,
     this.alertResult,
     this.alertState,
@@ -115,7 +115,7 @@ class RestRecord {
         verdict: map['verdict'] as String? ?? '',
         clock: map['clock'] as String?,
         holdReason: map['holdReason'] as String?,
-        frac3min: (map['frac3min'] as num?)?.toDouble(),
+        frac1min: (map['frac1min'] as num?)?.toDouble(),
         alerted: map['alerted'] as String?,
         alertResult: map['alertResult'] as String?,
         alertState: map['alertState'] as String?,
@@ -132,8 +132,8 @@ class RestRecord {
   /// 보류 이유(접촉·박동 불규칙·미착용).
   final String? holdReason;
 
-  /// 3분 회복 분율(0~1). 못 구했으면 null.
-  final double? frac3min;
+  /// 1분 회복 분율(0~1). 못 구했으면 null.
+  final double? frac1min;
 
   /// 알림 여부(없음·알림·취소). 취소는 작업자가 '괜찮아요'를 누른 것이다.
   final String? alerted;

@@ -12,7 +12,7 @@ RestRecord rest(String verdict,
         verdict: verdict,
         clock: clock,
         holdReason: hold,
-        frac3min: frac,
+        frac1min: frac,
         alerted: alerted,
         alertResult: result,
         alertState: state);
@@ -33,17 +33,17 @@ void main() {
   });
 
   test('rest detail shows recovery and what the worker did', () {
-    expect(restDetail(rest('정상', frac: 0.824)), '14:00 휴식 · 3분 회복 82%');
-    expect(restDetail(rest('후보', frac: 0.58, alerted: '취소', result: 'RAISED')), '14:00 휴식 · 3분 회복 58% · 괜찮아요 누름');
-    expect(restDetail(rest('후보', frac: 0.58, alerted: '알림', result: 'RAISED')), '14:00 휴식 · 3분 회복 58% · 관리자에게 알림');
+    expect(restDetail(rest('정상', frac: 0.424)), '14:00 휴식 · 1분 만에 42% 회복');
+    expect(restDetail(rest('후보', frac: 0.28, alerted: '취소', result: 'RAISED')), '14:00 휴식 · 1분 만에 28% 회복 · 괜찮아요 누름');
+    expect(restDetail(rest('후보', frac: 0.28, alerted: '알림', result: 'RAISED')), '14:00 휴식 · 1분 만에 28% 회복 · 관리자에게 알림');
     // 상태 엔진이 막은 후보(근무 밖 등)는 알림 결과를 쓰지 않는다.
-    expect(restDetail(rest('후보', frac: 0.58, alerted: '없음', result: 'BLOCKED: OFF_DUTY')), '14:00 휴식 · 3분 회복 58%');
+    expect(restDetail(rest('후보', frac: 0.28, alerted: '없음', result: 'BLOCKED: OFF_DUTY')), '14:00 휴식 · 1분 만에 28% 회복');
     // 알림의 지금 상태가 있으면 그것을 따른다(PR #230 리뷰): 10초 취소 창 동안, 취소 뒤 1분 주기 전, 로그아웃으로 만료.
-    expect(restDetail(rest('후보', frac: 0.58, alerted: '알림', result: 'RAISED', state: 'PENDING')), '14:00 휴식 · 3분 회복 58% · 알림 확인 중');
-    expect(restDetail(rest('후보', frac: 0.58, alerted: '알림', result: 'RAISED', state: 'CANCELLED_BY_WORKER')),
-        '14:00 휴식 · 3분 회복 58% · 괜찮아요 누름');
-    expect(restDetail(rest('후보', frac: 0.58, alerted: '알림', result: 'RAISED', state: 'SENT')), '14:00 휴식 · 3분 회복 58% · 관리자에게 알림');
-    expect(restDetail(rest('후보', frac: 0.58, alerted: '알림', result: 'RAISED', state: 'EXPIRED')), '14:00 휴식 · 3분 회복 58%');
+    expect(restDetail(rest('후보', frac: 0.28, alerted: '알림', result: 'RAISED', state: 'PENDING')), '14:00 휴식 · 1분 만에 28% 회복 · 알림 확인 중');
+    expect(restDetail(rest('후보', frac: 0.28, alerted: '알림', result: 'RAISED', state: 'CANCELLED_BY_WORKER')),
+        '14:00 휴식 · 1분 만에 28% 회복 · 괜찮아요 누름');
+    expect(restDetail(rest('후보', frac: 0.28, alerted: '알림', result: 'RAISED', state: 'SENT')), '14:00 휴식 · 1분 만에 28% 회복 · 관리자에게 알림');
+    expect(restDetail(rest('후보', frac: 0.28, alerted: '알림', result: 'RAISED', state: 'EXPIRED')), '14:00 휴식 · 1분 만에 28% 회복');
     expect(restDetail(rest('보류', hold: '접촉')), '14:00 휴식 · 워치가 손목에 잘 닿지 않았어요');
     expect(restDetail(rest('보류', hold: '미착용')), '14:00 휴식 · 워치를 벗고 있었어요');
     expect(restDetail(rest('부하 미달', frac: 0.9)), '14:00 휴식 · 쉬기 전 활동이 적었어요');

@@ -67,11 +67,11 @@ String? _alertLabel(RestRecord rest) => switch (rest.alertState) {
 /// 상세 줄 부제: 휴식 시각과 회복 정도, 알림 결과나 판정 못 한 이유.
 String restDetail(RestRecord rest) {
   final kind = restKindOf(rest);
-  final frac = rest.frac3min;
+  final frac = rest.frac1min;
   return [
     if (rest.clock != null) '${rest.clock} 휴식',
     if (frac != null && (kind == RestKind.ok || kind == RestKind.slow || kind == RestKind.learning))
-      '3분 회복 ${(frac * 100).round()}%',
+      '1분 만에 ${(frac * 100).round()}% 회복',
     if (kind == RestKind.slow && rest.alertResult == 'RAISED') ?_alertLabel(rest),
     if (kind == RestKind.notJudged) _notJudgedReason(rest),
   ].join(' · ');
