@@ -4,6 +4,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'common/auth/auth_service.dart';
 import 'common/auth/splash_screen.dart';
+import 'common/character/halo_character.dart';
 import 'common/theme/app_colors.dart';
 import 'common/theme/app_theme.dart';
 
@@ -11,6 +12,8 @@ import 'common/theme/app_theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await AuthService.instance.restoreSession();
+  // 고른 캐릭터는 기다리지 않는다. 읽히기 전에는 새싹이로 그리고, 읽히면 다시 그린다.
+  CharacterStore.instance.load();
   runApp(const SafeShiftApp());
 }
 

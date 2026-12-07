@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../common/api/api_client.dart';
 import '../common/auth/account_setup.dart';
 import '../common/auth/me.dart';
+import '../common/character/halo_character.dart';
 import '../common/config/app_config.dart';
 import '../common/theme/app_colors.dart';
 import '../common/theme/app_text_styles.dart';
@@ -314,6 +315,104 @@ class _SheetSection extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 6, 4, 8),
       child: Row(children: [pill, const SizedBox(width: 6), Text(text, style: AppTextStyles.section)]),
+    );
+  }
+}
+
+/// '내 정보' → 캐릭터 고르기(2026-12-07). 누르면 바로 바뀌고 이 폰에만 저장된다. 아래에 고른 캐릭터의 회복 상태 4가지를 보여 준다.
+Future<void> showCharacterSheet(BuildContext context) {
+  return showSsSheet<void>(
+    context,
+    title: '캐릭터 고르기',
+    builder: (sheet) => ValueListenableBuilder<HaloCharacter>(
+      valueListenable: CharacterStore.instance,
+      builder: (context, current, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('내 기록의 휴식별 회복에 이 캐릭터가 나와요. 고른 캐릭터는 이 폰에만 저장돼요.', style: AppTextStyles.caption),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.center,
+            children: [
+              for (final c in HaloCharacter.values)
+                CharacterTile(character: c, selected: c == current, onTap: () => CharacterStore.instance.choose(c)),
+            ],
+          ),
+          const SizedBox(height: 16),
+          SsCard(
+            flat: true,
+            child: Row(
+              children: [
+                for (final (mood, label) in const [
+                  (CharacterMood.ok, '잘 회복함'),
+                  (CharacterMood.slow, '회복 느림'),
+                  (CharacterMood.hold, '판정 못 함'),
+                  (CharacterMood.learning, '익히는 중'),
+                ])
+                  Expanded(
+                    child: Column(
+                      children: [
+                        Image.asset(characterAsset(current, mood), width: 52, height: 52, excludeFromSemantics: true),
+                        const SizedBox(height: 4),
+                        Text(label, style: AppTextStyles.caption, textAlign: TextAlign.center),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          SsButton('확인', onPressed: () => Navigator.of(sheet).pop()),
+        ],
+      ),
+    ),
+  );
+}
+
+/// 캐릭터 고르기 칸 하나. 고른 칸은 파란 테두리.
+class CharacterTile extends StatelessWidget {
+  const CharacterTile({super.key, required this.character, required this.selected, required this.onTap});
+
+  final HaloCharacter character;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: character.label,
+      child: Material(
+        color: selected ? AppColors.brandSoft : Colors.transparent,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: onTap,
+          child: Container(
+            width: 96,
+            padding: const EdgeInsets.fromLTRB(6, 10, 6, 8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: selected ? AppColors.brand : AppColors.line, width: selected ? 2 : 1.5),
+            ),
+            child: Column(
+              children: [
+                Image.asset(characterAsset(character, CharacterMood.ok), width: 56, height: 56, excludeFromSemantics: true),
+                const SizedBox(height: 6),
+                Text(
+                  character.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 13, fontWeight: selected ? FontWeight.w700 : FontWeight.w500, color: AppColors.ink),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
