@@ -428,6 +428,7 @@ object Baseline {
                     carry = tags; carryAm = slotI == Slot.AM
                     why.add("IF 주의 ${tags.joinToString(",")} → 판정 지표를 못 구해 다음 휴식으로 넘김")
                 }
+                // "개인 " + note와 triggers 이름(RULE·MAHAL·TREND)은 폰 '내 기록' 문구가 읽는다(`WorkHistory.slowReason`, `WorkHistoryTest`).
                 if (verdict == Verdict.CANDIDATE) { hits.add(RULE); why.add("개인 $w") } else if (w != "") why.add(w)
                 val d2 = mahalanobisD2(bl, e)
                 e.mahalD2 = d2

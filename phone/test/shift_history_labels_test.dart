@@ -34,7 +34,7 @@ void main() {
 
   test('rest detail shows recovery against usual and what the worker did', () {
     expect(restDetail(rest('정상')), '14:00 휴식 · 평소처럼 심박이 잘 내려갔어요');
-    expect(restDetail(rest('학습 중')), '14:00 휴식 · 평소 회복을 익히는 중이에요');
+    expect(restDetail(rest('학습 중')), '14:00 휴식');
     // 회복 느림: 후보가 된 까닭(네이티브 WorkHistory.slowReason)마다 문구가 다르다.
     expect(restDetail(rest('후보', why: 'hr', alerted: '취소', result: 'RAISED')), '14:00 휴식 · 평소보다 심박이 천천히 내려갔어요 · 괜찮아요 누름');
     expect(restDetail(rest('후보', why: 'rmssd', alerted: '알림', result: 'RAISED')), '14:00 휴식 · 평소보다 심박 리듬이 늦게 안정됐어요 · 관리자에게 알림');

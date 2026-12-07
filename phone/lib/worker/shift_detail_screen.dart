@@ -68,8 +68,8 @@ String? _alertLabel(RestRecord rest) => switch (rest.alertState) {
 /// (1분 회복 분율은 사람마다 평소 값이 15~71%로 달라 같은 %가 어떤 사람에게는 정상, 어떤 사람에게는 느림이다).
 String? _recoveryWords(RestRecord rest, RestKind kind) => switch (kind) {
       RestKind.ok => '평소처럼 심박이 잘 내려갔어요',
-      RestKind.learning => '평소 회복을 익히는 중이에요',
-      RestKind.notJudged => null,
+      // 제목('평소 익히는 중')과 말이 겹쳐 휴식 시각만 보인다(PR #265 리뷰).
+      RestKind.learning || RestKind.notJudged => null,
       RestKind.slow => switch (rest.slowReason) {
           'hr' => '평소보다 심박이 천천히 내려갔어요',
           'rmssd' => '평소보다 심박 리듬이 늦게 안정됐어요',
@@ -98,12 +98,11 @@ Color restColor(RestKind kind) => switch (kind) {
       RestKind.learning => AppColors.faint,
     };
 
-/// 상세 줄 캐릭터 칸 톤.
+/// 상세 줄 캐릭터 칸 톤. 평소 익히는 중은 근무 줄 점([restColor])·요약 알약([shiftSummary])과 같은 회색이다(PR #265 리뷰).
 SsTone restTone(RestKind kind) => switch (kind) {
       RestKind.ok => SsTone.ok,
       RestKind.slow => SsTone.warn,
-      RestKind.learning => SsTone.brand,
-      RestKind.notJudged => SsTone.mute,
+      _ => SsTone.mute,
     };
 
 /// 상세 줄 왼쪽: 캐릭터 칸과 그 왼쪽 위의 작은 휴식 번호(2026-12-07). 번호 칸을 따로 두지 않아 부제 글자 칸이 넓다.
