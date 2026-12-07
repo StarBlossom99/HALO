@@ -1,6 +1,7 @@
 package com.safeshift.app
 
 import android.content.Context
+import com.safeshift.app.analysis.Baseline
 import com.safeshift.app.analysis.WallClock
 
 /**
@@ -34,7 +35,7 @@ object WorkHistory {
     /**
      * 휴식 하나의 회복 판정. [restTime]은 분석기 시각(현지 벽시계를 UTC로 본 ms)의 휴식 예정 시각 T, [verdict]는
      * [com.safeshift.app.analysis.Verdict] 값(근무 시작 기준선이나 그 시간대 기준값이 없어 정상/후보를 정하지 않았으면 빈 글자.
-     * 근무 중 미리보기에서도 같은 뜻이고 '아직 판정 전'이 아니다), [frac3min]은 3분 회복 분율(0~1, 못 구했으면 null).
+     * 근무 중 미리보기에서도 같은 뜻이고 '아직 판정 전'이 아니다), [slowReason]은 '후보'가 된 까닭([slowReason] 함수, 아니면 null).
      * [alertKey]는 상태 엔진에 올린 알림 번호(`status.db` `local_alerts.alert_key`)이고, 알림의 지금 상태를 읽는 데 쓴다.
      */
     data class Rest(
@@ -42,7 +43,7 @@ object WorkHistory {
         val restTime: Long?,
         val verdict: String,
         val holdReason: String?,
-        val frac3min: Double?,
+        val slowReason: String?,
         val alerted: String?,
         val alertResult: String?,
         val alertKey: String? = null,
@@ -76,6 +77,31 @@ object WorkHistory {
         return out.asReversed()
     }
 
+    /**
+     * '후보' 휴식이 왜 후보가 됐는지 화면 문구용 한 낱말로(2026-12-07, 휴식 줄 % 대신 평소와 비교한 말).
+     * [triggers]는 `recovery_events.triggers`(회복 규칙·마할라노비스·추세를 ';'로), [notes]는 `notes`(항목을 "; "로)다.
+     * 회복 규칙이면 notes의 "개인 기준 대비 …" 항목에서 어느 지표가 나빴는지 본다(추세 항목에도 지표 이름이 있어 그 항목만 본다).
+     * 1분 회복 분율만 "hr", RMSSD 회복률만 "rmssd", 둘 다 "both", 지표를 못 찾으면 "rule". 회복 규칙이 아니면 추세 "trend",
+     * 마할라노비스 "pattern". 아무것도 없으면 null.
+     */
+    fun slowReason(triggers: String?, notes: String?): String? {
+        val hits = triggers.orEmpty().split(";").map { it.trim() }
+        if (Baseline.RULE in hits) {
+            val seg = notes.orEmpty().split("; ").firstOrNull { it.startsWith("개인 기준 대비") }.orEmpty()
+            val hr = "frac_1min" in seg
+            val rm = "rmssd_ratio" in seg
+            return when {
+                hr && rm -> "both"
+                hr -> "hr"
+                rm -> "rmssd"
+                else -> "rule"
+            }
+        }
+        if (Baseline.TREND in hits) return "trend"
+        if (Baseline.MAHAL in hits) return "pattern"
+        return null
+    }
+
     /** 분석기 시각 [t]를 "HH:mm"으로. */
     fun clock(t: Long): String = WallClock.of(t).let { "%02d:%02d".format(it.hour, it.minute) }
 
@@ -89,7 +115,7 @@ object WorkHistory {
         "clock" to r.restTime?.let(::clock),
         "verdict" to r.verdict,
         "holdReason" to r.holdReason,
-        "frac3min" to r.frac3min,
+        "slowReason" to r.slowReason,
         "alerted" to r.alerted,
         "alertResult" to r.alertResult,
         "alertState" to alertState,
