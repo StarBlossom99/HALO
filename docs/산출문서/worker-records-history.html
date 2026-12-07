@@ -37,12 +37,15 @@ body{margin:0;background:#E4E7EC;font-family:'Noto Sans KR',system-ui,sans-serif
 #detail .row{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid #EAECF0}
 #detail .row:last-child{border-bottom:0}
 #detail .av{width:40px;height:40px;border-radius:14px;display:flex;align-items:center;justify-content:center;flex:none;font-weight:700;font-size:14px}
+#detail .rb{position:relative;width:44px;height:44px;flex:none}
+#detail .rb .art{position:absolute;right:0;bottom:0;width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center}
+#detail .rb .nb{position:absolute;left:0;top:0;min-width:19px;height:19px;padding:0 4px;box-sizing:border-box;border-radius:10px;background:#fff;border:1.5px solid currentColor;display:flex;align-items:center;justify-content:center;font-size:11.5px;font-weight:800;line-height:1}
 </style>
 </head>
 <body>
 <header class="page-head">
   <h1>작업자 '내 기록' · 지난 근무 회복 결과 시안</h1>
-  <p>2026-12-01, PR #230(<code>feat/worker-records-recovery</code>)의 화면 시안이다. 왼쪽이 그 전 기록 탭, 가운데와 오른쪽이 바꾼 기록 탭과 근무 상세다. 값은 모두 예시다. 구현과 다른 점은 <a href="README.md">산출문서 README</a> "시안과 다르게 구현하는 점"의 '내 기록' 줄에 있다.</p>
+  <p>2026-12-01, PR #230(<code>feat/worker-records-recovery</code>)의 화면 시안이다. 2026-12-07(PR #265) 근무 상세의 휴식 줄을 바꿨다: 회복 % 대신 평소와 비교한 말, 번호 칸 대신 캐릭터 칸 왼쪽 위의 작은 번호(캐릭터 그림은 아직 없어 상태 아이콘). 왼쪽이 그 전 기록 탭, 가운데와 오른쪽이 바꾼 기록 탭과 근무 상세다. 값은 모두 예시다. 구현과 다른 점은 <a href="README.md">산출문서 README</a> "시안과 다르게 구현하는 점"의 '내 기록' 줄에 있다.</p>
 </header>
 <main class="boards">
 
@@ -209,28 +212,28 @@ body{margin:0;background:#E4E7EC;font-family:'Noto Sans KR',system-ui,sans-serif
     <div class="sec">휴식별 회복</div>
     <div class="list">
       <div class="row">
-        <div class="av" style="background: #E9F8F0; color: #067647;">1</div>
-        <div style="flex: 1; min-width: 0;"><div style="font-size: 15px; font-weight: 700;">잘 회복함</div><div style="font-size: 13px; color: #667085; margin-top: 2px;">09:40 휴식 · 3분 회복 82%</div></div>
+        <div class="rb" style="color: #067647;" aria-label="1번 휴식"><div class="art" style="background: #E9F8F0;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></div><span class="nb">1</span></div>
+        <div style="flex: 1; min-width: 0;"><div style="font-size: 15px; font-weight: 700;">잘 회복함</div><div style="font-size: 13px; color: #667085; margin-top: 2px;">09:40 휴식 · 평소처럼 심박이 잘 내려갔어요</div></div>
       </div>
       <div class="row">
-        <div class="av" style="background: #E9F8F0; color: #067647;">2</div>
-        <div style="flex: 1; min-width: 0;"><div style="font-size: 15px; font-weight: 700;">잘 회복함</div><div style="font-size: 13px; color: #667085; margin-top: 2px;">11:40 휴식 · 3분 회복 79%</div></div>
+        <div class="rb" style="color: #067647;" aria-label="2번 휴식"><div class="art" style="background: #E9F8F0;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></div><span class="nb">2</span></div>
+        <div style="flex: 1; min-width: 0;"><div style="font-size: 15px; font-weight: 700;">잘 회복함</div><div style="font-size: 13px; color: #667085; margin-top: 2px;">11:40 휴식 · 평소처럼 심박이 잘 내려갔어요</div></div>
       </div>
       <div class="row">
-        <div class="av" style="background: #FFF4E5; color: #B54708;">3</div>
-        <div style="flex: 1; min-width: 0;"><div style="font-size: 15px; font-weight: 700; color: #B54708;">회복 느림</div><div style="font-size: 13px; color: #667085; margin-top: 2px;">14:00 휴식 · 3분 회복 58% · 괜찮아요 누름</div></div>
+        <div class="rb" style="color: #B54708;" aria-label="3번 휴식"><div class="art" style="background: #FFF4E5;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"></circle><path d="M12 8v4l3 2"></path></svg></div><span class="nb">3</span></div>
+        <div style="flex: 1; min-width: 0;"><div style="font-size: 15px; font-weight: 700; color: #B54708;">회복 느림</div><div style="font-size: 13px; color: #667085; margin-top: 2px;">14:00 휴식 · 평소보다 심박이 천천히 내려갔어요 · 괜찮아요 누름</div></div>
       </div>
       <div class="row">
-        <div class="av" style="background: #E9F8F0; color: #067647;">4</div>
-        <div style="flex: 1; min-width: 0;"><div style="font-size: 15px; font-weight: 700;">잘 회복함</div><div style="font-size: 13px; color: #667085; margin-top: 2px;">15:00 휴식 · 3분 회복 76%</div></div>
+        <div class="rb" style="color: #067647;" aria-label="4번 휴식"><div class="art" style="background: #E9F8F0;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></div><span class="nb">4</span></div>
+        <div style="flex: 1; min-width: 0;"><div style="font-size: 15px; font-weight: 700;">잘 회복함</div><div style="font-size: 13px; color: #667085; margin-top: 2px;">15:00 휴식 · 평소처럼 심박이 잘 내려갔어요</div></div>
       </div>
       <div class="row">
-        <div class="av" style="background: #F2F4F7; color: #667085;">5</div>
+        <div class="rb" style="color: #667085;" aria-label="5번 휴식"><div class="art" style="background: #F2F4F7;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 12h11"></path></svg></div><span class="nb">5</span></div>
         <div style="flex: 1; min-width: 0;"><div style="font-size: 15px; font-weight: 700;">판정 못 함</div><div style="font-size: 13px; color: #667085; margin-top: 2px;">16:00 휴식 · 워치가 손목에 잘 닿지 않았어요</div></div>
       </div>
       <div class="row">
-        <div class="av" style="background: #E9F8F0; color: #067647;">6</div>
-        <div style="flex: 1; min-width: 0;"><div style="font-size: 15px; font-weight: 700;">잘 회복함</div><div style="font-size: 13px; color: #667085; margin-top: 2px;">17:00 휴식 · 3분 회복 80%</div></div>
+        <div class="rb" style="color: #067647;" aria-label="6번 휴식"><div class="art" style="background: #E9F8F0;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></div><span class="nb">6</span></div>
+        <div style="flex: 1; min-width: 0;"><div style="font-size: 15px; font-weight: 700;">잘 회복함</div><div style="font-size: 13px; color: #667085; margin-top: 2px;">17:00 휴식 · 평소처럼 심박이 잘 내려갔어요</div></div>
       </div>
     </div>
     <div style="display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 16px; background: #EEF1FF; color: #3B5BFD; font-size: 13px; line-height: 1.5;">
