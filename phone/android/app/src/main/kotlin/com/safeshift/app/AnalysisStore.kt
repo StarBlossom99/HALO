@@ -256,7 +256,7 @@ object AnalysisStore {
         if (startEpochs.isEmpty()) return emptyMap()
         val marks = startEpochs.joinToString(",") { "?" }
         return database(context).rawQuery(
-            "SELECT w.start_epoch, e.rest_no, e.rest_time, e.verdict, e.hold_reason, e.frac_3min, e.alerted, e.alert_result, e.alert_key " +
+            "SELECT w.start_epoch, e.rest_no, e.rest_time, e.verdict, e.hold_reason, e.alerted, e.alert_result, e.alert_key, e.triggers, e.notes " +
                 "FROM $WORKDAYS w JOIN $EVENTS e ON e.user_id = w.user_id AND e.shift_start = w.shift_start " +
                 "WHERE w.user_id = ? AND w.start_epoch IN ($marks) ORDER BY w.start_epoch, e.rest_no",
             (listOf(userId.toString()) + startEpochs.map { it.toString() }).toTypedArray(),
@@ -264,17 +264,16 @@ object AnalysisStore {
             fun text(i: Int) = if (c.isNull(i)) null else c.getString(i)
             val out = LinkedHashMap<Long, MutableList<WorkHistory.Rest>>()
             while (c.moveToNext()) {
-                val frac = if (c.isNull(5)) null else c.getDouble(5).takeUnless { it.isNaN() }
                 out.getOrPut(c.getLong(0)) { mutableListOf() }.add(
                     WorkHistory.Rest(
                         restNo = c.getInt(1),
                         restTime = if (c.isNull(2)) null else c.getLong(2),
                         verdict = text(3) ?: "",
                         holdReason = text(4),
-                        frac3min = frac,
-                        alerted = text(6),
-                        alertResult = text(7),
-                        alertKey = text(8),
+                        slowReason = WorkHistory.slowReason(text(8), text(9)),
+                        alerted = text(5),
+                        alertResult = text(6),
+                        alertKey = text(7),
                     ),
                 )
             }

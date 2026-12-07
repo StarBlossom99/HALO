@@ -6,13 +6,13 @@ import 'package:safe_shift/worker/shift_detail_screen.dart';
 // '내 기록' 지난 근무: 분석기 판정 → 작업자 화면 글자 규칙.
 
 RestRecord rest(String verdict,
-        {String? hold, double? frac, String? alerted, String? result, String? state, String? clock = '14:00'}) =>
+        {String? hold, String? why, String? alerted, String? result, String? state, String? clock = '14:00'}) =>
     RestRecord(
         restNo: 1,
         verdict: verdict,
         clock: clock,
         holdReason: hold,
-        frac3min: frac,
+        slowReason: why,
         alerted: alerted,
         alertResult: result,
         alertState: state);
@@ -32,23 +32,30 @@ void main() {
     expect(restKindLabel(restKindOf(rest(''))), '판정 못 함');
   });
 
-  test('rest detail shows recovery and what the worker did', () {
-    expect(restDetail(rest('정상', frac: 0.824)), '14:00 휴식 · 3분 회복 82%');
-    expect(restDetail(rest('후보', frac: 0.58, alerted: '취소', result: 'RAISED')), '14:00 휴식 · 3분 회복 58% · 괜찮아요 누름');
-    expect(restDetail(rest('후보', frac: 0.58, alerted: '알림', result: 'RAISED')), '14:00 휴식 · 3분 회복 58% · 관리자에게 알림');
+  test('rest detail shows recovery against usual and what the worker did', () {
+    expect(restDetail(rest('정상')), '14:00 휴식 · 평소처럼 심박이 잘 내려갔어요');
+    expect(restDetail(rest('학습 중')), '14:00 휴식');
+    // 회복 느림: 후보가 된 까닭(네이티브 WorkHistory.slowReason)마다 문구가 다르다.
+    expect(restDetail(rest('후보', why: 'hr', alerted: '취소', result: 'RAISED')), '14:00 휴식 · 평소보다 심박이 천천히 내려갔어요 · 괜찮아요 누름');
+    expect(restDetail(rest('후보', why: 'rmssd', alerted: '알림', result: 'RAISED')), '14:00 휴식 · 평소보다 심박 리듬이 늦게 안정됐어요 · 관리자에게 알림');
+    expect(restDetail(rest('후보', why: 'both')), '14:00 휴식 · 평소보다 회복이 더뎠어요');
+    expect(restDetail(rest('후보', why: 'rule')), '14:00 휴식 · 평소보다 회복이 더뎠어요');
+    expect(restDetail(rest('후보')), '14:00 휴식 · 평소보다 회복이 더뎠어요');
+    expect(restDetail(rest('후보', why: 'trend')), '14:00 휴식 · 휴식할수록 회복이 조금씩 느려지고 있어요');
+    expect(restDetail(rest('후보', why: 'pattern')), '14:00 휴식 · 평소와 다른 회복 모습이었어요');
     // 상태 엔진이 막은 후보(근무 밖 등)는 알림 결과를 쓰지 않는다.
-    expect(restDetail(rest('후보', frac: 0.58, alerted: '없음', result: 'BLOCKED: OFF_DUTY')), '14:00 휴식 · 3분 회복 58%');
+    expect(restDetail(rest('후보', why: 'hr', alerted: '없음', result: 'BLOCKED: OFF_DUTY')), '14:00 휴식 · 평소보다 심박이 천천히 내려갔어요');
     // 알림의 지금 상태가 있으면 그것을 따른다(PR #230 리뷰): 10초 취소 창 동안, 취소 뒤 1분 주기 전, 로그아웃으로 만료.
-    expect(restDetail(rest('후보', frac: 0.58, alerted: '알림', result: 'RAISED', state: 'PENDING')), '14:00 휴식 · 3분 회복 58% · 알림 확인 중');
-    expect(restDetail(rest('후보', frac: 0.58, alerted: '알림', result: 'RAISED', state: 'CANCELLED_BY_WORKER')),
-        '14:00 휴식 · 3분 회복 58% · 괜찮아요 누름');
-    expect(restDetail(rest('후보', frac: 0.58, alerted: '알림', result: 'RAISED', state: 'SENT')), '14:00 휴식 · 3분 회복 58% · 관리자에게 알림');
-    expect(restDetail(rest('후보', frac: 0.58, alerted: '알림', result: 'RAISED', state: 'EXPIRED')), '14:00 휴식 · 3분 회복 58%');
+    expect(restDetail(rest('후보', why: 'hr', alerted: '알림', result: 'RAISED', state: 'PENDING')), '14:00 휴식 · 평소보다 심박이 천천히 내려갔어요 · 알림 확인 중');
+    expect(restDetail(rest('후보', why: 'hr', alerted: '알림', result: 'RAISED', state: 'CANCELLED_BY_WORKER')),
+        '14:00 휴식 · 평소보다 심박이 천천히 내려갔어요 · 괜찮아요 누름');
+    expect(restDetail(rest('후보', why: 'hr', alerted: '알림', result: 'RAISED', state: 'SENT')), '14:00 휴식 · 평소보다 심박이 천천히 내려갔어요 · 관리자에게 알림');
+    expect(restDetail(rest('후보', why: 'hr', alerted: '알림', result: 'RAISED', state: 'EXPIRED')), '14:00 휴식 · 평소보다 심박이 천천히 내려갔어요');
     expect(restDetail(rest('보류', hold: '접촉')), '14:00 휴식 · 워치가 손목에 잘 닿지 않았어요');
     expect(restDetail(rest('보류', hold: '미착용')), '14:00 휴식 · 워치를 벗고 있었어요');
-    expect(restDetail(rest('부하 미달', frac: 0.9)), '14:00 휴식 · 쉬기 전 활동이 적었어요');
+    expect(restDetail(rest('부하 미달')), '14:00 휴식 · 쉬기 전 활동이 적었어요');
     expect(restDetail(rest('휴식 미확인', clock: null)), '쉬는 모습을 찾지 못했어요');
-    expect(restDetail(rest('', frac: 0.7)), '14:00 휴식 · 비교할 기준 값이 없었어요');
+    expect(restDetail(rest('')), '14:00 휴식 · 비교할 기준 값이 없었어요');
   });
 
   test('shift summary pill', () {

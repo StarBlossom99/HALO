@@ -68,12 +68,28 @@ class WorkHistoryTest {
     @Test
     fun restMapCarriesAlertStateForScreen() {
         // 화면은 복사해 둔 alerted보다 알림의 지금 상태를 먼저 본다(PR #230 리뷰).
-        val r = WorkHistory.Rest(1, WallClock.parse("2026-11-30T14:00:00"), "후보", null, 0.58, "알림", "RAISED", alertKey = "k1")
+        val r = WorkHistory.Rest(1, WallClock.parse("2026-11-30T14:00:00"), "후보", null, "hr", "알림", "RAISED", alertKey = "k1")
         val m = WorkHistory.restMap(r, CancelRules.State.CANCELLED_BY_WORKER.name)
         assertEquals("CANCELLED_BY_WORKER", m["alertState"])
         assertEquals("알림", m["alerted"])
         assertEquals("14:00", m["clock"])
         assertEquals(null, WorkHistory.restMap(r)["alertState"])
+    }
+
+    @Test
+    fun slowReasonReadsRuleMetricFromItsOwnNote() {
+        // 회복 규칙: "개인 기준 대비 …" 항목의 지표로 까닭을 고른다(PersonalBaseline이 why에 "개인 " + Recovery.judge 문구를 넣음).
+        assertEquals("hr", WorkHistory.slowReason("회복 규칙", "개인 기준 대비 frac_1min -25%"))
+        assertEquals("rmssd", WorkHistory.slowReason("회복 규칙", "개인 기준 대비 rmssd_ratio -31%"))
+        assertEquals("both", WorkHistory.slowReason("회복 규칙;추세", "개인 기준 대비 rmssd_ratio -31%, frac_1min -22%; 추세: frac_1min …"))
+        // 추세 항목의 지표 이름은 회복 규칙 까닭으로 세지 않는다.
+        assertEquals("rmssd", WorkHistory.slowReason("회복 규칙;추세", "개인 기준 대비 rmssd_ratio -31%; 추세: frac_1min 연속 2회 하락"))
+        assertEquals("rule", WorkHistory.slowReason("회복 규칙", ""))
+        // 회복 규칙이 아니면 추세, 그다음 마할라노비스.
+        assertEquals("trend", WorkHistory.slowReason("마할라노비스;추세", "추세: rmssd_ratio 연속 2회 하락"))
+        assertEquals("pattern", WorkHistory.slowReason("마할라노비스", "마할라노비스 d² 14.2 > 11.34"))
+        assertEquals(null, WorkHistory.slowReason("", "기준 대비 frac_1min -25%"))
+        assertEquals(null, WorkHistory.slowReason(null, null))
     }
 
     @Test

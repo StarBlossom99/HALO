@@ -173,7 +173,10 @@ object Recovery {
         return b
     }
 
-    /** 회복 규칙: 판정 지표 중 하나라도 기준값 대비 ruleDrop 이상 나쁘면 후보. (verdict, note) */
+    /**
+     * 회복 규칙: 판정 지표 중 하나라도 기준값 대비 ruleDrop 이상 나쁘면 후보. (verdict, note)
+     * note("기준 대비 <지표> …")는 폰 '내 기록' 문구가 읽는다(`WorkHistory.slowReason`). 바꾸면 `WorkHistoryTest`도 같이 본다.
+     */
     fun judge(row: RecoveryEvent, reference: Map<String, Double>?, st: RecoverySettings): Pair<String, String> {
         if (reference.isNullOrEmpty()) return "" to Verdict.NO_REFERENCE_NOTE
         val worse = ArrayList<String>()

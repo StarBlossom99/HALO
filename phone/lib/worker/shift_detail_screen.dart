@@ -64,14 +64,27 @@ String? _alertLabel(RestRecord rest) => switch (rest.alertState) {
       _ => rest.alerted == '취소' ? '괜찮아요 누름' : '관리자에게 알림',
     };
 
-/// 상세 줄 부제: 휴식 시각과 회복 정도, 알림 결과나 판정 못 한 이유.
+/// 회복을 평소와 비교한 말(2026-12-07). 판정은 본인 평소 대비라 사람마다 뜻이 다른 회복 %는 보이지 않는다
+/// (1분 회복 분율은 사람마다 평소 값이 15~71%로 달라 같은 %가 어떤 사람에게는 정상, 어떤 사람에게는 느림이다).
+String? _recoveryWords(RestRecord rest, RestKind kind) => switch (kind) {
+      RestKind.ok => '평소처럼 심박이 잘 내려갔어요',
+      // 제목('평소 익히는 중')과 말이 겹쳐 휴식 시각만 보인다(PR #265 리뷰).
+      RestKind.learning || RestKind.notJudged => null,
+      RestKind.slow => switch (rest.slowReason) {
+          'hr' => '평소보다 심박이 천천히 내려갔어요',
+          'rmssd' => '평소보다 심박 리듬이 늦게 안정됐어요',
+          'trend' => '휴식할수록 회복이 조금씩 느려지고 있어요',
+          'pattern' => '평소와 다른 회복 모습이었어요',
+          _ => '평소보다 회복이 더뎠어요',
+        },
+    };
+
+/// 상세 줄 부제: 휴식 시각과 평소와 비교한 회복, 알림 결과나 판정 못 한 이유.
 String restDetail(RestRecord rest) {
   final kind = restKindOf(rest);
-  final frac = rest.frac3min;
   return [
     if (rest.clock != null) '${rest.clock} 휴식',
-    if (frac != null && (kind == RestKind.ok || kind == RestKind.slow || kind == RestKind.learning))
-      '3분 회복 ${(frac * 100).round()}%',
+    ?_recoveryWords(rest, kind),
     if (kind == RestKind.slow && rest.alertResult == 'RAISED') ?_alertLabel(rest),
     if (kind == RestKind.notJudged) _notJudgedReason(rest),
   ].join(' · ');
@@ -85,12 +98,80 @@ Color restColor(RestKind kind) => switch (kind) {
       RestKind.learning => AppColors.faint,
     };
 
-/// 상세 줄 번호 칸 톤.
+/// 상세 줄 캐릭터 칸 톤. 평소 익히는 중은 근무 줄 점([restColor])·요약 알약([shiftSummary])과 같은 회색이다(PR #265 리뷰).
 SsTone restTone(RestKind kind) => switch (kind) {
       RestKind.ok => SsTone.ok,
       RestKind.slow => SsTone.warn,
       _ => SsTone.mute,
     };
+
+/// 상세 줄 왼쪽: 캐릭터 칸과 그 왼쪽 위의 작은 휴식 번호(2026-12-07). 번호 칸을 따로 두지 않아 부제 글자 칸이 넓다.
+/// 캐릭터 그림이 아직 없어 갈래 아이콘을 그린다(시안의 상태 배지와 같은 모양). 그림이 정해지면 [_RestArt]만 바꾼다.
+class RestBadge extends StatelessWidget {
+  const RestBadge({super.key, required this.restNo, required this.kind});
+
+  final int restNo;
+  final RestKind kind;
+
+  @override
+  Widget build(BuildContext context) {
+    final tone = restTone(kind);
+    return Semantics(
+      label: '$restNo번 휴식',
+      child: SizedBox(
+        width: 44,
+        height: 44,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned(right: 0, bottom: 0, child: _RestArt(kind: kind, tone: tone)),
+            Positioned(
+              left: 0,
+              top: 0,
+              child: Container(
+                constraints: const BoxConstraints(minWidth: 19),
+                height: 19,
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: AppColors.card,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: tone.ink, width: 1.5),
+                ),
+                child: Text('$restNo', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: tone.ink, height: 1)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 캐릭터 자리(40dp 원). 지금은 갈래 아이콘.
+class _RestArt extends StatelessWidget {
+  const _RestArt({required this.kind, required this.tone});
+
+  final RestKind kind;
+  final SsTone tone;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(color: tone.bg, shape: BoxShape.circle),
+        child: Icon(
+          switch (kind) {
+            RestKind.ok => Icons.check_rounded,
+            RestKind.slow => Icons.schedule_rounded,
+            RestKind.notJudged => Icons.remove_rounded,
+            RestKind.learning => Icons.more_horiz_rounded,
+          },
+          size: 20,
+          color: tone.ink,
+        ),
+      );
+}
 
 /// 휴식 점 하나. 학습 중은 속이 빈 원이다.
 class RestDot extends StatelessWidget {
@@ -221,7 +302,7 @@ class ShiftDetailScreen extends StatelessWidget {
             Builder(builder: (context) {
               final kind = restKindOf(rest);
               return SsListItem(
-                leading: SsAvatar(text: '${rest.restNo}', tone: restTone(kind)),
+                leading: RestBadge(restNo: rest.restNo, kind: kind),
                 title: restKindLabel(kind),
                 titleStyle: kind == RestKind.slow
                     ? TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: AppColors.warnInk)
