@@ -45,6 +45,10 @@ data class RecoverySettings(
     val restEndS: Double = 30.0,
     val minHrrPct: Double = 30.0,
     val ibiMinValid: Double = 0.7,
+    /** 품질 보류의 유효 IBI 는 회복 시작 + 이 초부터 센다 (2026-12-08, Python quality_skip_s). 0 이면 채점 구간 전체. */
+    val qualitySkipS: Double = 60.0,
+    /** 건너뛰고 남는 구간이 이보다 짧으면(부분 채점) 채점 구간 전체로 센다 (Python quality_min_s). */
+    val qualityMinS: Double = 60.0,
     val offWristRatio: Double = 0.5,
     val ruleMetrics: List<String> = listOf("rmssd_ratio", "frac_1min"),
     val ruleDrop: Double = 0.20,
@@ -171,6 +175,16 @@ object Recovery {
         if (src == "ibi") b.notes.add("기준선 유효 워치 HR ${PyFmt.pct(ratio)} → 기준선 HR 은 IBI 심박")
         else if (src == "") b.notes.add("기준선 유효 HR 없음")
         return b
+    }
+
+    /**
+     * 품질 보류에 쓰는 유효 IBI 비율과 건너뛰었는지 (Python recovery.quality_gate, 2026-12-08). scoreBeats 는 채점 구간 박동.
+     * 회복 시작 + qualitySkipS 부터 센다. 남는 구간이 qualityMinS 보다 짧으면(부분 채점) 채점 구간 전체로 센다.
+     */
+    fun qualityGate(scoreBeats: List<Beat>, stop: Long, scoreEnd: Long, st: RecoverySettings): Pair<IbiRatios, Boolean> {
+        val from = stop + secMs(maxOf(0.0, st.qualitySkipS))
+        return if (from > stop && scoreEnd - from >= secMs(st.qualityMinS)) ratios(scoreBeats.between(from, scoreEnd)) to true
+        else ratios(scoreBeats) to false
     }
 
     /**
@@ -334,11 +348,13 @@ object Recovery {
                 }
             }
 
-            // 4. 판정
-            val valid = q.ratioValid
-            if (q.nBeats == 0 || !(valid >= st.ibiMinValid)) {
-                val contact = q.nBeats == 0 || !(q.ratioStatusRange >= st.ibiMinValid)
-                finish(Verdict.HOLD, "유효 IBI ${PyFmt.pct(if (q.nBeats == 0) 0.0 else valid)}",
+            // 4. 판정 (품질은 회복 시작 + qualitySkipS 부터, qualityGate)
+            val (g, skipped) = qualityGate(bb, stop, scoreEnd, st)
+            val valid = g.ratioValid
+            if (g.nBeats == 0 || !(valid >= st.ibiMinValid)) {
+                val contact = g.nBeats == 0 || !(g.ratioStatusRange >= st.ibiMinValid)
+                val where = if (skipped) " (회복 +${st.qualitySkipS.toInt()}초부터)" else ""
+                finish(Verdict.HOLD, "유효 IBI ${PyFmt.pct(if (g.nBeats == 0) 0.0 else valid)}$where",
                     if (contact) Verdict.HOLD_CONTACT else Verdict.HOLD_IRREGULAR)
                 continue
             }

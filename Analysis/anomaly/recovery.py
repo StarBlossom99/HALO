@@ -19,7 +19,9 @@
   3. 채점 구간 = 회복 시작 ~ min(회복 시작 + 5분 10초, 휴식 창 끝). 회복 시작이 T + 1분 50초보다 늦으면 남은 시간만
      채점한다(부분 채점, partial). 남은 시간이 hr_1min_s + hr_1min_halfwidth_s(65초) 미만이면 1분 심박을 못 구하므로 '휴식 미확인'
   4. 채점 구간 유효 IBI 70% 미만 → '보류', 보류 이유 '접촉'(상태·범위 통과도 70% 미만) /
-     '박동 불규칙'(상태·범위는 통과했는데 ±20% 급변에서 떨어짐)
+     '박동 불규칙'(상태·범위는 통과했는데 ±20% 급변에서 떨어짐). 이 비율은 회복 시작 + 60초(quality_skip_s)부터 센다
+     (2026-12-08, quality_gate): 강한 부하 뒤 워치가 IBI 를 늦게 잡는 첫 1분은 RMSSD(+2분~)에도 안 쓰는데 보류만 냈다.
+     건너뛰고 60초(quality_min_s)도 안 남는 부분 채점은 채점 구간 전체로 센다. 지표와 recovery_ibi_valid_ratio 열은 그대로
   5. 근무 시작 기준선이 없음(기준선 구간 없음 / 유효 HR 없음) → 대체 기준선(fallback_baseline: 본인 앞 근무일들의
      근무 시작 기준선 중앙값, anomaly/baseline.py start_baseline_fallback)이 있으면 그것으로 계산하고 baseline_source '대체',
      notes "대체 기준선". 기준선 HR 은 있고 RMSSD 만 없으면 RMSSD 만 대체(baseline_source 'RMSSD 대체').
@@ -54,7 +56,9 @@
   hrr60                    출발 심박 − hr_1min
   frac_1min, frac_3min     (출발 − hr_1min) / (출발 − 기준선), (출발 − hr_3min) / (출발 − 기준선). 상승폭 10bpm 미만이면 빈칸
   drop_1_3                 hr_1min − hr_3min
-  recovery_ibi_valid_ratio, recovery_ibi_range_ratio   채점 구간 박동 중 유효(±20% 통과) / 상태·범위 통과 비율
+  recovery_ibi_valid_ratio, recovery_ibi_range_ratio   채점 구간 박동 중 유효(±20% 통과) / 상태·범위 통과 비율.
+                           채점 구간 전체 값이다. 품질 보류는 회복 +60초부터 센 값(quality_gate)으로 하므로, 이 값이 70% 미만이어도
+                           보류가 아닐 수 있다 (2026-12-08)
   recovery_rmssd, rmssd_ratio      회복 2분 ~ 채점 끝 RMSSD, ÷ 기준선 RMSSD
   half_recovery_s          (출발 − 기준선)의 절반만큼 내려온 시각까지 초. 못 내려오면 빈칸
   half_recovery_over_s     심박이 채점 끝 30초까지 찍혔는데 절반까지 못 내려왔을 때 채점한 초 ("310초 초과" = 310).
@@ -158,6 +162,10 @@ class RecoverySettings:
     rest_end_s: int = 30             # 휴식 끝 심박 = 끝 30초
     min_hrr_pct: float = 30.0        # 출발 %HRR 이 이보다 작으면 부하 미달
     ibi_min_valid: float = 0.7       # 채점 구간 유효 IBI 비율 하한 (아니면 보류)
+    quality_skip_s: int = 60         # 품질 보류의 유효 IBI 는 회복 시작 + 이 초부터 센다 (2026-12-08). 계단처럼 강한 부하 뒤에는
+                                     # 워치가 앉은 뒤 30~55초 IBI 를 못 잡는데, 그 구간 IBI 는 RMSSD(+2분~)에도 안 쓰면서 보류만 냈다.
+                                     # 지표 계산과 recovery_ibi_valid_ratio 열(채점 구간 전체)은 그대로다. 0 이면 예전처럼 전체로
+    quality_min_s: int = 60          # 건너뛰고 남는 구간이 이보다 짧으면(부분 채점) 건너뛰지 않고 채점 구간 전체로 본다
     off_wrist_ratio: float = 0.5     # 휴식 창 HR 줄 중 미착용 비율이 이 이상이면 보류(미착용)
     rule_metrics: tuple[str, ...] = ("rmssd_ratio", "frac_1min")   # 회복 규칙 판정 지표 (임시, 32세트로 정함)
     rule_drop: float = 0.20          # 기준값 대비 이만큼 나쁘면 후보 (임시값)
@@ -169,6 +177,16 @@ class RecoverySettings:
     learning_rests: int = 12         # 학습 기간 = 판정 가능한 휴식 이만큼 (임시값: 하루 휴식이 기본값 50분/10분이면 약 8번이라
                                      # 하루 반, 현장 시간표 1시간 40분/20분이면 4번이라 3근무일.
                                      # 매일 한 세트 데이터로 기준선이 안정되는 휴식 수를 보고 정한다)
+
+
+def quality_gate(score_beats: pd.DataFrame, stop: pd.Timestamp, score_end: pd.Timestamp,
+                 st: RecoverySettings) -> tuple[dict, bool]:
+    """품질 보류에 쓰는 유효 IBI 비율 (ratios 결과, 건너뛰었나). score_beats 는 채점 구간(stop ~ score_end) 박동.
+    회복 시작 + quality_skip_s 부터 센다. 건너뛰고 남는 구간이 quality_min_s 보다 짧으면 채점 구간 전체로 센다 (2026-12-08)."""
+    skip = pd.Timedelta(seconds=max(0, st.quality_skip_s))
+    if skip > pd.Timedelta(0) and score_end - (stop + skip) >= pd.Timedelta(seconds=st.quality_min_s):
+        return ratios(_between(score_beats, stop + skip, score_end)), True
+    return ratios(score_beats), False
 
 
 def is_true(v) -> bool:
@@ -482,11 +500,13 @@ def recovery_events(rows: pd.DataFrame, rests: list[Rest], intervals: list[Inter
                 else:
                     notes.append("심박이 끝까지 없어 절반 회복 모름")
 
-        # 4. 판정
-        valid = q["ratio_valid"]
-        if q["n_beats"] == 0 or not (valid >= st.ibi_min_valid):
-            contact = q["n_beats"] == 0 or not (q["ratio_status_range"] >= st.ibi_min_valid)
-            finish(HOLD, f"유효 IBI {0 if q['n_beats'] == 0 else valid:.0%}", HOLD_CONTACT if contact else HOLD_IRREGULAR)
+        # 4. 판정 (품질은 회복 시작 + quality_skip_s 부터, quality_gate)
+        g, skipped = quality_gate(bb, stop, score_end, st)
+        valid = g["ratio_valid"]
+        if g["n_beats"] == 0 or not (valid >= st.ibi_min_valid):
+            contact = g["n_beats"] == 0 or not (g["ratio_status_range"] >= st.ibi_min_valid)
+            where = f" (회복 +{st.quality_skip_s}초부터)" if skipped else ""
+            finish(HOLD, f"유효 IBI {0 if g['n_beats'] == 0 else valid:.0%}{where}", HOLD_CONTACT if contact else HOLD_IRREGULAR)
             continue
         if np.isnan(base.hr):
             # 품질 보류가 아니다 (MEASUREMENT_POOR 로 세지 않음). 대체 기준선도 없을 때만 온다 (첫날 등)

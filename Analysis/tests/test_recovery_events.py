@@ -280,6 +280,46 @@ def test_quality_hold_contact(synth):
     assert ev["verdict"].iloc[0] == HOLD and ev["hold_reason"].iloc[0] == HOLD_CONTACT
 
 
+def _ibi_invalid(rows, a, b):
+    """a ≤ t < b 줄의 IBI 상태를 모두 −1 로 (강한 부하 뒤 워치가 IBI 를 늦게 잡는 첫 구간 흉내)."""
+    rows = rows.copy()
+    sel = (rows["t"] >= a) & (rows["t"] < b) & rows["ibi_status_list"].fillna("").ne("")
+    rows.loc[sel, "ibi_status_list"] = rows.loc[sel, "ibi_status_list"].map(lambda s: ";".join("-1" for _ in s.split(";")))
+    return rows
+
+
+def test_quality_gate_skips_first_minute(synth):
+    # 2026-12-08: 회복 첫 1분 IBI 가 모두 무효여도 품질 보류는 +60초부터 세므로 판정한다. 지표 열은 채점 구간 전체 그대로
+    rows, iv = synth
+    stop = run(rows, iv, birth_year=1996)["recovery_start"].iloc[0]
+    bad = _ibi_invalid(rows, stop, stop + pd.Timedelta(seconds=60))
+    r = run(bad, iv, birth_year=1996).iloc[0]
+    assert r["recovery_ibi_valid_ratio"] < 0.7          # 전체로 세면 보류였을 휴식
+    assert r["verdict"] != HOLD and r["judgeable"]
+    old = run(bad, iv, birth_year=1996, settings=RecoverySettings(quality_skip_s=0)).iloc[0]
+    assert old["verdict"] == HOLD and old["hold_reason"] == HOLD_CONTACT and "부터" not in old["notes"]
+
+
+def test_quality_gate_still_holds_bad_contact_after_first_minute(synth):
+    rows, iv = synth
+    stop = run(rows, iv, birth_year=1996)["recovery_start"].iloc[0]
+    bad = _ibi_invalid(rows, stop, stop + pd.Timedelta(seconds=200))
+    r = run(bad, iv, birth_year=1996).iloc[0]
+    assert r["verdict"] == HOLD and r["hold_reason"] == HOLD_CONTACT and "회복 +60초부터" in r["notes"]
+
+
+def test_quality_gate_uses_whole_window_when_partial_is_short(synth):
+    # 채점 100초 → 60초를 건너뛰면 40초만 남으므로(< quality_min_s 60) 전체로 센다: 첫 1분이 무효면 보류
+    rows, iv = synth
+    stop = run(rows, iv, birth_year=1996)["recovery_start"].iloc[0]
+    hi = stop + pd.Timedelta(seconds=100)
+    rest = [Rest(T_REST, T_REST - pd.Timedelta(minutes=2), hi, hi)]
+    bad = _ibi_invalid(rows, stop, stop + pd.Timedelta(seconds=60))
+    r = run(bad, iv, rests=rest, birth_year=1996).iloc[0]
+    assert r["partial"] and r["scored_s"] == pytest.approx(100, abs=1)
+    assert r["verdict"] == HOLD and "부터" not in r["notes"]
+
+
 def test_off_wrist_hold(synth):
     rows, iv = synth
     rows = rows.copy()
