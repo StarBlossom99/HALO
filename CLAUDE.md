@@ -96,7 +96,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ### 진행 중
 
-- **15단계 통합 테스트·평가 지표 측정:** 시나리오 12개와 평가 지표 4종 실측([step-plan](docs/step-plan.md) 15단계). 워치 배터리는 재지 않는다(아래 "평가 지표").
+- **15단계 통합 테스트·평가 지표 측정:** 시나리오 12개와 평가 지표 4종 실측([step-plan](docs/step-plan.md) 15단계). 워치 배터리는 재지 않는다(아래 "평가 지표"). 통보 지연은 SOS 실기기 20회(12-08) 작업자 SOS → 관리자 폰 알람 평균 1.37초·최대 1.55초로 쟀고, 관리자 워치까지와 생체 이상 실기기는 남았다([진행 기록](docs/progress-log.md)).
 - **13단계 분석기**(분석 담당, Python `Analysis/` → Kotlin `phone/.../analysis/`, 앱 연결 ①~⑨, ⑨는 실기기 확인 전). 정의는 `Analysis/anomaly/baseline.py`·`recovery.py` 맨 위, 사용법은 [Analysis/README.md](Analysis/README.md), 분석 쪽 문제 기록은 [Analysis/troubleshooting/](Analysis/troubleshooting/README.md).
     - 완료 기준: 실제 품질 보류로 실기기 확인, 5번(후보 수를 재서 보고, 2026-12-03 목표 숫자를 두지 않기로 함), 6번(칸 기준값이 있는 오전 휴식에서 다시)이 남았다. 7번(105/15 문장 해석)은 2026-12-03 확정·통과.
     - 팀 결정·임시값: 2026-12-03 지금 값 유지로 닫음(측정 불량 세부, 무센서 공백 30초, 학습 기간 12번, IF contamination 0.05·5분 중 3분, 품질 보류 70% 규칙, [분석설계_결정사항](docs/분석관련문서/분석설계_결정사항.md) 8-10). B-5 줄 끊는 공백은 2026-12-01 팀 결정으로 60초 확정.
