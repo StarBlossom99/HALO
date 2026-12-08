@@ -154,7 +154,7 @@ step-plan 13단계 3-1번 "휴식 요약"과 회복 판정·학습 기간의 Pyt
   ```powershell
   .\.venv\Scripts\python week_board.py data/2026-11-25 data/2026-11-26 --shift-start 08:50 --shift-end 17:30 --day-shift 2026-11-25=09:30-17:30 --cancelled-alert P2:2026-11-25T12:13
   ```
-  sklearn DLL이 막힌 PC는 `--no-iforest`를 더한다(IF 주의만 빠지고 판정·학습은 같음)
+  sklearn DLL이 막힌 PC는 `--no-iforest`를 더한다. 폰은 IF를 쓰므로 끄면 폰과 판정·학습이 달라질 수 있다(IF '주의' 뒤 첫 판정 휴식은 기준 20% → 10%, 12-07 P1 한 휴식이 그랬음). 학습이 끝난 사람의 '학습' 시트 칸 수·β는 실제 개인 기준선(`제품/개인기준선/*.yaml`) 값
 
 ## 상시 감시 (13단계 최소 안전선·맥박 신호 소실, 11-19~)
 

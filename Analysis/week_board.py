@@ -11,7 +11,7 @@
      SpO2 완료, 배터리, 미착용 전환, '휴식' 버튼 시각
   3. reports/week_board/주간현황판.xlsx 에 쓴다 (생체 데이터라 git 제외)
      - 휴식판: 참가자·날짜 1행, T1~T7 칸마다 판정·회복 시작·유효 IBI·출발 %HRR (색으로 상태)
-     - 학습: 참가자별 판정 가능한 휴식 수(학습 12번까지 남은 수), 칸별 수(칸 δ 에 3개), 출발 %HRR 흩어짐(부하 보정 β)
+     - 학습: 참가자별 판정 가능한 휴식 수(학습 12번까지 남은 수), 칸별 수(칸 δ 에 3개, 학습이 끝나면 개인 기준선 값), 출발 %HRR 흩어짐(부하 보정 β)
      - 근무일: 하루 품질 확인
      - 휴식목록: 휴식 1행 전체
      - 읽는 법
@@ -20,7 +20,8 @@
   .\\.venv\\Scripts\\python week_board.py data/2026-11-25 data/2026-11-26 --shift-start 08:50 --shift-end 17:30 ^
       --day-shift 2026-11-25=09:30-17:30
   (macOS: .venv/bin/python …, 줄 이음은 \\)
-  이 PC 처럼 sklearn 이 막히면 --no-iforest 를 더한다 (IF 주의만 빠지고 판정·학습은 같음)
+  이 PC 처럼 sklearn 이 막히면 --no-iforest 를 더한다. 폰은 IF 를 쓰므로 끄면 폰과 판정·학습이 달라질 수 있다
+  (IF '주의' 뒤 첫 판정 휴식은 기준이 20% → 10%. 12-07 P1 11:40 휴식이 끄면 정상, 켜면 후보였고 폰도 알림)
 """
 from __future__ import annotations
 
@@ -32,6 +33,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import yaml
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
@@ -237,7 +239,17 @@ def cell_text(prod, net, q) -> str:
     return "\n".join(lines)
 
 
-def learning_table(prod: pd.DataFrame, net: pd.DataFrame, st: RecoverySettings, bst: BaselineSettings) -> pd.DataFrame:
+def learned_baselines(out: Path) -> dict[str, dict]:
+    """recovery_events 가 남긴 마지막 개인 기준선 <out>/개인기준선/<작업자>.yaml (학습이 끝난 사람만 있음)."""
+    bdir = out / "개인기준선"
+    return {p.stem: yaml.safe_load(p.read_text(encoding="utf-8")) or {} for p in sorted(bdir.glob("*.yaml"))} if bdir.is_dir() else {}
+
+
+def learning_table(prod: pd.DataFrame, net: pd.DataFrame, st: RecoverySettings, bst: BaselineSettings,
+                   baselines: dict[str, dict] | None = None) -> pd.DataFrame:
+    """참가자별 학습 상태. 학습 셈(learning_count)으로 센 휴식에는 알림이 난 휴식·상시 감시 알림이 난 날·대체 기준선 휴식도
+    들어 있어, 학습이 끝난 뒤의 칸 수·β·'칸 δ 모자람'은 실제 개인 기준선(baselines, learned_baselines)으로 적는다
+    (12-07: P1 오전 칸 12 → 실제 11, P3 오후 칸 3개인데 β 로 다시 세어 δ 없음)."""
     out = []
     for who, ev in prod.groupby("participant"):
         counted = ev[ev["judgeable"] & ev["learning_count"].diff().fillna(ev["learning_count"]).gt(0)]
@@ -248,8 +260,14 @@ def learning_table(prod: pd.DataFrame, net: pd.DataFrame, st: RecoverySettings, 
         load = pd.to_numeric(counted["departure_hrr_pct"], errors="coerce")
         sd = float(load.std(ddof=1)) if load.notna().sum() > 1 else np.nan
         beta = _beta_state(counted, load, bst)
-        left = max(0, st.learning_rests - n)
         short = [SLOT_KO[s] for s in SLOTS if slots.get(s, 0) < bst.min_slot_rests]
+        bl = (baselines or {}).get(who)
+        if bl:
+            slots = pd.Series(bl.get("slot_n") or {}, dtype=int)
+            on = list(bl.get("beta") or {})
+            beta = f"켜짐 {len(on)}개 지표 ({', '.join(on)})" if on else "꺼짐"
+            short = [SLOT_KO[s] for s in SLOTS if s not in (bl.get("delta") or {})]
+        left = max(0, st.learning_rests - n)
         if left:
             state = f"학습 중: {left}번 남음"
         else:
@@ -413,6 +431,9 @@ def write_board(path: Path, prod, net, days, rests, learn, args) -> None:
         f"  부하 보정 β: 지표마다 따로 켜짐. 그 지표 값과 출발 %HRR 이 둘 다 있고 칸 δ 를 만드는 칸(3개 이상)의 학습 휴식이"
         f" {BaselineSettings().min_beta_rests}개 이상, 그 휴식의 출발 %HRR 표준편차 {BaselineSettings().min_load_sd:g} 이상일 때"
         " (baseline.py 와 같은 셈). '충족 k/n 지표'는 켜진 지표 수",
+        "  학습이 끝난 사람은 칸 수·β·'칸 δ 모자람'을 실제 개인 기준선(제품/개인기준선/*.yaml)에서 가져옴."
+        " 알림이 난 휴식·상시 감시 알림이 난 날·대체 기준선 휴식은 빠지고, β 가 켜지면 출발 %HRR 이 없는 휴식이 칸에서 빠져"
+        " 칸 수가 3이어도 δ 가 없을 수 있음",
         "",
         "늦게 앉으면: T + 1분 50초까지는 7분 창만 빠짐, T + 5분 55초를 넘으면 휴식 미확인",
         "같은 폴더의 로그_제품.txt · 로그_안전망.txt · 로그_품질.txt 에 실행 기록이 있다",
@@ -460,7 +481,7 @@ def main(argv: list[str] | None = None) -> int:
         days, rests = quality(cfg, args, files)
     prod, net = read_events(out / "제품"), read_events(out / "안전망")
     st, bst = RecoverySettings(), BaselineSettings(min_rests=RecoverySettings().learning_rests)
-    learn = learning_table(prod, net, st, bst) if len(prod) else pd.DataFrame()
+    learn = learning_table(prod, net, st, bst, learned_baselines(out / "제품")) if len(prod) else pd.DataFrame()
     path = out / "주간현황판.xlsx"
     write_board(path, prod, net, days, rests, learn, args)
 
