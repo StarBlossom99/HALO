@@ -20,8 +20,10 @@
   .\\.venv\\Scripts\\python week_board.py data/2026-11-25 data/2026-11-26 --shift-start 08:50 --shift-end 17:30 ^
       --day-shift 2026-11-25=09:30-17:30
   (macOS: .venv/bin/python …, 줄 이음은 \\)
-  이 PC 처럼 sklearn 이 막히면 --no-iforest 를 더한다. 폰은 IF 를 쓰므로 끄면 폰과 판정·학습이 달라질 수 있다
-  (IF '주의' 뒤 첫 판정 휴식은 기준이 20% → 10%. 12-07 P1 11:40 휴식이 끄면 정상, 켜면 후보였고 폰도 알림)
+  이 PC 처럼 sklearn 이 막히면 --no-iforest 를 더한다 (IF 주의만 빠짐. 주의 뒤 첫 판정 휴식은 기준이 20% → 10% 라
+  판정이 바뀔 수 있지만, 11-25~12-07 휴식 130개에서는 바뀐 판정이 없었다)
+  폰과 맞춰 볼 때 앱이 11-24 시범 휴식을 더 센 사람(P1·P2)은 그 사람 파일만 --learning-rests 11 로 따로 돌린다
+  (학습이 한 번 일찍 끝나 판정된 휴식이 기준선에서 빠지므로, 12 로 돌리면 평소 값이 달라짐. 12-07 P1 폰 기록으로 확인)
 """
 from __future__ import annotations
 
@@ -93,6 +95,8 @@ def events_argv(args, collection: bool = False) -> list[str]:
         argv += ["--day-shift", d]
     if args.no_iforest:
         argv.append("--no-iforest")
+    if getattr(args, "learning_rests", None) is not None:
+        argv += ["--learning-rests", str(args.learning_rests)]
     for c in args.cancelled_alert:   # 두 기준 모두: 취소한 맥박 신호 소실만 봐주는 것은 recovery_events.py 가 가린다
         argv += ["--cancelled-alert", c]
     if collection:
@@ -423,7 +427,8 @@ def write_board(path: Path, prod, net, days, rests, learn, args) -> None:
         "워치 시간표: ○ CSV 첫 줄이 day plan n/m / ✕ 작업 구간에도 원시 PPG 가 많음(옛 105/15 방식) / △ 첫 줄이 다름",
         "",
         "학습 시트",
-        f"  학습 기간 = 판정 가능한 휴식 {RecoverySettings().learning_rests}번(제품 기준, 폰과 같음). 근무 종료 뒤 학습해 다음 근무일부터 판정",
+        f"  학습 기간 = 판정 가능한 휴식 {getattr(args, 'learning_rests', None) or RecoverySettings().learning_rests}번(제품 기준, 폰과 같음)."
+        " 근무 종료 뒤 학습해 다음 근무일부터 판정. 앱이 11-24 시범 휴식을 더 센 P1·P2는 --learning-rests 11 로 따로 돌려야 폰과 같음",
         "  판정 가능(수집 기준) = 창 앞 안전망을 더 반영한 수. 제품 성능은 제품 기준 열로 센다."
         " 취소한 감시 알림(--cancelled-alert)은 두 기준 모두 취소한 맥박 신호 소실만 그날을 학습에서 빼지 않음(폰과 같음)",
         f"  칸 δ: 오전·점심 직후·오후 칸마다 판정 가능 휴식 {BaselineSettings().min_slot_rests}개가 있어야 그 칸 휴식을 판정함",
@@ -454,6 +459,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--search-before-min", type=float, default=3, metavar="분",
                     help="안전망 기준 실행의 창 앞 탐색 (기본 %(default)s분)")
     ap.add_argument("--no-iforest", action="store_true", help="IF 학습을 빼고 돌림 (sklearn 이 막힌 PC)")
+    ap.add_argument("--learning-rests", type=int, default=RecoverySettings().learning_rests, metavar="번",
+                    help="학습 기간(판정 가능한 휴식 수). 앱이 11-24 시범 휴식을 더 센 P1·P2는 그 사람만 11 로 따로 돌려야 폰과 같음")
     ap.add_argument("--cancelled-alert", action="append", default=[], metavar="작업자:YYYY-MM-DDTHH:MM",
                     help="작업자가 '괜찮아요'로 취소한 상시 감시 알림 (recovery_events.py 와 같음). 두 기준 실행 모두에 넘기고,"
                          " 그중 맥박 신호 소실만 그날을 학습에서 빼지 않음 (최소 안전선은 취소해도 뺌, 폰과 같음)")
@@ -480,7 +487,8 @@ def main(argv: list[str] | None = None) -> int:
     with open(out / "로그_품질.txt", "w", encoding="utf-8") as fh, contextlib.redirect_stdout(fh):
         days, rests = quality(cfg, args, files)
     prod, net = read_events(out / "제품"), read_events(out / "안전망")
-    st, bst = RecoverySettings(), BaselineSettings(min_rests=RecoverySettings().learning_rests)
+    st = RecoverySettings(learning_rests=args.learning_rests)
+    bst = BaselineSettings(min_rests=max(st.learning_rests, 1))
     learn = learning_table(prod, net, st, bst, learned_baselines(out / "제품")) if len(prod) else pd.DataFrame()
     path = out / "주간현황판.xlsx"
     write_board(path, prod, net, days, rests, learn, args)

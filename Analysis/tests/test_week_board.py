@@ -95,6 +95,9 @@ def test_cancelled_alert_in_both_runs():
     assert "--search-before-min" not in prod
     assert net[net.index("--cancelled-alert") + 1] == "P2:2026-11-25T12:13"
     assert net[net.index("--search-before-min") + 1] == "3"
+    assert "--learning-rests" not in prod   # 옛 Namespace(옵션 없음)도 그대로 돎
+    args.learning_rests = 11   # 앱이 11-24 시범 휴식을 더 센 P1·P2 (12-07 P1 폰 기록으로 확인)
+    assert events_argv(args)[events_argv(args).index("--learning-rests") + 1] == "11"
 
 
 def test_only_cancelled_pulse_loss_is_forgiven():
