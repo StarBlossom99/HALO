@@ -95,6 +95,9 @@ def test_cancelled_alert_in_both_runs():
     assert "--search-before-min" not in prod
     assert net[net.index("--cancelled-alert") + 1] == "P2:2026-11-25T12:13"
     assert net[net.index("--search-before-min") + 1] == "3"
+    assert "--learning-rests" not in prod   # 옛 Namespace(옵션 없음)도 그대로 돎
+    args.learning_rests = 11   # 앱이 11-24 시범 휴식을 더 센 P1·P2 (12-07 P1 폰 기록으로 확인)
+    assert events_argv(args)[events_argv(args).index("--learning-rests") + 1] == "11"
 
 
 def test_only_cancelled_pulse_loss_is_forgiven():
@@ -161,3 +164,46 @@ def test_learning_table_beta_is_per_metric():
                        **{k: float("nan") for k in ("rmssd_ratio", "frac_3min", "drop_1_3", "half_recovery_s")})
     bl = learn_baseline(hist, [pd.Timestamp("2026-11-30")], settings=BaselineSettings(min_rests=10))
     assert set(bl.beta) == {"frac_1min"}
+
+
+def test_learning_table_uses_learned_baseline_after_learning(tmp_path):
+    """학습이 끝난 뒤 칸 수·β·'칸 δ 모자람'은 학습 셈이 아니라 실제 개인 기준선으로 (12-07).
+    학습 셈으로는 오전 12·오후 3이지만 기준선은 알림 난 휴식을 빼 오전 11, β 로 다시 세어 오후 δ 가 없을 수 있다."""
+    import yaml
+    from anomaly.baseline import BaselineSettings
+    from anomaly.recovery import RecoverySettings
+    from week_board import learned_baselines, learning_table
+
+    prod = pd.DataFrame({"participant": "P3", "judgeable": True, "learning_count": range(1, 16),
+                         "slot": ["AM"] * 12 + ["PM"] * 3, "departure_hrr_pct": 50.0, "hrr60": 20.0, "frac_1min": 0.3})
+    old = learning_table(prod, prod, RecoverySettings(), BaselineSettings()).iloc[0]
+    assert (old["오전 칸"], old["오후 칸"]) == (12, 3) and "칸 δ 모자람: 점심 직후)" in old["상태"]
+
+    bdir = tmp_path / "개인기준선"
+    bdir.mkdir()
+    (bdir / "P3.yaml").write_text(yaml.safe_dump({"slot_n": {"AM": 11, "PM": 3}, "beta": {"hrr60": 0.7},
+                                                  "delta": {"AM": {"hrr60": 0.0}}}, allow_unicode=True), encoding="utf-8")
+    row = learning_table(prod, prod, RecoverySettings(), BaselineSettings(), learned_baselines(tmp_path)).iloc[0]
+    assert (row["오전 칸"], row["점심 직후 칸"], row["오후 칸"]) == (11, 0, 3)
+    assert row["부하 보정 β 켜짐 조건"] == "켜짐 1개 지표 (hrr60)"
+    assert row["상태"].endswith("(칸 δ 모자람: 점심 직후, 오후)")
+    assert learned_baselines(tmp_path / "없음") == {}
+
+    # 학습 중인 사람은 지난 실행의 yaml 이 남아 있어도 학습 셈 값 (PR #267 리뷰)
+    few = prod.head(5)
+    row = learning_table(few, few, RecoverySettings(), BaselineSettings(), learned_baselines(tmp_path)).iloc[0]
+    assert (row["오전 칸"], row["오후 칸"]) == (5, 0) and row["상태"] == "학습 중: 7번 남음"
+    assert row["부하 보정 β 켜짐 조건"] != "켜짐 1개 지표 (hrr60)"
+
+
+def test_run_events_clears_old_baselines(tmp_path, monkeypatch):
+    """같은 --out 으로 다시 돌릴 때 지난 실행의 휴식요약·개인기준선이 남지 않게 (PR #267 리뷰)."""
+    import week_board
+
+    (tmp_path / "개인기준선").mkdir()
+    old_files = [tmp_path / "P3_2026-11-25_휴식요약.csv", tmp_path / "개인기준선" / "P3.yaml"]
+    for f in old_files:
+        f.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(week_board.recovery_events, "main", lambda argv: 0)
+    week_board.run_events([], tmp_path, tmp_path / "log.txt")
+    assert not any(f.exists() for f in old_files)
