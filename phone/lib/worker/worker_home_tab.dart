@@ -33,6 +33,17 @@ const List<String> _weekdays = ['월', '화', '수', '목', '금', '토', '일']
 /// 시각을 HH:mm으로 적는다.
 String _hm(DateTime time) => '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
 
+/// 분을 '50분', '2시간', '1시간 30분'처럼 적는다.
+String durationLabel(int minutes) {
+  final h = minutes ~/ 60;
+  final m = minutes % 60;
+  if (h == 0) return '$m분';
+  return m == 0 ? '$h시간' : '$h시간 $m분';
+}
+
+/// 오늘 시간표 한 줄(정상 카드 오른쪽 위). 예: '50분 근무 · 10분 휴식'.
+String scheduleLabel(ShiftPlanView plan) => '${durationLabel(plan.workMinutes)} 근무 · ${durationLabel(plan.breakMinutes)} 휴식';
+
 /// 작업자 홈 탭. [onOpenMe]는 날짜 아래 이름을 눌렀을 때 '내 정보' 탭으로 옮긴다.
 class WorkerHomeTab extends StatefulWidget {
   const WorkerHomeTab({super.key, this.onOpenMe});
@@ -261,12 +272,29 @@ class _WorkerHomeTabState extends State<WorkerHomeTab> {
           );
         }
         final start = _plan?.start ?? work.phaseSince;
+        final plan = _plan;
+        // 오른쪽 위: 지금 단계 알약, 그 아래 오늘 시간표(n 근무 · m 휴식).
         return SsHero(
           tone: SsTone.ok,
           icon: Icons.check,
           title: '정상이에요',
           subtitle: start == null ? null : '${_hm(start)} 시작',
-          badge: phaseText == null ? null : SsPill(phaseText, tone: SsTone.ok),
+          badge: phaseText == null && plan == null
+              ? null
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (phaseText != null) SsPill(phaseText, tone: SsTone.ok),
+                    if (plan != null)
+                      Padding(
+                        padding: EdgeInsets.only(top: phaseText == null ? 0 : 6),
+                        child: Text(
+                          scheduleLabel(plan),
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: SsTone.ok.ink),
+                        ),
+                      ),
+                  ],
+                ),
         );
     }
   }
