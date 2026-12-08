@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:safe_shift/common/character/halo_character.dart';
 import 'package:safe_shift/worker/shift_detail_screen.dart';
@@ -7,6 +8,18 @@ import 'package:safe_shift/worker/shift_detail_screen.dart';
 // 작업자 캐릭터(2026-12-07): 저장 값 읽기, 휴식 갈래 → 그림 상태, 그림 파일·pubspec 등록.
 
 void main() {
+  test('a character chosen before load finishes is not overwritten by the saved value', () async {
+    // PR #266 리뷰: 늦게 끝난 load()가 고른 값을 예전 저장 값으로 덮지 않는다.
+    FlutterSecureStorage.setMockInitialValues({'halo_character': 'cat'});
+    final store = CharacterStore.instance;
+    final pending = store.load();
+    await store.choose(HaloCharacter.bear);
+    await pending;
+    expect(store.value, HaloCharacter.bear);
+    await store.load();
+    expect(store.value, HaloCharacter.bear);
+  });
+
   test('saved value parses, unknown or missing falls back to sprout', () {
     expect(HaloCharacter.parse('cat'), HaloCharacter.cat);
     expect(HaloCharacter.parse('bear'), HaloCharacter.bear);

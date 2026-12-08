@@ -43,10 +43,14 @@ class CharacterStore extends ValueNotifier<HaloCharacter> {
   static const _storage = FlutterSecureStorage();
   static const _key = 'halo_character';
 
+  // [load]가 끝나기 전에 [choose]가 불렸는지. 그러면 늦게 끝난 [load]가 고른 값을 예전 저장 값으로 덮지 않는다(PR #266 리뷰).
+  bool _chosen = false;
+
   /// 저장된 값을 읽는다. 기기에 따라 저장소 읽기가 멈출 수 있어 시간 제한을 두고, 실패하면 새싹이 그대로다.
   Future<void> load() async {
     try {
-      value = HaloCharacter.parse(await _storage.read(key: _key).timeout(const Duration(seconds: 5)));
+      final saved = await _storage.read(key: _key).timeout(const Duration(seconds: 5));
+      if (!_chosen) value = HaloCharacter.parse(saved);
     } catch (_) {
       // 기본값 유지.
     }
@@ -54,6 +58,7 @@ class CharacterStore extends ValueNotifier<HaloCharacter> {
 
   /// 캐릭터를 바꾸고 저장한다. 저장에 실패해도 이번 실행 동안은 바뀐 캐릭터가 보인다.
   Future<void> choose(HaloCharacter character) async {
+    _chosen = true;
     value = character;
     try {
       await _storage.write(key: _key, value: character.name).timeout(const Duration(seconds: 5));
