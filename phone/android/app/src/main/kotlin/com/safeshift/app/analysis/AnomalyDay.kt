@@ -40,7 +40,7 @@ data class AnalyzerConfig(
         ): AnalyzerConfig = AnalyzerConfig(
             ibi, windows, accel, window, recovery,
             baseline.copy(minRests = maxOf(recovery.learningRests, 1)),
-            monitor.copy(stillSd = MonitorSettings.from(accel).stillSd),
+            monitor.copy(stillSd = MonitorSettings.from(accel).stillSd, binS = accel.binS),
             poor, schedule,
         )
     }
