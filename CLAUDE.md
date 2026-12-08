@@ -96,7 +96,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ### 진행 중
 
-- **15단계 통합 테스트·평가 지표 측정:** 시나리오 12개와 평가 지표 4종 실측([step-plan](docs/step-plan.md) 15단계). 워치 배터리는 재지 않는다(아래 "평가 지표").
+- **15단계 통합 테스트·평가 지표 측정:** 시나리오 12개와 평가 지표 4종 실측([step-plan](docs/step-plan.md) 15단계). 워치 배터리는 재지 않는다(아래 "평가 지표"). 통보 지연은 SOS 실기기(12-08) 작업자 SOS → 관리자 폰 알람 평균 1.37초·최대 1.55초, 관리자 워치 알람 평균 1.58초·최대 2.56초(각 20회)로 쟀고, 생체 이상 실기기와 관리자 폰 알림 25개 한도([이슈 #270](https://github.com/StarBlossom99/HALO/issues/270))가 남았다([진행 기록](docs/progress-log.md)).
 - **13단계 분석기**(분석 담당, Python `Analysis/` → Kotlin `phone/.../analysis/`, 앱 연결 ①~⑨, ⑨는 실기기 확인 전). 정의는 `Analysis/anomaly/baseline.py`·`recovery.py` 맨 위, 사용법은 [Analysis/README.md](Analysis/README.md), 분석 쪽 문제 기록은 [Analysis/troubleshooting/](Analysis/troubleshooting/README.md).
     - 완료 기준: 실제 품질 보류로 실기기 확인, 5번(후보 수를 재서 보고, 2026-12-03 목표 숫자를 두지 않기로 함), 6번(칸 기준값이 있는 오전 휴식에서 다시)이 남았다. 7번(105/15 문장 해석)은 2026-12-03 확정·통과.
     - 팀 결정·임시값: 2026-12-03 지금 값 유지로 닫음(측정 불량 세부, 무센서 공백 30초, 학습 기간 12번, IF contamination 0.05·5분 중 3분, 품질 보류 70% 규칙, [분석설계_결정사항](docs/분석관련문서/분석설계_결정사항.md) 8-10). B-5 줄 끊는 공백은 2026-12-01 팀 결정으로 60초 확정.
@@ -125,7 +125,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - 공용 서버는 클라우드 VM이고, 최신 `main`에서 `scripts/deploy-server.sh`로만 바꾼다(2026-11-25부터, 팀원 PC의 `bootRunShared`는 쓰지 않음, 자동 배포 없음). 공용 DB에 새 V 파일이 적용되면 모두 `main`을 받는다.
 - DB 시각은 UTC다(SQL `NOW()` 대신 `UTC_TIMESTAMP()`, [guide.md](docs/guide.md) "DB 시각은 UTC다").
-- SOS는 관리자·작업자 폰과 워치에서 알람 소리로 울려 무음·진동 모드에서도 들린다(SOS 2차, 2026-11-23). 방해 금지 모드를 쓰면 '알람 허용'을 켜 둔다(꺼 두면 앱이 넘을 수 없음). SOS가 아닌 알림은 무음이면 진동하지 않으므로 관리자 폰은 소리나 진동 모드로 둔다. 갤럭시 워치가 연결된 삼성 관리자 폰은 워치 설정의 '두 기기 함께 알림 받기'를 켠다.
+- SOS는 관리자·작업자 폰과 워치에서 알람 소리로 울려 무음·진동 모드에서도 들린다(SOS 2차, 2026-11-23). 방해 금지 모드를 쓰면 '알람 허용'을 켜 둔다(꺼 두면 앱이 넘을 수 없음). SOS가 아닌 알림은 무음이면 진동하지 않으므로 관리자 폰은 소리나 진동 모드로 둔다. 갤럭시 워치가 연결된 삼성 관리자 폰은 워치 설정의 '두 기기 함께 알림 받기'를 켠다. 관리자 폰 알림창의 HALO 알림이 25개 쌓이면 Android가 새 알림(SOS 포함)을 띄우지 않으므로 고치기 전까지 주기적으로 지운다([이슈 #270](https://github.com/StarBlossom99/HALO/issues/270), 2026-12-08).
 - 삼성 폰은 앱 업데이트 방송을 건너뛸 수 있어(SM-S926N, 2026-11-24 SM-S931N도), 업데이트 뒤 앱을 한 번 열어야 한다.
 - 폰 화면이 켜져 있으면 Android가 10초 취소 전체 화면 알림을 위쪽 알림으로 바꾼다(알림의 '오알림 취소' 버튼으로 취소).
 - 무선 디버깅이 다시 붙으면 `adb reverse`가 풀려 앱이 서버에 못 붙는다.
