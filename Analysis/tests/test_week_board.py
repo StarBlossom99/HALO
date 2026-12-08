@@ -188,3 +188,22 @@ def test_learning_table_uses_learned_baseline_after_learning(tmp_path):
     assert row["부하 보정 β 켜짐 조건"] == "켜짐 1개 지표 (hrr60)"
     assert row["상태"].endswith("(칸 δ 모자람: 점심 직후, 오후)")
     assert learned_baselines(tmp_path / "없음") == {}
+
+    # 학습 중인 사람은 지난 실행의 yaml 이 남아 있어도 학습 셈 값 (PR #267 리뷰)
+    few = prod.head(5)
+    row = learning_table(few, few, RecoverySettings(), BaselineSettings(), learned_baselines(tmp_path)).iloc[0]
+    assert (row["오전 칸"], row["오후 칸"]) == (5, 0) and row["상태"] == "학습 중: 7번 남음"
+    assert row["부하 보정 β 켜짐 조건"] != "켜짐 1개 지표 (hrr60)"
+
+
+def test_run_events_clears_old_baselines(tmp_path, monkeypatch):
+    """같은 --out 으로 다시 돌릴 때 지난 실행의 휴식요약·개인기준선이 남지 않게 (PR #267 리뷰)."""
+    import week_board
+
+    (tmp_path / "개인기준선").mkdir()
+    old_files = [tmp_path / "P3_2026-11-25_휴식요약.csv", tmp_path / "개인기준선" / "P3.yaml"]
+    for f in old_files:
+        f.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(week_board.recovery_events, "main", lambda argv: 0)
+    week_board.run_events([], tmp_path, tmp_path / "log.txt")
+    assert not any(f.exists() for f in old_files)

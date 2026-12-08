@@ -106,7 +106,8 @@ def events_argv(args, collection: bool = False) -> list[str]:
 
 def run_events(argv: list[str], out: Path, log: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
-    for old in out.glob("*_휴식요약.csv"):   # 지난 실행에서 남은 날이 섞이지 않게
+    # 지난 실행에서 남은 날·기준선이 섞이지 않게. recovery_events 는 이번에 학습이 끝난 사람의 기준선만 덮어쓴다 (PR #267 리뷰)
+    for old in [*out.glob("*_휴식요약.csv"), *(out / "개인기준선").glob("*.yaml")]:
         old.unlink()
     with open(log, "w", encoding="utf-8") as fh, contextlib.redirect_stdout(fh):
         rc = recovery_events.main(argv + ["--out", str(out)])
@@ -265,13 +266,13 @@ def learning_table(prod: pd.DataFrame, net: pd.DataFrame, st: RecoverySettings, 
         sd = float(load.std(ddof=1)) if load.notna().sum() > 1 else np.nan
         beta = _beta_state(counted, load, bst)
         short = [SLOT_KO[s] for s in SLOTS if slots.get(s, 0) < bst.min_slot_rests]
-        bl = (baselines or {}).get(who)
+        left = max(0, st.learning_rests - n)
+        bl = (baselines or {}).get(who) if not left else None   # 학습 중이면 학습 셈 값 (PR #267 리뷰)
         if bl:
             slots = pd.Series(bl.get("slot_n") or {}, dtype=int)
             on = list(bl.get("beta") or {})
             beta = f"켜짐 {len(on)}개 지표 ({', '.join(on)})" if on else "꺼짐"
             short = [SLOT_KO[s] for s in SLOTS if s not in (bl.get("delta") or {})]
-        left = max(0, st.learning_rests - n)
         if left:
             state = f"학습 중: {left}번 남음"
         else:
