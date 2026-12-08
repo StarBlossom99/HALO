@@ -6,6 +6,7 @@ import '../common/auth/auth_service.dart';
 import '../common/auth/change_password_screen.dart';
 import '../common/auth/me.dart';
 import '../common/auth/role_shell.dart';
+import '../common/character/halo_character.dart';
 import '../common/config/app_config.dart';
 import '../common/debug/watch_debug_screen.dart';
 import '../common/theme/app_colors.dart';
@@ -23,7 +24,7 @@ import 'worker_vitals_controller.dart';
 // 작업자 '내 정보' 탭(2026-11-17, 화면 시안 v8 wMe). 예전 계정 메뉴(앱 바 오른쪽)의 항목을 이 탭으로 옮겼다.
 //
 // - 이름·나이·사번(GET /api/me), 등록된 워치·수집 동의
-// - 앱 권한, 수집 동의 관리, 내 데이터는 어디에 있나요?, 비밀번호 변경, 워치 다시 등록, 로그아웃
+// - 캐릭터 고르기(2026-12-07), 앱 권한, 수집 동의 관리, 내 데이터는 어디에 있나요?, 비밀번호 변경, 워치 다시 등록, 로그아웃
 // - 시험용(팀 내부): CSV 내보내기(4단계), 수집 기록(4단계), 상태 엔진 디버그(6단계), 워치 디버그(1단계).
 //   시연판 빌드(`--dart-define=DEMO_BUILD=true`)에서는 숨긴다(C-16, 2026-11-26).
 
@@ -75,6 +76,18 @@ class _WorkerMeTabState extends State<WorkerMeTab> {
                       ]),
                     ),
                     SsList(children: [
+                      // 캐릭터 고르기(2026-12-07). '내 기록' 휴식 줄에 나오고 이 폰에만 저장한다.
+                      ValueListenableBuilder<HaloCharacter>(
+                        valueListenable: CharacterStore.instance,
+                        builder: (context, character, _) => SsListItem(
+                          leading: Image.asset(characterAsset(character, CharacterMood.ok),
+                              width: 40, height: 40, excludeFromSemantics: true),
+                          title: '캐릭터',
+                          subtitle: '${character.label} · 내 기록에 나와요',
+                          chevron: true,
+                          onTap: () => showCharacterSheet(context),
+                        ),
+                      ),
                       SsListItem(
                         leading: const SsAvatar(icon: Icons.shield_outlined),
                         title: '앱 권한',

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../common/character/halo_character.dart';
 import '../common/theme/app_colors.dart';
 import '../common/ui/ss.dart';
 import '../common/watch/watch_link.dart';
@@ -105,8 +106,16 @@ SsTone restTone(RestKind kind) => switch (kind) {
       _ => SsTone.mute,
     };
 
+/// 휴식 갈래 → 캐릭터 그림 상태.
+CharacterMood restMood(RestKind kind) => switch (kind) {
+      RestKind.ok => CharacterMood.ok,
+      RestKind.slow => CharacterMood.slow,
+      RestKind.notJudged => CharacterMood.hold,
+      RestKind.learning => CharacterMood.learning,
+    };
+
 /// 상세 줄 왼쪽: 캐릭터 칸과 그 왼쪽 위의 작은 휴식 번호(2026-12-07). 번호 칸을 따로 두지 않아 부제 글자 칸이 넓다.
-/// 캐릭터 그림이 아직 없어 갈래 아이콘을 그린다(시안의 상태 배지와 같은 모양). 그림이 정해지면 [_RestArt]만 바꾼다.
+/// 캐릭터는 '내 정보'에서 고른 것([CharacterStore], 기본 새싹이)이고, 그림에 원 바탕과 상태 배지가 들어 있다.
 class RestBadge extends StatelessWidget {
   const RestBadge({super.key, required this.restNo, required this.kind});
 
@@ -119,15 +128,24 @@ class RestBadge extends StatelessWidget {
     return Semantics(
       label: '$restNo번 휴식',
       child: SizedBox(
-        width: 44,
-        height: 44,
+        width: 46,
+        height: 46,
         child: Stack(
           clipBehavior: Clip.none,
           children: [
-            Positioned(right: 0, bottom: 0, child: _RestArt(kind: kind, tone: tone)),
+            Positioned.fill(
+              child: ValueListenableBuilder<HaloCharacter>(
+                valueListenable: CharacterStore.instance,
+                builder: (context, character, _) => Image.asset(
+                  characterAsset(character, restMood(kind)),
+                  fit: BoxFit.contain,
+                  excludeFromSemantics: true,
+                ),
+              ),
+            ),
             Positioned(
-              left: 0,
-              top: 0,
+              left: -3,
+              top: -3,
               child: Container(
                 constraints: const BoxConstraints(minWidth: 19),
                 height: 19,
@@ -146,31 +164,6 @@ class RestBadge extends StatelessWidget {
       ),
     );
   }
-}
-
-/// 캐릭터 자리(40dp 원). 지금은 갈래 아이콘.
-class _RestArt extends StatelessWidget {
-  const _RestArt({required this.kind, required this.tone});
-
-  final RestKind kind;
-  final SsTone tone;
-
-  @override
-  Widget build(BuildContext context) => Container(
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(color: tone.bg, shape: BoxShape.circle),
-        child: Icon(
-          switch (kind) {
-            RestKind.ok => Icons.check_rounded,
-            RestKind.slow => Icons.schedule_rounded,
-            RestKind.notJudged => Icons.remove_rounded,
-            RestKind.learning => Icons.more_horiz_rounded,
-          },
-          size: 20,
-          color: tone.ink,
-        ),
-      );
 }
 
 /// 휴식 점 하나. 학습 중은 속이 빈 원이다.

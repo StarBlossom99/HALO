@@ -68,6 +68,12 @@ flutter:
     - assets/consent/
     # 앱 로고(HALO). 로그인 화면 제목 옆에 쓴다.
     - assets/brand/
+    # 작업자 캐릭터 5종 × 회복 상태 4가지('내 기록' 휴식 줄, 내 정보에서 고름). 폴더마다 적어야 한다.
+    - assets/characters/sprout/
+    - assets/characters/chick/
+    - assets/characters/puppy/
+    - assets/characters/bear/
+    - assets/characters/cat/
 
   # To add assets to your application, add an assets section, like this:
   # assets:
