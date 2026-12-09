@@ -364,6 +364,14 @@ step-plan 13단계 "SQI는 ①·③ 구간에서 계산·기록만"의 Python �
 .\.venv\Scripts\python if_effect_compare.py <IF 끈 출력 폴더> <IF 켠 출력 폴더>
 ```
 
+## 맥박 신호 소실 '다시 보기' 안 비교 (12-08, `hold60`을 넣기로 정함)
+
+지금 맥박 신호 소실은 60초가 차는 순간 정지 여부를 한 번만 보고, 움직임이면 유효 값이 돌아올 때까지 다시 보지 않는다. [pulse_loss_recheck.py](pulse_loss_recheck.py)는 `recovery_events.py`를 지금 규칙과 '거른 간격을 다시 보는' 안으로 두 번 돌려 맥박 신호 소실 수와 새 후보(`rule` = `RECHECK`)를 보인다. 판정 코드는 바꾸지 않는다. 결과(27근무 11 → 13)와 해석은 [트러블슈팅 12-08 계단 뒤 워치 공백](troubleshooting/2026-12-08_계단뒤_워치공백_세곳·맥박소실_한번만_봄.md).
+
+```powershell
+.\.venv\Scripts\python pulse_loss_recheck.py <recovery_events.py 인자> --out reports/pulse_recheck [--variant hold60|med60]
+```
+
 ## 공개 데이터셋 GalaxyPPG (PPG 박동 정확도 검증, 11-19~)
 
 기준 장비(가슴 스트랩·심전도)가 없어 우리 비교는 일치도뿐이다. 갤럭시 워치 5 원시 PPG·삼성 HR·IBI와 Polar H10 가슴 스트랩(RR 간격·심전도)을 함께 기록한 공개 데이터셋 GalaxyPPG(24명, CC BY 4.0)로 우리 PPG 박동 코드와 삼성 IBI의 정확도를 잰다. 계획·0단계 결과는 [공개데이터셋_PPG박동_검증계획](../docs/분석관련문서/공개데이터셋_PPG박동_검증계획.md).
