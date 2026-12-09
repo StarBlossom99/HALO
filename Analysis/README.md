@@ -364,12 +364,12 @@ step-plan 13단계 "SQI는 ①·③ 구간에서 계산·기록만"의 Python �
 .\.venv\Scripts\python if_effect_compare.py <IF 끈 출력 폴더> <IF 켠 출력 폴더>
 ```
 
-## 맥박 신호 소실 '다시 보기' 안 비교 (12-08, `hold60`을 넣기로 정함)
+## 맥박 신호 소실 '다시 보기' 켬·끔 비교 (12-08)
 
-지금 맥박 신호 소실은 60초가 차는 순간 정지 여부를 한 번만 보고, 움직임이면 유효 값이 돌아올 때까지 다시 보지 않는다. [pulse_loss_recheck.py](pulse_loss_recheck.py)는 `recovery_events.py`를 지금 규칙과 '거른 간격을 다시 보는' 안으로 두 번 돌려 맥박 신호 소실 수와 새 후보(`rule` = `RECHECK`)를 보인다. 판정 코드는 바꾸지 않는다. 결과(27근무 11 → 13)와 해석은 [트러블슈팅 12-08 계단 뒤 워치 공백](troubleshooting/2026-12-08_계단뒤_워치공백_세곳·맥박소실_한번만_봄.md).
+맥박 신호 소실은 첫 검사(60초가 차는 순간 정지 여부)에서 움직임으로 거른 간격도 유효 값이 돌아올 때까지 다시 본다(`anomaly/monitor.py` `_pulse_recheck`, rule `RECHECK`, 2026-12-08 팀 결정). [pulse_loss_recheck.py](pulse_loss_recheck.py)는 `recovery_events.py`를 다시 보기를 끈 채·켠 채 두 번 돌려 맥박 신호 소실 수와 다시 봐서 낸 후보를 보인다. 결과(32근무 12 → 14)와 규칙은 [트러블슈팅 12-08 계단 뒤 워치 공백](troubleshooting/2026-12-08_계단뒤_워치공백_세곳·맥박소실_한번만_봄.md).
 
 ```powershell
-.\.venv\Scripts\python pulse_loss_recheck.py <recovery_events.py 인자> --out reports/pulse_recheck [--variant hold60|med60]
+.\.venv\Scripts\python pulse_loss_recheck.py <recovery_events.py 인자> --out reports/pulse_recheck
 ```
 
 ## 공개 데이터셋 GalaxyPPG (PPG 박동 정확도 검증, 11-19~)

@@ -98,7 +98,8 @@ def first_baseline_note(intervals, gone) -> str:
 
 
 KIND_KO = {"MIN_SAFETY": "최소 안전선", "PULSE_LOSS": "맥박 신호 소실"}
-RULE_KO = {"LONG": "5분 이어서 넘음", "STILL": "정지·가벼움에서 1분 넘음", "MEASURED": "잰 시간", "WALL": "벽시계"}
+RULE_KO = {"LONG": "5분 이어서 넘음", "STILL": "정지·가벼움에서 1분 넘음", "MEASURED": "잰 시간", "WALL": "벽시계",
+           "RECHECK": "움직임 멈춘 뒤 다시 봄"}
 
 
 def report_monitor(mon: pd.DataFrame) -> None:

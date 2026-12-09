@@ -38,18 +38,25 @@
     - 후보 시각까지의 10초 가속도 SD 중앙값이 still_sd(정지 경계 = config accel.grade_edges 앞 값, 기본 60) 이상
       (움직이고 있음. 1분 요약 활동 등급과 같은 경계를 쓴다, PR #116 리뷰 3번)
     - 가속도 칸이 하나도 없음 (가속도만 멈춤 등으로 움직임을 가릴 수 없음)
+  다시 보기 (RECHECK, 2026-12-08 팀 결정): 위 첫 검사에서 거른 간격도 유효 값이 돌아올 때까지 매초 다시 본다.
+    마지막으로 움직인 10초 칸(SD ≥ still_sd)이 끝난 시각부터 잰 시간 pulse_measured_s(60초) 또는 벽시계 pulse_wall_s(90초)
+    (둘 다 SpO2 뺌, 첫 검사와 같은 셈)가 차고, 그 사이 가속도 칸이 pulse_recheck_bins(5, 60초면 6칸 중 5칸) 개 이상
+    실제로 있으면 후보를 낸다. 움직인 칸이 없으면 간격 시작부터 센다. 첫 검사는 60초가 움직이는 중에 차면 그 간격을
+    버려서, 계단을 오르는 동안 심박을 놓치다 쓰러지면 울리지 않았다(troubleshooting 2026-12-08 계단 뒤 워치 공백).
+    빠진 칸(표본 min_samples 미만)은 가만히로 세지 않는다(PR #274 리뷰). 계단 뒤 앉아서 심박이 60초 안에 돌아오면
+    울리지 않는다(HALO 27근무에 +2건, 둘 다 작업 중)
   데이터 마지막 유효 값 뒤 ~ 마지막 센서 줄까지의 간격도 본다(쓰러진 뒤 기록이 끝난 경우).
   첫 유효 값 앞(측정을 켠 직후)은 보지 않는다.
 
 출력 표 (COLUMNS): 후보 1건 = 1행
   kind       MIN_SAFETY(최소 안전선) / PULSE_LOSS(맥박 신호 소실)
-  rule       LONG / STILL / MEASURED / WALL — 후보를 낸 조건
+  rule       LONG / STILL / MEASURED / WALL / RECHECK — 후보를 낸 조건
   start      줄(또는 간격)이 시작한 시각, fired_at 후보 시각, end 줄·간격이 끝난 시각
   segment    fired_at 의 측정 모드 (구간을 주지 않으면 빈칸)
   threshold  180 − 나이 (맥박 소실은 빈칸)
   hr_peak    줄 안 최고 유효 HR (맥박 소실은 빈칸)
-  measured_s, wall_s  맥박 소실: 후보 시각까지 잰 초·벽시계 초(SpO2 뺌). 최소 안전선: 후보까지 걸린 초(wall_s)
-  acc_sd     후보 시각까지 10초 가속도 SD 중앙값
+  measured_s, wall_s  맥박 소실: 후보 시각까지 잰 초·벽시계 초(SpO2 뺌, RECHECK 는 마지막 움직임 뒤부터). 최소 안전선: 후보까지 걸린 초(wall_s)
+  acc_sd     후보 시각까지 10초 가속도 SD 중앙값 (RECHECK 는 마지막 움직임 뒤 칸만)
 """
 from __future__ import annotations
 
@@ -65,7 +72,7 @@ from .recovery import DaySignals, day_signals
 from .schedule import SPO2, Interval
 
 MIN_SAFETY, PULSE_LOSS = "MIN_SAFETY", "PULSE_LOSS"
-LONG, STILL, MEASURED, WALL = "LONG", "STILL", "MEASURED", "WALL"
+LONG, STILL, MEASURED, WALL, RECHECK = "LONG", "STILL", "MEASURED", "WALL", "RECHECK"
 COLUMNS = ["kind", "rule", "start", "fired_at", "end", "segment", "threshold", "hr_peak", "measured_s", "wall_s", "acc_sd"]
 
 
@@ -80,12 +87,15 @@ class MonitorSettings:
     pulse_wall_s: float = 90            #   또는 벽시계 90초(SpO2 뺌) 중 먼저
     still_sd: float = ACC_GRADE_EDGES[0]  # 10초 가속도 SD 중앙값이 이 값 미만이면 움직임 없음 (from_config 는 accel.grade_edges[0])
     max_silence_s: float = 30           # 맥박 소실: 센서 줄이 이보다 오래 없으면 간격을 끊음 (임시값, PR #116 리뷰 2번)
+    pulse_recheck_bins: int = 5         # 다시 보기: 마지막 움직임 뒤 실제로 있어야 하는 10초 가속도 칸 (2026-12-08, 6칸 중 5칸)
+    bin_s: float = 10                   # 10초 가속도 칸 길이 (from_config 는 accel.bin_s)
 
     @classmethod
     def from_config(cls, accel_cfg: dict | None, **kw) -> "MonitorSettings":
         """still_sd 를 config accel.grade_edges 의 정지 경계로 맞춘다. 1분 요약 활동 등급과 같은 경계를 써야
         한 분이 등급으로는 가벼움, 맥박 소실로는 정지가 되지 않는다 (PR #116 리뷰 3번). 없으면 기본 경계."""
         e = (accel_cfg or {}).get("grade_edges")
+        kw.setdefault("bin_s", (accel_cfg or {}).get("bin_s", 10))
         return cls(still_sd=check_grade_edges(ACC_GRADE_EDGES if e is None else e)[0], **kw)
 
 
@@ -286,11 +296,44 @@ def _pulse_loss_piece(a, b, closed, acc_sec, spo2, sd10, intervals, st):
         return None
     acc = _acc_median(sd10, a, fired_at)
     if not (acc < st.still_sd):
-        return None   # 움직이고 있거나 가속도가 없어 가릴 수 없음
+        # 움직이고 있거나 가속도가 없어 가릴 수 없음 → 유효 값이 돌아올 때까지 다시 본다 (2026-12-08)
+        return _pulse_recheck(a, b, closed, secs, in_spo2, measured, wall, k, sd10, intervals, st)
     rule = MEASURED if measured[k] >= st.pulse_measured_s else WALL
     return {"kind": PULSE_LOSS, "rule": rule, "start": a, "fired_at": fired_at, "end": b if closed else pd.NaT,
             "segment": _segment_at(fired_at, intervals or []), "threshold": np.nan, "hr_peak": np.nan,
             "measured_s": int(measured[k]), "wall_s": int(wall[k]), "acc_sd": acc}
+
+
+def _pulse_recheck(a, b, closed, secs, in_spo2, measured, wall, k0, sd10, intervals, st):
+    """첫 검사(secs[k0])에서 거른 조각을 그 뒤 매초 다시 본다 (맨 위 '다시 보기'). 없으면 None.
+    시각 t 의 셈 시작 = [a, t) 안 마지막으로 움직인 10초 칸의 끝(없으면 a). 그 뒤 잰 초·벽시계 초가 기준에 닿고
+    셈 시작 ~ t 사이 가속도 칸이 pulse_recheck_bins 개 이상이면 t 에 후보."""
+    ks = np.arange(k0 + 1, len(secs))
+    ks = ks[~in_spo2[ks]]                         # SpO2 동안은 PPG 를 꺼 HR 이 없는 게 정상
+    if closed:
+        ks = ks[secs[ks] < b]
+    v = sd10[(sd10.index >= a) & (sd10.index < b)] if not sd10.empty else sd10
+    if len(ks) == 0 or len(v) < st.pulse_recheck_bins:
+        return None
+    bins = v.index
+    moving_end = bins[v.to_numpy() >= st.still_sd] + pd.Timedelta(seconds=st.bin_s)
+    t = secs[ks]
+    # 칸 시작 < t 인 움직인 칸 수 (칸 시작 = 칸 끝 − bin_s)
+    j = (moving_end - pd.Timedelta(seconds=st.bin_s)).searchsorted(t, side="left")
+    sf = pd.DatetimeIndex([moving_end[i - 1] if i > 0 else a for i in j])
+    p = secs.searchsorted(sf, side="right") - 1   # 셈 시작까지 든 초
+    m0 = np.where(p >= 0, measured[np.maximum(p, 0)], 0)
+    w0 = np.where(p >= 0, wall[np.maximum(p, 0)], 0)
+    ms, ws = measured[ks] - m0, wall[ks] - w0
+    n_bins = bins.searchsorted(t, side="left") - bins.searchsorted(sf, side="left")
+    ok = np.flatnonzero(((ms >= st.pulse_measured_s) | (ws >= st.pulse_wall_s)) & (n_bins >= st.pulse_recheck_bins))
+    if len(ok) == 0:
+        return None
+    i = ok[0]
+    fired_at = t[i]
+    return {"kind": PULSE_LOSS, "rule": RECHECK, "start": a, "fired_at": fired_at, "end": b if closed else pd.NaT,
+            "segment": _segment_at(fired_at, intervals or []), "threshold": np.nan, "hr_peak": np.nan,
+            "measured_s": int(ms[i]), "wall_s": int(ws[i]), "acc_sd": _acc_median(sd10, sf[i], fired_at)}
 
 
 def monitor_events(rows: pd.DataFrame, ibi_cfg: dict, accel_cfg: dict, *, birth_year: int | None,

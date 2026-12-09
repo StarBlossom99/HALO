@@ -62,6 +62,11 @@ object AnalysisRunner {
     // 근무(시작 epoch ms)마다 마지막으로 분석한 때 끝나 있던 휴식 수.
     private val previewed = HashMap<Long, Int>()
 
+    // 근무(시작 epoch ms)마다 1분 상시 감시가 다음 분에 넘길 맥박 소실 셈 시작과 그때 본 구간 끝(둘 다 분석기 시각,
+    // LiveMonitor.Scan.pulseCarry). 최근 15분 앞에서 시작한 맥박 소실 간격도 보려고 둔다. 다음 구간이 앞 구간 끝보다 뒤에서
+    // 시작하면(감시가 쉬어 못 본 줄이 있음) 쓰지 않는다. 앱이 다시 시작되면 비어 전처럼 구간 안만 본다.
+    private val pulseCarry = HashMap<Long, Pair<Long, Long>>()
+
     // 마지막 1분 상시 감시의 원시 줄 수와 걸린 시간(다시 분석할 때 기록에 함께 적는다).
     private var lastLive = ""
 
@@ -129,6 +134,7 @@ object AnalysisRunner {
             handler.removeCallbacks(tick)
             loaded = null
             previewed.clear()
+            pulseCarry.clear()
         }
     }
 
@@ -147,6 +153,7 @@ object AnalysisRunner {
             val error = try {
                 loaded = null
                 previewed.clear()
+                pulseCarry.clear()
                 commitFailures.clear()
                 lunchWarned.clear()
                 raising = false
@@ -257,6 +264,7 @@ object AnalysisRunner {
             AnalysisRules.Ending.Rejected -> {
                 AnalysisStore.discardDay(appContext, userId, open.record.shiftStart)
                 previewed.remove(open.startEpoch)
+                pulseCarry.remove(open.startEpoch)
                 VitalsLog.write(appContext, "analysis discarded rejected shift ${WallClock.iso(open.record.shiftStart)}")
                 return true
             }
@@ -264,6 +272,7 @@ object AnalysisRunner {
                 if (ending.endEpoch <= open.startEpoch) {
                     AnalysisStore.discardDay(appContext, userId, open.record.shiftStart)
                     previewed.remove(open.startEpoch)
+                    pulseCarry.remove(open.startEpoch)
                     return true
                 }
                 if (now < ending.endEpoch + AnalysisRules.DATA_DELAY_MS) return false
@@ -279,6 +288,7 @@ object AnalysisRunner {
                 AnalysisStore.markFailed(appContext, userId, open.record.shiftStart, now)
                 commitFailures.remove(open.startEpoch)
                 previewed.remove(open.startEpoch)
+                pulseCarry.remove(open.startEpoch)
                 VitalsLog.write(appContext, "analysis gave up committing ${WallClock.iso(open.record.shiftStart)} after $n failures (FAILED)")
                 return true
             }
@@ -314,6 +324,7 @@ object AnalysisRunner {
         val analyzer = AnalysisStore.load(appContext, userId, birthYear)
         loaded = Loaded(userId, birthYear, analyzer)
         previewed.clear()
+        pulseCarry.clear()
         // 진행 중인 근무가 있으면 마지막 다시 분석 값(오늘 휴식까지)을, 없으면 확정한 값을 보인다.
         val today = AnalysisStore.openDays(appContext, userId).lastOrNull()?.record?.learnedAfter
         setProgress(userId, analyzer, maxOf(analyzer.learned, today ?: 0))
@@ -355,7 +366,11 @@ object AnalysisRunner {
         val sliceEpoch = open.startEpoch + (LiveMonitor.sliceStart(rec.shiftStart, endWall) - rec.shiftStart)
         val t0 = System.nanoTime()
         val rows = VitalsStore.analysisRows(appContext, sliceEpoch, endEpoch)
-        val found = LiveMonitor.detect(rows, rec.shiftStart, endWall, rec.workMin, rec.restMin, birthYear, cfg)
+        val anchor = pulseCarry[open.startEpoch]?.takeIf { it.second >= LiveMonitor.sliceStart(rec.shiftStart, endWall) }?.first
+        val scan = LiveMonitor.scan(rows, rec.shiftStart, endWall, rec.workMin, rec.restMin, birthYear, cfg, anchor)
+        val found = scan.events
+        val carry = scan.pulseCarry
+        if (carry != null) pulseCarry[open.startEpoch] = carry to endWall else pulseCarry.remove(open.startEpoch)
         lastLive = "live monitor rows ${rows.size} ${(System.nanoTime() - t0) / 1_000_000}ms"
         recordMonitor(userId, rec.shiftStart, found, "live", now)
         return rows
@@ -407,6 +422,7 @@ object AnalysisRunner {
         // 측정 불량은 기록만 한다(근무 종료로 사유가 이미 닫혔고 근무 밖에는 열지 않음).
         recordPoor(userId, rec.shiftStart, LiveMonitor.poorToRecord(r.poor, ongoing = false), "commit", active = false, now = now)
         previewed.remove(open.startEpoch)
+        pulseCarry.remove(open.startEpoch)
         VitalsLog.write(appContext, "analysis committed ${WallClock.iso(rec.shiftStart)}: learned $learnedBefore -> ${analyzer.learned}" +
             (if (learned) ", new baseline ${AnalysisRecords.baselineVersion(analyzer.baseline)}" else "") +
             (if (sos) ", SOS day (not learned)" else "") +

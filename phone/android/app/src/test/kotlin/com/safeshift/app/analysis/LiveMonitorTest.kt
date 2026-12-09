@@ -15,6 +15,7 @@ import java.io.File
  * - 사건 수·종류·규칙·시작·발생 시각이 하루 전체와 같다(사건 하나가 한 번만 기록됨).
  * - 발생 시각(데이터 시각) 뒤 1분 안에 찾는다.
  * - 하루 전체 사건을 다시 합쳐도 새 사건이 생기지 않고, 그 뒤 끝 시각까지 같다.
+ * 1분마다 앞 분의 맥박 소실 셈 시작([LiveMonitor.Scan.pulseCarry])을 넘긴다(AnalysisRunner 와 같게, 2026-12-08).
  */
 class LiveMonitorTest {
     private val fx: JSONObject by lazy { JSONObject(Fx.resource("/analysis/analysis_fixture.json").bufferedReader(Charsets.UTF_8).readText()) }
@@ -47,17 +48,20 @@ class LiveMonitorTest {
         return emptySequence()
     }
 
-    /** (기록, 사건마다 찾은 틱 시각) */
-    private fun liveRun(d: Day): Pair<List<MonitorEvent>, Map<Long, Long>> {
+    /** (기록, 사건마다 찾은 틱 시각). carry = false 면 앞 분의 맥박 소실 셈 시작을 넘기지 않는다(앱을 막 다시 시작한 것처럼). */
+    private fun liveRun(d: Day, carry: Boolean = true): Pair<List<MonitorEvent>, Map<Long, Long>> {
         val times = LongArray(d.rows.size) { d.rows[it].t }
         var recorded = emptyList<MonitorEvent>()
         val foundAt = HashMap<Long, Long>()
+        var anchor: Long? = null
         var t = d.start + 60_000L
         while (true) {
             val now = minOf(t, d.end)
             val a = lowerBound(times, LiveMonitor.sliceStart(d.start, now))
             val b = lowerBound(times, now)
-            val m = LiveMonitor.merge(recorded, LiveMonitor.detect(d.rows.subList(a, b), d.start, now, d.workMin, d.restMin, d.birthYear))
+            val scan = LiveMonitor.scan(d.rows.subList(a, b), d.start, now, d.workMin, d.restMin, d.birthYear, pulseAnchor = anchor)
+            if (carry) anchor = scan.pulseCarry
+            val m = LiveMonitor.merge(recorded, scan.events)
             for (e in m.added) foundAt[e.start] = now
             recorded = recorded.map { r -> m.updated.firstOrNull { it.first == r }?.second ?: r } + m.added
             if (now == d.end) break
@@ -139,6 +143,43 @@ class LiveMonitorTest {
         assertEquals("하루 전체로는 최소 안전선 2개", 2, full.size)
         assertTrue("첫 사건이 15분보다 김", full[0].end!! - full[0].start > LiveMonitor.LOOKBACK_MS)
         check(sequenceOf(day))
+    }
+
+    /**
+     * 맥박 소실 다시 보기(2026-12-08): 5분부터 20분 동안 움직이며(계단·운반) 심박을 놓치다가 25분부터 가만히 있다.
+     * 하루 전체로는 25분 + 60초 남짓에 RECHECK 가 나고 시작은 마지막 유효 값(5분)이다. 1분마다 최근 15분만 보면 그 시작이
+     * 구간 밖이라, 앞 분의 셈 시작을 넘겨야 같은 사건을 찾는다.
+     */
+    @Test
+    fun pulseLossGapLongerThanLookbackIsFoundWithCarry() {
+        val start = WallClock.parse("2026-12-08T09:00:00.000")
+        val rnd = kotlin.random.Random(11)
+        val rows = ArrayList<RawRow>()
+        var t = start
+        while (t < start + 60 * 60_000L) {
+            val min = (t - start) / 60_000L
+            val amp = if (min in 5 until 25) 600.0 else 30.0
+            val ok = min < 5 || min >= 40
+            if (t % 1000 == 0L) {
+                val hr = 90.0 + 5 * rnd.nextDouble()
+                rows.add(RawRow(t, 100 + amp * rnd.nextDouble(), 200 + amp * rnd.nextDouble(), 4000 + amp * rnd.nextDouble(),
+                    hr = hr, hrStatus = if (ok) 1.0 else -10.0, ibiList = if (ok) "%.0f".format(60_000.0 / hr) else "",
+                    ibiStatusList = if (ok) "0" else ""))
+            } else {
+                rows.add(RawRow(t, 100 + amp * rnd.nextDouble(), 200 + amp * rnd.nextDouble(), 4000 + amp * rnd.nextDouble()))
+            }
+            t += 40
+        }
+        val day = Day("합성 20분 움직이다 멈춤", rows, start, start + 60 * 60_000L, 50, 10, 1995)
+        val full = AnomalyDay.run(rows, day.start, day.end, 50, 10, 1995).monitor.filter { it.kind == Monitor.PULSE_LOSS }
+        assertEquals("하루 전체로는 다시 보기 맥박 소실 1개", listOf(Monitor.RECHECK), full.map { it.rule })
+        val e = full[0]
+        assertTrue("시작은 5분 무렵", e.start in start + 4 * 60_000L..start + 5 * 60_000L)
+        assertTrue("가만히 25분 + 60~70초", e.firedAt in start + 26 * 60_000L..start + 26 * 60_000L + 10_000L)
+        assertTrue("시작이 최근 15분 밖", e.firedAt - e.start > LiveMonitor.LOOKBACK_MS)
+        check(sequenceOf(day))
+        val (noCarry, _) = liveRun(day, carry = false)
+        assertTrue("넘겨 받지 않으면 구간 안만 봐서 못 찾음", noCarry.none { it.kind == Monitor.PULSE_LOSS })
     }
 
     /** 15분보다 길게 이어진 최소 안전선은 앞이 잘려 시작이 늦게 나와도 같은 사건이고, 기준 아래로 내려간 뒤의 사건은 따로다. */

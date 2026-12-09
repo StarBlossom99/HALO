@@ -14,6 +14,11 @@ package com.safeshift.app.analysis
  *
  * 최근 15분이면 되는 이유: 최소 안전선은 5분(작업 중, 2026-12-01 10분에서 되돌림)·1분(정지·가벼움) 이어지면 생기고 그 사이 60초 넘게 비면 끊긴다.
  * 맥박 신호 소실은 60~90초. 구간은 근무 시작 기준 1분 경계에서 자른다(1분 요약의 활동 등급이 하루 분석과 같게).
+ *
+ * 다만 맥박 신호 소실은 움직임으로 거른 간격도 유효 값이 돌아올 때까지 다시 보므로(2026-12-08), 15분 넘게 이어진 간격의
+ * 시작(마지막 유효 값)은 구간 앞으로 나간다. 그래서 분마다 [scan]이 다음 분에 넘길 셈 시작([Monitor.pulseCarry])을 돌려주고,
+ * 다음 분은 그것을 구간 첫 유효 값 앞에 넣어 본다. 시작 시각이 하루 분석과 같아 [merge]가 같은 사건으로 합친다.
+ * 앱이 다시 시작되어 넘겨 받은 값이 없으면 전처럼 구간 안 간격만 본다(그 사이는 휴식 뒤 하루 분석이 잡는다).
  */
 object LiveMonitor {
     const val LOOKBACK_MS = 15 * 60_000L
@@ -28,14 +33,27 @@ object LiveMonitor {
      * 근무 시작 [shiftStart]·작업 [workMin]·휴식 [restMin]으로 만든다.
      */
     fun detect(rows: List<RawRow>, shiftStart: Long, now: Long, workMin: Int, restMin: Int, birthYear: Int?,
-               cfg: AnalyzerConfig = AnalyzerConfig()): List<MonitorEvent> {
-        if (rows.isEmpty() || now <= shiftStart) return emptyList()
-        val intervals = Schedule.day(shiftStart, workMin, restMin, now, cfg.schedule)
+               cfg: AnalyzerConfig = AnalyzerConfig()): List<MonitorEvent> =
+        scan(rows, shiftStart, now, workMin, restMin, birthYear, cfg).events
+
+    /** [scan] 결과: 찾은 사건과 다음 분에 넘길 맥박 소실 셈 시작. */
+    data class Scan(val events: List<MonitorEvent>, val pulseCarry: Long?)
+
+    /**
+     * [detect]와 같고, 앞 분의 [Scan.pulseCarry]를 [pulseAnchor]로 받아 구간 앞에서 시작한 맥박 소실 간격도 본다.
+     * 구간에 줄이 없으면 [pulseAnchor]를 그대로 넘긴다.
+     */
+    fun scan(rows: List<RawRow>, shiftStart: Long, now: Long, workMin: Int, restMin: Int, birthYear: Int?,
+             cfg: AnalyzerConfig = AnalyzerConfig(), pulseAnchor: Long? = null): Scan {
+        if (now <= shiftStart) return Scan(emptyList(), pulseAnchor)
         val list = rows.filter { it.t < now }
+        if (list.isEmpty()) return Scan(emptyList(), pulseAnchor)
+        val intervals = Schedule.day(shiftStart, workMin, restMin, now, cfg.schedule)
         val sig = DaySignals.of(list, cfg.ibi)
         val minutes = WindowFeatures.compute(list, cfg.ibi, cfg.accel, cfg.window, intervals, birthYear, shiftStart)
         val grades = minutes.associate { it.minute to it.grade }
-        return Monitor.events(list, sig, birthYear, grades, intervals, cfg.accel, cfg.monitor)
+        val events = Monitor.events(list, sig, birthYear, grades, intervals, cfg.accel, cfg.monitor, pulseAnchor = pulseAnchor)
+        return Scan(events, Monitor.pulseCarry(list, sig, cfg.monitor, pulseAnchor))
     }
 
     // ------------------------------------------------------------ 측정 불량(6단계)
