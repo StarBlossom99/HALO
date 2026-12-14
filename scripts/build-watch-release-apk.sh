@@ -19,7 +19,7 @@ set -euo pipefail
 
 case "${1:-}" in
   "") ;;
-  -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) echo "모르는 옵션: $1 (--help)" >&2; exit 2 ;;
 esac
 

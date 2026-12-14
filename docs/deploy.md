@@ -237,6 +237,21 @@ scripts/build-release-apk.sh
 - 팀 키는 빌드 폴더에 복사하지 않고 원본(`Project_3/signing`)을 가리키게 한다(macOS·Linux 심볼릭 링크, Windows 디렉터리 정션). 창을 닫는 등으로 중간에 끊겨 빌드 폴더가 남아도 키 사본은 생기지 않고, 다음 실행이 지난 빌드 폴더를 지우고 시작한다. 직접 지울 때는 Windows에서 `rmdir C:\safeshift-build\signing`으로 정션을 먼저 끊고(원본 키는 그대로) `C:\safeshift-build`를 지운다.
 - **같은 커밋이면 같은 APK가 나온다**(2026-12-02, macOS에서 두 번, Windows Git Bash에서 서로 다른 worktree 폴더로 세 번 빌드해 각각 SHA-256 같음). 폰 Gradle에서 Play 스토어용 의존성 정보(`dependenciesInfo`)를 끈 덕분이다. 이 정보는 서명 블록에 매번 새로 암호화되어 들어가 빌드마다 SHA-256을 바꿨다. 그래서 배포 APK를 다시 만들어 SHA-256으로 맞춰 볼 수 있다. Windows는 빌드 폴더 경로(`C:/safeshift-build`)가 달라 macOS·Linux와 SHA-256이 같지 않으므로, 맞춰 볼 때는 같은 OS에서 만든다. 다른 macOS PC에서도 같은 값이 나오는지는 아직 확인하지 않았다(Flutter 3.47.9·JDK 21 같은 버전이 필요).
 
+시험용 debug는 직접 같은 주소로 만든다.
+
+```bash
+cd phone
+flutter build apk --debug --dart-define=API_BASE_URL=https://54-116-227-19.sslip.io
+```
+
+- release APK는 팀 키(`signing/safeshift.jks`)로 서명되므로 debug 앱 위에 지우지 않고 덮어 설치된다(`adb install -r`, 로그인과 폰 DB 유지). 설치한 뒤 앱을 한 번 연다(네이티브 쪽이 새 주소를 받고, 삼성 폰이 업데이트 방송을 건너뛰는 문제도 피함).
+- 2026-11-25에 이 팀의 첫 release APK를 만들었다(`main` `c3cdb12`). release는 코드 축소(R8)가 켜져 debug에서 되던 네이티브 기능이 깨질 수 있으므로, 나눠 주기 전에 폰 한 대로 로그인·워치 연결·근무 시작과 종료·SOS 푸시를 먼저 본다. 11-26 작업자 폰과 관리자 폰에서 모두 통과했다(R8 예외 규칙 없이). 같은 날 PR #175·#184를 넣어 `e3e3c35`로 다시 만들었고, SM-S931N에서 덮어 설치·근무 시작과 종료·SOS 푸시·작업자 취소를 확인했다(크래시·release 전용 오류 0건, [progress-log.md](progress-log.md) "공용 서버 재배포와 release APK 다시 빌드"). 서버 코드나 폰 코드가 바뀌면 서버를 먼저 다시 배포하고, 최신 `main`으로 APK를 다시 만들어 폰 한 대로 확인한 뒤 나눠 준다.
+- **작업자·수집 참가자 폰에는 release만 깐다**(2026-11-27). `--dart-define` 없이 만든 debug는 주소가 `localhost:8081`이라 `adb reverse`가 풀리면 공용 서버에 닿지 않는다. 폰은 '근무 중'으로 보이지만 서버는 근무 시작 보고를 받지 못해 '대기'로 두고, 근무 중이 아니라서 폰 끊김 알림도 나지 않는다([troubleshooting.md](troubleshooting.md) "공용 서버 클라우드 배포"). debug는 시험 폰에만 쓰고, 공용 서버에 붙일 때는 위처럼 주소를 넘긴다. 11-27 `fbc18ec`로 release APK를 다시 빌드했다(60.9MB, SHA-256 `73c4fe11…e7e8b9`, 팀 키 인증서 `013f471a…0e24e8`, 서버 주소 포함 확인, 실기기 확인 전). 11-30 PR #199(기준선 학습의 알림 제외를 근무 단위로, 앱을 켤 때 기준선 다시 학습)를 넣어 `main` `6ca1dd9`로 다시 빌드했다(60.9MB, SHA-256 `78381c9d…f78c36`, 같은 팀 키 인증서, 서버 주소와 `learned on load` 코드 포함 확인). `fbc18ec` 뒤 서버·웹·워치 코드는 바뀌지 않아 서버는 다시 배포하지 않았다. SM-S931N(작업자 4 폰)에 덮어 설치해 실행까지 봤다(크래시 없음). 작업자 5 폰(SM-S931N, 앱 코드가 같은 `d6992cc` 빌드)과 관리자 폰(SM-A908N)에서 로그인·워치 수신·근무 시작과 종료·SOS 푸시·작업자 취소를 확인했다(크래시·release 전용 오류 0건). 관리자 확인·대응 완료는 이 APK로 아직 보지 않았다([progress-log.md](progress-log.md) "release APK 다시 빌드(11-30)"). 같은 날 PR #210(근무 종료를 오늘보다 앞선 날에 한 작업자를 근무 전으로 보임)을 넣어 서버를 `f4e518f`로 다시 배포했고(V 파일 변경 없음), 같은 커밋으로 release APK를 다시 빌드했다(60.9MB, SHA-256 `4e33882e…5e4980`, 같은 팀 키 인증서, 서버 주소 포함 확인, 실기기 확인 전, [progress-log.md](progress-log.md) "서버 재배포와 release APK 다시 빌드(`f4e518f`)").
+- **설치 기록에는 작업자 이름을 확인해 적는다**(2026-11-30). 작업자 4·5는 폰 기종이 같다(SM-S931N). 기종만 보고 적지 말고 앱 홈에 뜨는 작업자 이름을 확인해 적는다.
+- release 앱은 자체 로그를 거의 남기지 않고 서버도 요청마다 기록하지 않는다. 시험할 때는 `adb logcat`의 네이티브 로그(`WatchLink`, `WatchSos`, `StatusEngine`, `ShiftSchedule`)와 `journalctl -u safeshift`의 알림·푸시 줄을 맞춰 본다.
+
+**서버를 먼저 배포하고 폰 앱을 나중에 배포한다.** 새 앱이 새 API를 부르는데 서버가 옛 버전이면 오류가 난다.
+
 ### 발표·시연용 시연판(폰 + 워치)
 
 발표·시연회에 쓸 폰·워치는 아래 두 스크립트로 만든다(2026-12-14). 최신 `main`에서 누가 만들어도 같은 방식으로 나온다.
@@ -252,21 +267,6 @@ scripts/build-watch-release-apk.sh           # 워치 release → repo_밖_보�
 - 설치는 둘 다 지우지 않고 덮어 설치한다(팀 키 서명이라 로그인·폰 DB·기준선 유지). 폰: `adb -s <시리얼> install -r HALO-demo-<커밋>.apk` 뒤 앱을 한 번 연다. 워치: 무선 디버깅으로 `adb pair <IP>:<페어링 포트> <코드>` → `adb connect <IP>:<포트>` → `adb -s <IP>:<포트> install -r --no-incremental HALO-watch-<버전>-<커밋>.apk`.
 - 설치 뒤 확인: 폰 '내 정보'가 로그아웃에서 끝나는지, 워치 홈이 SOS·워치 설정 두 쪽(점 2개)이고 설정 화면에 미리보기 버튼이 없는지 본다. 관리자 폰은 같은 폰 시연판을 깔고 관리자 계정으로 로그인한다(작업자 계정이 남아 근무 중이면 알림이 계속 가므로 먼저 근무를 끝내고 로그아웃). 시연 직전에 관리자 폰 알림창을 비운다([이슈 #270](https://github.com/StarBlossom99/HALO/issues/270)).
 - 시연이 끝난 폰에 다시 CSV 내보내기가 필요하면 같은 커밋 이상의 일반 release를 덮어 설치한다(DB 암호화 뒤 옛 빌드를 덮으면 DB가 지워질 수 있으므로 더 옛 커밋은 깔지 않는다).
-
-시험용 debug는 직접 같은 주소로 만든다.
-
-```bash
-cd phone
-flutter build apk --debug --dart-define=API_BASE_URL=https://54-116-227-19.sslip.io
-```
-
-- release APK는 팀 키(`signing/safeshift.jks`)로 서명되므로 debug 앱 위에 지우지 않고 덮어 설치된다(`adb install -r`, 로그인과 폰 DB 유지). 설치한 뒤 앱을 한 번 연다(네이티브 쪽이 새 주소를 받고, 삼성 폰이 업데이트 방송을 건너뛰는 문제도 피함).
-- 2026-11-25에 이 팀의 첫 release APK를 만들었다(`main` `c3cdb12`). release는 코드 축소(R8)가 켜져 debug에서 되던 네이티브 기능이 깨질 수 있으므로, 나눠 주기 전에 폰 한 대로 로그인·워치 연결·근무 시작과 종료·SOS 푸시를 먼저 본다. 11-26 작업자 폰과 관리자 폰에서 모두 통과했다(R8 예외 규칙 없이). 같은 날 PR #175·#184를 넣어 `e3e3c35`로 다시 만들었고, SM-S931N에서 덮어 설치·근무 시작과 종료·SOS 푸시·작업자 취소를 확인했다(크래시·release 전용 오류 0건, [progress-log.md](progress-log.md) "공용 서버 재배포와 release APK 다시 빌드"). 서버 코드나 폰 코드가 바뀌면 서버를 먼저 다시 배포하고, 최신 `main`으로 APK를 다시 만들어 폰 한 대로 확인한 뒤 나눠 준다.
-- **작업자·수집 참가자 폰에는 release만 깐다**(2026-11-27). `--dart-define` 없이 만든 debug는 주소가 `localhost:8081`이라 `adb reverse`가 풀리면 공용 서버에 닿지 않는다. 폰은 '근무 중'으로 보이지만 서버는 근무 시작 보고를 받지 못해 '대기'로 두고, 근무 중이 아니라서 폰 끊김 알림도 나지 않는다([troubleshooting.md](troubleshooting.md) "공용 서버 클라우드 배포"). debug는 시험 폰에만 쓰고, 공용 서버에 붙일 때는 위처럼 주소를 넘긴다. 11-27 `fbc18ec`로 release APK를 다시 빌드했다(60.9MB, SHA-256 `73c4fe11…e7e8b9`, 팀 키 인증서 `013f471a…0e24e8`, 서버 주소 포함 확인, 실기기 확인 전). 11-30 PR #199(기준선 학습의 알림 제외를 근무 단위로, 앱을 켤 때 기준선 다시 학습)를 넣어 `main` `6ca1dd9`로 다시 빌드했다(60.9MB, SHA-256 `78381c9d…f78c36`, 같은 팀 키 인증서, 서버 주소와 `learned on load` 코드 포함 확인). `fbc18ec` 뒤 서버·웹·워치 코드는 바뀌지 않아 서버는 다시 배포하지 않았다. SM-S931N(작업자 4 폰)에 덮어 설치해 실행까지 봤다(크래시 없음). 작업자 5 폰(SM-S931N, 앱 코드가 같은 `d6992cc` 빌드)과 관리자 폰(SM-A908N)에서 로그인·워치 수신·근무 시작과 종료·SOS 푸시·작업자 취소를 확인했다(크래시·release 전용 오류 0건). 관리자 확인·대응 완료는 이 APK로 아직 보지 않았다([progress-log.md](progress-log.md) "release APK 다시 빌드(11-30)"). 같은 날 PR #210(근무 종료를 오늘보다 앞선 날에 한 작업자를 근무 전으로 보임)을 넣어 서버를 `f4e518f`로 다시 배포했고(V 파일 변경 없음), 같은 커밋으로 release APK를 다시 빌드했다(60.9MB, SHA-256 `4e33882e…5e4980`, 같은 팀 키 인증서, 서버 주소 포함 확인, 실기기 확인 전, [progress-log.md](progress-log.md) "서버 재배포와 release APK 다시 빌드(`f4e518f`)").
-- **설치 기록에는 작업자 이름을 확인해 적는다**(2026-11-30). 작업자 4·5는 폰 기종이 같다(SM-S931N). 기종만 보고 적지 말고 앱 홈에 뜨는 작업자 이름을 확인해 적는다.
-- release 앱은 자체 로그를 거의 남기지 않고 서버도 요청마다 기록하지 않는다. 시험할 때는 `adb logcat`의 네이티브 로그(`WatchLink`, `WatchSos`, `StatusEngine`, `ShiftSchedule`)와 `journalctl -u safeshift`의 알림·푸시 줄을 맞춰 본다.
-
-**서버를 먼저 배포하고 폰 앱을 나중에 배포한다.** 새 앱이 새 API를 부르는데 서버가 옛 버전이면 오류가 난다.
 
 ## 7. 업데이트
 
