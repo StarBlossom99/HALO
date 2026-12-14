@@ -252,6 +252,22 @@ flutter build apk --debug --dart-define=API_BASE_URL=https://54-116-227-19.sslip
 
 **서버를 먼저 배포하고 폰 앱을 나중에 배포한다.** 새 앱이 새 API를 부르는데 서버가 옛 버전이면 오류가 난다.
 
+### 발표·시연용 시연판(폰 + 워치)
+
+발표·시연회에 쓸 폰·워치는 아래 두 스크립트로 만든다(2026-12-14). 최신 `main`에서 누가 만들어도 같은 방식으로 나온다.
+
+```bash
+git switch main && git pull
+scripts/build-release-apk.sh --demo          # 폰 시연판 → repo_밖_보관/HALO-demo-<커밋>.apk
+scripts/build-watch-release-apk.sh           # 워치 release → repo_밖_보관/HALO-watch-<버전>-<커밋>.apk (JAVA_HOME = JDK 21)
+```
+
+- **폰 시연판**은 위 release에 `--dart-define=DEMO_BUILD=true`를 더한 것이다. '내 정보'의 「시험용 (팀 내부)」 메뉴(CSV 내보내기·수집 기록·상태 엔진 디버그·워치 디버그)와 개인정보 안내의 CSV 문구가 빠진다(C-16). 스크립트는 숨긴 화면에만 있는 글자 '디버그'가 `libapp.so`에 없는지 보고 `시연판 시험용 메뉴 빠짐('디버그' 0곳)`을 출력한다(Dart는 한글 문자열을 UTF-16LE로 넣어 그 바이트로 찾음. 일반 release `e327c44`에는 2곳). `--skip-tests`와 함께 쓸 수 있다. 시연판에는 CSV 내보내기가 없으므로 회복탄력성 수집 참가자 폰에는 깔지 않는다.
+- **워치**에는 `DEMO_BUILD` 같은 스위치가 없다. release면 디버그 빌드에서만 보이는 화면 미리보기(홈 맨 뒤 쪽·설정 화면 버튼, `HaloFeatures.isDebuggable`)가 빠지므로 일반 release를 그대로 쓴다. 스크립트는 JDK 21인지 먼저 보고(이 팀 PC 중 기본 `JAVA_HOME`이 JDK 17인 곳이 있음), 팀 키 서명과 debuggable 없음을 확인해 출력한다. 워치는 서버 주소를 넣지 않고 Dart가 없어 PC 경로가 남지 않으므로 저장소의 `watch/`에서 바로 빌드한다.
+- 설치는 둘 다 지우지 않고 덮어 설치한다(팀 키 서명이라 로그인·폰 DB·기준선 유지). 폰: `adb -s <시리얼> install -r HALO-demo-<커밋>.apk` 뒤 앱을 한 번 연다. 워치: 무선 디버깅으로 `adb pair <IP>:<페어링 포트> <코드>` → `adb connect <IP>:<포트>` → `adb -s <IP>:<포트> install -r --no-incremental HALO-watch-<버전>-<커밋>.apk`.
+- 설치 뒤 확인: 폰 '내 정보'가 로그아웃에서 끝나는지, 워치 홈이 SOS·워치 설정 두 쪽(점 2개)이고 설정 화면에 미리보기 버튼이 없는지 본다. 관리자 폰은 같은 폰 시연판을 깔고 관리자 계정으로 로그인한다(작업자 계정이 남아 근무 중이면 알림이 계속 가므로 먼저 근무를 끝내고 로그아웃). 시연 직전에 관리자 폰 알림창을 비운다([이슈 #270](https://github.com/StarBlossom99/HALO/issues/270)).
+- 시연이 끝난 폰에 다시 CSV 내보내기가 필요하면 같은 커밋 이상의 일반 release를 덮어 설치한다(DB 암호화 뒤 옛 빌드를 덮으면 DB가 지워질 수 있으므로 더 옛 커밋은 깔지 않는다).
+
 ## 7. 업데이트
 
 `server/`나 `web/`이 바뀌었을 때만 한다. 폰·워치 코드만 바뀌면 서버는 그대로 두고 앱만 다시 빌드한다. 배포는 SSH 키를 가진 배포 담당이 한다.
