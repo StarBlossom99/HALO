@@ -372,6 +372,16 @@ step-plan 13단계 "SQI는 ①·③ 구간에서 계산·기록만"의 Python �
 .\.venv\Scripts\python pulse_loss_recheck.py <recovery_events.py 인자> --out reports/pulse_recheck
 ```
 
+## 재현율·특이도 주입 실험 (15단계 평가 지표, 12-08~)
+
+[inject_eval.py](inject_eval.py)는 `bio_data/`의 날짜 폴더(YYYYMMDD) CSV만 읽는다. 근무는 원시 PPG 덩어리(기준선 2분·휴식 창 9분)로 찾고, 작업자별로 폰과 같은 순서로 이어서 판정한다. 결과는 세 가지다. [1] 특이도: 주입 없이 판정된 휴식 중 후보 비율과 상시 감시 시간당 건수. [2] 회복 저하 재현율: '정상' 휴식마다 하나씩 회복을 s만큼 나쁘게 만들어 다시 판정한다. [3] 상시 감시 재현율: 작업 구간에 최소 안전선·맥박 신호 소실 사건을 넣는다. 판정 코드는 바꾸지 않는다. 정의와 한계는 파일 맨 위에 있다. `--start`를 여러 개 주면 첫 날짜별로 따로 돌려 `reports/inject_eval/비교.csv`에 나란히 쓴다. 11-25는 P1(Watch8)의 휴식 창 PPG가 빠져 있어 `--shift-hint 2026-11-25=50/10`이 필요하다. 2026-11-30 팀 결정 B-20(재현율 정답은 만들지 않음)과의 관계는 발표 전에 팀과 맞춘다.
+
+```bash
+.venv/bin/python inject_eval.py ../bio_data --start 2026-11-25 2026-11-26 --jobs 4 --shift-hint 2026-11-25=50/10 \
+    --cancelled-alert P2:2026-11-25T12:13 --cancelled-alert P1:2026-11-25T13:36 --cancelled-alert P4:2026-11-26T14:07
+```
+(Windows는 `.\.venv\Scripts\python`, 줄 이음 `^`. 4코어 약 8분, `--only spec`이면 약 1분)
+
 ## 공개 데이터셋 GalaxyPPG (PPG 박동 정확도 검증, 11-19~)
 
 기준 장비(가슴 스트랩·심전도)가 없어 우리 비교는 일치도뿐이다. 갤럭시 워치 5 원시 PPG·삼성 HR·IBI와 Polar H10 가슴 스트랩(RR 간격·심전도)을 함께 기록한 공개 데이터셋 GalaxyPPG(24명, CC BY 4.0)로 우리 PPG 박동 코드와 삼성 IBI의 정확도를 잰다. 계획·0단계 결과는 [공개데이터셋_PPG박동_검증계획](../docs/분석관련문서/공개데이터셋_PPG박동_검증계획.md).
