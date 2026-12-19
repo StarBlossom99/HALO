@@ -382,6 +382,17 @@ step-plan 13단계 "SQI는 ①·③ 구간에서 계산·기록만"의 Python �
 ```
 (Windows는 `.\.venv\Scripts\python`, 줄 이음 `^`. 4코어 약 8분, `--only spec`이면 약 1분)
 
+## 저부하 휴식 기대값 비교 (부하 보정 β, 12-19~)
+
+[low_load_compare.py](low_load_compare.py)는 부하 보정 β 때문에 기대값이 0 근처로 내려가는 휴식을 세고, 고칠 방법을 같은 데이터로 비교한다. `build`가 휴식 요약과 회복 저하 주입을 한 번만 계산해 두고, `compare`가 방법마다 판정·학습을 처음부터 다시 흘린다. 판정 코드는 바꾸지 않는다. 방법과 재현율 정의는 파일 맨 위, 결과는 [저부하_기대값_비교_결과(1219)](../docs/분석관련문서/저부하_기대값_비교_결과(1219).md)에 있다. 출생연도(`config.local.yaml`)가 필요하다.
+
+```bash
+.venv/bin/python low_load_compare.py build ../bio_data --start 2026-11-25 2026-11-26 --jobs 8 --shift-hint 2026-11-25=50/10 \
+    --cancelled-alert P2:2026-11-25T12:13 --cancelled-alert P1:2026-11-25T13:36 --cancelled-alert P4:2026-11-26T14:07
+.venv/bin/python low_load_compare.py compare --start 2026-11-25 2026-11-26 --jobs 8
+```
+(12코어에서 build 약 15분, compare 약 1분)
+
 ## 공개 데이터셋 GalaxyPPG (PPG 박동 정확도 검증, 11-19~)
 
 기준 장비(가슴 스트랩·심전도)가 없어 우리 비교는 일치도뿐이다. 갤럭시 워치 5 원시 PPG·삼성 HR·IBI와 Polar H10 가슴 스트랩(RR 간격·심전도)을 함께 기록한 공개 데이터셋 GalaxyPPG(24명, CC BY 4.0)로 우리 PPG 박동 코드와 삼성 IBI의 정확도를 잰다. 계획·0단계 결과는 [공개데이터셋_PPG박동_검증계획](../docs/분석관련문서/공개데이터셋_PPG박동_검증계획.md).
