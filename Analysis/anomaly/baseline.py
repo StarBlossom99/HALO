@@ -33,7 +33,11 @@ AnalysisRunner). 그날 학습한 기준선은 다음 근무일부터 쓴다
      β 는 실제로 β 를 구하는 휴식(지표 값·출발 %HRR 이 있고 δ 를 만드는 칸의 휴식)이 min_beta_rests 개 이상이고
      그 출발 %HRR SD 가 min_load_sd 이상일 때만 넣고, 아니면 0 (부하가 고정된 수집 데이터에서는 기울기를 믿을 수 없음.
      PR #87 리뷰: 켜는 조건을 학습 휴식 전체로 세면 δ 없는 칸의 휴식 몇 개로 β 가 켜져 기대 값이 1 을 넘음).
-     β 를 넣으면 출발 %HRR 이 없는 휴식은 그 지표의 칸 값에서 빠지므로 칸 휴식 수도 그 휴식들로 다시 센다
+     β 를 넣으면 출발 %HRR 이 없는 휴식은 그 지표의 칸 값에서 빠지므로 칸 휴식 수도 그 휴식들로 다시 센다.
+     β 의 방향이 설계와 반대인 지표(클수록 좋은 지표의 β > 0, 작을수록 좋은 지표의 β < 0 = '부하가 클수록 회복이 좋다')는
+     β 없이 칸 값만으로 다시 맞추고, 끈 β 값을 beta_off 에 남긴다 (2026-12-22 PR #279 팀 동의. 설계는 '직전 부하가 높을수록
+     기대 회복을 낮춤'인데 실제 1분 회복 분율 β 가 양수로 학습돼, 부하가 낮으면 기대값이 0 근처·높으면 너무 높았음.
+     비교는 low_load_compare.py, 결과는 docs/분석관련문서/저부하_기대값_비교_결과(1219).md)
      기대 안정 심박 δ_hr[칸] = 그 칸 휴식의 (휴식 끝 심박 − 그날 근무 시작 기준선 HR) 중앙값, 상한 +10bpm.
      점심 뒤 기준선을 다시 재지 않으므로 Isolation Forest 의 "안정 대비 심박"에 쓴다. 회복 규칙은 지표 자체의 칸 δ 로
      보정하므로 이 값을 쓰지 않는다
@@ -95,6 +99,7 @@ from .schedule import AM, REST_LATE, WORK
 
 MAHAL_FEATURES = ["frac_1min", "ln_rmssd_ratio", "frac_3min"]
 FIT_METRICS = [*DIRECTIONS, "ln_rmssd_ratio"]
+BETA_EPS = 1e-9   # 이보다 작은 β 는 방향을 따지지 않음 (계산 오차, wrong_direction_beta)
 GRADES = (0, 1, 2)
 
 
@@ -149,6 +154,7 @@ class PersonalBaseline:
     if_hr_max: dict[int, float] = field(default_factory=dict)      # 등급 → 작업 분 hr_excess 최댓값 (넘으면 이상)
     models: dict = field(default_factory=dict, repr=False)
     excluded: dict[str, int] = field(default_factory=dict)   # 뺀 이유 → 휴식 수
+    beta_off: dict[str, float] = field(default_factory=dict)   # 방향이 반대라 끈 지표 → 끈 β 값 (학습 기록에 남겨 나중에 다시 봄)
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -295,6 +301,13 @@ def _fit_metric(values: pd.Series, slots: pd.Series, centered: pd.Series | None,
     return dict(zip(ok, coef[:len(ok)])), (float(coef[-1]) if use_beta else None)
 
 
+def wrong_direction_beta(metric: str, b: float | None) -> bool:
+    """β 가 설계와 반대 방향인지: 클수록 좋은 지표(DIRECTIONS +1, ln_rmssd_ratio)는 β > 0, 작을수록 좋은 지표는 β < 0.
+    그런 β 는 '부하가 클수록 회복이 좋다'는 뜻이라 쓰지 않는다 (PR #279). |β| ≤ BETA_EPS 는 계산 오차로 보고 따지지 않는다
+    (값이 모두 같은 지표의 β 는 ±1e-17 쯤이 되고, 부호가 Python·Kotlin 의 계산 순서에 따라 달라짐)."""
+    return b is not None and b * DIRECTIONS.get(metric, 1) > BETA_EPS
+
+
 def learn_baseline(history: pd.DataFrame, work_days: list, *, minutes: pd.DataFrame | None = None, alert_days=(),
                    alert_shifts=(), settings: BaselineSettings | None = None) -> PersonalBaseline | None:
     """한 작업자의 휴식 요약 기록 → 개인 기준선. 학습 휴식이 min_rests 개 미만이면 None.
@@ -318,12 +331,15 @@ def learn_baseline(history: pd.DataFrame, work_days: list, *, minutes: pd.DataFr
     load_mean = float(load.mean()) if load.notna().any() else np.nan
     centered = (load - load_mean) if load.notna().any() else None
 
-    usual, delta, beta = {}, {}, {}
+    usual, delta, beta, beta_off = {}, {}, {}, {}
     for k in FIT_METRICS:
         if tr[k].notna().sum() == 0:
             continue
         usual[k] = float(tr[k].mean())
         per_slot, b = _fit_metric(tr[k], slots, centered, st)
+        if wrong_direction_beta(k, b):   # β 없이 다시 맞춤 (출발 %HRR 이 없는 휴식도 칸 값에 다시 들어감)
+            beta_off[k] = b
+            per_slot, b = _fit_metric(tr[k], slots, None, st)
         for s, v in per_slot.items():
             delta.setdefault(s, {})[k] = v - usual[k]
         if b is not None:
@@ -341,7 +357,7 @@ def learn_baseline(history: pd.DataFrame, work_days: list, *, minutes: pd.DataFr
         days=sorted({str(d.date()) for d in _dates(tr["date"])}), usual=usual,
         delta={s: v for s, v in delta.items() if v}, slot_n={s: int(n) for s, n in counts.items()},
         load_mean=load_mean, beta=beta, delta_hr=delta_hr, cov=None, mahal_n=0, mahal_threshold=np.nan,
-        excluded=excluded)
+        excluded=excluded, beta_off=beta_off)
 
     # ③ 마할라노비스: 칸 값·β 를 뺀 잔차의 공분산 (칸끼리 공유)
     res = pd.DataFrame({k: tr[k] - expected_series(bl, tr, k) for k in MAHAL_FEATURES}).dropna()

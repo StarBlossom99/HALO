@@ -52,6 +52,7 @@ data class PersonalBaseline(
     val ifHrMax: Map<Int, Double> = emptyMap(),
     val models: Map<Int, IsolationForestModel> = emptyMap(),
     val excluded: Map<String, Int> = emptyMap(),
+    val betaOff: Map<String, Double> = emptyMap(),   // 방향이 반대라 끈 지표 → 끈 β 값 (학습 기록에 남김, PR #279)
 )   // data class: 단계마다 copy(…) 로 바꾼 필드만 넘긴다 (손으로 모든 필드를 넘기지 않음, PR #126 리뷰)
 
 object Baseline {
@@ -63,6 +64,14 @@ object Baseline {
     const val TREND = "추세"
     const val CAUTION_LUNCH = "점심 전"
     const val CAUTION_LAST = "마지막 휴식 뒤"
+    const val BETA_EPS = 1e-9   // 이보다 작은 β 는 방향을 따지지 않음 (계산 오차, wrongDirectionBeta)
+
+    /**
+     * β 가 설계와 반대 방향인지 (baseline.wrong_direction_beta): 클수록 좋은 지표(DIRECTIONS +1, ln_rmssd_ratio)는 β > 0,
+     * 작을수록 좋은 지표는 β < 0 = '부하가 클수록 회복이 좋다'. 그런 β 는 쓰지 않는다 (PR #279 팀 동의, 2026-12-22).
+     * |β| ≤ BETA_EPS 는 계산 오차로 본다 (값이 모두 같은 지표의 β 는 ±1e-17 쯤이고 부호가 계산 순서에 따라 달라짐).
+     */
+    fun wrongDirectionBeta(metric: String, b: Double?): Boolean = b != null && b * (DIRECTIONS[metric] ?: 1) > BETA_EPS
 
     /** 학습 기간의 근무일 = 최근 recentDays 근무일 + 첫 근무일부터 anchorDays 일. */
     fun windowDays(workDays: Collection<String>, st: BaselineSettings): Set<String> {
@@ -175,12 +184,18 @@ object Baseline {
         val usual = LinkedHashMap<String, Double>()
         val delta = LinkedHashMap<String, LinkedHashMap<String, Double>>()
         val beta = LinkedHashMap<String, Double>()
+        val betaOff = LinkedHashMap<String, Double>()
         for (k in FIT_METRICS) {
             val v = tr.map { it.metric(k) }
             val present = v.filter { !it.isNaN() }
             if (present.isEmpty()) continue
             usual[k] = present.sum() / present.size
-            val (perSlot, b) = fitMetric(v, slots, centered, st)
+            var (perSlot, b) = fitMetric(v, slots, centered, st)
+            if (wrongDirectionBeta(k, b)) {   // β 없이 다시 맞춤 (출발 %HRR 이 없는 휴식도 칸 값에 다시 들어감)
+                betaOff[k] = b!!
+                perSlot = fitMetric(v, slots, null, st).first
+                b = null
+            }
             for ((s, value) in perSlot) delta.getOrPut(s) { LinkedHashMap() }[k] = value - usual[k]!!
             if (b != null) beta[k] = b
         }
@@ -198,7 +213,8 @@ object Baseline {
             learnedThrough = workDays.ifEmpty { history.map { it.date } }.max(),
             nRests = tr.size, days = tr.map { it.date }.toSortedSet().toList(), usual = usual,
             delta = delta.filterValues { it.isNotEmpty() }, slotN = counts, loadMean = loadMean, beta = beta,
-            deltaHr = deltaHr, cov = null, mahalN = 0, mahalThreshold = Double.NaN, excluded = excluded)
+            deltaHr = deltaHr, cov = null, mahalN = 0, mahalThreshold = Double.NaN, excluded = excluded,
+            betaOff = betaOff)
 
         // ③ 마할라노비스: 칸 값·β 를 뺀 잔차의 공분산
         val res = tr.mapNotNull { e ->

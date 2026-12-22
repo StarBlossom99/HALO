@@ -99,7 +99,8 @@ object Fx {
             dbl(py, "mahal_threshold") ?: Double.NaN,
             mapInt(py.getJSONObject("if_minutes")).mapKeys { it.key.toInt() },
             mapDbl(py.getJSONObject("if_hr_median")).mapKeys { it.key.toInt() },
-            mapDbl(py.getJSONObject("if_hr_max")).mapKeys { it.key.toInt() }, models)
+            mapDbl(py.getJSONObject("if_hr_max")).mapKeys { it.key.toInt() }, models,
+            betaOff = py.optJSONObject("beta_off")?.let { mapDbl(it) } ?: emptyMap())
     }
 
     /** kotlin_fixture.export_forest 로 내보낸 sklearn 숲 {등급: 숲} → Kotlin 모델 (문턱값 = −offset_). */
@@ -270,6 +271,7 @@ object Compare {
             d.eq("$where excluded", mapInt(py.getJSONObject("excluded")), bl.excluded)
             closeMap(d, "$where usual", py.getJSONObject("usual"), bl.usual, rel)
             closeMap(d, "$where beta", py.getJSONObject("beta"), bl.beta, rel)
+            closeMap(d, "$where beta_off", py.getJSONObject("beta_off"), bl.betaOff, rel)
             closeMap(d, "$where delta_hr", py.getJSONObject("delta_hr"), bl.deltaHr, rel)
             val pd = py.getJSONObject("delta")
             d.eq("$where delta 칸", pd.keyList(), bl.delta.keys)

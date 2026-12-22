@@ -272,6 +272,8 @@ def learning_table(prod: pd.DataFrame, net: pd.DataFrame, st: RecoverySettings, 
             slots = pd.Series(bl.get("slot_n") or {}, dtype=int)
             on = list(bl.get("beta") or {})
             beta = f"켜짐 {len(on)}개 지표 ({', '.join(on)})" if on else "꺼짐"
+            off = list(bl.get("beta_off") or {})   # 방향이 반대라 끈 지표 (PR #279 다음 PR)
+            beta += f" · 방향 반대로 끔 {len(off)}개 ({', '.join(off)})" if off else ""
             short = [SLOT_KO[s] for s in SLOTS if s not in (bl.get("delta") or {})]
         if left:
             state = f"학습 중: {left}번 남음"

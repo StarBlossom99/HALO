@@ -5,6 +5,8 @@ import pytest
 
 import low_load_compare as L
 from anomaly import baseline as B
+from anomaly.schedule import AM
+from tests.test_baseline import days, history, rest
 
 
 def _bl():
@@ -33,7 +35,8 @@ def test_method_restores_and_rejects_unknown():
     with pytest.raises(RuntimeError):
         with L.method("clamp5"):
             raise RuntimeError
-    assert (B.expected, B.training_rests, B._fit_metric) == (L.ORIG_EXPECTED, L.ORIG_TRAINING, L.ORIG_FIT)
+    assert (B.expected, B.training_rests, B._fit_metric, B.wrong_direction_beta) == \
+        (L.ORIG_EXPECTED, L.ORIG_TRAINING, L.ORIG_FIT, L.ORIG_WRONG)
     with pytest.raises(ValueError):
         with L.method("nope"):
             pass
@@ -60,3 +63,16 @@ def test_summarize_pairs_each_method_with_now():
     assert t.loc["x", "짝 n"] == 3 and (t.loc["x", "짝 지금 50%"], t.loc["x", "짝 방법 50%"]) == (1, 3)
     assert t.loc["y", "짝 n"] == 2 and (t.loc["y", "짝 지금 50%"], t.loc["y", "짝 방법 50%"]) == (1, 1)
     assert t.loc["now", "짝 n"] == 3 and t.loc["now", "짝 지금 50%"] == t.loc["now", "짝 방법 50%"] == 1
+
+
+def test_now_keeps_positive_beta_like_old_code():
+    # 비교의 '지금'은 12-22 전 코드: 양수 β 도 그대로 쓴다. 'beta_neg' 는 지금 baseline.py 처럼 끈다
+    d = days(12)
+    rows = [rest(x, AM, frac_1min=0.4 + 0.005 * (h - 60), load=h) for x, h in zip(d, np.linspace(40, 80, 12))]
+    hist, st = history(rows), B.BaselineSettings(min_rests=10)
+    with L.method("now"):
+        assert B.learn_baseline(hist, d, settings=st).beta["frac_1min"] == pytest.approx(0.005)
+    with L.method("beta_neg"):
+        assert "frac_1min" not in B.learn_baseline(hist, d, settings=st).beta
+    bl = B.learn_baseline(hist, d, settings=st)
+    assert "frac_1min" not in bl.beta and bl.beta_off["frac_1min"] == pytest.approx(0.005)

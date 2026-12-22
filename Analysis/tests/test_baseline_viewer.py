@@ -87,7 +87,7 @@ def test_no_crash_when_rmssd_missing_on_every_judged_rest(tmp_path):
 def test_rests_without_load_keep_value_like_judging():
     """리뷰 2·8번: 출발 %HRR 이 빈 휴식도 판정처럼 β 항 없이 쓴다 (점·잔차가 사라지지 않음)."""
     d = days(10)
-    rows = [rest(x, s, frac_1min=0.5 + 0.004 * (ld - 60), load=ld)
+    rows = [rest(x, s, frac_1min=0.5 - 0.004 * (ld - 60), load=ld)
             for x in d for s, ld in ((AM, 40.0), (POST_LUNCH, 60.0), (PM, 85.0))]
     bl = learn_baseline(pd.DataFrame(rows), d, settings=BaselineSettings(min_rests=12, min_beta_rests=10))
     assert bl.beta.get("frac_1min")
