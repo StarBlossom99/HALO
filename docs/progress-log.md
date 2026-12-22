@@ -7,6 +7,7 @@ CLAUDE.md "진행 상황"에 쌓였던 단계별 자세한 기록이다(2026-11-
 
 ## 새 기록
 
+- 부하 보정 β 비교와 제안(2026-12-19, 담당: 정세인, 브랜치 `analysis/low-load-expected`, 분석 스크립트·문서, 판정 코드는 그대로): PR #276 리뷰 5번에서 나온 저부하 휴식의 기대값 문제를 봤다. 1분 회복 분율의 β가 설계와 반대로 양수로 학습돼 부하가 낮으면 기대값이 0 근처, 높으면 너무 높아졌다(기대값이 낮은 휴식 3개, 모두 P2). `Analysis/low_load_compare.py`로 방법을 비교하니 β가 양수면 끄는 방법에서 오알림이 8 → 6/38, 9 → 6/37(시작일 11-25 / 11-26)이었고 감지는 거의 같았다(11-26 시작 40% 저하만 1번 줄어듦). 달라진 판정은 거의 P2 한 명이고, P2 12-03 휴식 4는 어느 방법으로도 못 잡았다. 남은 것: 팀 점검, 그 뒤 Python·Kotlin을 같이 바꾸는 다음 PR. 결과: [저부하_기대값_비교_결과(1219)](분석관련문서/저부하_기대값_비교_결과(1219).md)
 - 발표·시연용 시연판 빌드 스크립트(2026-12-14, 브랜치 `feat/demo-apk-build`, 담당: 허재석): 다음 주 발표·시연회에 쓸 앱을 팀원 누구나 같은 방식으로 만들도록 `scripts/build-release-apk.sh`에 `--demo`(`DEMO_BUILD=true`, 결과 `HALO-demo-<커밋>.apk`, 숨긴 메뉴 글자 확인)를 더하고 워치 release 스크립트 `scripts/build-watch-release-apk.sh`를 새로 만들었다([deploy.md](deploy.md) "발표·시연용 시연판"). 두 스크립트를 Windows Git Bash에서 `a620485`(앱 코드는 `ca858c5`와 같음)로 돌려 확인했다.
     - 폰: `a620485`에서 `flutter build apk --release --dart-define=API_BASE_URL=https://54-116-227-19.sslip.io --dart-define=DEMO_BUILD=true`(61,778,741바이트, SHA-256 `37b786c2dbd574eef522fa7f6ed3d9d7017221e359bd337a7ebb4fad2736e7f5`). `flutter analyze` 문제 0건·`flutter test` 64개 통과, 서버 주소 있음, PC 경로 없음, 시연판 '디버그' 0곳, 팀 키 서명, debuggable 없음.
     - 워치: `a620485`에서 `:app:assembleRelease`(versionName 0.1.27, 7,919,724바이트, SHA-256 `ba8401036ecaf3a3cec57ec8c581281e0b88343bf889dc56f4f1685ce6cd96a2`), 팀 키 서명, debuggable 없음.
