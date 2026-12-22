@@ -46,3 +46,17 @@ def test_summarize_common_uses_rests_normal_in_every_method():
     t = L.summarize(df).set_index("방법")
     assert t["공통 n"].tolist() == [1, 1]
     assert t.loc["now", "오알림"] == 1 and t.loc["x", "자체 50%"] == 2
+
+
+def test_summarize_pairs_each_method_with_now():
+    # 휴식 1·2는 now 와 x 가 둘 다 정상, 휴식 3은 x 만 정상, 휴식 4는 y 만 후보 → 공통에서 빠져도 짝에는 남는다
+    base = {"start": "s", "pid": "P", "shift": "a", "low_expected": False}
+    cases = [("now", 1, "정상", False), ("now", 2, "정상", True), ("now", 3, "후보", False), ("now", 4, "정상", False),
+             ("x", 1, "정상", True), ("x", 2, "정상", True), ("x", 3, "정상", True), ("x", 4, "정상", True),
+             ("y", 1, "정상", False), ("y", 2, "정상", True), ("y", 3, "후보", False), ("y", 4, "후보", False)]
+    df = pd.DataFrame([{**base, "method": m, "rest_no": n, "verdict": v, "hit_0.5": h} for m, n, v, h in cases])
+    t = L.summarize(df).set_index("방법")
+    assert t["공통 n"].tolist() == [2, 2, 2]
+    assert t.loc["x", "짝 n"] == 3 and (t.loc["x", "짝 지금 50%"], t.loc["x", "짝 방법 50%"]) == (1, 3)
+    assert t.loc["y", "짝 n"] == 2 and (t.loc["y", "짝 지금 50%"], t.loc["y", "짝 방법 50%"]) == (1, 1)
+    assert t.loc["now", "짝 n"] == 3 and t.loc["now", "짝 지금 50%"] == t.loc["now", "짝 방법 50%"] == 1

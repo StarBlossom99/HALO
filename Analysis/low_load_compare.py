@@ -5,7 +5,10 @@
 그러면 '기대 값 대비 20% 나쁨'이 거의 걸리지 않거나(기대값이 낮음) 작은 흔들림에도 걸린다(0 으로 나눔).
 
 ① build: 근무마다 기준선과 상관없는 값(휴식 요약·1분 요약·상시 감시·주입한 휴식 요약)을 한 번만 계산해 둔다.
-   주입은 inject_eval.py 와 같은 inject_recovery 를 학습이 끝난 뒤의 판정 가능한 휴식마다 크기 s 로 넣는다.
+   주입은 inject_eval.py 와 같은 inject_recovery 를 근무 시작 전에 학습이 끝난(learned ≥ 학습 기간) 근무의 판정 가능한
+   휴식마다 크기 s 로 넣는다 (inject_eval.py 의 had_bl 과 같은 근무. 기준선이 없는 근무는 compare 에서 bl 이 없어 빠짐).
+   주입한 휴식을 다시 판정할 때 그 근무의 상시 감시 알림 여부는 주입 전 값을 그대로 쓴다 (inject_eval.py 는 근무를
+   통째로 다시 돌림). 방법끼리 비교하는 데는 같지만, 재현율을 inject_eval.py 결과와 직접 비교하지 않는다
 ② compare: 방법마다 근무를 처음부터 다시 흘린다(판정 → 학습. 후보는 학습에서 빠지므로 방법에 따라 기준선도 달라진다).
    now        지금 코드
    beta_off   β 없이 칸 값만 학습 (참고용)
@@ -16,8 +19,8 @@
    floor<P>   판정 지표·3분 회복 분율의 기대값이 그 칸 값(평균 부하에서의 값)의 P% 아래로 안 내려가게 함
    낮은 기대값 = 1분 회복 분율 기대값이 그 칸 값의 절반 아래인 판정 휴식.
 
-재현율은 둘로 낸다. 공통 = 모든 방법이 원래 '정상'으로 판정한 휴식만(분모가 같아 나란히 비교), 자체 = 그 방법이 '정상'으로
-판정한 휴식(inject_eval.py 와 같은 셈).
+재현율은 셋으로 낸다. 짝 = 지금(now)과 그 방법이 둘 다 '정상'으로 판정한 휴식(결과 문서 표의 '지금 → 그 방법 / 짝 n'),
+공통 = 모든 방법이 원래 '정상'으로 판정한 휴식만(분모가 같아 나란히 비교), 자체 = 그 방법이 '정상'으로 판정한 휴식.
 
 실행 (Analysis 폴더에서. 날짜 폴더는 YYYYMMDD·YYYY-MM-DD 둘 다 됨. 원본은 읽기만 함):
   .venv/bin/python low_load_compare.py build ../bio_data --start 2026-11-25 2026-11-26 --jobs 8 --cancelled-alert ...
@@ -119,6 +122,7 @@ def build_one(start: str, pid: str, files: list[str], config: str, severities: l
             for sh in ie.detect_shifts(all_rows, pid, date, hints.get(date))[0]:
                 rows = all_rows[(all_rows["t"] >= sh.start) & (all_rows["t"] < sh.end)].reset_index(drop=True)
                 fallback = ie.start_baseline_fallback(state.infos, ctx.bst)
+                had_bl = state.learned >= st.learning_rests   # run_shift 전: inject_eval.py 의 had_bl 과 같은 근무 (PR #279 리뷰 2번)
                 res = ie.run_shift(ctx, rows, sh, state)   # bl 은 늘 None: 기준선과 상관없는 값만 쓴다
                 rests = ie.rests_from_schedule(res["ivs"])
 
@@ -127,7 +131,7 @@ def build_one(start: str, pid: str, files: list[str], config: str, severities: l
                                            birth_year=ctx.by, settings=st, accel_cfg=cfg.accel, fallback_baseline=fallback)
                 raw = events(rows)
                 inj = {}
-                if res["learned"] > st.learning_rests:
+                if had_bl:
                     for i, r in enumerate(raw.to_dict("records")):
                         if not r["judgeable"] or pd.isna(r["recovery_start"]) or pd.isna(r["departure_hr"]):
                             continue
@@ -207,7 +211,8 @@ def replay(shifts: list[dict], name: str, start: str, pid: str) -> list[dict]:
 
 
 def summarize(df: pd.DataFrame) -> pd.DataFrame:
-    """방법마다 한 줄. 공통 = 모든 방법이 '정상'으로 판정하고 주입한 휴식."""
+    """방법마다 한 줄. 짝 = 지금(now)과 그 방법이 둘 다 '정상'으로 판정하고 주입한 휴식 (짝 지금·짝 방법은 그 휴식에서
+    각각 후보가 된 수, 결과 문서 표의 '지금 → 그 방법 / 짝 n'). 공통 = 모든 방법이 '정상'으로 판정하고 주입한 휴식."""
     key = ["pid", "shift", "rest_no"]
     sev = sorted(c for c in df if c.startswith("hit_"))
     rows = []
@@ -215,15 +220,19 @@ def summarize(df: pd.DataFrame) -> pd.DataFrame:
         ok = d[(d["verdict"] == NORMAL) & d[sev[0]].notna()]
         n_of = ok.groupby(key).size()
         common = n_of[n_of == d["method"].nunique()].index
+        now = ok[ok["method"] == "now"].set_index(key)
         for name in dict.fromkeys(d["method"]):
             g = d[d["method"] == name]
             own = g[(g["verdict"] == NORMAL) & g[sev[0]].notna()]
             com = own[own.set_index(key).index.isin(common)]
+            mine = own.set_index(key)
+            pair = mine.index.intersection(now.index)
             row = {"시작": start, "방법": name, "판정": len(g), "오알림": int((g["verdict"] == CANDIDATE).sum()),
-                   "낮은 기대값": int(g["low_expected"].sum()), "자체 n": len(own), "공통 n": len(com)}
+                   "낮은 기대값": int(g["low_expected"].sum()), "자체 n": len(own), "공통 n": len(com), "짝 n": len(pair)}
             for c in sev:
                 s = f"{float(c[4:]):.0%}"
                 row[f"공통 {s}"], row[f"자체 {s}"] = int(com[c].sum()), int(own[c].sum())
+                row[f"짝 지금 {s}"], row[f"짝 방법 {s}"] = int(now.loc[pair, c].sum()), int(mine.loc[pair, c].sum())
             rows.append(row)
     return pd.DataFrame(rows)
 
