@@ -321,6 +321,7 @@ object AnalysisRecords {
                 for ((g, m) in bl.models) d.put(g.toString(), JSONObject().put("trees", m.trees.size).put("threshold", num(m.threshold)))
             })
             .put("excluded", JSONObject(bl.excluded))
+            .put("beta_off", obj(bl.betaOff))
         return o.toString()
     }
 }

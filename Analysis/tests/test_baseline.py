@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from anomaly.baseline import (NO_REFERENCE_NOTE, BaselineSettings, expected, format_dropped, if_cautions, if_flags,
+from anomaly.baseline import (NO_REFERENCE_NOTE, wrong_direction_beta, BaselineSettings, expected, format_dropped, if_cautions, if_flags,
                               judge_personal, learn_baseline, mahal_threshold, mark_next_rest, place_cautions,
                               mahalanobis_d2, training_rests)
 from anomaly.recovery import (ALERT_CANCELLED, ALERT_NONE, ALERT_SENT, CANDIDATE, LEARNING, NORMAL, RecoverySettings,
@@ -102,14 +102,37 @@ def test_usual_and_slot_delta():
 
 
 def test_load_correction_beta():
-    # 1분 회복분율 = 0.4 + 0.005 × (%HRR − 60) (부하가 클수록 회복분율도 큼), 칸 하나
+    # 1분 회복분율 = 0.4 − 0.005 × (%HRR − 60) (부하가 클수록 회복분율이 작음 = 설계 방향), 칸 하나
     d = days(12)
     loads = np.linspace(40, 80, 12)
-    rows = [rest(x, AM, frac_1min=0.4 + 0.005 * (h - 60), load=h) for x, h in zip(d, loads)]
+    rows = [rest(x, AM, frac_1min=0.4 - 0.005 * (h - 60), load=h) for x, h in zip(d, loads)]
     bl = learn_baseline(history(rows), d, settings=BaselineSettings(min_rests=10))
-    assert bl.beta["frac_1min"] == pytest.approx(0.005)
+    assert bl.beta["frac_1min"] == pytest.approx(-0.005)
+    assert "frac_1min" not in bl.beta_off
     assert bl.load_mean == pytest.approx(60)
-    assert expected(bl, AM, 70)["frac_1min"] == pytest.approx(0.45)
+    assert expected(bl, AM, 70)["frac_1min"] == pytest.approx(0.35)
+
+
+def test_wrong_direction_beta_is_turned_off_and_recorded():
+    # PR #279: 1분 회복분율이 부하가 클수록 커지면(β > 0) β 없이 칸 값만 쓰고 끈 β 를 남긴다.
+    # 반 회복 시간은 작을수록 좋은 지표라 부하가 클수록 길어지는 β > 0 이 설계 방향 → 그대로 쓴다
+    d = days(12)
+    loads = np.linspace(40, 80, 12)
+    rows = [rest(x, AM, frac_1min=0.4 + 0.005 * (h - 60), half_recovery_s=45 + 0.5 * (h - 60), load=h)
+            for x, h in zip(d, loads)]
+    rows.append(rest(d[0], AM, frac_1min=0.4, half_recovery_s=np.nan, load=np.nan))   # β 를 끄면 칸 값에 다시 들어감
+    bl = learn_baseline(history(rows), d, settings=BaselineSettings(min_rests=10))
+    assert "frac_1min" not in bl.beta and bl.beta_off["frac_1min"] == pytest.approx(0.005)
+    assert bl.beta["half_recovery_s"] == pytest.approx(0.5) and "half_recovery_s" not in bl.beta_off
+    assert bl.slot_n[AM] == 13
+    e70, e30 = expected(bl, AM, 70), expected(bl, AM, 30)
+    assert e70["frac_1min"] == e30["frac_1min"] == pytest.approx(0.4)   # 부하가 낮아도 기대값이 0 근처로 내려가지 않음
+    assert e70["half_recovery_s"] == pytest.approx(50.0)
+    assert bl.to_dict()["beta_off"] == {"frac_1min": pytest.approx(0.005)}
+    assert wrong_direction_beta("frac_1min", 0.01) and not wrong_direction_beta("frac_1min", -0.01)
+    assert wrong_direction_beta("half_recovery_s", -0.5) and not wrong_direction_beta("half_recovery_s", 0.5)
+    assert wrong_direction_beta("ln_rmssd_ratio", 0.01) and not wrong_direction_beta("frac_1min", None)
+    assert not wrong_direction_beta("half_recovery_s", -1e-17)   # 값이 모두 같은 지표의 계산 오차
     assert expected(bl, AM, None)["frac_1min"] == pytest.approx(0.4)   # 부하를 모르면 보정 안 함
 
 
@@ -239,11 +262,11 @@ def test_slot_rest_count_with_beta_drops_rests_without_load():
     # 3번(β): 부하가 다양한 AM 휴식 12개 중 출발 %HRR 이 있는 휴식은 PM 2개뿐이면, PM 칸 값은 만들지 않는다
     d = days(14)
     loads = np.linspace(40, 80, 12)
-    rows = [rest(x, AM, frac_1min=0.4 + 0.005 * (h - 60), load=h) for x, h in zip(d[:12], loads)]
+    rows = [rest(x, AM, frac_1min=0.4 - 0.005 * (h - 60), load=h) for x, h in zip(d[:12], loads)]
     rows += [rest(d[12], PM, frac_1min=0.3, load=np.nan), rest(d[13], PM, frac_1min=0.3, load=np.nan),
              rest(d[13], PM, frac_1min=0.3, load=50.0)]
     bl = learn_baseline(history(rows), d, settings=BaselineSettings(min_rests=10))
-    assert bl.beta["frac_1min"] == pytest.approx(0.005)
+    assert bl.beta["frac_1min"] == pytest.approx(-0.005)
     assert PM not in bl.delta   # 부하가 있는 PM 휴식은 1개뿐
 
 

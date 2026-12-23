@@ -667,7 +667,7 @@ def main() -> int:
     path = OUT / "analysis_fixture.json"
     path.write_text(json.dumps(fx, ensure_ascii=False, allow_nan=False), encoding="utf-8")
     print(f"기준값: {path} ({path.stat().st_size / 1024:.0f}KB)")
-    print(f"개인 기준선: 휴식 {bl.n_rests}개 · 칸 {bl.slot_n} · β {bl.beta} · Σ {bl.mahal_n}개 · 뺀 휴식 {bl.excluded}")
+    print(f"개인 기준선: 휴식 {bl.n_rests}개 · 칸 {bl.slot_n} · β {bl.beta} · 끈 β {bl.beta_off} · Σ {bl.mahal_n}개 · 뺀 휴식 {bl.excluded}")
     print(f"IF: 분 수 {bl_if.if_minutes} · 표시 {int(flags.sum())}분 · 주의 {[f'{c:%H:%M}' for c in if_cautions(td, bl_if, bst)]}")
     for d in fx["judge_days"]:
         print(d["date"], [(r["verdict"], r["triggers"], r["if_caution"]) for r in d["output"]])

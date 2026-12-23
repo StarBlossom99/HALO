@@ -293,12 +293,14 @@ def draw_summary(ax, bl: PersonalBaseline, ev: pd.DataFrame):
     ax.axis("off")
     ax.set_title("학습 요약", loc="left", fontsize=10, color=INK)
     betas = [f"   · {LABEL.get(k, k)} {b:+.4f} / %HRR" for k, b in bl.beta.items() if b and k != "ln_rmssd_ratio"]
+    off = ", ".join(f"{LABEL.get(k, k)} {b:+.4f}" for k, b in bl.beta_off.items() if k != "ln_rmssd_ratio")
     lines = [f"학습 마지막 근무일  {bl.learned_through}",
              f"학습 휴식  {bl.n_rests}개 · 근무일 {len(bl.days)}일"
              + (f" ({bl.days[0]} ~ {bl.days[-1]})" if bl.days else ""),
              "칸별 휴식  " + " · ".join(f"{SLOT_LABEL.get(s, s)} {bl.slot_n.get(s, 0)}" for s in SLOTS),
              "부하 보정 β  " + (f"기준 출발 {bl.load_mean:.0f}%HRR\n" + "\n".join(betas)
-                              if betas else "없음 (부하 변화 부족)"),
+                              if betas else ("없음" if off else "없음 (부하 변화 부족)"))
+             + (f"\n방향이 반대라 끈 β  {off}" if off else ""),
              "마할라노비스  " + (f"잔차 {bl.mahal_n}개 · 문턱 d² {bl.mahal_threshold:.2f}" if bl.cov else "없음"),
              "Isolation Forest  " + (" · ".join(f"등급{g} {n}분 (hr_excess 중앙 {bl.if_hr_median.get(g, np.nan):+.1f})"
                                                for g, n in sorted(bl.if_minutes.items())) or "없음")]

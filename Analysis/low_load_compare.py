@@ -19,6 +19,9 @@
    floor<P>   판정 지표·3분 회복 분율의 기대값이 그 칸 값(평균 부하에서의 값)의 P% 아래로 안 내려가게 함
    낮은 기대값 = 1분 회복 분율 기대값이 그 칸 값의 절반 아래인 판정 휴식.
 
+방법은 모두 12-22 전 코드(β 방향 검사 없음, PR #279 다음 PR 전)를 바탕으로 한다. 지금 baseline.py 는 방향이 반대인 β 를
+끄므로(beta_neg 와 같음. 작을수록 좋은 반 회복 시간 β 만 다르고 판정에는 안 씀) method() 안에서 그 검사를 끈다.
+
 재현율은 셋으로 낸다. 짝 = 지금(now)과 그 방법이 둘 다 '정상'으로 판정한 휴식(결과 문서 표의 '지금 → 그 방법 / 짝 n'),
 공통 = 모든 방법이 원래 '정상'으로 판정한 휴식만(분모가 같아 나란히 비교), 자체 = 그 방법이 '정상'으로 판정한 휴식.
 
@@ -51,7 +54,7 @@ if hasattr(sys.stdout, "reconfigure"):
 METHODS = ["now", "beta_off", "beta_neg", "drop50", "drop55", "drop60", "clamp5", "clamp10", "clamp15", "floor50", "floor60", "floor70"]
 FLOOR_METRICS = ("rmssd_ratio", "frac_1min", "frac_3min")
 LOW_RATIO = 0.5
-ORIG_EXPECTED, ORIG_TRAINING, ORIG_FIT = B.expected, B.training_rests, B._fit_metric
+ORIG_EXPECTED, ORIG_TRAINING, ORIG_FIT, ORIG_WRONG = B.expected, B.training_rests, B._fit_metric, B.wrong_direction_beta
 
 
 # ------------------------------------------------------------------ 방법
@@ -94,10 +97,12 @@ def method(name: str):
     B.expected = expected
     B.training_rests = training_rests if kind == "drop" else ORIG_TRAINING
     B._fit_metric = fit_metric if kind in ("beta_off", "beta_neg") else ORIG_FIT
+    B.wrong_direction_beta = lambda metric, b: False   # 12-22 전 코드 = 비교의 '지금'
     try:
         yield
     finally:
         B.expected, B.training_rests, B._fit_metric = ORIG_EXPECTED, ORIG_TRAINING, ORIG_FIT
+        B.wrong_direction_beta = ORIG_WRONG
 
 
 # ------------------------------------------------------------------ ① build

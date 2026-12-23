@@ -149,7 +149,8 @@ def test_learning_table_beta_counts_only_delta_slots():
 
 def test_learning_table_beta_is_per_metric():
     """리뷰 1번 예: 오전 칸 출발 %HRR 10개·SD 12 이상인데 hrr60 이 2개 비면 hrr60 β 휴식은 8개라 꺼지고 다른 지표만 켜짐.
-    baseline.py learn_baseline 의 β 와 같은 지표가 켜지는지 함께 본다."""
+    baseline.py learn_baseline 의 β 와 같은 지표가 켜지는지 함께 본다. 1분 회복분율은 부하가 클수록 작게 둔다
+    (클수록 커지면 방향이 반대라 learn_baseline 이 끔, PR #279 다음 PR)"""
     from anomaly.baseline import BaselineSettings, learn_baseline
     from anomaly.recovery import RecoverySettings
     from week_board import learning_table
@@ -157,7 +158,7 @@ def test_learning_table_beta_is_per_metric():
     load = [30, 45, 60, 75, 35, 50, 65, 80, 40, 55]
     hrr = [10, 15, 20, 25, 12, 18, 22, 28, None, None]
     prod = pd.DataFrame({"participant": "P2", "judgeable": True, "learning_count": range(1, 11), "slot": "AM",
-                         "departure_hrr_pct": load, "hrr60": hrr, "frac_1min": [x / 100 for x in load]})
+                         "departure_hrr_pct": load, "hrr60": hrr, "frac_1min": [(100 - x) / 100 for x in load]})
     cell = learning_table(prod, prod, RecoverySettings(), BaselineSettings()).iloc[0]["부하 보정 β 켜짐 조건"]
     assert cell == "충족 1/2 지표 (frac_1min)"
     hist = prod.assign(date=pd.Timestamp("2026-11-30"), alerted="", verdict="정상", baseline_hr=70.0, rest_end_hr=80.0,
@@ -181,11 +182,11 @@ def test_learning_table_uses_learned_baseline_after_learning(tmp_path):
 
     bdir = tmp_path / "개인기준선"
     bdir.mkdir()
-    (bdir / "P3.yaml").write_text(yaml.safe_dump({"slot_n": {"AM": 11, "PM": 3}, "beta": {"hrr60": 0.7},
-                                                  "delta": {"AM": {"hrr60": 0.0}}}, allow_unicode=True), encoding="utf-8")
+    (bdir / "P3.yaml").write_text(yaml.safe_dump({"slot_n": {"AM": 11, "PM": 3}, "beta": {"hrr60": -0.7},
+                                                  "beta_off": {"frac_1min": 0.004}, "delta": {"AM": {"hrr60": 0.0}}}, allow_unicode=True), encoding="utf-8")
     row = learning_table(prod, prod, RecoverySettings(), BaselineSettings(), learned_baselines(tmp_path)).iloc[0]
     assert (row["오전 칸"], row["점심 직후 칸"], row["오후 칸"]) == (11, 0, 3)
-    assert row["부하 보정 β 켜짐 조건"] == "켜짐 1개 지표 (hrr60)"
+    assert row["부하 보정 β 켜짐 조건"] == "켜짐 1개 지표 (hrr60) · 방향 반대로 끔 1개 (frac_1min)"
     assert row["상태"].endswith("(칸 δ 모자람: 점심 직후, 오후)")
     assert learned_baselines(tmp_path / "없음") == {}
 
