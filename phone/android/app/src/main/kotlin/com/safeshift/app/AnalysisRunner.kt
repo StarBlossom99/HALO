@@ -674,6 +674,10 @@ object AnalysisRunner {
         val alertShifts = days.indices.filter { days[it].record.alertDay }.map { it.toString() }.toSet()
         VitalsLog.write(appContext, "analysis dump: ${days.size} shifts, baseline day ${baselineIndex ?: "none"}, " +
             "alert shifts ${alertShifts.sorted()}, window ${window.toSortedSet()}")
+        // 메모리 기준선(앱을 켤 때 저장된 휴식으로 다시 학습한 것)의 부하 보정 β 와 방향이 반대라 끈 β(PR #280)
+        val bl = loaded?.takeIf { it.userId == userId }?.analyzer?.baseline
+        VitalsLog.write(appContext, if (bl == null) "analysis dump baseline: none in memory" else
+            "analysis dump baseline ${AnalysisRecords.baselineVersion(bl)}: beta ${bl.beta}, beta_off ${bl.betaOff}")
         for ((i, d) in days.withIndex()) {
             val r = d.record
             val monitor = AnalysisStore.monitorWithResults(appContext, userId, r.shiftStart)
